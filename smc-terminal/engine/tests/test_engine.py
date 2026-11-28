@@ -166,10 +166,13 @@ def test_fundamental_extracts_actual_and_direction():
 def test_fundamental_release_prediction_without_network(monkeypatch):
     from app import fundamental
 
+    from datetime import datetime, timedelta, timezone
+
     monkeypatch.setattr(fundamental, "_reaction", lambda currency, t0: {"symbol": "EURUSD", "movePct": -0.2, "currencyMovePct": 0.2})
-    events = [{"id": "1", "title": "CPI m/m", "currency": "USD", "date": "2026-11-10T13:30:00+00:00", "impact": "High",
+    release = (datetime.now(timezone.utc) - timedelta(hours=2)).replace(microsecond=0)  # currency scores keep 7 days
+    events = [{"id": "1", "title": "CPI m/m", "currency": "USD", "date": release.isoformat(), "impact": "High",
                "forecast": "0.3%", "previous": "0.2%"}]
-    news = [{"title": "U.S. CPI rises 0.5% vs 0.3% expected", "published": "2026-11-10T13:31:00+00:00", "source": "x"}]
+    news = [{"title": "U.S. CPI rises 0.5% vs 0.3% expected", "published": (release + timedelta(minutes=1)).isoformat(), "source": "x"}]
     result = fundamental.analyze(events, news)
     event = result["events"][0]
     assert event["actual"] == pytest.approx(0.5)

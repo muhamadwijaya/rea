@@ -7,6 +7,7 @@ import { rowsOf } from './markets.js';
 import { mountAiPanel } from './ai-panel.js';
 import { mountCompany } from './company.js';
 import { mountPlanTraining } from './training.js';
+import { loadStrategy, mountInstitutionalPlan, planLevels, strategyNow, usesInstitutional } from './strategy.js';
 
 const LAYERS = [
   ['swing', 'Struktur swing'], ['internal', 'Internal'], ['pivots', 'HH/HL/LH/LL'], ['ob', 'Order block'],
@@ -60,6 +61,41 @@ export class AnalysisView {
     this.liveState = null;
     setInterval(() => this.pollLive(), LIVE_POLL_MS);
     setInterval(() => this.renderClock(), 1000);
+    // ⚙ PENGATURAN: the PLAN tab and the chart's plan lines follow the chosen strategy
+    window.addEventListener('sharx:strategy', () => this.strategyChanged());
+    loadStrategy().then(() => this.renderStrategyPlan()).catch(() => { /* engine warming up */ });
+  }
+
+  strategyChanged() {
+    this.planTraining?.reset();
+    this.renderStrategyPlan(true);
+    if (this.sideTab === 'plan' && this.data) this.planTraining?.load(this.data.instrument.symbol, this.current.tf, this.data.instrument.decimals);
+  }
+
+  /** STRATEGI BARU on a covered asset: its plan in the PLAN tab and its levels on the chart; else the SMC scenario. */
+  renderStrategyPlan(force = false) {
+    const d = this.data;
+    const box = this.$('.an-inst'), smc = this.$('.an-smc-plan');
+    if (!d || !box || !smc) return;
+    const sym = d.instrument.symbol, on = usesInstitutional(sym);
+    smc.classList.toggle('hidden', on);
+    if (on) this.instPlan?.load(sym, d.instrument.decimals, { maxAgeMs: force ? 0 : 30000 });
+    else {
+      this.instPlan?.clear();
+      this.instPlanData = null;
+      if (strategyNow() === 'institutional') {
+        box.innerHTML = `<div class="note">STRATEGI BARU hanya untuk 28 pair forex, emas &amp; perak — ${esc(sym)} memakai strategi lama (SMC).</div>`;
+      }
+    }
+    this.applyStrategyLines();
+  }
+
+  applyStrategyLines() {
+    const d = this.data;
+    if (!d || !this.chart) return;
+    const sym = d.instrument.symbol;
+    if (!usesInstitutional(sym)) this.chart.setPlan(d.plan);
+    else this.chart.setPlan(this.instPlanData?.symbol === sym ? planLevels(this.instPlanData) : null);
   }
 
   $(sel) { return this.el.querySelector(sel); }
@@ -197,6 +233,7 @@ export class AnalysisView {
       this.data = d;
       this.current.symbol = d.instrument.symbol;
       this.ensureChart()?.setData(d, { keepRange: sameView });
+      this.applyStrategyLines();  // the new strategy's levels instead of the SMC plan lines
       if (!sameView) this.liveState = null;
       this.renderLegend(d);
       if (!silent) setTimeout(() => this.pollLive(), 50);
@@ -204,6 +241,7 @@ export class AnalysisView {
       else {
         const p = this.$('.an-head .p');
         if (p) p.textContent = fmtPrice(d.price, d.instrument.decimals);
+        this.renderStrategyPlan();  // the new strategy's plan follows the minute refresh (kept 30 s)
       }
       this.renderWatch();
       this.mountTv();
@@ -311,8 +349,10 @@ export class AnalysisView {
         <div class="mtf-row" data-tf="${esc(t.tf)}" style="cursor:pointer" title="Buka TF ${esc(t.tf.toUpperCase())}"><b>${esc(t.tf.toUpperCase())}</b><span>${trendText(t.swingTrend)} <span class="dim">swing</span></span><span>${trendText(t.internalTrend)} <span class="dim">int</span></span><span class="num" style="text-align:right;color:${dirHex(t.direction)}">${fmtScore(t.score)}</span></div>`).join('')}
       <div class="note">${mtf.aligned ? '✔ ' : '⚠ '}${esc(mtf.note)} Skor gabungan ${fmtScore(mtf.score)} (bobot 1D 45% · 4H 35% · 1H 20%). Klik baris untuk membuka timeframe itu.</div>` : '<div class="empty">Tidak tersedia.</div>');
 
-    pane('plan', `<div class="an-train"></div><h5 class="an-plan-title">SKENARIO ZONA TERDEKAT</h5>${planHtml}<div class="note">Skenario dibuat otomatis dari aturan SMC — bukan saran investasi.</div>`);
+    pane('plan', `<div class="an-inst"></div><div class="an-train"></div><div class="an-smc-plan"><h5 class="an-plan-title">SKENARIO ZONA TERDEKAT</h5>${planHtml}<div class="note">Skenario dibuat otomatis dari aturan SMC — bukan saran investasi.</div></div>`);
     this.planTraining = mountPlanTraining(this.$('.an-train'));
+    this.instPlan = mountInstitutionalPlan(this.$('.an-inst'), { onPlan: (p) => { this.instPlanData = p; this.applyStrategyLines(); } });
+    this.renderStrategyPlan();
     if (this.sideTab === 'plan') this.planTraining.load(inst.symbol, this.current.tf, inst.decimals);
     pane('narasi', `<ul class="narr">${d.narrative.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`);
     pane('level', `<div class="levels">

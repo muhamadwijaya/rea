@@ -22,15 +22,9 @@ def make_bars(close, step=3600, start=0):
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("SHARX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(training, "_market_of", lambda s: "forex")
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
-    training._conn = None
+    training.reset_state()
     yield
-    if training._conn is not None:
-        training._conn.close()
-    training._conn = None
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
+    training.reset_state()
 
 
 def test_higher_timeframes_are_read_only_after_their_bars_closed(monkeypatch):
@@ -92,9 +86,9 @@ def test_lab_validates_and_trains_the_chosen_markets_and_timeframes(store, monke
     monkeypatch.setattr(training.market_data, "cached", lambda i, tf: None)
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)
 
-    def fake_tune(i, tf, bars, align=None):
+    def fake_tune(i, tf, bars, align=None, level=None, method=None):
         tuned.append((i.symbol, tf, len(bars)))
-        training._evals[(i.symbol, tf)] = {"outOfSample": {"trades": 10, "wins": 7, "totalR": 4.0}}
+        training._evals["smc"][(i.symbol, tf)] = {"outOfSample": {"trades": 10, "wins": 7, "totalR": 4.0}}
         return {"to": 2}
 
     monkeypatch.setattr(training, "tune_pair", fake_tune)

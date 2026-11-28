@@ -13,6 +13,10 @@ repeated with an ever wider search (training.MAX_LEVEL) until the goal is reache
 the best round is kept. Only then is its setting run once over the locked candles — the final exam, the honest
 number, since nothing was chosen on them. When the run ends, the asset is tuned on all N candles as usual and its trades go to the trade
 dictionary, so what was learned is kept. One session at a time; it does not run beside the training lab.
+
+Methods: "smc" (the SMC rule), "pattern" (chart patterns; its result is the session's own) and "institutional"
+(STRATEGI BARU: the backtester of karidasd/forex-institutional-scalper on 15-minute bars of its 30 instruments, closed
+candles only; what it learns is kept in that strategy's own records).
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ import threading
 import time
 from dataclasses import asdict, replace
 
-from . import instruments, market_data, smc, training
+from . import instruments, market_data, smc, strategy, training
 from .errors import EngineError
 from .market_data import Bars
 
@@ -70,7 +74,7 @@ def _trade(b: Bars, s: training.Signal, version: int, segment: int, tf_sec: int,
             "scope": s.scope, "entry": s.entry, "stop": s.stop, "target": s.target, "tp1": s.tp1, "status": s.status,
             "r": s.r, "exit": s.exit, "reason": s.reason, "fromT": t(s.pivot), "level": s.level, "manage": s.manage,
             "align": s.align, "zone_top": s.zone_top, "zone_bottom": s.zone_bottom, "ict": s.ict, "version": version,
-            "pattern": training.pattern_json(s, b.time),
+            "pattern": training.pattern_json(s, b.time), "be_t": t(s.be_hit), "inst": s.inst,
             "segment": segment, "live": False, "sample": "oos", "exam": exam}
 
 
@@ -82,7 +86,7 @@ def _trades(b: Bars, raw: list, tf_sec: int) -> list[dict]:
 
 
 def _stats(trades: list[dict]) -> dict:
-    closed = [t for t in trades if t["status"] in ("win", "loss", "timeout")]
+    closed = [t for t in trades if t["status"] in training.CLOSED]
     wins = sum(1 for t in closed if (t["r"] or 0) > 0)
     total = sum(t["r"] or 0 for t in closed)
     return {"trades": len(closed), "wins": wins, "winRate": round(wins / len(closed), 4) if closed else None,
@@ -101,24 +105,25 @@ def candles() -> dict:
     """The session's candles and the structure of the default setting, for the chart (sent once per session)."""
     with _lock:
         b, info = _bars, {k: _s.get(k) for k in ("symbol", "tf", "instrument")}
+        method = _s.get("method")
     if b is None:
         return {**info, "candles": [], "smc": None}
     d = training.default_params(info["tf"])
-    r = smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
+    r = None if method == "institutional" else smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
     word = {1: "bullish", -1: "bearish"}
     return {**info, "candles": [{"t": int(b.time[i]), "o": float(b.open[i]), "h": float(b.high[i]), "l": float(b.low[i]),
                                  "c": float(b.close[i])} for i in range(len(b))],
             "smc": {"breaks": [{"kind": x.kind, "direction": word[x.direction], "level": x.level, "scope": x.scope,
                                 "fromT": int(b.time[x.pivot_index]), "toT": int(b.time[x.index])}
-                               for st in (r.swing, r.internal) for x in st.breaks],
+                               for st in ((r.swing, r.internal) if r is not None else ()) for x in st.breaks],
                     "pivots": [], "orderBlocks": [], "fvgs": [], "equalLevels": [], "liquidity": {"above": [], "below": []}},
             "ema": {"ema50": [], "ema200": []}, "plan": None}
 
 
 def start(symbol: str, tf: str, bars: int, improve: bool = False, method: str = "smc", take: str = "both",
           entry: str = "retest") -> dict:
-    if method not in ("smc", "pattern"):
-        raise training.LabInvalid("Metode harus smc atau pattern.")
+    if method not in ("smc", "pattern", "institutional"):
+        raise training.LabInvalid("Metode harus smc, pattern atau institutional.")
     if take not in ("both", "tp1", "tp2"):
         raise training.LabInvalid("Target harus TP1, TP2 atau keduanya.")
     if tf not in training.CORE_TFS:
@@ -130,6 +135,9 @@ def start(symbol: str, tf: str, bars: int, improve: bool = False, method: str = 
     if not MIN_BARS <= n <= training.MAX_TRAIN_BARS:
         raise training.LabInvalid(f"Jumlah candle {MIN_BARS} – {training.MAX_TRAIN_BARS}.")
     inst = instruments.resolve(symbol)
+    if method == "institutional" and (not strategy.covers(inst.symbol) or tf != strategy.INSTITUTIONAL_TF):
+        raise training.LabInvalid(f"Strategi institusional hanya untuk 28 pair forex, emas dan perak di timeframe 15M "
+                                  f"({inst.symbol} {tf.upper()} tidak tersedia).")
     global _bars
     with _lock:
         if _s.get("state") in ("loading", "running"):
@@ -160,11 +168,13 @@ def _set(**kw) -> None:
 
 
 def _forward(b: Bars, tf: str, align, level: int, publish, method: str = "smc", take: str = "both",
-             entry: str = "retest") -> tuple[list[dict], list[dict], training.Params, int] | None:
+             entry: str = "retest", symbol: str | None = None) -> tuple[list[dict], list[dict], training.Params, int] | None:
     """Anchored walk-forward over `b`; `publish(trades, segments, upto)` after each stretch (None: stopped)."""
     tf_sec = training.TF_SECONDS.get(tf, 3600)
     if method == "pattern":  # the entry chosen for chart patterns: the retest of the line or the breakout close
         p = replace(training.pattern_params(tf), entry="close" if entry == "close" else "retest")
+    elif method == "institutional":  # its own management: half at TP1, the rest at TP2 (no target choice)
+        p, take = training.institutional_params(tf), "both"
     else:
         p = training.default_params(tf)
     p, version = replace(p, take=take), 1  # the targets chosen for this session
@@ -176,12 +186,14 @@ def _forward(b: Bars, tf: str, align, level: int, publish, method: str = "smc", 
             return None
         event = None
         if a > 0:  # learn from the candles before this stretch only
-            best, report, current = training.tune(_first(b, a), tf, p, align[:a] if align is not None else None, level)
+            best, report, current = training.tune(_first(b, a), tf, p, align[:a] if align is not None else None, level,
+                                                  symbol)
             event = {"bar": a, "t": int(b.time[a]), "changed": best != p, "before": current["outOfSample"],
                      "after": report["outOfSample"], "params": asdict(best)}
             if best != p:
                 p, version = best, version + 1
-        raw += [(s, version, k, p) for s in training.signals(b, p, None, align, one_position=False) if a <= s.created < z]
+        raw += [(s, version, k, p) for s in training.signals(b, p, None, align, one_position=False, symbol=symbol)
+                if a <= s.created < z]
         trades = _trades(b, raw, tf_sec)
         segments.append({"index": k, "from": a, "to": z, "fromT": int(b.time[a]), "toT": int(b.time[z - 1]),
                          "version": version, "learn": event})
@@ -209,6 +221,8 @@ def _run(inst, tf: str, n: int, improve: bool, method: str = "smc", take: str = 
             except Exception as exc:
                 raise training.LabInvalid(f"Data harga {inst.symbol} {tf} tidak bisa diambil dari Yahoo saat ini "
                                           f"({getattr(exc, 'message', exc)}). Coba lagi sebentar lagi.") from exc
+        if method == "institutional":
+            b = training.closed_bars(b, tf)  # it enters at a candle's close: the forming candle is not read
         if len(b) < MIN_BARS:
             raise training.LabInvalid(f"Riwayat {inst.symbol} {tf} terlalu pendek ({0 if b is None else len(b)} candle).")
         align = training.htf_alignment(inst, tf, b, download=True)
@@ -219,16 +233,17 @@ def _run(inst, tf: str, n: int, improve: bool, method: str = "smc", take: str = 
         level = 0
         if not improve:
             _set(stage="training maju dari candle terlama")
-            if _forward(b, tf, align, 0, _publish, method, take, entry) is None:
+            if _forward(b, tf, align, 0, _publish, method, take, entry, inst.symbol) is None:
                 state = "stopped"
         else:
-            level = _improve(b, tf, align, method, take, entry)
+            level = _improve(b, tf, align, method, take, entry, inst.symbol)
             if level is None:
                 state = "stopped"
-        if state == "done" and method == "smc":  # keep what was learned: the usual tuning on all candles + the dictionary
-            _set(stage="menyimpan hasil ke AI")
-            upgrade = training.tune_pair(inst, tf, b, align, level)
-            _set(saved={"upgrade": bool(upgrade), "version": training.active(inst.symbol, tf)[1], "level": level})
+        if state == "done" and method in ("smc", "institutional"):  # keep what was learned: the usual tuning on all
+            _set(stage="menyimpan hasil ke AI")                       # candles + the dictionary, in that strategy's records
+            upgrade = training.tune_pair(inst, tf, b, align, level, method)
+            _set(saved={"upgrade": bool(upgrade), "version": training.active(inst.symbol, tf, method)[1], "level": level,
+                        "method": method})
         elif state == "done":  # chart patterns: the session's own result; the learned settings belong to the SMC mode
             _set(saved={"upgrade": False, "version": 0, "level": level, "method": method})
     except Exception as exc:  # reported in the status
@@ -239,7 +254,8 @@ def _run(inst, tf: str, n: int, improve: bool, method: str = "smc", take: str = 
         _set(state=state, stage=None, finishedAt=int(time.time()))
 
 
-def _improve(b: Bars, tf: str, align, method: str = "smc", take: str = "both", entry: str = "retest") -> int | None:
+def _improve(b: Bars, tf: str, align, method: str = "smc", take: str = "both", entry: str = "retest",
+             symbol: str | None = None) -> int | None:
     """Improvement rounds on the candles before the exam, each with a wider search; then the final exam. Returns the
     search level of the best round (None: stopped)."""
     cut = max(MIN_BARS, len(b) - max(MIN_EXAM, int(len(b) * EXAM_SHARE)))
@@ -249,9 +265,10 @@ def _improve(b: Bars, tf: str, align, method: str = "smc", take: str = "both", e
     rounds: list[dict] = []
     for level in range(training.MAX_LEVEL + 1):
         combos = training.grid_size(tf, level, method)
-        _set(stage=f"putaran {level + 1}: belajar maju dengan {combos} kombinasi SMC")
+        word = {"pattern": "chart pattern", "institutional": "institusional"}.get(method, "SMC")
+        _set(stage=f"putaran {level + 1}: belajar maju dengan {combos} kombinasi {word}")
         first = best is None
-        out = _forward(work, tf, work_align, level, _publish if first else None, method, take, entry)
+        out = _forward(work, tf, work_align, level, _publish if first else None, method, take, entry, symbol)
         if out is None:
             return None
         trades, segments, p, _ = out
@@ -276,7 +293,7 @@ def _improve(b: Bars, tf: str, align, method: str = "smc", take: str = "both", e
     _set(stage="ujian akhir pada candle yang tidak pernah dipakai belajar")
     tf_sec = training.TF_SECONDS.get(tf, 3600)
     exam = [_trade(b, s, 0, -1, tf_sec, best["p"], exam=True)
-            for s in training.signals(b, best["p"], None, align) if s.created >= cut]
+            for s in training.signals(b, best["p"], None, align, symbol=symbol) if s.created >= cut]
     with _lock:
         _s["exam"] = {"from": cut, "fromT": int(b.time[cut]), "candles": len(b) - cut, "stats": _stats(exam),
                       "params": asdict(best["p"]), "level": best["level"]}

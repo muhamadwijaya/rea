@@ -62,15 +62,9 @@ def store(tmp_path, monkeypatch):
     """A fresh training store in a temporary data folder; every asset belongs to the forex market."""
     monkeypatch.setenv("SHARX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(training, "_market_of", lambda symbol: "forex")
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
-    training._conn = None
+    training.reset_state()
     yield tmp_path
-    if training._conn is not None:
-        training._conn.close()
-    training._conn = None
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
+    training.reset_state()
 
 
 def custom(tf="1h", **kw):
@@ -93,23 +87,23 @@ def test_inheritance_and_qualification_need_out_of_sample_evidence(store):
     assert training.pivot_lengths(sym, tf) is None
 
     group = custom(swing=30, internal=4)
-    training._groups[("forex", tf)] = (1, group, {"test": {"trades": 12, "wins": 11, "expectancyR": 0.9}})
+    training._groups["smc"][("forex", tf)] = (1, group, {"test": {"trades": 12, "wins": 11, "expectancyR": 0.9}})
     assert training.active(sym, tf) == ("group", 1, group)
     assert training.pivot_lengths(sym, tf) == (30, 4)
     assert training.evidence(sym, tf)["qualified"] is False  # 11/12 on a pooled test set is too few trades
 
-    training._groups[("forex", tf)] = (1, group, {"test": {"trades": 80, "wins": 52, "expectancyR": 0.3}})
+    training._groups["smc"][("forex", tf)] = (1, group, {"test": {"trades": 80, "wins": 52, "expectancyR": 0.3}})
     assert training.evidence(sym, tf)["qualified"] is True
-    training._evals[(sym, tf)] = {"outOfSample": {"trades": 10, "wins": 3, "expectancyR": -0.4}}
+    training._evals["smc"][(sym, tf)] = {"outOfSample": {"trades": 10, "wins": 3, "expectancyR": -0.4}}
     assert training.evidence(sym, tf)["qualified"] is False  # the group setting fails on this asset
 
     own = custom(swing=20, internal=3)
-    training._params[(sym, tf)] = (2, own, {"outOfSample": {"trades": 12, "wins": 10, "expectancyR": 0.5}})
+    training._params["smc"][(sym, tf)] = (2, own, {"outOfSample": {"trades": 12, "wins": 10, "expectancyR": 0.5}})
     ev = training.evidence(sym, tf)
     assert (ev["source"], ev["trades"], ev["qualified"]) == ("asset", 12, True)
     assert training.pivot_lengths(sym, tf) == (20, 3)
 
-    training._params[(sym, tf)] = (2, own, {"outOfSample": {"trades": 20, "wins": 13, "expectancyR": -0.05}})
+    training._params["smc"][(sym, tf)] = (2, own, {"outOfSample": {"trades": 20, "wins": 13, "expectancyR": -0.05}})
     assert training.evidence(sym, tf)["qualified"] is False  # a high win rate that loses money never qualifies
 
 
@@ -149,8 +143,8 @@ def test_journal_written_by_earlier_versions_is_migrated(store):
     old.close()
 
     training._db()
-    assert set(training._params) == {("UPGRADED", "1h")}
-    assert training._groups[("forex", "1h")][1].swing == 30
+    assert set(training._params["smc"]) == {("UPGRADED", "1h")}
+    assert training._groups["smc"][("forex", "1h")][1].swing == 30
     assert training.active("PLACEHOLDER", "1h")[0] == "group"
     assert training.active("LEGACY", "1h")[0] == "group"
     assert training.active("V311", "1h")[0] == "group"
@@ -162,9 +156,9 @@ def test_journal_written_by_earlier_versions_is_migrated(store):
 
 def test_summary_reports_qualified_and_all_trades_separately(store):
     training._db()
-    training._params[("A", "1h")] = (1, custom(), {"outOfSample": {"trades": 20, "wins": 15, "expectancyR": 0.5}})
-    training._evals[("A", "1h")] = {"outOfSample": {"trades": 20, "wins": 15, "expectancyR": 0.5, "totalR": 10.0}}
-    training._evals[("B", "1h")] = {"outOfSample": {"trades": 40, "wins": 10, "expectancyR": -0.2, "totalR": -8.0}}
+    training._params["smc"][("A", "1h")] = (1, custom(), {"outOfSample": {"trades": 20, "wins": 15, "expectancyR": 0.5}})
+    training._evals["smc"][("A", "1h")] = {"outOfSample": {"trades": 20, "wins": 15, "expectancyR": 0.5, "totalR": 10.0}}
+    training._evals["smc"][("B", "1h")] = {"outOfSample": {"trades": 40, "wins": 10, "expectancyR": -0.2, "totalR": -8.0}}
     db = training._db()
     for i, (symbol, status, r, q) in enumerate([("A", "win", 1.0, 1), ("A", "loss", -1.0, 1), ("B", "loss", -1.0, 0)]):
         db.execute("INSERT INTO signals(id, symbol, market, tf, status, r, closed_t, qualified) VALUES (?,?,?,?,?,?,?,?)",
@@ -244,7 +238,7 @@ def test_training_chart_marks_test_data_and_prefers_live_rows(store, monkeypatch
     late = training.simulate(b, sig(created=90, entry=1.0, stop=0.9, target=1.2), set(), expiry=3, hold=5)
     monkeypatch.setattr(training.instruments, "resolve", lambda symbol: inst)
     monkeypatch.setattr(training, "history", lambda i, tf, bars=None: b)
-    monkeypatch.setattr(training, "signals", lambda bars_, p, r=None, align=None, one_position=True: [early, late])
+    monkeypatch.setattr(training, "signals", lambda bars_, p, r=None, align=None, one_position=True, symbol=None: [early, late])
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)  # no network in tests
     db = training._db()
     db.execute("INSERT INTO signals(id, symbol, market, tf, direction, created_t, entry, stop, target, status, qualified) "
@@ -399,7 +393,7 @@ def test_live_journal_keeps_tp1_of_a_setup_from_an_older_setting(store, monkeypa
     from types import SimpleNamespace
     inst = SimpleNamespace(symbol="EURUSD", market="forex")
     b = _leg([(105, 105.5, 99.8, 100.5), (100.5, 106.5, 100.2, 106.2), (106.2, 106.3, 99.9, 100)])
-    monkeypatch.setattr(training, "active", lambda s, tf: ("asset", 2, training.default_params(tf)))
+    monkeypatch.setattr(training, "active", lambda s, tf, method=None: ("asset", 2, training.default_params(tf)))
     monkeypatch.setattr(training, "signals", lambda *a, **k: [])
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)
     db = training._db()
@@ -475,7 +469,7 @@ def test_live_journal_does_not_open_beside_a_position_of_an_older_setting(store,
     inst = SimpleNamespace(symbol="EURUSD", market="forex")
     b = bars([(100, 101, 99, 100)] * 30)
     new = sig(created=17, opened=18, closed=25, status="win", r=1.0, exit=110.0)  # the new setting's setup
-    monkeypatch.setattr(training, "active", lambda s, tf: ("asset", 2, training.default_params(tf)))
+    monkeypatch.setattr(training, "active", lambda s, tf, method=None: ("asset", 2, training.default_params(tf)))
     monkeypatch.setattr(training, "signals", lambda *a, **k: [new])
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)
     db = training._db()
@@ -525,7 +519,7 @@ def test_live_journal_resumes_a_trade_older_than_its_bars(store, monkeypatch):
     b = Bars(np.arange(100, 110, dtype=np.int64) * 3600, *(np.full(10, v) for v in (100.0, 101.0, 99.0, 100.0)),
              np.zeros(10), 0.0)
     b.low[6] = 94.0  # the stop is reached on bar 6 (time 106 h)
-    monkeypatch.setattr(training, "active", lambda s, tf: ("asset", 2, training.default_params(tf)))
+    monkeypatch.setattr(training, "active", lambda s, tf, method=None: ("asset", 2, training.default_params(tf)))
     monkeypatch.setattr(training, "signals", lambda *a, **k: [])
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)
     db = training._db()

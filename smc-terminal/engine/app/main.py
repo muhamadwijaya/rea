@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from . import ai, analysis, background, benefits, company, direction, fundamental, instruments, market_data, newsctx, outlook, screener, sentiment, session, training, voice
+from . import ai, analysis, background, benefits, company, direction, fundamental, institutional, instruments, market_data, newsctx, outlook, screener, sentiment, session, strategy, training, voice
 from .errors import EngineError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -246,8 +246,32 @@ def training_asset(symbol: str, tf: str = "1h") -> dict:
 def training_chart(symbol: str, tf: str = "1h", bars: int | None = None, method: str = "smc", take: str = "both",
                    entry: str = "retest") -> dict:
     market_data.timeframe(tf)  # validates the timeframe
-    return training.chart(symbol, tf, bars, "pattern" if method == "pattern" else "smc",
+    return training.chart(symbol, tf, bars, method if method in ("pattern", "institutional") else "smc",
                           take if take in ("tp1", "tp2") else "both", "close" if entry == "close" else "retest")
+
+
+@app.get("/strategy")
+def strategy_status() -> dict:
+    return strategy.status()
+
+
+class StrategyRequest(BaseModel):
+    strategy: str = Field(max_length=32)
+
+
+@app.post("/strategy")
+def strategy_set(body: StrategyRequest) -> dict:
+    return strategy.set_current(body.strategy)
+
+
+@app.get("/institutional")
+def institutional_plan(symbol: str, balance: float = Query(10000.0, gt=0, le=1e12),
+                       risk: float = Query(1.0, gt=0, le=100)) -> dict:
+    """STRATEGI BARU for one asset now: profile, day-trade setup, scalp gates and lots (institutional.plan)."""
+    inst = instruments.resolve(symbol)
+    spec = training.contract(inst) if institutional.supported(inst.symbol) else None
+    return {**institutional.plan(inst.symbol, spec=spec, balance=balance, risk_pct=risk), "strategy": strategy.current(),
+            "instrument": inst.to_json()}
 
 
 class LabRequest(BaseModel):
@@ -276,7 +300,7 @@ class SessionRequest(BaseModel):
     tf: str = "5m"
     bars: int = 5000
     improve: bool = False  # repeat with a wider search until the goal or no improvement, then a final exam
-    method: str = "smc"  # "smc" | "pattern" (chart patterns)
+    method: str = "smc"  # "smc" | "pattern" (chart patterns) | "institutional" (STRATEGI BARU)
     take: str = "both"  # targets: "both" (TP1 + TP2) | "tp1" | "tp2"
     entry: str = "retest"  # chart patterns: "retest" of the broken line | "close" of the breakout candle
 

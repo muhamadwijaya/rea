@@ -43,7 +43,7 @@ export function riskMoney(t, spec, lot) {
 
 /** Result of one closed trade in the account currency (null while it is not closed). */
 export function tradeMoney(t, spec, lot) {
-  if (t.r == null || !['win', 'loss', 'timeout'].includes(t.status)) return null;
+  if (t.r == null || !['win', 'loss', 'be', 'timeout'].includes(t.status)) return null;
   const c = conversion(spec, t.exit ?? t.entry);
   return c == null ? null : t.r * Math.abs(t.entry - t.stop) * lot * spec.size * c;
 }

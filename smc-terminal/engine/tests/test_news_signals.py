@@ -94,25 +94,20 @@ def test_the_article_is_the_ai_main_fact_and_the_result_is_cached(news_env, monk
 def test_current_setup_reports_the_live_journal_setup_and_its_precision(tmp_path, monkeypatch):
     monkeypatch.setenv("SHARX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(training, "_market_of", lambda s: "forex")
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
-    training._conn = None
+    training.reset_state()
     try:
         db = training._db()
         db.execute("INSERT INTO signals(id, symbol, market, tf, direction, created_t, entry, stop, target, status, manage) "
                    "VALUES ('a', 'EURUSD', 'forex', '1h', 1, 100, 1.10, 1.09, 1.12, 'pending', 'partial')")
         db.commit()
         p = training.default_params("1h")
-        training._params[("EURUSD", "1h")] = (3, p, {"outOfSample": {"trades": 40, "wins": 38, "expectancyR": 0.6}})
+        training._params["smc"][("EURUSD", "1h")] = (3, p, {"outOfSample": {"trades": 40, "wins": 38, "expectancyR": 0.6}})
         inst = SimpleNamespace(symbol="EURUSD", market="forex")
         s = training.current_setup(inst, "1h", 1)
         assert (s["entry"], s["status"], s["live"], s["rr"], s["manage"]) == (1.10, "pending", True, 2.0, "partial")
         assert s["level"] == "SANGAT KETAT" and s["source"] == "virtual trading v3"  # 38/40: lower bound 0.90
-        training._params[("EURUSD", "1h")] = (3, p, {"outOfSample": {"trades": 40, "wins": 34, "expectancyR": 0.6}})
+        training._params["smc"][("EURUSD", "1h")] = (3, p, {"outOfSample": {"trades": 40, "wins": 34, "expectancyR": 0.6}})
         assert training.current_setup(inst, "1h", 1)["level"] == "KETAT"  # 34/40: lower bound 0.785
         assert training.current_setup(inst, "1h", 0) is None
     finally:
-        training._conn.close()
-        training._conn = None
-        for state in (training._params, training._groups, training._evals):
-            state.clear()
+        training.reset_state()

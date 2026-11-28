@@ -30,13 +30,13 @@ def fake_env(monkeypatch):
     monkeypatch.setattr(training, "history", lambda i, tf, bars=None: b)
     monkeypatch.setattr(training, "htf_alignment", lambda *a, **k: None)
 
-    def fake_tune(prefix, tf, current, align=None, level=0):
+    def fake_tune(prefix, tf, current, align=None, level=0, symbol=None):
         learned.append(len(prefix))
         better = training.replace(current, rr=2.0) if len(learned) == 2 else current  # learns something once
         rep = {"outOfSample": {"trades": 5, "wins": 3}}
         return better, rep, rep
 
-    def fake_signals(bars, p, r=None, align=None, one_position=True):  # one trade every 50 candles; wins when the rr-2 setting is active
+    def fake_signals(bars, p, r=None, align=None, one_position=True, symbol=None):  # one trade every 50 candles; wins when the rr-2 setting is active
         return [training.Signal(1, "CHoCH", "internal", i, 1, 0.9, 1.2, status="win" if p.rr == 2.0 else "loss",
                                 r=2.0 if p.rr == 2.0 else -1.0, opened=i + 1, closed=i + 5) for i in range(10, len(bars), 50)]
 
@@ -44,7 +44,7 @@ def fake_env(monkeypatch):
     monkeypatch.setattr(training, "signals", fake_signals)
     monkeypatch.setattr(training, "tune_pair", lambda *a, **k: saved.append(a[1]) or None)
     monkeypatch.setattr(training, "grid_size", lambda tf, level=0, method="smc": 100 * (level + 1))
-    monkeypatch.setattr(training, "active", lambda s, tf: ("asset", 3, training.default_params(tf)))
+    monkeypatch.setattr(training, "active", lambda s, tf, method=None: ("asset", 3, training.default_params(tf)))
     monkeypatch.setattr(training, "lab_status", lambda: {"state": "idle"})
     yield SimpleNamespace(bars=b, learned=learned, saved=saved)
     session.stop()
@@ -86,12 +86,10 @@ def test_one_session_at_a_time_and_input_is_validated(fake_env):
 def test_search_widens_while_a_core_pair_stays_below_goal(tmp_path, monkeypatch):
     monkeypatch.setenv("SHARX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(training, "_market_of", lambda s: "forex")
-    for state in (training._params, training._groups, training._evals):
-        state.clear()
-    training._conn = None
+    training.reset_state()
     seen = []
 
-    def fake_tune(bars, tf, current, align=None, level=0):
+    def fake_tune(bars, tf, current, align=None, level=0, symbol=None):
         seen.append(level)
         rep = {"outOfSample": {"trades": 20, "wins": 11, "expectancyR": 0.1}, "inSample": {}, "all": {}}
         return current, rep, rep  # nothing better found
@@ -111,14 +109,13 @@ def test_search_widens_while_a_core_pair_stays_below_goal(tmp_path, monkeypatch)
         assert seen[1::2] == [0, 0, 0, 0]  # universe assets keep the base search (CPU)
         assert training.grid_size("1h", 0) == 54 < training.grid_size("1h", 1) < training.grid_size("1h", 2)
     finally:
-        training._conn.close()
-        training._conn = None
+        training.reset_state()
 
 
 def test_improve_rounds_widen_the_search_and_end_with_an_exam_on_locked_candles(fake_env, monkeypatch):
     levels = []
 
-    def fake_tune(prefix, tf, current, align=None, level=0):
+    def fake_tune(prefix, tf, current, align=None, level=0, symbol=None):
         levels.append((level, len(prefix)))
         better = training.replace(current, rr=2.0) if level >= 1 else current  # the wider search finds a winner
         rep = {"outOfSample": {"trades": 5, "wins": 3}}

@@ -267,7 +267,7 @@ public static class Api
                 return Results.BadRequest(new { error = "invalid_timeframe", message = $"Timeframe {tf} tidak dikenal" });
             }
             var window = bars is > 0 ? $"&bars={bars.Value}" : "";
-            var mode = method == "pattern" ? "&method=pattern" : "";  // chart patterns instead of SMC
+            var mode = method is "pattern" or "institutional" ? $"&method={method}" : "";  // chart patterns / the new strategy instead of SMC
             mode += take is "tp1" or "tp2" ? $"&take={take}" : "";  // only TP1 / only TP2 instead of both
             mode += entry == "close" ? "&entry=close" : "";  // chart patterns: breakout close instead of the retest
             var response = await engine.GetAsync($"training/chart?symbol={Uri.EscapeDataString(symbol)}&tf={tf}{window}{mode}", ct);
@@ -308,13 +308,39 @@ public static class Api
 
         api.MapPost("/training/session/start", async (SessionRequest body, EngineClient engine, CancellationToken ct) =>
         {
-            var response = await engine.PostJsonAsync("training/session/start", new { symbol = body.Symbol, tf = body.Tf, bars = body.Bars, improve = body.Improve, method = body.Method == "pattern" ? "pattern" : "smc", take = body.Take is "tp1" or "tp2" ? body.Take : "both", entry = body.Entry == "close" ? "close" : "retest" }, ct);
+            var response = await engine.PostJsonAsync("training/session/start", new { symbol = body.Symbol, tf = body.Tf, bars = body.Bars, improve = body.Improve, method = body.Method is "pattern" or "institutional" ? body.Method : "smc", take = body.Take is "tp1" or "tp2" ? body.Take : "both", entry = body.Entry == "close" ? "close" : "retest" }, ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
         });
 
         api.MapPost("/training/session/stop", async (EngineClient engine, CancellationToken ct) =>
         {
             var response = await engine.PostJsonAsync("training/session/stop", new { }, ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.Status);
+        });
+
+        // Strategy setting: STRATEGI LAMA (SMC) or STRATEGI BARU (institutional, karidasd/forex-institutional-scalper).
+        api.MapGet("/strategy", async (EngineClient engine, CancellationToken ct) =>
+        {
+            var response = await engine.GetAsync("strategy", ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.Status);
+        });
+
+        api.MapPost("/strategy", async (StrategyRequest body, EngineClient engine, CancellationToken ct) =>
+        {
+            if (body.Strategy is not ("smc" or "institutional"))
+            {
+                return Results.BadRequest(new { error = "invalid_argument", message = "Strategi harus smc atau institutional" });
+            }
+            var response = await engine.PostJsonAsync("strategy", new { strategy = body.Strategy }, ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.Status);
+        });
+
+        // The new strategy's plan for one asset: profile, day-trade setup, scalp gates, lots for balance × risk %.
+        api.MapGet("/institutional", async (string symbol, double? balance, double? risk, EngineClient engine, CancellationToken ct) =>
+        {
+            var money = balance is > 0 ? $"&balance={balance.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "";
+            money += risk is > 0 and <= 100 ? $"&risk={risk.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "";
+            var response = await engine.GetAsync($"institutional?symbol={Uri.EscapeDataString(symbol)}{money}", ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
         });
 
@@ -407,6 +433,8 @@ public static class Api
     public sealed record LabRequest(string[] Markets, string[] Tfs, int Bars);
 
     public sealed record SessionRequest(string Symbol, string Tf, int Bars, bool Improve = false, string? Method = null, string? Take = null, string? Entry = null);
+
+    public sealed record StrategyRequest(string? Strategy);
 
     public sealed record AiSettingsRequest(string? Provider, string? ApiKey, string? KeyProvider, string? OpenRouterModel, string? CustomBaseUrl, string? CustomModel);
 

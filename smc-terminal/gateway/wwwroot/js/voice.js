@@ -12,7 +12,7 @@ import { aiResultHtml } from './ai-panel.js';
 
 const KEY = 'sharx.voice';
 const SETTINGS_VERSION = 2;  // v2: the natural Supertonic voice became the default
-const DEFAULTS = { enabled: false, scope: 'all', fullOnly: false, listen: true, engine: 'supertonic', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, version: SETTINGS_VERSION };
+const DEFAULTS = { enabled: false, scope: 'all', fullOnly: false, listen: true, engine: 'supertonic', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, version: SETTINGS_VERSION };
 const ENGINE_MODELS = { supertonic: () => ['st3', 'stt'], piper: (persona) => (persona === 'jarvis' ? ['id', 'engb', 'stt'] : ['id', 'en', 'stt']) };
 const NATURAL_VOICES = [['M1', 'Pria 1'], ['M2', 'Pria 2'], ['M3', 'Pria 3'], ['M4', 'Pria 4'], ['M5', 'Pria 5'], ['F1', 'Wanita 1'], ['F2', 'Wanita 2'], ['F3', 'Wanita 3'], ['F4', 'Wanita 4'], ['F5', 'Wanita 5']];
 const TF_NAME = { '5m': '5 menit', '15m': '15 menit', '1h': '1 jam', '4h': '4 jam', '1d': 'harian' };
@@ -285,6 +285,7 @@ export class VoiceAssistant {
       <select class="input" data-k="scope">${SCOPES.map(([k, l]) => `<option value="${k}" ${s.scope === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="check" title="Berita dari Google News hanya berisi judul untuk pembaca otomatis; sumber langsung (CNBC Indonesia, Kontan, detik, Bloomberg, …) bisa dibaca utuh"><input type="checkbox" data-k="fullOnly" ${s.fullOnly ? 'checked' : ''}> Hanya berita yang isinya bisa dibaca AI (lewati tautan Google News)</label>
       <label class="check"><input type="checkbox" data-k="listen" ${s.listen ? 'checked' : ''}> Jawab dengan suara ("ya" / "tidak") lewat mikrofon</label>
+      <label class="check" title="Begitu AI selesai menganalisa berita, chart aset yang diberitakan langsung dibuka"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita selesai dianalisa</label>
       <h5>SUARA</h5>
       <select class="input" data-k="engine">
         <option value="supertonic" ${s.engine === 'supertonic' ? 'selected' : ''}>Supertonic 3 — suara natural mirip manusia, Indonesia + English satu suara</option>
@@ -311,6 +312,19 @@ export class VoiceAssistant {
       <div class="note">Semua suara diproses offline di komputer ini, gratis dan tanpa batas. Supertonic 3: kode MIT, bobot model
         OpenRAIL-M (dilarang dipakai untuk meniru suara orang sungguhan). Model Piper untuk pemakaian pribadi. Tombol Y / N di keyboard juga bisa menjawab.</div>
       <div class="note va-note"></div>`;
+  }
+
+  /** One setting from outside the panel (⚙ PENGATURAN): stored like the panel's own. */
+  setOption(k, v) {
+    this.settings[k] = v;
+    saveSettings(this.settings);
+    if (!this.pop?.classList.contains('hidden')) this.renderSettings();
+  }
+
+  /** The news has been analysed: its asset's chart opens by itself (setting autoChart, on by default). */
+  showChart(symbol) {
+    if (this.settings.autoChart === false || !symbol || this.cancelled) return;
+    try { window.SMC.openAnalysis(symbol); } catch { /* the chart is a convenience: the reading goes on */ }
   }
 
   onSetting(e) {
@@ -534,6 +548,7 @@ export class VoiceAssistant {
       try { r = await api('/api/ai/news', { json: { id: item.id, symbol } }); } catch (e) { r = { failed: e.message, symbol }; }
     }
     if (this.cancelled) return;
+    if (r && !r.failed) this.showChart(r.symbol || symbol);  // analysed (by the AI, else by the news sentiment)
     this.renderNews(item, r);
     this.cardActions(`${r?.analysis ? '<button class="btn" data-va="detail">DETAIL ANALISA</button>' : ''}<button class="btn" data-va="analysis">BUKA CHART</button>
       <button class="btn" data-va="open">BUKA BERITA ↗</button><button class="btn danger" data-va="stop">STOP</button>`);
