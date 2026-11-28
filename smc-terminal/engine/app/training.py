@@ -1199,6 +1199,10 @@ def track(inst: instruments.Instrument, tf: str, bars: Bars) -> int:
             "FROM signals "
             "WHERE symbol=? AND tf=? AND (created_t >= ? OR status IN ('pending', 'open') OR closed_t >= ?)",
             (inst.symbol, tf, since - tf_sec * (p.expiry + max(p.hold, 0)), int(bars.time[0])))}
+        if method == "institutional":  # a trade opened under an older setting runs on with that setting's rules: the
+            # active setting's twin of it (same bar and side, e.g. another break-even mode) is not a second trade
+            twins = {row[0] for row in existing.values() if row[3] != version and row[1] == "open"}
+            sigs = [x for x in sigs if _sid(inst.symbol, tf, x, int(bars.time[x.created])) not in twins]
         regenerated = {_sid(inst.symbol, tf, x, int(bars.time[x.created])) for x in sigs}
         # Rows the active setting does not regenerate keep their stored levels and are advanced on their own:
         # signals of an older setting version from their bar, running trades whose bar has left the window from
@@ -1933,8 +1937,12 @@ def _tune_next() -> None:
         last[m][(sym, tf)] = lt
     now = time.time()
     pairs = _pairs()
-    # group learning first: most assets inherit it (per strategy: the new one's group holds only its own pairs)
+    # group learning first: most assets inherit it (per strategy: the new one's group holds only its own pairs; an SMC
+    # group part of whose pairs trade the new strategy keeps the setting it learned from all of them meanwhile)
+    split = {(i.market, t) for i, t in pairs if method_of(i.symbol, t) != "smc"}
     for market, tf, m in sorted({(i.market, t, method_of(i.symbol, t)) for i, t in pairs}):
+        if m == "smc" and (market, tf) in split:
+            continue
         group = _groups[m].get((market, tf))
         if not _due((_group_key(market), tf), last[m], group[2] if group else None, now, m):
             continue
@@ -2086,8 +2094,13 @@ def _lab_run(plan, bars: int) -> None:
                 row = {"market": market, "tf": tf, "assets": len(pairs), "bars": int(np.median([len(b) for _, b in pairs])) if pairs else 0,
                        "trades": 0, "wins": 0, "totalR": 0.0, "upgrades": 0, "aligned": None}
                 _lab["groups"].append(row)
-            for m in METHODS:  # each strategy's group from the pairs that use it
+            # each strategy's group from the pairs that use it; an SMC group part of whose pairs trade the new
+            # strategy keeps the setting it learned from all of them
+            split = any(method_of(inst.symbol, tf) != "smc" for inst, _ in pairs)
+            for m in METHODS:
                 members = [(inst.symbol, b) for inst, b in pairs if method_of(inst.symbol, tf) == m]
+                if m == "smc" and split:
+                    continue
                 if len(members) >= GROUP_MIN_PAIRS and not _lab_stop.is_set():
                     _lab_set(current={"market": market, "tf": tf, "symbol": None,
                                       "stage": f"grup {len(members)} aset{' institusional' if m == 'institutional' else ''}"})

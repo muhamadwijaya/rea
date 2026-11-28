@@ -21,6 +21,8 @@ const TOOL_LABEL = {
   analyze_asset: 'analisa lengkap', look_at_chart: 'melihat chart', read_news: 'membaca berita', open_page: 'buka halaman',
   read_screen: 'membaca layar', market_context: 'arah market & kalender', set_trading_plan: 'rencana JARVIS',
   open_tab: 'buka tab',
+  press_ai_analysis: 'analisa dengan AI',
+  institutional_plan: 'strategi baru',
   market_overview: 'arah market', screener: 'screener', alerts: 'alert', company_report: 'laporan perusahaan',
   dividends: 'dividen & benefit', training_stats: 'hasil training',
 };
@@ -441,6 +443,7 @@ const session = {
       else if (m.name === 'reader_extract') result = await readerExtract(m.args || {});
       else if (m.name === 'screen_read') result = screenRead(m.args || {});
       else if (m.name === 'tab_open') result = await openTab(m.args || {});
+      else if (m.name === 'ai_button') result = await pressAiButton(m.args || {});
       else result = { result: `unknown client tool ${m.name}` };
     } catch (err) {
       result = { result: 'failed', detail: String(err.message || err) };
@@ -636,6 +639,41 @@ async function openTab({ tab, symbol, timeframe } = {}) {
   }
   return { result: 'no such tab on this page', page: currentScreen().label,
     tabs: [...tabs, ...sections].map((b) => b.textContent.trim().replace(/\s+/g, ' ')) };
+}
+
+const AI_BUTTON_WAIT_MS = 235000;  // the app's AI analysis takes 20-120 s; the gateway gives it 240 s
+
+/** The ✦ ANALISA DENGAN AI button of an asset's analysis page (AI tab), pressed as the user would because the user asked
+ * JARVIS to: the AI tab opens (of `symbol`'s page when given), the button is clicked and its result returned. */
+async function pressAiButton({ symbol, timeframe } = {}) {
+  const wanted = symbol ? String(symbol).toUpperCase() : null;
+  const shown = await openTab({ tab: 'AI', symbol: wanted || undefined, timeframe });
+  if (!/is open on the screen/.test(shown.result || '')) return { result: 'the AI tab could not be opened', detail: shown };
+  const page = document.querySelector('.tab-panel.active');
+  const pane = page?.querySelector('.an-tabs .pane[data-t="ai"]');
+  const button = pane?.querySelector('.ai-run');
+  const input = pane?.querySelector('.ai-symbol');
+  if (!button || !input) return { result: 'no ANALISA DENGAN AI button on the screen' };
+  if (wanted) input.value = wanted;
+  const asked = input.value.trim().toUpperCase();
+  if (!asked) return { result: 'no asset in the AI tab: ask which asset' };
+  if (button.disabled) return { result: `an AI analysis of ${asked} is already running on the screen; its result will show there` };
+  const done = new Promise((resolve) => {
+    const finish = (value) => { pane.removeEventListener('sharx:ai-result', onResult); clearTimeout(timer); resolve(value); };
+    const onResult = (e) => { if (String(e.detail?.symbol || '').toUpperCase() === asked) finish(e.detail); };
+    const timer = setTimeout(() => finish({ timeout: true }), AI_BUTTON_WAIT_MS);
+    pane.addEventListener('sharx:ai-result', onResult);
+  });
+  markJarvisNav(asked);
+  button.dataset.jarvis = '1';  // JARVIS reports the result itself: the news voice does not read it a second time
+  button.click();
+  const out = await done;
+  if (out.timeout) return { result: `the AI analysis of ${asked} is still running; its result will show in the AI tab`, symbol: asked };
+  if (out.error) return { result: 'ANALISA DENGAN AI was pressed but the AI analysis failed', symbol: asked, error: String(out.error).slice(0, 300) };
+  const r = out.result || {}, a = r.analysis || {}, c = r.confluence || {};
+  return { result: 'ANALISA DENGAN AI pressed; its result is on the screen', symbol: asked, signal: c.signal, confidence: c.final,
+    horizon: a.horizon, direction: a.direction, summary: a.summary, smc: c.note, invalidation: a.invalidation,
+    keyLevels: (a.keyLevels || []).slice(0, 5), risks: (a.risks || []).slice(0, 3), model: r.model };
 }
 
 /** An article page opened in the app's reader, its text taken, and the page closed again (Android); null elsewhere. */

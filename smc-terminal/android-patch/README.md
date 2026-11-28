@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix17 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS)
+# SHARX INVEST Android — patch Fix10–Fix18 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.17** (Fix17; Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.18** (Fix18; Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -230,6 +230,34 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Bisa dimatikan di PENGATURAN → "Nyalakan JARVIS otomatis setiap aplikasi dibuka".
    - Selama menyala, percakapan Gemini Live terus terbuka dan memakai kuota API key Anda.
 
+## Fix18: strategi baru (institusional), ⚙ PENGATURAN, JARVIS menekan ANALISA DENGAN AI
+
+1. **⚙ PENGATURAN** di bar atas:
+   - **Strategi trading**: STRATEGI LAMA · SMC atau STRATEGI BARU · INSTITUSIONAL (teknik repo
+     [karidasd/forex-institutional-scalper](https://github.com/karidasd/forex-institutional-scalper)). Rinciannya di
+     README utama, bagian "Strategi baru (institusional)". Engine APK memakai modul desktop yang sama
+     (`engine/app/institutional.py`, `strategy.py`, disalin oleh `build.sh`), plus diff `python/app_training.py.diff`
+     dan `python/app_session.py.diff`.
+   - **Tampilkan chart aset otomatis saat berita dianalisa** (ON/OFF). Aplikasi Fix9 selalu membuka chart aset saat
+     berita atau kalender diproses; sekarang bisa dimatikan. Analisa aset yang Anda minta sendiri tetap membuka
+     chart-nya.
+2. **Tab PLAN** untuk 28 pair forex, emas dan perak, saat strategi baru aktif:
+   - setup day trade dengan poin tiap konfluensi;
+   - 6 gerbang scalper;
+   - profil pasar dan ukuran lot.
+   - Garis entry/SL/TP di chart mengikuti setup itu.
+   - RENCANA JARVIS tetap di atasnya.
+3. **AI TRAINING**:
+   - Metode INSTITUSIONAL di LIVE CHART dan TRAINING LAB (backtester repo di 15M).
+   - Status BREAK-EVEN.
+   - Catatan strategi baru di `training-institutional.db`, terpisah dari catatan SMC.
+4. **JARVIS**:
+   - `press_ai_analysis` menekan tombol **✦ ANALISA DENGAN AI** di tab AI, seperti Anda menekannya. Ini hanya
+     dilakukan bila Anda memintanya, misalnya "klik analisa dengan AI EURUSD" atau "tekan tombol AI".
+   - JARVIS menunggu hasilnya (20–120 detik), lalu menyampaikan sinyal, keyakinan dan ringkasan.
+   - Asisten suara berita tidak membacakan hasil itu untuk kedua kalinya.
+   - `institutional_plan` dan `market_analysis` memberi JARVIS rencana strategi baru bila strategi itu aktif.
+
 ## Terukur dan diuji
 
 - **Kode Python APK dijalankan di server ini** terhadap 3 berita terbaru dari setiap 40 feed:
@@ -336,16 +364,40 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix18 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan. 19 cek lulus:
+  - ⚙ PENGATURAN: pilihan strategi tersimpan di engine APK.
+  - Tab PLAN EURUSD:
+    - rencana strategi baru tampil (setup day trade, 6 gerbang scalper, profil pasar);
+    - skenario SMC disembunyikan;
+    - RENCANA JARVIS tetap ada.
+  - Chart training INSTITUSIONAL jalan untuk EURUSD 15M (13 trade di data uji). Untuk AAPL ditolak dengan pesan.
+  - Chart otomatis:
+    - OFF: tugas berita tidak membuka chart;
+    - analisa aset yang Anda minta tetap membuka chart;
+    - ON: tugas berita membuka chart.
+  - JARVIS menerima "klik analisa dengan AI EURUSD":
+    - tombol di tab AI ditekan dan aplikasi mengirim permintaan AI sekali;
+    - hasil tampil di tab AI;
+    - JARVIS menerima sinyal BELI, keyakinan 72;
+    - asisten suara berita tidak membacakannya lagi.
+    - Jawaban AI-nya disimulasikan (tes ini tanpa API key AI).
+  - `institutional_plan` mengembalikan rencana strategi baru (pasar sedang tutup: belum ada setup, 3 gerbang dicek).
+  - Uji Fix15–Fix17 diulang dan lulus: layar, tab, alat-alat aplikasi, mikrofon native (JARVIS kini punya 36 alat,
+    semua respons OK) dan WebView.
+  - **Belum diuji di HP dan dengan Gemini/AI asli:**
+    - apakah Gemini asli memanggil `press_ai_analysis` hanya saat diminta;
+    - bagaimana analisa AI asli yang lama (20–120 detik) berjalan di dalam percakapan Gemini Live.
+
 ## Build
 
 ```bash
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix17.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix18.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
 patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix17 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix18 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.

@@ -285,7 +285,7 @@ export class VoiceAssistant {
       <select class="input" data-k="scope">${SCOPES.map(([k, l]) => `<option value="${k}" ${s.scope === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="check" title="Berita dari Google News hanya berisi judul untuk pembaca otomatis; sumber langsung (CNBC Indonesia, Kontan, detik, Bloomberg, …) bisa dibaca utuh"><input type="checkbox" data-k="fullOnly" ${s.fullOnly ? 'checked' : ''}> Hanya berita yang isinya bisa dibaca AI (lewati tautan Google News)</label>
       <label class="check"><input type="checkbox" data-k="listen" ${s.listen ? 'checked' : ''}> Jawab dengan suara ("ya" / "tidak") lewat mikrofon</label>
-      <label class="check" title="Begitu AI selesai menganalisa berita, chart aset yang diberitakan langsung dibuka"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita selesai dianalisa</label>
+      <label class="check" title="Saat AI mulai menganalisa berita, chart aset yang diberitakan langsung dibuka"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita dianalisa</label>
       <h5>SUARA</h5>
       <select class="input" data-k="engine">
         <option value="supertonic" ${s.engine === 'supertonic' ? 'selected' : ''}>Supertonic 3 — suara natural mirip manusia, Indonesia + English satu suara</option>
@@ -321,7 +321,7 @@ export class VoiceAssistant {
     if (!this.pop?.classList.contains('hidden')) this.renderSettings();
   }
 
-  /** The news has been analysed: its asset's chart opens by itself (setting autoChart, on by default). */
+  /** A news item is being analysed: its asset's chart opens by itself (setting autoChart, on by default). */
   showChart(symbol) {
     if (this.settings.autoChart === false || !symbol || this.cancelled) return;
     try { window.SMC.openAnalysis(symbol); } catch { /* the chart is a convenience: the reading goes on */ }
@@ -541,6 +541,7 @@ export class VoiceAssistant {
     const lang = item.lang === 'en' ? 'en' : 'id';
     const symbol = item.symbols?.[0]?.symbol;
     this.showCard(item, 'AI menganalisa berita');
+    this.showChart(symbol);  // the asset's chart while the AI analyses its news (setting autoChart)
     this.cardLine('<span class="va-busy">Mengambil isi berita dari link dan menjalankan analisa AI sebelum dibacakan…</span>');
     this.cardActions('<button class="btn" data-va="open">BUKA BERITA ↗</button><button class="btn danger" data-va="stop">STOP</button>');
     let r = null;
@@ -548,7 +549,6 @@ export class VoiceAssistant {
       try { r = await api('/api/ai/news', { json: { id: item.id, symbol } }); } catch (e) { r = { failed: e.message, symbol }; }
     }
     if (this.cancelled) return;
-    if (r && !r.failed) this.showChart(r.symbol || symbol);  // analysed (by the AI, else by the news sentiment)
     this.renderNews(item, r);
     this.cardActions(`${r?.analysis ? '<button class="btn" data-va="detail">DETAIL ANALISA</button>' : ''}<button class="btn" data-va="analysis">BUKA CHART</button>
       <button class="btn" data-va="open">BUKA BERITA ↗</button><button class="btn danger" data-va="stop">STOP</button>`);

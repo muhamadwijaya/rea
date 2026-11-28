@@ -1,6 +1,6 @@
 --- a/assets/wwwroot/js/voice.js
 +++ b/assets/wwwroot/js/voice.js
-@@ -13,6 +13,7 @@
+@@ -13,19 +13,36 @@
  import { api, esc, on } from './util.js';
  import { aiResultHtml, dailyNewsHtml } from './ai-panel.js';
  import { Speaker } from './voice-audio.js';
@@ -8,7 +8,10 @@
  
  const KEY = 'sharx.voice';
  const SETTINGS_VERSION = 4;  // v3: restore clear, unprocessed narration after the playback fix
-@@ -22,10 +23,26 @@
+-const DEFAULTS = { enabled: true, scope: 'all', fullOnly: false, listen: true, engine: window.SharxWindow ? 'android' : 'piper', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, version: SETTINGS_VERSION };
++const DEFAULTS = { enabled: true, scope: 'all', fullOnly: false, listen: true, engine: window.SharxWindow ? 'android' : 'piper', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, version: SETTINGS_VERSION };
+ const ENGINE_MODELS = { android: () => ['stt'], supertonic: () => ['st3', 'stt'], piper: (persona) => (persona === 'jarvis' ? ['id', 'engb', 'stt'] : ['id', 'en', 'stt']) };
+ const NATURAL_VOICES = [['M1', 'Pria 1'], ['M2', 'Pria 2'], ['M3', 'Pria 3'], ['M4', 'Pria 4'], ['M5', 'Pria 5'], ['F1', 'Wanita 1'], ['F2', 'Wanita 2'], ['F3', 'Wanita 3'], ['F4', 'Wanita 4'], ['F5', 'Wanita 5']];
  const TF_NAME = { '5m': '5 menit', '15m': '15 menit', '1h': '1 jam', '4h': '4 jam', '1d': 'harian' };
  const TF_STATUS = { signal: null, against: ['berlawanan', 'down'], no_momentum: ['belum ada momentum', 'dim'], neutral: ['netral', 'dim'], error: ['data tidak tersedia', 'dim'] };
  const ANALYSIS_FAILURE = 'Kegagalan sistem AI. Analisa tidak berjalan.';
@@ -55,7 +58,29 @@
        if (b.dataset.va === 'analysis' && this.current?.symbol) window.SMC.openAnalysis(this.current.symbol);
        if (b.dataset.va === 'detail') this.card.querySelector('.va-detail')?.classList.toggle('hidden');
        if (b.dataset.va === 'source' && this.currentResult?.article?.text) {
-@@ -271,12 +288,12 @@
+@@ -183,6 +200,7 @@
+       <select class="input" data-k="scope">${SCOPES.map(([k, l]) => `<option value="${k}" ${s.scope === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+ 
+       <label class="check"><input type="checkbox" data-k="listen" ${s.listen ? 'checked' : ''}> Jawab dengan suara ("ya" / "tidak") lewat mikrofon</label>
++      <label class="check" title="Saat berita atau kalender dianalisa, chart aset yang diberitakan dibuka otomatis"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita dianalisa</label>
+       <h5>SUARA</h5>
+       <select class="input" data-k="engine">
+         ${(pkg.android || window.SharxWindow) ? `<option value="android" ${s.engine === 'android' ? 'selected' : ''}>Suara Android langsung</option>` : ''}
+@@ -212,6 +230,13 @@
+       <div class="note va-note"></div>`;
+   }
+ 
++  /** One setting from outside the panel (⚙ PENGATURAN): stored like the panel's own. */
++  setOption(k, v) {
++    this.settings[k] = v;
++    saveSettings(this.settings);
++    if (!this.pop?.classList.contains('hidden')) this.renderSettings();
++  }
++
+   onSetting(e) {
+     const k = e.target.dataset.k;
+     if (!k) return;
+@@ -271,12 +296,12 @@
      const c = this.current;
      this.card.classList.remove('hidden');
      this.card.innerHTML = `
@@ -71,7 +96,7 @@
      this.dragCard?.restore(); this.renderQueue();
    }
  
-@@ -327,7 +344,32 @@
+@@ -327,7 +352,32 @@
      }
    }
  
@@ -105,7 +130,7 @@
    analyzeAsset(symbol,options={}) { return this.enqueue({type:'asset',asset:symbol,options,at:Date.now(),direct:true,key:'asset:'+symbol+':'+(options.technical?.tf||'')}); }
    readAnalysis(result,technical=null) { return this.enqueue({type:'result',result,options:{technical},at:Date.now(),direct:true}); }
    analyzeCalendar(event,symbol) { return this.enqueue({type:'calendar',event,symbol,at:Date.now(),direct:true,key:'calendar:'+event.id+':'+(symbol||'')}); }
-@@ -344,15 +386,15 @@
+@@ -344,15 +394,15 @@
      const count=this.tasks?.pending.length||0,paused=!!this.tasks?.paused;
      const badge=this.card?.querySelector('.va-queue');if(badge)badge.textContent=count?count+' antrean':'';
      this.card?.querySelector('[data-va="resume"]')?.classList.toggle('hidden',!paused);
@@ -125,8 +150,16 @@
      if(!this.queueReady)return;
      clearTimeout(this.queueTimer);this.queueTimer=setTimeout(()=>{
        this.saveQueue();
-@@ -384,15 +426,56 @@
-     if(!symbol||!active())return;
+@@ -380,19 +430,62 @@
+     }catch{/* Keep server-side completions for the next active-session poll. */}
+     finally{this.articleRetryTimer=setTimeout(()=>this.pollArticleRetries(),30000);}
+   }
+-  async navigateChart(symbol,active,tf='1h') {
+-    if(!symbol||!active())return;
++  /** The chart of the asset a news / calendar job is about (setting autoChart, on by default); an analysis the user
++   *  asked for (automatic false) always shows its chart. */
++  async navigateChart(symbol,active,tf='1h',automatic=true) {
++    if(!symbol||!active()||(automatic&&this.settings.autoChart===false))return;
      try{await window.SMC?.openAnalysis?.(symbol,tf||'1h',{fromAssistant:true});}catch{/* chart loading must not interrupt narration */}
    }
 -  async analysisFailed(job,retry,active) {
@@ -189,7 +222,7 @@
    }
    async executeJob(job,active) {
      this.cancelled=false;
-@@ -400,6 +483,7 @@
+@@ -400,6 +493,7 @@
        await this.navigateChart(job.item?.symbol,active);if(!active())return false;
        this.showCard(job.item,'membacakan isi sumber');return this.speaker.say(job.source,job.item?.lang==='en'?'en':'id');
      }
@@ -197,7 +230,7 @@
      if(job.type==='calendar')return this.handleCalendar(job,active);
      if(job.type==='asset'||job.type==='result')return this.handleAsset(job,active);
      return this.handle(job.item,job.direct,active,job);
-@@ -443,7 +527,7 @@
+@@ -443,7 +537,7 @@
        ${art.retryScheduled?'<div class="note">Isi lengkap belum tersedia. Percobaan ulang tersimpan dan berjalan saat aplikasi aktif. Hasil yang lebih lengkap masuk ke antrean analisa ulang.</div>':''}
        ${a ? `<div class="va-result"><span class="ai-signal sm ${c.signal === 'BELI' ? 'sig-buy' : c.signal === 'JUAL' ? 'sig-sell' : 'sig-neutral'}">${esc(c.signal)}</span>
            <b>${c.final}/100</b><span class="dim">${esc(a.horizon)} · ${esc(String(r.model || '').replace(/:free$/, ''))}</span><p>${esc(a.summary)}</p></div>`
@@ -206,7 +239,7 @@
        ${r?.strategyDirection?`<div class="note"><b>${r.article?'DAMPAK ARTIKEL: '+esc(a?.direction||'netral')+' · ':''}STRATEGI HARIAN: ${esc(r.strategyDirection)}</b>. Target mengikuti kecenderungan harian.</div>`:''}
        ${rows ? `<table class="va-tf"><thead><tr><th>TF</th><th>SMC</th><th>Target strategi harian</th><th>Presisi</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
        ${r?.trigger1m?.pattern ? `<div class="va-src"><span><span class="tag ${r.trigger1m.direction === 'bullish' ? 'bull' : 'bear'}">PEMICU 1M</span> ${esc(r.trigger1m.pattern)}
-@@ -505,20 +589,40 @@
+@@ -505,20 +599,40 @@
        .filter(Boolean).join(' ');
    }
  
@@ -259,7 +292,7 @@
    }
  
    async handleCalendar(job,active) {
-@@ -529,8 +633,25 @@
+@@ -529,8 +643,25 @@
      this.cardLine('Mengumpulkan berita publik, kondisi geopolitik dan candle SMC untuk aset terkait.');
      const controller=new AbortController();this.analysisController=controller;
      try {
@@ -286,7 +319,7 @@
        job.preparedResult=result;delete job.retryAt;this.queueChanged();this.current.symbol=result.primarySymbol;
        await this.navigateChart(result.primarySymbol,active);if(!active())return false;
        this.renderCalendar(result);const a=result.assessment,e=result.event;
-@@ -553,6 +674,54 @@
+@@ -553,16 +684,65 @@
      } finally {controller.abort();if(this.analysisController===controller)this.analysisController=null;}
    }
  
@@ -341,7 +374,8 @@
    async handleAsset(job,active) {
      const symbol=job.asset||job.result.symbol;
      const item={title:`Analisa aset ${symbol}`,symbols:[{symbol}],lang:'id'};
-@@ -560,9 +729,10 @@
+-    await this.navigateChart(symbol,active,job.options?.technical?.tf);if(!active())return false;
++    await this.navigateChart(symbol,active,job.options?.technical?.tf,false);if(!active())return false;
      this.showCard(item,'AI menganalisa aset dan berita hari ini');
      const controller=new AbortController();this.analysisController=controller;
      try {
@@ -354,7 +388,7 @@
        job.preparedResult=result;delete job.retryAt;this.queueChanged();job.options?.onResult?.(result);
        if(!await this.present(item,result,true,controller,active))return false;
        const technical=this.technicalSpeech(job.options?.technical);
-@@ -576,18 +746,33 @@
+@@ -576,18 +756,33 @@
      const lang = item.lang === 'en' ? 'en' : 'id';
      const symbol = newsSymbol(item);
      await this.navigateChart(symbol,active);if(!active())return false;
@@ -396,7 +430,7 @@
        return await this.present(item,r,direct,controller,active);
      } finally {
        // Stop target polling when this article ends, including failed or cancelled speech.
-@@ -604,9 +789,7 @@
+@@ -604,9 +799,7 @@
      this.cardActions(`${r?.analysis ? '<button class="btn" data-va="detail">DETAIL ANALISA</button>' : ''}<button class="btn" data-va="analysis">BUKA CHART</button>
        ${r?.article?.extracted?'<button class="btn" data-va="source">BACAKAN SUMBER</button>':''}
        ${item.link?'<button class="btn" data-va="open">BUKA BERITA ↗</button>':''}<button class="btn danger" data-va="stop" title="Hentikan bacaan dan kosongkan antrean">STOP SEMUA</button>`);

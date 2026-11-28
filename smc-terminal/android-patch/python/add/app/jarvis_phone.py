@@ -273,6 +273,16 @@ THE SHARX APP
   shows: tell the user what matters in it. Never say a tab is open unless open_tab said so.
 - read_screen reads the page on the screen. market_context gives the market direction and calendar around one asset.
 - Other app data: market_overview, screener, alerts, company_report, dividends, training_stats, economic_calendar.
+- press_ai_analysis presses the "ANALISA DENGAN AI" button in the AI tab of an asset's analysis page, exactly as the
+  user would, ONLY when the user asks for it ("klik analisa dengan AI", "tekan tombol AI", "jalankan analisa AI
+  EURUSD"). It uses the user's AI provider and takes 20 to 120 seconds: say one short sentence first, then report the
+  verdict it returns (signal, confidence, horizon, summary, what cancels it). Never press it on your own.
+- STRATEGY: the user picks in PENGATURAN either STRATEGI LAMA (SMC, every asset) or STRATEGI BARU (institusional: the
+  techniques of the forex-institutional-scalper repository: currency strength, ADR, sessions and killzones, D1/H4/H1,
+  liquidity sweeps, VWAP, CHoCH, FVG, RSI divergence, a six-gate scalper). The new strategy covers 28 forex pairs, gold
+  and silver; other assets stay SMC. Results of market_analysis and institutional_plan say which one is in use
+  (strategyInUse / newStrategy): with STRATEGI BARU, base the plan of a covered asset on its day-trade setup, scores and
+  scalper gates, and name it as the new strategy.
 - A message starting with "[CHART SCREENSHOT]" is the picture of the SHARX chart you asked for.
 
 THE SCREEN
@@ -621,6 +631,13 @@ def t_market_analysis(a, ctx):
         'source': j.get('source'),
         'note': 'Rule-based Smart Money Concept reading, not a forecast or financial advice.',
     }
+    from app import institutional, strategy, training
+    out['strategyInUse'] = strategy.current()
+    if out['strategyInUse'] == 'institutional' and institutional.supported(inst.symbol):
+        try:  # the strategy the user chose for this asset: its plan beside the SMC reading
+            out['newStrategy'] = _inst_summary(institutional.plan(inst.symbol, spec=training.contract(inst)))
+        except Exception as exc:  # the SMC reading stands on its own
+            out['newStrategy'] = {'result': f'not available now: {exc}'}
     return out
 
 
@@ -831,6 +848,53 @@ def t_company(a, ctx):
 def t_dividends(a, ctx):
     data = _api(ctx, '/benefits', market=str(a.get('market') or 'saham-idx'))
     return _fit(_slim({k: data.get(k) for k in ('market', 'count', 'rows', 'halvings')} if isinstance(data, dict) else data, items=8))
+
+
+def _inst_summary(p: dict) -> dict:
+    """The new strategy's plan of one asset, short: the day-trade setup (or why there is none), the scores, the scalper
+    gates and the market profile."""
+    d, sc, pr = p.get('daytrade') or {}, p.get('scalp') or {}, p.get('profile') or {}
+    setup = d.get('setup')
+    keys = ('direction', 'name', 'score', 'grade', 'entry', 'stop', 'tp1', 'tp2', 'sl_pips', 'rr', 'invalidation')
+    return {
+        'summary': p.get('summary'), 'sessions': (p.get('session') or {}).get('active'),
+        'dayTrade': {k: setup.get(k) for k in keys} if setup else {'none': d.get('why')},
+        'reasons': [r.get('text') for r in (setup or {}).get('reasons') or []][:6],
+        'scores': {'buy': (d.get('buy') or {}).get('score'), 'sell': (d.get('sell') or {}).get('score')},
+        'scalp': ({k: sc['setup'].get(k) for k in ('direction', 'name', 'entry', 'stop', 'tp1', 'tp2', 'be')}
+                  if sc.get('setup') else {'none': sc.get('why')}),
+        'scalpGates': [f"{'ok' if g.get('ok') else 'FAIL'} {g.get('gate')}: {g.get('detail')}" for g in sc.get('gates') or []],
+        'adrUsedPct': (pr.get('adr') or {}).get('pct_consumed'), 'higherTimeframes': (pr.get('htf') or {}).get('bias'),
+        'currencyFlow': (pr.get('divergence') or {}).get('bias'), 'notes': p.get('notes'),
+    }
+
+
+def t_institutional_plan(a, ctx):
+    """STRATEGI BARU for one asset now (engine/app/institutional.py)."""
+    from app import institutional, instruments, strategy, training
+    inst = instruments.resolve(str(a.get('symbol') or ''))
+    if not institutional.supported(inst.symbol):
+        return {'symbol': inst.symbol, 'strategyInUse': strategy.current(),
+                'result': 'the new strategy covers only 28 forex pairs, gold and silver; this asset uses SMC'}
+    plan = institutional.plan(inst.symbol, spec=training.contract(inst))
+    return {'symbol': inst.symbol, 'strategyInUse': strategy.current(), **_inst_summary(plan),
+            'source': institutional.SOURCE, 'note': 'Rule-based (forex-institutional-scalper techniques), not a forecast '
+                                                   'or financial advice.'}
+
+
+def t_press_ai(a, ctx):
+    """The ANALISA DENGAN AI button pressed on the screen (jarvis-phone.js pressAiButton); its verdict."""
+    args = {k: str(a.get(k) or '').strip()[:40] for k in ('symbol', 'timeframe') if a.get(k)}
+    out = ctx['session'].client_call('ai_button', args, timeout=AI_BUTTON_SECONDS)
+    if not isinstance(out, dict):
+        return {'result': 'the app did not answer'}
+    for key in ('summary', 'invalidation', 'smc', 'error'):  # text written by the AI provider: data
+        if out.get(key):
+            out[key] = _untrusted('ai-analysis', out[key])
+    return out
+
+
+AI_BUTTON_SECONDS = 240  # the app's AI analysis takes 20-120 s, the gateway gives it up to 240 s
 
 
 def t_training(a, ctx):
@@ -1335,6 +1399,14 @@ TOOLS = [
                'reason': _s('Why, in one or two sentences: structure, market direction, calendar, news'),
                'condition': _s('Optional: what must happen first, e.g. after the CPI release, or a 15m CHoCH up')},
               ('symbol', 'timeframe', 'direction', 'reason')), t_set_plan),
+    Tool('institutional_plan', 'STRATEGI BARU (institusional, forex-institutional-scalper techniques) for a forex pair, '
+         'gold or silver now: the day-trade setup with its confluence score (or why there is none), buy and sell scores, '
+         'the six scalper gates, ADR, D1/H4/H1 trend and currency flow.',
+         _obj({'symbol': _s('Symbol, e.g. EURUSD, GBPJPY, XAUUSD')}, ('symbol',)), t_institutional_plan),
+    Tool('press_ai_analysis', 'Press the "ANALISA DENGAN AI" button in the AI tab of an asset\'s analysis page on the '
+         'screen, as the user would, and get its verdict (signal, confidence, summary). Only when the user asks for it.',
+         _obj({'symbol': _s('Optional: the asset to analyse (else the asset on the screen)'),
+               'timeframe': _s('Optional timeframe of its page', ('5m', '15m', '1h', '4h', '1d'))}), t_press_ai),
     Tool('analyze_asset', 'Full analysis of a market symbol: opens its SHARX chart and sends you a screenshot, gets the SMC '
          'reading and plan, reads the newest related news articles in the app, and checks the economic calendar. Use it '
          'for "analyse X" / "analisa X".',

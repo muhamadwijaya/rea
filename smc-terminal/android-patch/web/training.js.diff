@@ -1,0 +1,259 @@
+--- a/assets/wwwroot/js/training.js
++++ b/assets/wwwroot/js/training.js
+@@ -9,8 +9,9 @@
+ 
+ const STATUS = {
+   pending: ['MENUNGGU ENTRY', 'neu'], open: ['POSISI TERBUKA', 'bull'], win: ['PROFIT ✔', 'bull'], loss: ['LOSS ✘', 'bear'],
+-  timeout: ['DITUTUP WAKTU', 'ghost'], cancelled: ['BATAL OTOMATIS', 'ghost'],
++  timeout: ['DITUTUP WAKTU', 'ghost'], cancelled: ['BATAL OTOMATIS', 'ghost'], be: ['BREAK-EVEN', 'ghost'],
+ };
++const CLOSED = ['win', 'loss', 'be', 'timeout'];  // a finished trade (engine training.CLOSED)
+ const MARKET_NAME = { forex: 'FOREX', 'saham-as': 'SAHAM AS', 'saham-idx': 'SAHAM IDX', kripto: 'KRIPTO' };
+ const SOURCE = { asset: ['UPGRADE ASET', 'bull'], group: ['PARAMETER GRUP', 'info'], default: ['DEFAULT', 'ghost'] };
+ const CONFLUENCE = { sweep: 'wajib sweep likuiditas', fvg: 'wajib FVG', both: 'wajib sweep + FVG' };
+@@ -23,7 +24,21 @@
+ const patternText = (p) => `CHART PATTERN · zigzag ${p.zz ?? 2}×ATR · breakout = close ≥ 0,25 ATR di luar garis + candle berikutnya tetap di luar
+   · segitiga/wedge: breakout sebelum 3/4 jalan ke apex · entry ${p.entry === 'close' ? 'close candle konfirmasi' : 'retest garis'} · SL ATR band candle breakout ${p.sl_atr}×
+   · TP1 % Bulkowski tinggi pola · TP2 100% measured move`;
+-const paramText = (p) => (p.method === 'pattern' ? patternText(p) : p.target === 'tp12' && p.zone === 'fvg' ? ruleText(p) : legacyText(p));
++const BE_TEXT = { '1r': 'SL ke entry+spread di +1R', tp1: 'SL ke entry+spread setelah TP1', none: 'SL tetap' };
++// STRATEGI BARU: the backtester of karidasd/forex-institutional-scalper (engine/app/institutional.py)
++const instText = (p) => `INSTITUSIONAL · ${p.strategy === 'SESSION_TARGET' ? 'SESSION TARGET (sweep range Asia)' : 'MTF TREND (M15 + H1, EMA200, pivot R1/S1)'}
++  · entry close candle sinyal · TP1 ${p.min_rr}R (50%) · TP2 ${+(p.min_rr * 1.75).toFixed(2)}R · ${BE_TEXT[p.breakeven] || p.breakeven}
++  · ${p.killzone ? 'hanya jendela London 07:00–10:30 & New York 12:30–15:00 UTC' : 'semua jam'} · 1 trade/hari · tutup paksa ${p.hold || 24} candle`;
++const paramText = (p) => (p.method === 'institutional' ? instText(p) : p.method === 'pattern' ? patternText(p)
++  : p.target === 'tp12' && p.zone === 'fvg' ? ruleText(p) : legacyText(p));
++// the repository's own report of the institutional trades (10 000, 1 % risk, compounded): all and out of sample
++const instLine = (x) => {
++  if (!x) return '';
++  const one = (m, name) => (m?.trades ? `${name} <b>${m.winRate}%</b> <span class="dim">(${m.trades} trade, PF ${m.profitFactor}, ${rr(m.expectancyR)}, net ${m.netPct}%, DD ${m.maxDrawdownPct}%, BE ${m.breakevens})</span>`
++    : `${name} <span class="dim">belum ada trade</span>`);
++  const st = Object.entries(x.strategies || {}).map(([k, m]) => `${k.replace('_', ' ')} ${m.trades ? `${pct(m.winRate)} (${m.trades})` : '–'}`).join(' · ');
++  return `<span class="tr-grades">INSTITUSIONAL (cara repo): ${one(x.all, 'semua')} · ${one(x.outOfSample, 'uji')}${st ? ` · ${st}` : ''}</span>`;
++};
+ // results per chart pattern and breakout direction (pattern mode); the engine lists every pattern it reads, so the
+ // ones that did not occur in this data are named too
+ const patternLine = (rows) => {
+@@ -38,7 +53,7 @@
+ const ENTRY_BUTTONS = '<span class="tr-entry" title="Chart pattern: setelah breakout terkonfirmasi tunggu RETEST ke garis yang ditembus (limit di garis), atau entry langsung di CLOSE candle konfirmasi"><button data-entry="retest">ENTRY RETEST</button><button data-entry="close">ENTRY CLOSE KONFIRMASI</button></span>';
+ // The session / replay info box lives in the left panel (above the equity curve), not over the chart.
+ const slot = (name) => document.querySelector(`#tab-training .tr-slot-${name}`);
+-const METHOD_BUTTONS = '<span class="tr-method" title="Metode analisa: SMC (BOS/CHoCH → area FVG) atau chart pattern klasik (double top, H&S, segitiga, wedge, flag, rectangle) dengan target measured move"><button data-method="smc">SMC</button><button data-method="pattern">CHART PATTERN</button></span>';
++const METHOD_BUTTONS = '<span class="tr-method" title="Metode analisa: SMC (BOS/CHoCH → area FVG), chart pattern klasik (double top, H&S, segitiga, wedge, flag, rectangle) dengan target measured move, atau INSTITUSIONAL (strategi baru: backtester repo forex-institutional-scalper, 28 pair forex + emas & perak di 15M)"><button data-method="smc">SMC</button><button data-method="pattern">CHART PATTERN</button><button data-method="institutional">INSTITUSIONAL</button></span>';
+ // Precision level reached by a setting (lower bound of its proven win rate); thresholds come from the engine.
+ function levelTag(modes, qualified, low) {
+   if (!qualified) return '<span class="tag ghost">BAYANGAN</span>';
+@@ -115,18 +130,21 @@
+   const [label, cls] = STATUS[s.status] || [s.status, 'ghost'];
+   const f = (v) => fmtPrice(v, decimals);
+   const risk = Math.abs(s.entry - s.stop);
++  const inst = s.inst;  // the new strategy: filled at the signal candle's close, closed at market after 24 candles
+   return `<div class="tr-signal">
+     <div class="tr-sig-top">${dirTag(s.direction)} <span class="tag ${cls}">${label}</span>${s.qualified != null ? ` ${levelTag(modes, s.qualified, s.quality ?? 0.5)}${expertTag(s)}` : ''} ${ictTag(s.ict)} <span class="dim">${esc(s.kind || '')} ${esc(s.scope || '')} · ${esc(s.tf)}</span></div>
+     ${ictChecks(s.ict)}
+     <div class="tr-times">
+       <div><span>SINYAL MUNCUL</span><b>${dt(s.created_t)}</b></div>
+       <div><span>TERDETEKSI SISTEM</span><b>${s.first_seen ? dt(s.first_seen) : 'riwayat (backtest)'}</b></div>
+-      <div><span>KEDALUWARSA</span><b>${dt(s.expiry_t)}</b></div>
++      ${inst ? `<div><span>TUTUP PAKSA</span><b>${dt(s.created_t + 24 * (TF_SECONDS[s.tf] || 900))}</b></div>`
++        : `<div><span>KEDALUWARSA</span><b>${dt(s.expiry_t)}</b></div>`}
+       <div><span>ENTRY TERPICU</span><b>${dt(s.opened_t)}</b></div>
+       <div><span>SELESAI</span><b>${dt(s.closed_t)}</b></div>
+     </div>
+     <div class="chips"><span class="chip">entry ${f(s.entry)}</span><span class="chip">SL ${f(s.stop)}</span>
+-      ${s.tp1 != null ? `<span class="chip" title="Puncak BOS/CHoCH: 50% ditutup, SL pindah ke entry">TP1 ${f(s.tp1)} · RR ${risk ? (Math.abs(s.tp1 - s.entry) / risk).toFixed(2) : '–'}</span>` : ''}
++      ${s.tp1 != null ? `<span class="chip" title="${inst ? 'TP1: 50% ditutup' : 'Puncak BOS/CHoCH: 50% ditutup, SL pindah ke entry'}">TP1 ${f(s.tp1)} · RR ${risk ? (Math.abs(s.tp1 - s.entry) / risk).toFixed(2) : '–'}</span>` : ''}
++      ${inst ? `<span class="chip" title="${esc(BE_TEXT[inst.breakeven] || '')}">BE ${f(inst.bePrice)}${s.be_t ? ` · aktif ${dt(s.be_t)}` : ''}</span>` : ''}
+       <span class="chip">${s.tp1 != null ? 'TP2' : 'TP'} ${f(s.target)}</span><span class="chip">RR ${risk ? (Math.abs(s.target - s.entry) / risk).toFixed(2) : '–'}</span>
+       ${s.r != null ? `<span class="chip ${s.r > 0 ? 'up' : 'down'}">hasil ${rr(s.r)}</span>` : ''}</div>
+     ${s.reason ? `<div class="note">Keterangan: ${esc(s.reason)}</div>` : ''}
+@@ -153,7 +171,7 @@
+         const ev = d.evidence || {};
+         const [srcLabel, srcCls] = SOURCE[d.source] || SOURCE.default;
+         el.innerHTML = `
+-          <h5>SINYAL VIRTUAL TRADING · ${esc(tf.toUpperCase())} · SMC v${d.version}</h5>
++          <h5>SINYAL VIRTUAL TRADING · ${esc(tf.toUpperCase())} · ${d.method === 'institutional' ? 'STRATEGI BARU · INSTITUSIONAL' : 'SMC'} v${d.version}</h5>
+           <div class="tr-sig-top">${levelTag(d.modes, ev.qualified, ev.winRateLow)} <span class="tag ${srcCls}">${srcLabel}</span>
+             <span class="dim">bukti ${pct(ev.winRate)} dari ${ev.trades ?? 0} trade (batas bawah ${pct(ev.winRateLow)})</span></div>
+           ${contextHtml(d)}
+@@ -165,7 +183,7 @@
+           <div class="tr-stats">${statBlock('LIVE TERKUALIFIKASI', d.live)}${statBlock('BACKTEST OUT-OF-SAMPLE', bt)}</div>
+           ${progress(d.live?.trades ? d.live.winRate : bt?.winRate, d.target, d.goal)}
+           ${d.liveAll?.trades ? `<div class="note">Termasuk trade bayangan: ${pct(d.liveAll.winRate)} dari ${d.liveAll.trades} trade.</div>` : ''}
+-          ${d.upgrades?.length ? `<h5>UPGRADE SMC</h5>${d.upgrades.map((u) => `<div class="note">v${u.from} → v${u.to} · ${dt(u.created)} · win rate out-of-sample ${pct(u.before?.winRate)} (${u.before?.trades ?? 0} trade) → <b class="up">${pct(u.after?.winRate)}</b> (${u.after?.trades} trade)</div>`).join('')}` : ''}
++          ${d.upgrades?.length ? `<h5>UPGRADE ${d.method === 'institutional' ? 'INSTITUSIONAL' : 'SMC'}</h5>${d.upgrades.map((u) => `<div class="note">v${u.from} → v${u.to} · ${dt(u.created)} · win rate out-of-sample ${pct(u.before?.winRate)} (${u.before?.trades ?? 0} trade) → <b class="up">${pct(u.after?.winRate)}</b> (${u.after?.trades} trade)</div>`).join('')}` : ''}
+           <div class="note">Parameter aktif (${srcLabel.toLowerCase()}): ${esc(paramText(d.params))}.</div>`;
+       } catch (e) {
+         if (key === k) el.innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+@@ -225,7 +243,8 @@
+   if (s.created_t > T) return null;
+   if (s.closed_t != null && s.closed_t <= T) return s;
+   if (s.status === 'cancelled' || !s.opened_t || s.opened_t > T) return { ...s, status: 'pending', opened_t: null, closed_t: null, r: null, exit: null, tp1_t: null, money: null };
+-  return { ...s, status: 'open', closed_t: null, r: null, exit: null, money: null, tp1_t: s.tp1_t != null && s.tp1_t <= T ? s.tp1_t : null };
++  return { ...s, status: 'open', closed_t: null, r: null, exit: null, money: null, tp1_t: s.tp1_t != null && s.tp1_t <= T ? s.tp1_t : null,
++    be_t: s.be_t != null && s.be_t <= T ? s.be_t : null };
+ }
+ const clock = (d) => d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':');
+ 
+@@ -252,6 +271,7 @@
+   const $ = (q) => el.querySelector(q);
+   const prefs = { follow: false, smc: true, speed: 4, method: 'smc', entry: 'retest', ...loadChartPrefs() };
+   const patternMode = () => prefs.method === 'pattern';
++  const structureless = () => prefs.method !== 'smc';  // chart patterns and the new strategy draw no BOS / CHoCH
+   let chart = null, current = null, summary = null, chartData = null, liveState = null, busy = false, seq = 0;
+   let replay = null;  // { full, i, start, playing, acc, last, raf }
+   const visible = () => el.offsetParent !== null && !document.hidden;
+@@ -268,8 +288,9 @@
+   const syncButtons = () => {
+     $('.tr-follow').classList.toggle('active', prefs.follow);
+     $('.tr-smc').classList.toggle('active', prefs.smc);
+-    $('.tr-smc').classList.toggle('hidden', patternMode());
++    $('.tr-smc').classList.toggle('hidden', structureless());
+     el.querySelectorAll('.tr-method button').forEach((b) => b.classList.toggle('active', b.dataset.method === prefs.method));
++    acct.el.querySelector('.acct-tp')?.classList.toggle('hidden', prefs.method === 'institutional');  // its own TP1 + TP2
+     $('.tr-entry').classList.toggle('hidden', !patternMode());
+     el.querySelectorAll('.tr-entry button').forEach((b) => b.classList.toggle('active', b.dataset.entry === prefs.entry));
+     el.querySelectorAll('.tr-speed button').forEach((b) => b.classList.toggle('active', +b.dataset.speed === prefs.speed));
+@@ -328,7 +349,7 @@
+     chart.until = T;
+     chart.setTrades({ ...full, trades: withMoney(full.trades.map((s) => tradeAt(s, T)).filter(Boolean)) });
+     const from = full.candles[start].t;
+-    const done = full.trades.filter((s) => s.created_t >= from && s.closed_t != null && s.closed_t <= T && ['win', 'loss', 'timeout'].includes(s.status));
++    const done = full.trades.filter((s) => s.created_t >= from && s.closed_t != null && s.closed_t <= T && CLOSED.includes(s.status));
+     const wins = done.filter((s) => s.r > 0).length;
+     const total = done.reduce((a, s) => a + (s.r || 0), 0);
+     const active = full.trades.filter((s) => { const v = tradeAt(s, T); return v && s.status !== 'cancelled' && (v.status === 'open' || v.status === 'pending'); }).length;
+@@ -401,7 +422,7 @@
+       if (my !== seq || replay) return;
+       chartData = t;
+       chart.setData({ ...t, candles: t.candles.map((c) => ({ ...c })) }, { keepRange });
+-      chart.setLayers(prefs.smc && !patternMode() ? SMC_ON : SMC_OFF);  // pattern mode: the patterns, not BOS / CHoCH
++      chart.setLayers(prefs.smc && !structureless() ? SMC_ON : SMC_OFF);  // pattern mode: the patterns, not BOS / CHoCH
+       acct.market(t.instrument?.market);
+       chart.setTrades({ ...t, trades: withMoney(t.trades) });
+       if (!keepRange) liveState = null;
+@@ -460,7 +481,7 @@
+       <span>DATA UJI (OOS): <b class="${oos.winRate >= 0.5 ? 'up' : oos.winRate != null ? 'down' : ''}">${pct(oos.winRate)}</b> dari ${oos.trades ?? 0} trade · ekspektasi ${rr(oos.expectancyR)}</span>
+       <span>LIVE: <b>${pct(t.live?.winRate)}</b> dari ${t.live?.trades ?? 0} selesai · ${live.length} sinyal tercatat</span>
+       <span>AKTIF: ${open.length}</span>
+-      ${t.method === 'pattern' ? patternLine(t.patternStats) : gradeLine(t.grades)}
++      ${t.method === 'pattern' ? patternLine(t.patternStats) : t.method === 'institutional' ? instLine(t.institutional) : gradeLine(t.grades)}
+       ${spec() ? accountLine(accountStats(t.trades, spec(), acct.balance(), acct.lot()), spec(), acct.lot()) : ''}
+       <span class="tr-legend"><i class="lg-tp"></i>zona TP <i class="lg-sl"></i>zona SL <i class="lg-1r"></i>TP1 puncak / TP2 <i class="lg-live"></i>LIVE <i class="lg-is"></i>data latih (redup)</span>`;
+   }
+@@ -500,14 +521,15 @@
+     save();
+     load(false);
+   });
+-  el.querySelector('.tr-method').addEventListener('click', (e) => {  // SMC ↔ chart pattern: same asset, other method
++  el.querySelector('.tr-method').addEventListener('click', (e) => {  // SMC ↔ chart pattern ↔ institutional: same asset
+     const m = e.target.closest('button')?.dataset.method;
+     if (!m || m === prefs.method) return;
+     prefs.method = m;
+     stopReplay(false);
+     syncButtons();
+     save();
+-    load(false);
++    if (m === 'institutional' && current && current.tf !== '15m') open(current.symbol, '15m');  // it trains on 15M
++    else load(false);
+   });
+   syncButtons();
+   setInterval(pollLive, 3000);
+@@ -640,11 +662,14 @@
+     $('.lab-improve').checked = prefs.improve;
+     if (prefs.markets.length === 1) acct.market(prefs.markets[0]);  // balance currency & lot of the chosen market
+     el.querySelectorAll('.lab-ctl .tr-method button').forEach((b) => b.classList.toggle('active', b.dataset.method === prefs.method));
++    acct.el.querySelector('.acct-tp')?.classList.toggle('hidden', prefs.method === 'institutional');  // its own TP1 + TP2
+     $('.lab-ctl .tr-entry').classList.toggle('hidden', prefs.method !== 'pattern');
+     el.querySelectorAll('.lab-ctl .tr-entry button').forEach((b) => b.classList.toggle('active', b.dataset.entry === prefs.entry));
+     $('.lab-method-note').textContent = prefs.method === 'pattern'
+       ? `chart pattern: breakout = close menembus garis ≥ 0,25 ATR + candle berikutnya tetap di luar; ${prefs.entry === 'close' ? 'entry di close candle konfirmasi' : 'lalu tunggu retest ke garis'}; SL = ATR band candle breakout; TP1 % Bulkowski / TP2 100% tinggi pola`
+-      : 'SMC: setiap BOS/CHoCH → area FVG, TP1 puncak, TP2 lanjutan, SL ATR band';
++      : prefs.method === 'institutional'
++        ? 'institusional (strategi baru): backtester repo forex-institutional-scalper — MTF TREND / SESSION TARGET, TP1 2R (50%), TP2 3,5R, break-even, tutup 24 candle; hanya 28 pair forex + emas & perak di 15M'
++        : 'SMC: setiap BOS/CHoCH → area FVG, TP1 puncak, TP2 lanjutan, SL ATR band';
+   };
+ 
+   async function loadAssets() {
+@@ -769,10 +794,10 @@
+     const T = data.candles[i - 1].t;
+     const trades = (sess?.trades || []);
+     chart.until = T;
+-    chart.setLayers(sess?.method === 'pattern' ? SMC_OFF : { ...SMC_ON, swing: true, internal: true });
++    chart.setLayers(sess?.method === 'pattern' || sess?.method === 'institutional' ? SMC_OFF : { ...SMC_ON, swing: true, internal: true });
+     acct.market(sess?.instrument?.market);
+     chart.setTrades({ split: sess?.exam?.fromT ?? null, trades: moneyLabels(trades.map((t) => tradeAt(t, T)).filter(Boolean), labSpec(), acct.lot()) });
+-    const done = trades.filter((t) => t.closed_t != null && t.closed_t <= T && ['win', 'loss', 'timeout'].includes(t.status));
++    const done = trades.filter((t) => t.closed_t != null && t.closed_t <= T && CLOSED.includes(t.status));
+     const wins = done.filter((t) => t.r > 0).length;
+     const total = done.reduce((a, t) => a + (t.r || 0), 0);
+     const segs = (sess?.segments || []).filter((sg) => sg.fromT <= T);
+@@ -788,7 +813,8 @@
+         <span>win <b class="${done.length ? (wins / done.length >= 0.5 ? 'up' : 'down') : ''}">${done.length ? pct(wins / done.length) : '–'}</b></span>
+         <span class="${total > 0 ? 'up' : total < 0 ? 'down' : ''}">${total > 0 ? '+' : ''}${total.toFixed(2)}R</span></div>
+       ${sess?.method === 'pattern' ? `<div class="rp-note">${patternLine(sess.patternStats)}</div>`
+-        : sess?.grades ? `<div class="rp-note">${gradeLine(sess.grades)}</div>` : ''}
++        : sess?.method === 'institutional' ? '<div class="rp-note dim">strategi baru · institusional: entry di close candle sinyal, BE / TP1 / TP2 / tutup 24 candle</div>'
++          : sess?.grades ? `<div class="rp-note">${gradeLine(sess.grades)}</div>` : ''}
+       ${labSpec() ? `<div class="rp-note">${accountLine(accountStats(done, labSpec(), acct.balance(), acct.lot()), labSpec(), acct.lot())}</div>` : ''}
+       ${sess?.improve && sess.rounds?.length ? `<div class="rp-note">Putaran ${sess.rounds[sess.rounds.length - 1].round} · terbaik putaran
+         ${sess.rounds.find((r) => r.best)?.round ?? '–'} (${pct(sess.rounds.find((r) => r.best)?.winRate)})${sess.exam ? ` · <b>UJIAN AKHIR ${pct(sess.exam.stats.winRate)}</b> dari ${sess.exam.stats.trades} trade${thin(sess.exam.stats.trades)}` : ''}
+@@ -798,7 +824,7 @@
+           : learned ? `Belajar terakhir di candle ${learned.bar}: ${learnText(learned)}`
+             : 'Fase awal: AI belum belajar (setting default)'}</div>`;
+     const hint = sess?.hint ? `<div class="note flat">${esc(sess.hint)}</div>` : '';
+-    const rounds = sess?.improve && sess.rounds?.length ? `${hint}<table class="co-table"><thead><tr><th>Putaran</th><th>Pencarian SMC</th><th>Trade</th><th>Win</th><th>Batas bawah</th><th>Ekspektasi</th><th></th></tr></thead><tbody>
++    const rounds = sess?.improve && sess.rounds?.length ? `${hint}<table class="co-table"><thead><tr><th>Putaran</th><th>Pencarian</th><th>Trade</th><th>Win</th><th>Batas bawah</th><th>Ekspektasi</th><th></th></tr></thead><tbody>
+       ${sess.rounds.map((r) => `<tr class="${r.best ? 'sel' : ''}"><td>${r.round}</td><td>${r.combos.toLocaleString('id-ID')} kombinasi</td><td>${r.trades}</td><td>${pct(r.winRate)}</td><td>${pct(r.winRateLow)}</td><td>${rr(r.expectancyR)}</td><td>${r.best ? '<span class="tag bull">TERBAIK</span>' : '<span class="dim">tidak lebih baik</span>'}</td></tr>`).join('')}
+       ${sess.exam ? `<tr><td><b>UJIAN AKHIR</b></td><td class="dim">candle ${sess.exam.from}–${sess.total} (tidak pernah dipakai belajar)</td><td>${sess.exam.stats.trades}</td><td><b class="${sess.exam.stats.winRate >= 0.5 ? 'up' : 'down'}">${pct(sess.exam.stats.winRate)}</b></td><td></td><td>${rr(sess.exam.stats.expectancyR)}</td><td>${thin(sess.exam.stats.trades)}</td></tr>` : ''}
+       </tbody></table>` : '';
+@@ -955,11 +981,15 @@
+       ['TRADE LIVE SELESAI', `${live.trades} / ${d.liveAll.trades}`, ''],
+       ['EKSPEKTASI BACKTEST', rr(bt.expectancyR), bt.expectancyR > 0 ? 'up' : bt.expectancyR < 0 ? 'down' : ''],
+       ['PASANGAN LOLOS', `${bt.pairs} / ${d.evaluatedPairs}`, 'up'],
+-      ['UPGRADE SMC', d.upgradesTotal, 'up'],
++      [d.strategy?.strategy === 'institutional' ? 'UPGRADE AI' : 'UPGRADE SMC', d.upgradesTotal, 'up'],
+     ].map(([l, v, c]) => `<div><span>${l}</span><b class="${c}">${v}</b></div>`).join('');
+     const markets = Object.entries(d.markets || {});
+     const sources = Object.entries(d.sources || {});
++    const newStrategy = d.strategy?.strategy === 'institutional';
+     this.el.querySelector('.tr-overview').innerHTML = `
++      <div class="note" style="margin-top:0">STRATEGI: <b class="${newStrategy ? 'accent' : ''}">${newStrategy ? 'BARU · INSTITUSIONAL' : 'LAMA · SMC'}</b>${newStrategy
++        ? ' — 28 pair forex + emas & perak di 15M memakai backtester repo forex-institutional-scalper (catatan sendiri, ditandai INST); aset & timeframe lain tetap SMC.'
++        : ' — semua aset & timeframe memakai aturan SMC.'} Ubah di ⚙ PENGATURAN.</div>
+       <div class="tr-modes"><span>MODE PRESISI</span>${modes.map((m) => `<button data-mode="${m.key}" class="${m === mode ? 'active' : ''}">${esc(modeText(m))}</button>`).join('')}</div>
+       <h5>LIVE · ${esc(mode.label)} (${live.trades} selesai; semua termasuk bayangan: ${pct(d.liveAll.winRate)} dari ${d.liveAll.trades})</h5>${progress(live.winRate, d.target, d.goal)}
+       <h5>BACKTEST OUT-OF-SAMPLE · ${esc(mode.label)} (${bt.trades} trade dari ${bt.pairs} pasangan; semua pasangan: ${pct(d.backtestAll.winRate)} dari ${d.backtestAll.trades})</h5>${progress(bt.winRate, d.target, d.goal)}
+@@ -1003,14 +1033,14 @@
+     }
+     if (this.tab === 'board') {
+       body.innerHTML = d.leaderboard.length ? `<table class="co-table tr-table"><thead><tr><th>Aset</th><th>TF</th><th>Status</th><th>Backtest win</th><th>Trade</th><th>Ekspektasi</th><th>Live win</th><th>Trade</th></tr></thead><tbody>
+-        ${d.leaderboard.map((b) => `<tr data-sym="${esc(b.symbol)}" data-tf="${esc(b.tf)}"><td><b>${esc(b.symbol)}</b><small class="dim">${esc(MARKET_NAME[b.market] || '')}</small></td><td>${esc(b.tf.toUpperCase())}</td>
++        ${d.leaderboard.map((b) => `<tr data-sym="${esc(b.symbol)}" data-tf="${esc(b.tf)}"><td><b>${esc(b.symbol)}</b><small class="dim">${esc(MARKET_NAME[b.market] || '')}</small></td><td>${esc(b.tf.toUpperCase())}${b.method === 'institutional' ? ' <span class="tag info" title="Strategi baru · institusional">INST</span>' : ''}</td>
+           <td title="Bukti parameter aktif: ${pct(b.evidence.winRate)} dari ${b.evidence.trades} trade out-of-sample">${levelTag(d.modes, b.qualified, b.evidence.winRateLow)}<small class="dim">${(SOURCE[b.source] || SOURCE.default)[0].toLowerCase()} v${b.version} · bukti ${pct(b.evidence.winRate)}/${b.evidence.trades}${b.level ? ` · pencarian L${b.level}` : ''}</small></td>
+           <td class="${b.backtest.winRate >= d.target ? 'up' : ''}">${pct(b.backtest.winRate)}</td><td>${b.backtest.trades ?? 0}</td><td>${rr(b.backtest.expectancyR)}</td>
+           <td class="${b.live.winRate >= d.target ? 'up' : ''}">${pct(b.live.winRate)}</td><td>${b.live.trades}</td></tr>`).join('')}</tbody></table>`
+         : '<div class="empty">Pelatihan dimulai ±2 menit setelah aplikasi dibuka, setelah data harga terkumpul.</div>';
+     } else if (this.tab === 'groups') {
+       body.innerHTML = d.groups.length ? `<table class="co-table tr-table"><thead><tr><th>Grup</th><th>Aset</th><th>Win data uji</th><th>Trade</th><th>Ekspektasi</th><th>Win validasi</th><th>Parameter</th></tr></thead><tbody>
+-        ${d.groups.map((g) => `<tr><td><b>${esc(MARKET_NAME[g.market] || g.market)}</b><small class="dim">${esc(g.tf.toUpperCase())} · v${g.version}</small></td><td>${g.pairs ?? '–'}</td>
++        ${d.groups.map((g) => `<tr><td><b>${esc(MARKET_NAME[g.market] || g.market)}</b><small class="dim">${esc(g.tf.toUpperCase())} · v${g.version}${g.method === 'institutional' ? ' · INSTITUSIONAL' : ''}</small></td><td>${g.pairs ?? '–'}</td>
+           <td class="${(g.test?.winRate || 0) >= d.target ? 'up' : ''}">${pct(g.test?.winRate)}</td><td>${g.test?.trades ?? 0}</td><td>${rr(g.test?.expectancyR)}</td>
+           <td>${pct(g.valid?.winRate)} <span class="dim">(${g.valid?.trades ?? 0})</span></td><td><small>${esc(paramText(g.params))}</small></td></tr>`).join('')}</tbody></table>
+         <div class="note">Parameter grup dipelajari dari gabungan aset satu pasar & timeframe: diurutkan di 60% awal riwayat, dipilih di 20% berikutnya (validasi), dan dilaporkan di 20% terakhir (data uji yang tidak ikut memilih).</div>`
+@@ -1018,13 +1048,13 @@
+     } else if (this.tab === 'journal') {
+       body.innerHTML = d.recent.length ? `<table class="co-table tr-table"><thead><tr><th>Muncul</th><th>Aset</th><th>Arah</th><th>Entry / SL / TP</th><th>Status</th><th>Hasil</th></tr></thead><tbody>
+         ${d.recent.map((s) => `<tr data-sym="${esc(s.symbol)}" data-tf="${esc(s.tf)}"><td>${dt(s.created_t)}<small class="dim">terdeteksi ${dt(s.first_seen)}</small></td>
+-          <td><b>${esc(s.symbol)}</b><small class="dim">${esc(s.tf.toUpperCase())}</small></td><td>${s.direction > 0 ? 'BUY' : 'SELL'}</td>
++          <td><b>${esc(s.symbol)}</b><small class="dim">${esc(s.tf.toUpperCase())}${s.method === 'institutional' ? ' · INST' : ''}</small></td><td>${s.direction > 0 ? 'BUY' : 'SELL'}</td>
+           <td>${fmtPrice(s.entry)} / ${fmtPrice(s.stop)} / ${fmtPrice(s.target)}</td><td>${esc((STATUS[s.status] || [s.status])[0])}<small class="dim">${esc(s.reason || '')}</small></td>
+           <td class="${s.r > 0 ? 'up' : s.r < 0 ? 'down' : ''}">${rr(s.r)}<small class="dim">${s.qualified ? `trade AI${s.quality >= 0.8 ? ' · sangat ketat' : s.quality >= 0.65 ? ' · ketat' : ''}` : 'bayangan'}</small></td></tr>`).join('')}</tbody></table>`
+         : '<div class="empty">Belum ada sinyal live. Sinyal baru dicatat sejak aset mulai dipantau.</div>';
+     } else {
+       body.innerHTML = d.upgrades.length ? `<table class="co-table tr-table"><thead><tr><th>Waktu</th><th>Aset</th><th>Versi</th><th>Win OOS sebelum → sesudah</th><th>Trade</th><th>Parameter baru</th></tr></thead><tbody>
+-        ${d.upgrades.map((u) => `<tr data-sym="${esc(u.symbol)}" data-tf="${esc(u.tf)}"><td>${dt(u.created)}</td><td><b>${esc(u.symbol)}</b><small class="dim">${esc(u.tf.toUpperCase())}</small></td>
++        ${d.upgrades.map((u) => `<tr data-sym="${esc(u.symbol)}" data-tf="${esc(u.tf)}"><td>${dt(u.created)}</td><td><b>${esc(u.symbol)}</b><small class="dim">${esc(u.tf.toUpperCase())}${u.method === 'institutional' ? ' · INST' : ''}</small></td>
+           <td>v${u.from} → v${u.to}</td><td>${pct(u.before?.winRate)} <small class="dim">(${u.before?.trades ?? 0} trade${(u.before?.trades ?? 0) < 5 ? ', bukti kurang' : ''})</small> → <b class="up">${pct(u.after?.winRate)}</b></td><td>${u.after?.trades ?? 0}</td>
+           <td><small>${esc(paramText(u.params))}</small></td></tr>`).join('')}</tbody></table>`
+         : '<div class="empty">Belum ada upgrade: parameter baru hanya dipakai bila terbukti lebih akurat di data out-of-sample.</div>';

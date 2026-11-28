@@ -1,19 +1,20 @@
 --- a/assets/wwwroot/js/app.js
 +++ b/assets/wwwroot/js/app.js
-@@ -5,10 +5,12 @@
+@@ -5,10 +5,13 @@
  import dashboard from './dashboard.js';
  import calendar from './calendar.js';
  import method from './method.js';
 +import jarvis from './jarvis.js';
  import { trainingPage } from './training.js';
  import { VoiceAssistant } from './voice.js';
++import { mountSettings } from './strategy.js';
  import { marketPage } from './market.js';
  import { MARKET_KEYS, MARKETS } from './markets.js';
 +import { initReader, rememberNews } from './reader.js';
  
  export const store = {
    stats: null,
-@@ -30,6 +32,7 @@
+@@ -30,6 +33,7 @@
    training: trainingPage,
    kalender: calendar,
    metode: method,
@@ -21,7 +22,7 @@
  };
  const initialized = new Set();
  let current = null;
-@@ -62,7 +65,21 @@
+@@ -62,7 +66,21 @@
  window.SMC = { go, openAnalysis };
  
  
@@ -43,7 +44,7 @@
    const [name = 'dashboard', ...params] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
    const tab = modules[name] ? name : 'dashboard';
    $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-@@ -133,7 +150,7 @@
+@@ -133,7 +151,7 @@
      `${s.alerts24h} alert 24j`,
    ];
    $('#status-left').textContent = `SHARX INVEST · ${parts.join(' · ')}`;
@@ -52,7 +53,7 @@
  }
  
  function updateLiveLabel() {
-@@ -177,6 +194,7 @@
+@@ -177,6 +195,7 @@
    conn.on('direction', async () => { await loadDirection(); });
    conn.on('stats', (s) => { store.stats = s; updateLiveLabel(); emit('stats', s); });
    conn.on('calendar', () => { emit('calendar'); });
@@ -60,7 +61,7 @@
    conn.on('engine', (s) => {
      if (!s.online) toast('Analisa belum tersedia', s.error || 'Analisa tidak tersedia sementara.');
      refreshStats();
-@@ -222,11 +240,13 @@
+@@ -222,11 +241,13 @@
    try {
      const res = await api('/api/news?limit=40');
      store.headlines = res.items;
@@ -74,15 +75,16 @@
    const ids = new Set(store.headlines.map((h) => h.id));
    store.headlines = [...items.filter((i) => !ids.has(i.id)), ...store.headlines].slice(0, 40);
    renderMarquee();
-@@ -446,6 +466,7 @@
+@@ -446,6 +467,8 @@
  async function boot() {
    await initPreferences();
    window.SMC.voice = new VoiceAssistant(store);
++  mountSettings(); // ⚙ PENGATURAN: strategy (SMC / institutional) and the news chart setting
 +  initReader({ onEvent: (evt) => window.SMC.voice?.onReaderEvent(evt), openTv: (symbol) => openAnalysis(symbol, '1h') });
    if (!location.hash) location.replace(readPref('route', '#dashboard') || '#dashboard');
    runBoot();
    desktopIntegration();
-@@ -453,6 +474,13 @@
+@@ -453,6 +476,13 @@
    setInterval(tick, 1000);
    tv.tickerTape($('#tv-tape'));
    route();

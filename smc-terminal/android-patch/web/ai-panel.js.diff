@@ -1,0 +1,27 @@
+--- a/assets/wwwroot/js/ai-panel.js
++++ b/assets/wwwroot/js/ai-panel.js
+@@ -167,6 +167,10 @@
+   });
+   $('.ai-run').addEventListener('click', async () => {
+     const symbol = $('.ai-symbol').value.trim();
++    // pressed by JARVIS when the user asked it to: JARVIS tells the result itself (no second voice reading it)
++    const byJarvis = $('.ai-run').dataset.jarvis === '1';
++    delete $('.ai-run').dataset.jarvis;
++    const told = (detail) => el.dispatchEvent(new CustomEvent('sharx:ai-result', { detail: { symbol: symbol.toUpperCase(), ...detail }, bubbles: true }));
+     if (!symbol) return;
+     $('.ai-run').disabled = true;
+     const who = settings?.provider === 'openrouter' ? 'AI' : settings?.provider === 'anthropic' ? 'Claude' : 'AI';
+@@ -174,10 +178,12 @@
+     try {
+       const result=await post('/api/ai/analyze', { symbol,fast:!$('.ai-full').checked });
+       $('.ai-out').innerHTML = aiResultHtml(result);
+-      window.SMC.voice?.readAnalysis(result);
++      if (!byJarvis) window.SMC.voice?.readAnalysis(result);
++      told({ result });
+       if (settings?.provider === 'openrouter') modelsLoaded = false;
+     } catch (e) {
+       $('.ai-out').innerHTML = `<div class="error-box">Kegagalan sistem AI. Analisa tidak berjalan.</div>`;
++      told({ error: e.message });
+       if (/belum aktif|ditolak|api key/i.test(e.message)) $('.ai-settings').open = true;
+     } finally {
+       $('.ai-run').disabled = false;

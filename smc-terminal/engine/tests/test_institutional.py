@@ -356,3 +356,44 @@ def test_plan_is_json_ready_and_names_why_there_is_no_setup():
         assert day["setup"]["score"] >= inst_mod.MIN_QUALITY and out["sizing"]["lots"] >= 0.01
     assert inst_mod.plan("AAPL")["supported"] is False
     inst_mod._csm_cache.clear()
+
+
+def test_an_smc_group_split_by_the_new_strategy_keeps_its_setting(store, monkeypatch):
+    """While the new strategy trades part of forex 15m, the forex 15m SMC group is not retrained on the rest only."""
+    strategy.set_current("institutional")
+    covered = SimpleNamespace(symbol="EURUSD", market="forex", core=True)
+    other = SimpleNamespace(symbol="USDIDR", market="forex", core=True)
+    monkeypatch.setattr(training, "_pairs", lambda: [(covered, "15m"), (other, "15m"), (other, "1h")])
+    monkeypatch.setattr(training, "_group_candidates", lambda market, tf, pairs, method="smc": [(covered, None)] * 10)
+    monkeypatch.setattr(training, "_group_pairs", lambda chosen, tf: [])
+    trained = []
+
+    def fake_train(market, tf, pairs, method="smc"):  # records it as train_group does: done for now
+        trained.append((market, tf, method))
+        training._groups[method][(market, tf)] = (1, training.default_for(method, tf), {"basis": training.HISTORY_BASIS})
+        with training._db_lock:
+            training._db(method).execute("INSERT OR REPLACE INTO tracking(symbol, tf, since, last_tuned) VALUES (?,?,?,?)",
+                                         ("@" + market, tf, 0, int(__import__("time").time())))
+    monkeypatch.setattr(training, "train_group", fake_train)
+    for _ in range(4):
+        training._tune_next()
+    assert ("forex", "15m", "smc") not in trained
+    assert ("forex", "15m", "institutional") in trained and ("forex", "1h", "smc") in trained
+
+
+def test_a_running_trade_keeps_its_setting_when_the_new_one_trades_the_same_bar(store, monkeypatch):
+    """The tuner moves to another break-even mode while a trade runs: the active setting generates the same trade
+    (same bar and side); the stored one is neither replaced nor cancelled, and runs on with its own +1R rule."""
+    strategy.set_current("institutional")
+    inst = SimpleNamespace(symbol="EURUSD", market="forex")
+    session_setting()
+    with training._db_lock:
+        training._since("EURUSD", "15m", 0, "institutional")
+    journal(inst, session_bars(), monkeypatch)
+    newer = training.replace(training.institutional_params(), strategy="SESSION_TARGET", breakeven="none")
+    training._params["institutional"][("EURUSD", "15m")] = (2, newer, {})
+    one_r = training._live_rows(method="institutional")[0]["inst"]["oneR"]
+    journal(inst, session_bars(extra=12, after=[(one_r + 0.0001, 1.0994), (1.0996, 1.0990)]), monkeypatch)
+    rows = training._live_rows(method="institutional")
+    assert len(rows) == 1
+    assert (rows[0]["status"], rows[0]["r"], rows[0]["version"], rows[0]["inst"]["breakeven"]) == ("be", 0.0, 1, "1r")

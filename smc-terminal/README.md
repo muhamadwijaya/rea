@@ -243,6 +243,60 @@ Sejak Fix17:
     tanpa percakapan HP berjalan, plugin `phone_command` dijalankan dengan Python Mark LVII, HP yang melupakan PC, dan
     izin yang dimatikan.
 
+## Strategi baru (institusional) & ⚙ PENGATURAN (v3.21.5)
+
+Tombol **⚙ PENGATURAN** di bar atas berisi dua pengaturan:
+
+- **Strategi trading**: **STRATEGI LAMA · SMC** (aturan SMC di bawah, untuk semua aset) atau **STRATEGI BARU ·
+  INSTITUSIONAL** — semua teknik repo [karidasd/forex-institutional-scalper](https://github.com/karidasd/forex-institutional-scalper)
+  (commit 5703d45, lisensi MIT menurut README-nya), dihitung ulang di engine SHARX (`engine/app/institutional.py`).
+  Strategi baru berlaku untuk instrumen repo itu: **28 pair forex mayor & silang, emas (XAUUSD) dan perak (XAGUSD)**;
+  saham, kripto dan aset lain tetap memakai SMC. Pilihan disimpan di folder data (`strategy.json`).
+- **Berita**: *Tampilkan chart aset otomatis saat berita dianalisa* (ON/OFF, default ON). Pengaturan yang sama ada di
+  panel asisten suara berita.
+
+Yang dipakai strategi baru:
+
+- **Tab PLAN** (aset yang dicakup): profil pasar (kekuatan 8 mata uang dari 28 pair H1 dan divergensi base vs quote, ADR
+  14 hari dan persen terpakai, sesi & killzone UTC, tren D1/H4/H1), **setup day trade** dengan setiap konfluensi dan
+  poinnya (arus dana ≤ 30, sweep likuiditas Asia / high-low kemarin 25, CHoCH M5 20, VWAP sesi 15, retest FVG 15,
+  divergensi RSI 10, D1/H4/H1 searah +20 / lawan −30), grade A+/A/B, SL di balik wick sweep / swing ± 0,3 ATR,
+  TP1 2R (50% ditutup), TP2 3,5R, BE di +1R; **scalper 6 gerbang** (news shield ±15 menit, spread ≤ 25% ATR M5, rezim
+  M5, displacement + trigger M1, order flow, clean air ke dinding D1/W1) dengan TP1 1,8R / TP2 3R / BE 0,9R; dan
+  **ukuran lot** untuk saldo & risiko %. Chart analisa menampilkan garis entry/SL/TP setup itu (tanpa setup: tanpa garis).
+- **Training AI** (virtual trading, LIVE CHART, TRAINING LAB, training live 1 aset): metode **INSTITUSIONAL** = backtester
+  repo di 15M — MTF TREND dan SESSION TARGET, entry di close candle sinyal, maksimal 1 trade/hari di jendela London
+  07:00–10:30 & New York 12:30–15:00 UTC, BE di +1R, TP1 2R (50%), TP2 3,5R, tutup di harga pasar setelah 24 candle.
+  Status **BREAK-EVEN** (0 R) dihitung sebagai trade, bukan menang. AI menyetel strategi × tiga mode break-even dari
+  riset repo (+1R, hanya setelah TP1, tanpa BE), lalu TP1 1,8R dan di luar killzone pada pencarian lebih luas; setting
+  baru dipakai hanya bila lebih baik di data out-of-sample. **Catatan tiap strategi disimpan terpisah**
+  (`training.db` dan `training-institutional.db`): berpindah strategi tidak menghapus apa pun. Pair yang memakai strategi
+  baru ditandai **INST** di papan akurasi, jurnal dan log upgrade.
+- **JARVIS** di HP: alat `institutional_plan` dan rencana strategi baru di `market_analysis` bila strategi baru aktif.
+
+Koreksi SHARX atas kode repo (mode `exact=True` mereproduksi repo untuk pengujian):
+divergensi RSI ikut dihitung (repo membacanya dari kunci yang tidak pernah diisi); tren H1 di backtester dari candle H1
+yang sudah tutup (repo memakai candle H1 yang belum tutup = melihat masa depan); candle yang menyentuh +1R dan stop
+sekaligus dihitung stop (repo memindah stop ke entry dulu, rugi jadi 0R); tutup paksa setelah TP1 menyimpan setengah
+posisi yang sudah ditutup; tanpa BE, stop sesudah TP1 = sisa posisi rugi 1R; trade yang masih berjalan di candle
+terakhir tampil sebagai OPEN (repo berhenti 5 candle sebelum data habis); MTF TREND hanya trade bila pivot R1/S1 kemarin
+sudah diketahui; lot dalam mata uang akun; Yahoo tidak memberi volume forex, jadi cek volume order flow dilaporkan
+"tidak dicek". Candle D1/W1 strategi baru dijumlah dari candle intraday yang sama (seperti D1 MetaTrader di repo);
+candle harian forex Yahoo disusun dari seri kutipan lain (high/low-nya beberapa pip berbeda dari candle intraday).
+
+**Diuji**: kode repo dijalankan berdampingan dengan port SHARX (mode `exact`) pada data pasar yang direkam (10 pair untuk
+day trade, scalper dan backtester; 28 pair + logam untuk kekuatan mata uang): 223.228 pengecekan — 5.319 trade
+backtest (60.621 cek: entry, SL, TP1/TP2, status, hasil R, harga & waktu keluar, win rate, profit factor, drawdown,
+ekspektasi), 605 setup day trade penuh (11.350 cek), scalper dan semua gerbangnya (121.383 cek), komponen profil &
+konfluensi (29.874 cek) — **0 selisih**. Bisa diulang: `engine/tools/institutional_fixtures.py` merekam
+data, `engine/tools/institutional_diff.py` membandingkan (butuh clone repo itu). Ditambah 20 unit test strategi baru (seluruh 188 tes engine lulus), 25 cek E2E desktop dan 19 cek E2E APK.
+
+**Terukur** (backtester repo, setelan awal = setelan repo, 10 pair × ±60–80 hari data 15M Yahoo, 53.748 candle):
+MTF TREND 94 trade, win 43,6% (17 BE), ekspektasi +0,113R, PF 1,33; SESSION TARGET 214 trade, win 30,8% (47 BE),
+ekspektasi −0,049R, PF 0,89. Tanpa batas killzone MTF TREND 262 trade, win 44,3%, +0,134R. Emas hampir tidak pernah
+trade di backtester repo: SL 8–50 pip dan range Asia 12–45 pip tidak diskalakan untuk emas (dibiarkan seperti repo).
+Angka masa lalu, bukan jaminan — bukan saran investasi.
+
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 
 Setiap aset inti (TF 15M/1H/4H/1D) dan seluruh universe (TF 1D) dipantau. Strategi (kausal — hanya memakai bar
@@ -558,7 +612,9 @@ Engine Python — FastAPI (engine/)
 | `GET /api/live?symbol=BTCUSD` | Bar 1 menit hari ini (cache 3 detik) untuk candle realtime |
 | `GET /api/company?symbol=BBRI` | Laporan perusahaan: valuasi, analis, laba rugi/neraca/arus kas, pemegang saham |
 | `GET /api/benefits?market=saham-idx` | Jadwal dividen & benefit + hype |
-| `GET /api/training/summary` · `GET /api/training/asset?symbol=EURUSD&tf=1h` · `GET /api/training/chart?symbol=EURUSD&tf=1h&bars=5000` | Virtual trading: akurasi, multi-timeframe, jurnal, upgrade, trade untuk live chart |
+| `GET /api/training/summary` · `GET /api/training/asset?symbol=EURUSD&tf=1h` · `GET /api/training/chart?symbol=EURUSD&tf=1h&bars=5000&method=smc` | Virtual trading: akurasi, multi-timeframe, jurnal, upgrade, trade untuk live chart (`method`: smc, pattern, institutional — strategi baru, hanya 15M) |
+| `GET /api/strategy` · `POST /api/strategy` `{"strategy":"institutional"}` | Strategi trading: `smc` (lama) atau `institutional` (baru) |
+| `GET /api/institutional?symbol=EURUSD&balance=10000&risk=1` | Strategi baru untuk satu aset sekarang: profil pasar, setup day trade + poin konfluensi, gerbang scalper, ukuran lot |
 | `GET /api/training/lab` · `POST /api/training/lab/start` `{"markets":["forex"],"tfs":["5m"],"bars":5000}` · `POST /api/training/lab/stop` | Training lab (batch) |
 | `GET /api/training/session` · `GET /api/training/session/candles` · `POST /api/training/session/start` `{"symbol":"EURUSD","tf":"15m","bars":5000,"improve":true}` · `POST /api/training/session/stop` | Training live 1 aset (walk-forward; `improve` = terus perbaiki + ujian akhir) |
 | `GET /api/voice/status` · `POST /api/voice/setup` | Status & unduh model suara (`{"items":["st3","stt"]}`; Piper: `id`, `en`, `engb`) |

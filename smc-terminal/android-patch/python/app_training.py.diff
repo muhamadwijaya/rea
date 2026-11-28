@@ -452,7 +452,7 @@
      return now
  
  
-@@ -995,39 +1130,72 @@
+@@ -995,42 +1130,79 @@
  
  SIGNAL_COLUMNS = ["id", "symbol", "market", "tf", "version", "direction", "kind", "scope", "created_t", "first_seen", "entry",
                    "stop", "target", "expiry_t", "status", "opened_t", "closed_t", "exit", "r", "reason", "updated", "qualified",
@@ -532,7 +532,14 @@
              "FROM signals "
              "WHERE symbol=? AND tf=? AND (created_t >= ? OR status IN ('pending', 'open') OR closed_t >= ?)",
              (inst.symbol, tf, since - tf_sec * (p.expiry + max(p.hold, 0)), int(bars.time[0])))}
-@@ -1039,9 +1207,34 @@
++        if method == "institutional":  # a trade opened under an older setting runs on with that setting's rules: the
++            # active setting's twin of it (same bar and side, e.g. another break-even mode) is not a second trade
++            twins = {row[0] for row in existing.values() if row[3] != version and row[1] == "open"}
++            sigs = [x for x in sigs if _sid(inst.symbol, tf, x, int(bars.time[x.created])) not in twins]
+         regenerated = {_sid(inst.symbol, tf, x, int(bars.time[x.created])) for x in sigs}
+         # Rows the active setting does not regenerate keep their stored levels and are advanced on their own:
+         # signals of an older setting version from their bar, running trades whose bar has left the window from
+@@ -1039,9 +1211,34 @@
          olds, resumed, held = [], [], []
          bar = lambda t: int(np.searchsorted(bars.time, t))  # noqa: E731
          for (sid, status, first_seen, ver, direction, entry, stop, target, created_t, _q, _quality, manage, _a, _n,
@@ -568,7 +575,7 @@
              if status in ("pending", "open") and created_t in index_of:
                  olds.append((sid, status, first_seen, ver, created_t, simulate(bars, Signal(
                      direction, "", "", index_of[created_t], entry, stop, target, manage=manage or "none", tp1=tp1,
-@@ -1058,7 +1251,7 @@
+@@ -1058,7 +1255,7 @@
                  db.execute("UPDATE signals SET status='cancelled', closed_t=?, reason=?, updated=? WHERE id=?",
                             (created_t + tf_sec * p.expiry, "kedaluwarsa tanpa entry", now, sid))
                  written += 1
@@ -577,7 +584,7 @@
                  held.append((bar(opened_t), bar(closed_t) if closed_t is not None else math.inf))
          one_at_a_time(sigs + [o[-1] for o in olds], held)
          for s in sigs:
-@@ -1067,8 +1260,10 @@
+@@ -1067,8 +1264,10 @@
                  continue  # before tracking started: history (covered by the backtest), not a live signal
              sid = _sid(inst.symbol, tf, s, created_t)
              old = existing.get(sid)
@@ -589,7 +596,7 @@
              row = _row(inst, tf, version, s, bars, created_t, old[2] if old else now, p, tf_sec)
              row["qualified"] = old[9] if old and old[9] is not None else qualified_now  # decided once, when it appears
              row["quality"] = old[10] if old and old[10] is not None else quality_now
-@@ -1077,14 +1272,15 @@
+@@ -1077,14 +1276,15 @@
              # context stamped once, when the signal appears: higher-timeframe alignment and the news agreement
              row["align"] = old[12] if old and old[12] is not None else s.align
              row["news"] = old[13] if old and old[13] is not None else (round(news["score"] * s.direction, 3) if news else None)
@@ -609,7 +616,7 @@
                  written += 1
          at = lambda i: int(bars.time[i]) if i is not None and 0 <= i < len(bars) else None  # noqa: E731
          for sid, status, run in resumed:  # only what happened after the bars it was last advanced on
-@@ -1105,43 +1301,44 @@
+@@ -1105,43 +1305,44 @@
              "opened_t": t(s.opened), "closed_t": t(s.closed), "exit": s.exit, "r": s.r, "reason": s.reason, "tp1_t": t(s.tp1_hit),
              "updated": int(time.time()), "manage": s.manage, "align": s.align, "tp1": s.tp1, "origin": s.origin, "ext": s.ext,
              "zone_top": s.zone_top, "zone_bottom": s.zone_bottom, "ict": s.ict, "fromT": t(s.pivot), "level": s.level,
@@ -667,7 +674,7 @@
      return int(row[0] or 0) if row else 0
  
  
-@@ -1150,101 +1347,128 @@
+@@ -1150,101 +1351,128 @@
  
  
  def tune_pair(inst: instruments.Instrument, tf: str, bars: Bars, align: np.ndarray | None = None,
@@ -832,7 +839,7 @@
              "pending": sum(1 for r in rows if r["status"] == "pending"), "open": sum(1 for r in rows if r["status"] == "open"),
              "cancelled": sum(1 for r in rows if r["status"] == "cancelled"),
              "winRate": round(wins / len(closed), 4) if closed else None,
-@@ -1290,8 +1514,8 @@
+@@ -1290,8 +1518,8 @@
      where, args = "WHERE sample='oos'", ()
      if symbol:
          where, args = where + " AND symbol=?", (symbol,)
@@ -843,7 +850,7 @@
      buckets: dict[str, list] = {}
      per_tf: dict[str, dict[str, list]] = {}
      for r, align, tf in rows:
-@@ -1304,8 +1528,8 @@
+@@ -1304,8 +1532,8 @@
  
  
  def _expert_backtest(qualified: set[tuple[str, str]]) -> dict:
@@ -854,7 +861,7 @@
      keep = [row for row in rows if (row[1], row[2]) in qualified]
      return {**_rows_metrics(keep), "pairs": len({(row[1], row[2]) for row in keep})}
  
-@@ -1321,7 +1545,7 @@
+@@ -1321,7 +1549,7 @@
              continue
          if bars is None or len(bars) < 60:
              continue
@@ -863,7 +870,7 @@
          r = smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal)
          trend, w = int(r.swing.trend), TF_WEIGHT.get(tf, 1.0)
          up += w if trend > 0 else 0.0
-@@ -1334,18 +1558,24 @@
+@@ -1334,18 +1562,24 @@
  
  
  def summary() -> dict:
@@ -899,7 +906,7 @@
      equity, total = [], 0.0
      for r in closed:
          total += r["r"] or 0
-@@ -1356,7 +1586,7 @@
+@@ -1356,7 +1590,7 @@
      for r in rows:
          rows_by_pair.setdefault((r["symbol"], r["tf"]), []).append(r)
      for (symbol, tf), rep in evals.items():
@@ -908,7 +915,7 @@
          oos = (rep or {}).get("outOfSample") or {}
          market = _market_of(symbol)
          by_source.setdefault(ev["source"], []).append(oos)
-@@ -1367,8 +1597,9 @@
+@@ -1367,8 +1601,9 @@
              for key, _, low in PRECISION_MODES:
                  if (ev["winRateLow"] or 0) >= low:
                      by_mode[key].append(oos)
@@ -919,7 +926,7 @@
                        "qualified": ev["qualified"], "evidence": ev, "backtest": oos,
                        "live": _live_metrics([r for r in rows_by_pair.get((symbol, tf), []) if r["qualified"]])})
      board.sort(key=lambda b: (b["qualified"], b["evidence"].get("winRateLow") or 0, b["backtest"].get("trades") or 0), reverse=True)
-@@ -1392,12 +1623,14 @@
+@@ -1392,12 +1627,14 @@
                          "liveAll": _live_metrics([r for r in rows if r["market"] == m]),
                          "backtest": _sum(by_market.get(m, {}).get("qualified", [])),
                          "backtestAll": _sum(by_market.get(m, {}).get("all", []))} for m in markets},
@@ -937,7 +944,7 @@
          "leaderboard": board[:400],
          "recent": sorted(rows, key=lambda r: r["updated"] or 0, reverse=True)[:80],
          "activity": _activity([r for r in rows if r["status"] != "cancelled"]),
-@@ -1407,21 +1640,25 @@
+@@ -1407,21 +1644,25 @@
  
  def asset(symbol: str, tf: str) -> dict:
      inst = instruments.resolve(symbol)
@@ -972,7 +979,7 @@
              "live": _live_metrics([r for r in rows if r["qualified"]]), "liveAll": _live_metrics(rows),
              "journal": rows[:30], "latest": recent, "cancelRules": cancel_rules(p, tf),
              "upgrades": [{"from": a, "to": b, "before": json.loads(be), "after": json.loads(af), "created": c}
-@@ -1476,24 +1713,36 @@
+@@ -1476,24 +1717,36 @@
      """Live training chart of one pair: the bars the tuner learns from (long history with a fresh tail), the
      structure the active setting sees, and its virtual trades — the journal's live rows replacing their
      re-simulated twins. Times are bar opens (UTC seconds). method "pattern": the chart-pattern trades of
@@ -1016,7 +1023,7 @@
      trades = []
      for s in sigs:
          created_t = int(t[s.created])
-@@ -1505,7 +1754,9 @@
+@@ -1505,7 +1758,9 @@
      word = {1: "bullish", -1: "bearish"}
      return {
          "instrument": inst.to_json(), "tf": tf, "symbol": inst.symbol, "version": version, "source": source,
@@ -1027,7 +1034,7 @@
          "modes": [{"key": key, "label": label, "low": low} for key, label, low in PRECISION_MODES],
          "split": split_t, "outOfSample": metrics([s for s in sigs if t[s.created] >= split_t]),
          "live": _live_metrics(live), "trades": trades, "grades": grade_metrics(sigs), "contract": contract(inst),
-@@ -1514,7 +1765,7 @@
+@@ -1514,7 +1769,7 @@
                       "c": float(bars.close[i])} for i in range(len(bars))],
          "smc": {"breaks": [{"kind": b.kind, "direction": word[b.direction], "level": b.level, "scope": b.scope,
                              "fromT": int(t[b.pivot_index]), "toT": int(t[b.index])}
@@ -1036,7 +1043,7 @@
                  "pivots": [], "orderBlocks": [], "fvgs": [], "equalLevels": [], "liquidity": {"above": [], "below": []}},
          "ema": {"ema50": [], "ema200": []}, "plan": None,
      }
-@@ -1524,7 +1775,7 @@
+@@ -1524,7 +1779,7 @@
      """Latest virtual-trading events (signal seen, entry, exit) of the live journal, newest first."""
      events = []
      for r in rows:
@@ -1045,7 +1052,7 @@
                          (r["opened_t"], "open"), (r["first_seen"], "signal")):
              if t:
                  events.append({"t": t, "event": what, "symbol": r["symbol"], "tf": r["tf"], "market": r["market"]})
-@@ -1545,30 +1796,46 @@
+@@ -1545,30 +1800,46 @@
      signal of the active setting on the analysis bars; with the evidence and precision level behind it."""
      if tf not in TF_SECONDS or not direction:
          return None
@@ -1098,7 +1105,7 @@
      span = TF_SECONDS.get(tf, 3600) * p.expiry
      hours = span / 3600
      return [
-@@ -1586,12 +1853,11 @@
+@@ -1586,12 +1857,11 @@
      """Measured accuracy of the SMC signals of this asset (proven evidence + qualified live trades) for the AI confluence."""
      trades = wins = 0
      for tf in tfs:
@@ -1116,7 +1123,7 @@
      if trades < 5:
          return None
      rate = wins / trades
-@@ -1602,7 +1868,7 @@
+@@ -1602,7 +1872,7 @@
  
  _progress = {"tracked": 0, "lastPass": None, "tuning": None, "tunedThisRun": 0, "lastTuned": None}
  _seen_bars: dict[tuple[str, str], int] = {}
@@ -1125,7 +1132,7 @@
  
  
  def _pairs() -> list[tuple[instruments.Instrument, str]]:
-@@ -1628,11 +1894,12 @@
+@@ -1628,11 +1898,12 @@
      _progress["lastPass"] = int(time.time())
  
  
@@ -1141,7 +1148,7 @@
              bars = market_data.cached(inst, tf)
              if bars is not None and len(bars) >= 200:
                  chosen.append((inst, bars))
-@@ -1648,8 +1915,8 @@
+@@ -1648,8 +1919,8 @@
              for inst, short in chosen]
  
  
@@ -1152,7 +1159,7 @@
          return False
      return (report or {}).get("basis") != HISTORY_BASIS or now - last.get(key, 0) >= TUNE_EVERY
  
-@@ -1661,28 +1928,33 @@
+@@ -1661,28 +1932,37 @@
  
      if session.running():
          return  # so has a live training session
@@ -1166,8 +1173,12 @@
 -    for market, tf in sorted({(i.market, t) for i, t in pairs}):  # group learning first: most assets inherit it
 -        group = _groups.get((market, tf))
 -        if not _due((_group_key(market), tf), last, group[2] if group else None, now):
-+    # group learning first: most assets inherit it (per strategy: the new one's group holds only its own pairs)
++    # group learning first: most assets inherit it (per strategy: the new one's group holds only its own pairs; an SMC
++    # group part of whose pairs trade the new strategy keeps the setting it learned from all of them meanwhile)
++    split = {(i.market, t) for i, t in pairs if method_of(i.symbol, t) != "smc"}
 +    for market, tf, m in sorted({(i.market, t, method_of(i.symbol, t)) for i, t in pairs}):
++        if m == "smc" and (market, tf) in split:
++            continue
 +        group = _groups[m].get((market, tf))
 +        if not _due((_group_key(market), tf), last[m], group[2] if group else None, now, m):
              continue
@@ -1197,7 +1208,7 @@
      for k, (inst, tf) in enumerate(due):
          short = market_data.cached(inst, tf)
          if short is None or len(short) < 200:
-@@ -1700,7 +1972,7 @@
+@@ -1700,7 +1980,7 @@
              _progress["tunedThisRun"] += 1
              _progress["lastTuned"] = {"symbol": inst.symbol, "tf": tf, "market": inst.market, "at": int(time.time())}
          except Exception:
@@ -1206,15 +1217,20 @@
              log.exception("training tune %s %s failed", inst.symbol, tf)
          finally:
              _progress["tuning"] = None
-@@ -1814,15 +2086,18 @@
+@@ -1814,15 +2094,23 @@
                  row = {"market": market, "tf": tf, "assets": len(pairs), "bars": int(np.median([len(b) for _, b in pairs])) if pairs else 0,
                         "trades": 0, "wins": 0, "totalR": 0.0, "upgrades": 0, "aligned": None}
                  _lab["groups"].append(row)
 -            if len(pairs) >= GROUP_MIN_PAIRS and not _lab_stop.is_set():
 -                _lab_set(current={"market": market, "tf": tf, "symbol": None, "stage": f"grup {len(pairs)} aset"})
 -                train_group(market, tf, [(inst.symbol, b) for inst, b in pairs])
-+            for m in METHODS:  # each strategy's group from the pairs that use it
++            # each strategy's group from the pairs that use it; an SMC group part of whose pairs trade the new
++            # strategy keeps the setting it learned from all of them
++            split = any(method_of(inst.symbol, tf) != "smc" for inst, _ in pairs)
++            for m in METHODS:
 +                members = [(inst.symbol, b) for inst, b in pairs if method_of(inst.symbol, tf) == m]
++                if m == "smc" and split:
++                    continue
 +                if len(members) >= GROUP_MIN_PAIRS and not _lab_stop.is_set():
 +                    _lab_set(current={"market": market, "tf": tf, "symbol": None,
 +                                      "stage": f"grup {len(members)} aset{' institusional' if m == 'institutional' else ''}"})
@@ -1229,7 +1245,7 @@
                  with _lab_lock:
                      row["trades"] += oos.get("trades", 0) or 0
                      row["wins"] += oos.get("wins", 0) or 0
-@@ -1874,5 +2149,6 @@
+@@ -1874,5 +2162,6 @@
          return
      _started = True
      with _db_lock:

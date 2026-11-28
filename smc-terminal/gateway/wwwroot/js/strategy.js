@@ -90,7 +90,7 @@ export function mountSettings() {
         Sumber strategi baru: <a href="${SOURCE_URL}" target="_blank" rel="noopener">karidasd/forex-institutional-scalper</a> (lisensi MIT menurut README-nya).</div>
       <h5>BERITA</h5>
       <label class="check"><input type="checkbox" data-st="autoChart" ${auto ? 'checked' : ''} ${voice()?.setOption ? '' : 'disabled'}>
-        Tampilkan chart aset otomatis saat berita selesai dianalisa AI</label>
+        Tampilkan chart aset otomatis saat berita dianalisa</label>
       <div class="note st-msg"></div>`;
   };
   btn.addEventListener('click', async (e) => {
