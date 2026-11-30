@@ -251,10 +251,11 @@ def training_chart(symbol: str, tf: str = "1h", bars: int | None = None, method:
 
 
 @app.get("/training/compare")
-def training_compare(symbol: str, tf: str = "15m", bars: int | None = None) -> dict:
-    """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same candles (AI TRAINING, PERBANDINGAN STRATEGI)."""
+def training_compare(symbol: str, tf: str = "15m", bars: int | None = None, inst: str | None = None) -> dict:
+    """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same candles (AI TRAINING, PERBANDINGAN STRATEGI);
+    `inst`: one of the repository's strategies to draw instead of the active one."""
     market_data.timeframe(tf)  # validates the timeframe
-    return training.compare(symbol, tf, bars if bars and bars > 0 else None)
+    return training.compare(symbol, tf, bars if bars and bars > 0 else None, inst)
 
 
 @app.get("/strategy")

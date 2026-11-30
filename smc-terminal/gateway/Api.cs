@@ -275,7 +275,7 @@ public static class Api
         });
 
         // STRATEGI LAMA (SMC) beside STRATEGI BARU (institutional) on the same candles: AI TRAINING, PERBANDINGAN STRATEGI.
-        api.MapGet("/training/compare", async (string symbol, string? tf, int? bars, EngineClient engine, CancellationToken ct) =>
+        api.MapGet("/training/compare", async (string symbol, string? tf, int? bars, string? inst, EngineClient engine, CancellationToken ct) =>
         {
             tf = string.IsNullOrWhiteSpace(tf) ? "15m" : tf.ToLowerInvariant();
             if (!Timeframes.Contains(tf))
@@ -283,7 +283,8 @@ public static class Api
                 return Results.BadRequest(new { error = "invalid_timeframe", message = $"Timeframe {tf} tidak dikenal" });
             }
             var window = bars is > 0 ? $"&bars={bars.Value}" : "";
-            var response = await engine.GetAsync($"training/compare?symbol={Uri.EscapeDataString(symbol)}&tf={tf}{window}", ct);
+            var shown = string.IsNullOrWhiteSpace(inst) ? "" : $"&inst={Uri.EscapeDataString(inst)}";  // a repository strategy to draw
+            var response = await engine.GetAsync($"training/compare?symbol={Uri.EscapeDataString(symbol)}&tf={tf}{window}{shown}", ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
         });
 

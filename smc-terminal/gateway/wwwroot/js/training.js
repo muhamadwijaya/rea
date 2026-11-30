@@ -5,6 +5,7 @@ import { api, esc, fmtPrice } from './util.js';
 import { SmcChart } from './smc-chart.js';
 import { accountInputs, accountLine, accountStats, effectiveSpec, fmtMoney, tradeMoney } from './account.js';
 import { mountStrategyCompare } from './strategy-compare.js';
+import { INST_STRATEGY, instRuleText } from './strategy.js';
 
 const STATUS = {
   pending: ['MENUNGGU ENTRY', 'neu'], open: ['POSISI TERBUKA', 'bull'], win: ['PROFIT ✔', 'bull'], loss: ['LOSS ✘', 'bear'],
@@ -25,9 +26,13 @@ const patternText = (p) => `CHART PATTERN · zigzag ${p.zz ?? 2}×ATR · breakou
   · TP1 % Bulkowski tinggi pola · TP2 100% measured move`;
 const BE_TEXT = { '1r': 'SL ke entry+spread di +1R', tp1: 'SL ke entry+spread setelah TP1', none: 'SL tetap' };
 // STRATEGI BARU: the backtester of karidasd/forex-institutional-scalper (engine/app/institutional.py)
-const instText = (p) => `INSTITUSIONAL · ${p.strategy === 'SESSION_TARGET' ? 'SESSION TARGET (sweep range Asia)' : 'MTF TREND (M15 + H1, EMA200, pivot R1/S1)'}
+const instText = (p) => {
+  const x = INST_STRATEGY[p.strategy];
+  if (p.strategy !== 'MTF_TREND' && p.strategy !== 'SESSION_TARGET' && x) return `INSTITUSIONAL · ${x.label} (${x.from}) · ${instRuleText(x)}`;
+  return `INSTITUSIONAL · ${p.strategy === 'SESSION_TARGET' ? 'SESSION TARGET (sweep range Asia)' : 'MTF TREND (M15 + H1, EMA200, pivot R1/S1)'}
   · entry close candle sinyal · TP1 ${p.min_rr}R (50%) · TP2 ${+(p.min_rr * 1.75).toFixed(2)}R · ${BE_TEXT[p.breakeven] || p.breakeven}
   · ${p.killzone ? 'hanya jendela London 07:00–10:30 & New York 12:30–15:00 UTC' : 'semua jam'} · 1 trade/hari · tutup paksa ${p.hold || 24} candle`;
+};
 const paramText = (p) => (p.method === 'institutional' ? instText(p) : p.method === 'pattern' ? patternText(p)
   : p.target === 'tp12' && p.zone === 'fvg' ? ruleText(p) : legacyText(p));
 // the repository's own report of the institutional trades (10 000, 1 % risk, compounded): all and out of sample
@@ -35,7 +40,7 @@ const instLine = (x) => {
   if (!x) return '';
   const one = (m, name) => (m?.trades ? `${name} <b>${m.winRate}%</b> <span class="dim">(${m.trades} trade, PF ${m.profitFactor}, ${rr(m.expectancyR)}, net ${m.netPct}%, DD ${m.maxDrawdownPct}%, BE ${m.breakevens})</span>`
     : `${name} <span class="dim">belum ada trade</span>`);
-  const st = Object.entries(x.strategies || {}).map(([k, m]) => `${k.replace('_', ' ')} ${m.trades ? `${pct(m.winRate)} (${m.trades})` : '–'}`).join(' · ');
+  const st = Object.entries(x.strategies || {}).map(([k, m]) => `${INST_STRATEGY[k]?.label || k} ${m.trades ? `${pct(m.winRate)} (${m.trades})` : '–'}`).join(' · ');
   return `<span class="tr-grades">INSTITUSIONAL (cara repo): ${one(x.all, 'semua')} · ${one(x.outOfSample, 'uji')}${st ? ` · ${st}` : ''}</span>`;
 };
 // results per chart pattern and breakout direction (pattern mode); the engine lists every pattern it reads, so the

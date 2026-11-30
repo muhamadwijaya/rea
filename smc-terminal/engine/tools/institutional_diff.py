@@ -3,7 +3,9 @@ app.institutional (exact=True) run on the same recorded bars, compared field by 
 
 usage (from engine/, with a clone of the repository and bars from tools/institutional_fixtures.py):
     .venv/bin/python -I tools/institutional_diff.py <repository clone> . <fixture folder> [part ...]
-parts: components daytrade scalp backtest gates (default: all). Env: DIFF_SYMBOLS=EURUSD,GBPJPY (fewer symbols),
+parts: components daytrade scalp backtest gates research scalpbt (default: all). research = the strategies of the
+repository's research scripts (test_trend_fvg, test_mtf_momentum, test_h1_engine, test_session_target, test_ultimate,
+test_loss_fixes, optimize_test); scalpbt = its M1 scalper simulation (test_3_be_modes) for each day of the M1 bars. Env: DIFF_SYMBOLS=EURUSD,GBPJPY (fewer symbols),
 CUT_STEP=<seconds> (moments compared in the scalp part). The repository's news shield is kept off the network and
 its MetaTrader data provider is replaced by the recorded bars. Prints the checks per part, the differences per
 field and up to 12 examples.
@@ -16,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 REPO, ENGINE, FX = sys.argv[1:4]
-PARTS = set(sys.argv[4:]) or {"components", "daytrade", "scalp", "backtest", "gates"}
+PARTS = set(sys.argv[4:]) or {"components", "daytrade", "scalp", "backtest", "gates", "research", "scalpbt"}
 import os
 STEP = int(os.environ.get("CUT_STEP", "0") or 0)
 sys.path.insert(0, ENGINE)
@@ -35,6 +37,14 @@ import order_flow_radar  # noqa: E402
 import position_sizer  # noqa: E402
 import recommendation_engine  # noqa: E402
 import scalper_engine  # noqa: E402
+import optimize_test  # noqa: E402
+import test_3_be_modes  # noqa: E402
+import test_h1_engine  # noqa: E402
+import test_loss_fixes  # noqa: E402
+import test_mtf_momentum  # noqa: E402
+import test_session_target  # noqa: E402
+import test_trend_fvg  # noqa: E402
+import test_ultimate  # noqa: E402
 
 FILES = {"M1": ["1m_hist", "1m"], "M5": ["5m_hist", "5m"], "M15": ["15m_hist"], "H1": ["1h_hist", "1h"], "H4": ["4h"], "D1": ["1d"], "W1": ["1w"]}
 DEEP = [x for x in os.environ.get("DIFF_SYMBOLS", "EURUSD,GBPUSD,USDJPY,XAUUSD,GBPJPY,AUDUSD,EURJPY,XAGUSD,USDCAD,NZDUSD").split(",") if x]
@@ -375,6 +385,152 @@ def run_backtest():
     return rep.done(f"({trades_total} trades compared)")
 
 
+class _CapturePd:
+    """pandas for test_loss_fixes, keeping the trade lists it turns into a DataFrame (the script only prints them)."""
+
+    def __init__(self):
+        self.captured = []
+
+    def __getattr__(self, name):
+        return getattr(pd, name)
+
+    def DataFrame(self, *args, **kwargs):  # noqa: N802
+        if args and isinstance(args[0], list) and args[0] and isinstance(args[0][0], dict) and "entry_index" in args[0][0]:
+            self.captured.append(args[0])
+        return pd.DataFrame(*args, **kwargs)
+
+
+def run_research():
+    """Each research script and app.institutional.research(..., exact=True) on the same bars: every trade field by
+    field (signal bar, side, prices, final stop, break-even and TP1 flags, status, R) and the script's report."""
+    rep = Report("research")
+    capture = _CapturePd()
+    test_loss_fixes.pd = capture
+    trades_total = 0
+    flags = {"TREND_FVG": True, "MTF_MOMENTUM": True, "H1_FLOW": True, "SNIPER": True, "OPTIMIZED": True}
+
+    def compare(ctx, rt, st, fields):
+        nonlocal trades_total
+        rep.check("trades", len(rt), len(st), ctx)
+        for x, y in zip(rt, st):
+            trades_total += 1
+            c2 = f"{ctx} #{x.get('idx', x.get('entry_index'))}"
+            for kr, val in fields(y).items():
+                rep.check(kr, x.get(kr), val, c2)
+
+    def tp12_fields(y, name):
+        out = {"idx": y.index, "dir": "BUY" if y.direction > 0 else "SELL", "entry": y.entry, "sl": y.stop_now,
+               "tp1": y.tp1, "tp2": y.tp2, "one_r": y.one_r, "sl_pips": y.sl_pips, "status": y.status, "pnl_r": y.r,
+               "tp1_hit": y.tp1_index is not None}
+        if flags.get(name):
+            out["be_activated"] = y.be_index is not None or (y.tp1_index is not None and name != "OPTIMIZED")
+        return out
+
+    def report(ctx, r, st):
+        if not r:
+            return
+        summ = inst.summary(st)
+        rep.check("total", r["total"], summ["trades"], ctx)
+        rep.check("win rate", r["win_rate"], summ["winRate"], ctx)
+        rep.check("profit factor", r["profit_factor"], summ["profitFactor"], ctx)
+        rep.check("net %", r["net_gain_pct"], summ["netPct"], ctx)
+
+    for sym in DEEP:
+        m15_all = fixture(sym, "M15")
+        if m15_all is None:
+            continue
+        for bars_count in (1500, 2500, 5000):
+            for end_offset in (0, 700):
+                cut = int(m15_all.time[len(m15_all) - 1 - end_offset])
+                feed = FixtureFeed(cut)
+                dp = FakeDP(feed)
+                m15 = feed.rates(sym, "M15", bars_count)
+                ctx0 = f"{sym} n={bars_count} end-{end_offset}"
+                runs = (
+                    ("TREND_FVG", lambda: test_trend_fvg.backtest_strategy_a_trend_fvg(dp, sym, bars_count),
+                     lambda: inst.research(sym, m15, "TREND_FVG", exact=True)),
+                    ("MTF_MOMENTUM", lambda: test_mtf_momentum.backtest_mtf_institutional(dp, sym, bars_count),
+                     lambda: inst.research(sym, m15, "MTF_MOMENTUM", exact=True, h1=feed.rates(sym, "H1", int(bars_count / 3)),
+                                           d1=feed.rates(sym, "D1", 60))),
+                    ("SESSION_RANGE", lambda: test_session_target.test_session_range_target(dp, sym, bars_count),
+                     lambda: inst.research(sym, m15, "SESSION_RANGE", exact=True)),
+                    ("ULTIMATE", lambda: test_ultimate.test_ultimate_institutional(dp, sym, bars_count),
+                     lambda: inst.research(sym, m15, "ULTIMATE", exact=True)),
+                    ("SNIPER", lambda: optimize_test.run_sniper_backtest(dp, sym, bars_count),
+                     lambda: inst.research(sym, m15, "SNIPER", exact=True)),
+                )
+                for name, repo_run, sharx_run in runs:
+                    r, st = repo_run(), sharx_run()
+                    rt = r["trades"].to_dict("records") if r else []
+                    ctx = f"{ctx0} {name}"
+                    if name == "SESSION_RANGE":
+                        compare(ctx, rt, st, lambda y: {"idx": y.index, "dir": "BUY" if y.direction > 0 else "SELL", "entry": y.entry,
+                                                        "sl": y.stop_now, "tp": y.tp2, "mid_target": y.notes["mid"], "sl_pips": y.sl_pips,
+                                                        "rr_ratio": y.notes["rr"], "status": y.status, "pnl_r": y.r,
+                                                        "be_activated": y.be_index is not None})
+                    elif name == "ULTIMATE":
+                        compare(ctx, rt, st, lambda y: {"idx": y.index, "dir": "BUY" if y.direction > 0 else "SELL", "entry": y.entry,
+                                                        "sl": y.stop_now, "tp2": y.tp2, "target_lock": y.notes["lock"], "sl_pips": y.sl_pips,
+                                                        "status": y.status, "pnl_r": y.r, "locked": y.be_index is not None})
+                    else:
+                        compare(ctx, rt, st, lambda y, nm=name: tp12_fields(y, nm))
+                    report(ctx, r, st)
+                # test_loss_fixes reads 2000 M15, 700 H1 bars whatever bars_count is: once per cut
+                if bars_count == 2500:
+                    capture.captured.clear()
+                    test_loss_fixes.test_optimized_engine(dp, [sym])
+                    rt = capture.captured[0] if capture.captured else []
+                    st = inst.research(sym, feed.rates(sym, "M15", 2000), "OPTIMIZED", exact=True, h1=feed.rates(sym, "H1", 700))
+                    compare(f"{ctx0} OPTIMIZED", rt, st, lambda y: {
+                        "entry_index": y.index, "direction": "BUY" if y.direction > 0 else "SELL", "entry_price": y.entry,
+                        "stop_loss": y.stop_now, "take_profit_1": y.tp1, "take_profit_2": y.tp2, "one_r": y.one_r, "sl_pips": y.sl_pips,
+                        "status": y.status, "pnl_r": y.r, "tp1_hit": y.tp1_index is not None,
+                        "be_activated": y.be_index is not None})
+        h1_all = fixture(sym, "H1")
+        if h1_all is not None:
+            for count_h1 in (800, 1500):
+                for end_offset in (0, 200):
+                    cut = int(h1_all.time[len(h1_all) - 1 - end_offset])
+                    feed = FixtureFeed(cut)
+                    dp = FakeDP(feed)
+                    r = test_h1_engine.test_h1_institutional(dp, sym, count_h1)
+                    st = inst.h1_flow(sym, feed.rates(sym, "H1", count_h1), exact=True)
+                    ctx = f"{sym} H1 n={count_h1} end-{end_offset} H1_FLOW"
+                    compare(ctx, r["trades"].to_dict("records") if r else [], st, lambda y: tp12_fields(y, "H1_FLOW"))
+                    report(ctx, r, st)
+    return rep.done(f"({trades_total} trades compared)")
+
+
+def run_scalp_bt():
+    """test_3_be_modes.simulate_mode (one symbol, one mode) and app.institutional.scalp_backtest(..., exact=True) for the
+    "today" of several cuts (each day of the M1 bars): trades, wins, losses, break-evens and the net R."""
+    rep = Report("scalpbt")
+    days = 0
+    for sym in DEEP:
+        m1_all = fixture(sym, "M1")
+        if m1_all is None:
+            continue
+        test_3_be_modes.SCALP_SYMBOLS = [sym]
+        day = m1_all.time // 86400
+        for d in np.unique(day)[1:]:
+            idx = np.nonzero(day == d)[0]
+            for cut in {int(m1_all.time[idx[len(idx) // 2]]), int(m1_all.time[idx[-1]])}:
+                feed = FixtureFeed(cut)
+                dp = FakeDP(feed)
+                days += 1
+                for mode in inst.SCALP_BE_MODES:
+                    r = test_3_be_modes.simulate_mode(dp, mode)
+                    st = [x for x in inst.scalp_backtest(sym, feed.rates(sym, "M1", 2500), feed.rates(sym, "M5", 800),
+                                                         feed.rates(sym, "M15", 400), mode, exact=True)]
+                    ctx = f"{sym} cut={datetime.fromtimestamp(cut, timezone.utc):%m-%d %H:%M} {mode}"
+                    rep.check("trades", r["trades"], len(st), ctx)
+                    rep.check("wins", r["wins"], sum(1 for x in st if x.pnl > 0), ctx)
+                    rep.check("losses", r["losses"], sum(1 for x in st if x.pnl < 0), ctx)
+                    rep.check("bes", r["bes"], sum(1 for x in st if x.pnl == 0), ctx)
+                    rep.check("net_r", r["net_r"], round(sum(x.pnl for x in st), 2), ctx)
+    return rep.done(f"({days} days × 3 modes)")
+
+
 if __name__ == "__main__":
     m5 = fixture("EURUSD", "M5")
     m1 = fixture("EURUSD", "M1")
@@ -393,4 +549,8 @@ if __name__ == "__main__":
         fails += run_gates(scalp_cuts[::4])
     if "backtest" in PARTS:
         fails += run_backtest()
+    if "research" in PARTS:
+        fails += run_research()
+    if "scalpbt" in PARTS:
+        fails += run_scalp_bt()
     print("TOTAL DIFFERENCES:", fails)

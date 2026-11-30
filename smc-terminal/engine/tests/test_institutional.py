@@ -207,7 +207,7 @@ def test_each_strategy_keeps_its_own_settings_and_database(store):
     assert training.active("EURUSD", "15m")[2] == training.default_params("15m")
     assert (store / "training.db").exists() and (store / "training-institutional.db").exists()
     sizes = [training.grid_size("15m", level, "institutional") for level in range(3)]
-    assert sizes == [6, 12, 24]
+    assert sizes == [6 + 7, 12 + 7, 24 + 7]  # the backtester's two strategies × settings, plus the 7 research strategies
     assert all(p.follows_rule for level in range(3) for p in training._grid("15m", level, "institutional"))
 
 

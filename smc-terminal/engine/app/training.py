@@ -138,7 +138,7 @@ class Params:
         TP2 beyond. Settings of earlier versions skipped breaks (filters, one scale, minimum reward) or used other
         targets; they are no longer used. The institutional method follows the repository's backtester."""
         if self.method == "institutional":
-            return self.strategy in institutional.BT_STRATEGIES and self.breakeven in institutional.BE_MODES
+            return self.strategy in institutional.ALL_STRATEGIES and self.breakeven in institutional.BE_MODES
         return (self.scope == "both" and self.kinds == "all" and self.zone == "fvg" and self.target == "tp12"
                 and self.min_rr <= 0 and not self.pd_filter and not self.trend_filter and self.confluence == "none"
                 and self.mtf == "none" and self.hold <= 0)
@@ -656,10 +656,23 @@ def pattern_signals(bars: Bars, p: Params, r: smc.SmcResult | None = None, align
 
 
 INST_STATUS = {"open": "open", "LOSS": "loss", "BE": "be", "WIN_BE": "win", "WIN_HALF": "win", "WIN_FULL": "win",
-               "TIMEOUT": "timeout"}
-INST_EXIT = {"LOSS": "stop loss", "BE": "stop sudah di entry (+1R) lalu kena: break-even",
+               "TIMEOUT": "timeout", "WIN": "win", "SESSION_CLOSE": "timeout", "PROFIT_TRAIL": "win", "TP_MAX": "win"}
+INST_EXIT = {"LOSS": "stop loss", "BE": "stop sudah di entry lalu kena: break-even",
              "WIN_BE": "TP1 (50%), sisa ditutup di entry (BE)", "WIN_HALF": "TP1 (50%), sisa kena stop awal",
-             "WIN_FULL": "TP1 (50%) lalu TP2", "TIMEOUT": "24 candle tanpa SL/TP2: ditutup di harga pasar"}
+             "WIN_FULL": "TP1 (50%) lalu TP2", "TIMEOUT": "{limit} tanpa SL/TP: ditutup di harga pasar",
+             "WIN": "target: sisi lain range Asia", "SESSION_CLOSE": "16:00 UTC / 28 candle: ditutup di harga pasar",
+             "PROFIT_TRAIL": "trailing stop (EMA21) kena dengan profit", "TP_MAX": "target 3,5R"}
+SINGLE_TARGET = ("SESSION_RANGE", "ULTIMATE")  # one target, no TP1 half
+
+
+def _time_limit(strategy: str) -> str:
+    if strategy == "H1_FLOW":
+        return f"{institutional._TP12['H1_FLOW'][2]} candle H1"
+    if strategy == "ULTIMATE":
+        return f"{institutional.ULTIMATE_LIMIT} candle"
+    if strategy in institutional._TP12:
+        return f"{institutional._TP12[strategy][2]} candle"
+    return f"{institutional.BT_TIMEOUT} candle"
 
 
 def institutional_signals(bars: Bars, p: Params, symbol: str | None, align: np.ndarray | None = None) -> list[Signal]:
@@ -668,8 +681,11 @@ def institutional_signals(bars: Bars, p: Params, symbol: str | None, align: np.n
     signal bar."""
     if not symbol or not institutional.supported(symbol):
         raise LabInvalid(f"Strategi institusional tidak tersedia untuk {symbol or 'aset ini'} (hanya 28 pair forex, emas, perak).")
-    trades = institutional.backtest(symbol, bars, institutional.hourly(bars), institutional.daily(bars), p.strategy,
-                                    min_rr=p.min_rr, require_killzone=p.killzone, breakeven=p.breakeven)
+    if p.strategy in institutional.RESEARCH:  # a research script's strategy: its own fixed rules
+        trades = institutional.research(symbol, bars, p.strategy)
+    else:
+        trades = institutional.backtest(symbol, bars, institutional.hourly(bars), institutional.daily(bars), p.strategy,
+                                        min_rr=p.min_rr, require_killzone=p.killzone, breakeven=p.breakeven)
     return [inst_signal(a, p, symbol, align) for a in trades]
 
 
@@ -677,26 +693,36 @@ def inst_signal(a: institutional.Trade, p: Params, symbol: str, align: np.ndarra
     """A backtester trade as a training signal (filled at the close of its signal bar)."""
     pip = institutional.pip_size(symbol)
     be = a.be_index if a.be_index is not None else (a.tp1_index if "stop" in a.notes else None)
+    single = a.strategy in SINGLE_TARGET
+    exit_text = INST_EXIT.get(a.status, "").format(limit=_time_limit(a.strategy))
     s = Signal(a.direction, a.strategy, "institutional", a.index, float(a.entry), float(a.stop), float(a.tp2),
                status=INST_STATUS[a.status], manage="institutional", opened=a.index, closed=a.closed,
                exit=None if a.exit is None else float(a.exit), r=None if a.r is None else float(a.r),
-               reason=a.reason + (f" → {INST_EXIT[a.status]}" if a.status in INST_EXIT else ""),
-               align=None if align is None else float(align[a.index]) * a.direction, tp1=float(a.tp1),
+               reason=a.reason + (f" → {exit_text}" if exit_text else ""),
+               align=None if align is None else float(align[a.index]) * a.direction, tp1=None if single else float(a.tp1),
                level=None if a.level is None else float(a.level), tp1_hit=a.tp1_index, fill="close", take="both")
     s.be_hit = be
+    if a.strategy == "ULTIMATE":  # its stop locks +0.2R (then trails EMA21), not entry + spread
+        be_price = a.entry + a.direction * (a.sl_pips * institutional.ULTIMATE_LOCK[1] * pip)
+    else:
+        be_price = a.entry + a.direction * institutional.SPREAD_PIPS * pip
+    tp1_r = institutional._TP12[a.strategy][0] if a.strategy in institutional._TP12 else p.min_rr
     s.inst = {"oneR": float(a.one_r), "slPips": float(a.sl_pips), "strategy": a.strategy, "breakeven": p.breakeven,
-              "minRr": float(p.min_rr), "killzone": bool(p.killzone), "status": a.status,
-              "pnl": None if a.pnl is None else float(a.pnl),
-              "bePrice": float(a.entry + a.direction * institutional.SPREAD_PIPS * pip)}
+              "minRr": float(tp1_r), "killzone": bool(p.killzone), "status": a.status,
+              "pnl": None if a.pnl is None else float(a.pnl), "bePrice": float(be_price)}
+    keep = {k: float(v) for k, v in a.notes.items() if k in ("mid", "rr", "lock")}
+    if keep:
+        s.inst["notes"] = keep  # what the research strategy needs to advance the trade on its own (resume)
     return s
 
 
 def inst_trade(row: dict, index: int) -> institutional.Trade:
     """A journal row back as a backtester trade at its signal bar `index` (to advance it on its own)."""
     x = row.get("inst") or {}
+    tp1 = row["tp1"] if row.get("tp1") is not None else row["target"]  # one-target strategies store no TP1
     return institutional.Trade(int(row["direction"]), row.get("kind") or x.get("strategy") or "MTF_TREND", index,
-                               float(row["entry"]), float(row["stop"]), float(row["tp1"]), float(row["target"]),
-                               float(x["oneR"]), float(x["slPips"]), "")
+                               float(row["entry"]), float(row["stop"]), float(tp1), float(row["target"]),
+                               float(x["oneR"]), float(x["slPips"]), "", notes=dict(x.get("notes") or {}))
 
 
 def inst_report(sigs: list[Signal], split_t: int, times: np.ndarray) -> dict:
@@ -707,7 +733,8 @@ def inst_report(sigs: list[Signal], split_t: int, times: np.ndarray) -> dict:
         return institutional.summary(closed)
     oos = [x for x in sigs if times[x.created] >= split_t]
     return {"all": rep_of(sigs), "outOfSample": rep_of(oos),
-            "strategies": {name: metrics([x for x in sigs if x.kind == name]) for name in institutional.BT_STRATEGIES}}
+            "strategies": {name: metrics([x for x in sigs if x.kind == name]) for name in institutional.ALL_STRATEGIES
+                           if any(x.kind == name for x in sigs)}}
 
 
 def pattern_json(s: Signal, times: np.ndarray) -> dict | None:
@@ -852,9 +879,11 @@ def _pattern_grid(tf_key: str, level: int = 0):
 
 
 def _institutional_grid(level: int = 0):
-    """The new strategy's settings — the rules stay the repository's; tuned: its two strategies (MTF_TREND,
-    SESSION_TARGET) and the three break-even modes of its research (+1R, only after TP1, none); level 1 adds TP1 at
-    1.8R (its scalper and research) besides 2R; level 2 also trades outside the peak windows (6 → 12 → 24 settings)."""
+    """The new strategy's settings — the rules stay the repository's. Every strategy it backtests: the backtester's
+    MTF_TREND and SESSION_TARGET with the three break-even modes of its research (+1R, only after TP1, none), and the
+    strategies of its research scripts (TREND_FVG, MTF_MOMENTUM, H1_FLOW, SESSION_RANGE, ULTIMATE, OPTIMIZED, SNIPER),
+    each with its own fixed rules; level 1 adds TP1 at 1.8R (its scalper and research) besides 2R to the backtester's
+    two; level 2 also lets those two trade outside the peak windows (6 + 7 → 12 + 7 → 24 + 7 settings)."""
     base = institutional_params()
     rrs, zones = (base.min_rr,), (True,)
     if level >= 1:
@@ -863,6 +892,8 @@ def _institutional_grid(level: int = 0):
         zones = (True, False)
     for name, be, rr, kz in itertools.product(institutional.BT_STRATEGIES, institutional.BE_MODES, rrs, zones):
         yield replace(base, strategy=name, breakeven=be, min_rr=rr, killzone=kz)
+    for name in institutional.RESEARCH:
+        yield replace(base, strategy=name)
 
 
 def grid_size(tf_key: str, level: int = 0, method: str = "smc") -> int:
@@ -1850,12 +1881,38 @@ def _meetings(a: list[Signal], b: list[Signal], last: int) -> tuple[dict, dict, 
     return summary, met_a, met_b
 
 
-def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int | None = None) -> dict:
+def _scalp_stats(inst: instruments.Instrument, m15: Bars) -> dict | None:
+    """The repository's M1 scalper simulation (test_3_be_modes.py, break-even after TP1) on SHARX's last days of M1
+    bars; None when the M1 / M5 bars cannot be loaded. flatShare: the M1 bars without a range (high = low), which the
+    scalper cannot read (the free feed gives one price a minute for some majors)."""
+    try:
+        m1, m5 = history(inst, "1m"), history(inst, "5m")
+    except EngineError:
+        return None
+    if m1 is None or m5 is None or len(m1) < 200:
+        return None
+    m1 = closed_bars(m1, "1m")
+    trades = institutional.scalp_backtest(inst.symbol, m1, closed_bars(m5, "5m"), m15, "TP1_THEN_BE")
+    closed = [x for x in trades if x.r is not None]
+    rs = [x.r for x in closed]
+    wins = sum(1 for x in rs if x > 0)
+    gw, gl = sum(x for x in rs if x > 0), -sum(x for x in rs if x < 0)
+    return {"trades": len(closed), "wins": wins, "winRate": round(wins / len(rs), 4) if rs else None,
+            "expectancyR": round(float(np.mean(rs)), 3) if rs else None, "totalR": round(float(sum(rs)), 2),
+            "profitFactor": round(gw / gl, 2) if gl else (None if not gw else 99.0),
+            "from": int(m1.time[0]), "to": int(m1.time[-1]), "beMode": "TP1_THEN_BE",
+            "flatShare": round(float(np.mean(m1.high - m1.low <= 0)), 4)}
+
+
+def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int | None = None,
+            inst_strategy: str | None = None) -> dict:
     """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same closed candles of one pair, each with its
     own learned setting: their trades (live journal rows in place of their re-simulated twins, as on the training
     chart), their statistics side by side, where they held positions at the same time and one journal
     of both. The statistics are the simulations on these candles; live rows are the journal actually recorded.
-    Where the two held positions at the same time: _meetings."""
+    Where the two held positions at the same time: _meetings. `inst_strategy`: one of the repository's strategies to
+    draw instead of the active one (its own rules; live rows only for the active one). Every one of its strategies is
+    also measured on the same candles ("strategies"), and its M1 scalper on the last days of M1 bars ("scalper")."""
     inst = instruments.resolve(symbol)
     if not strategy.covers(inst.symbol) or tf != strategy.INSTITUTIONAL_TF:
         raise LabInvalid(f"Perbandingan strategi tersedia untuk 28 pair forex, emas dan perak di timeframe 15M "
@@ -1874,14 +1931,18 @@ def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int |
     atr = indicators.atr(bars.high, bars.low, bars.close, 14)
     word = {1: "bullish", -1: "bearish"}
     sides, sims, used = {}, {}, {}
+    chosen = inst_strategy if inst_strategy in institutional.ALL_STRATEGIES else None
     for method in METHODS:
         source, version, p = active(inst.symbol, tf, method)
         if method == "smc":
             p = replace(p, take="both")
+        elif chosen and chosen != p.strategy:  # another of the repository's strategies, as it runs there
+            source, version, p = "pilihan", 0, replace(institutional_params(), strategy=chosen)
         used[method] = p
         r = smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal) if method == "smc" else None
         sigs = signals(bars, p, r, align, symbol=inst.symbol)
-        live = _live_rows("WHERE symbol=? AND tf=? AND created_t >= ? AND created_t <= ?", (inst.symbol, tf, t0, t1), method)
+        live = (_live_rows("WHERE symbol=? AND tf=? AND created_t >= ? AND created_t <= ?", (inst.symbol, tf, t0, t1), method)
+                if source != "pilihan" else [])
         sims[method] = sigs
         sides[method] = {"source": source, "version": version, "params": asdict(p), "live": live,
                          "evidence": evidence(inst.symbol, tf, method),
@@ -1913,6 +1974,16 @@ def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int |
         journal += [{**row, "strategy": method} for row in trades]
         del info["live"]
     journal.sort(key=lambda row: (row["created_t"], row["strategy"]), reverse=True)
+    _, _, running = active(inst.symbol, tf, "institutional")
+    strategies = []
+    for name in institutional.ALL_STRATEGIES:  # every strategy of the repository on the same candles
+        q = used["institutional"] if name == used["institutional"].strategy else (
+            running if name == running.strategy else replace(institutional_params(), strategy=name))
+        xs = sims["institutional"] if name == used["institutional"].strategy else signals(bars, q, None, align, symbol=inst.symbol)
+        label, script = institutional.RESEARCH.get(name, (name.replace("_", " "), "backtester.py"))
+        strategies.append({"name": name, "label": label, "script": script, "params": asdict(q),
+                           "shown": name == used["institutional"].strategy, "active": name == running.strategy,
+                           "all": metrics(xs), "outOfSample": metrics([x for x in xs if t[x.created] >= split_t])})
     return {
         "instrument": inst.to_json(), "symbol": inst.symbol, "tf": tf, "strategy": strategy.current(),
         "symbols": list(institutional.SYMBOLS), "split": split_t, "contract": contract(inst),
@@ -1920,7 +1991,7 @@ def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int |
         "candles": [{"t": int(t[i]), "o": float(bars.open[i]), "h": float(bars.high[i]), "l": float(bars.low[i]),
                      "c": float(bars.close[i])} for i in range(len(bars))],
         "smc": sides["smc"], "institutional": sides["institutional"], "meetings": summary, "journal": journal,
-        "source": institutional.SOURCE,
+        "source": institutional.SOURCE, "strategies": strategies, "scalper": _scalp_stats(inst, bars),
     }
 
 

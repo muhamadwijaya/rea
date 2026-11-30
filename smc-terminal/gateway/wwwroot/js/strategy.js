@@ -8,6 +8,38 @@
 import { api, esc, fmtPrice } from './util.js';
 
 export const SOURCE_URL = 'https://github.com/karidasd/forex-institutional-scalper';
+// Every strategy of that repository (engine/app/institutional.py): what it trades, as written in the script it comes
+// from. The AI training tries all of them and keeps the best one per pair on out-of-sample data.
+const S = (label, from, arah, entry, sl, target, be, jam, waktu) => ({ label, from, arah, entry, sl, target, be, jam, waktu });
+export const INST_STRATEGY = {
+  MTF_TREND: S('MTF TREND', 'backtester.py', 'EMA9/21 + ZLEMA20 searah tren H1, bertahan 3 candle, ADX ≥ 18, di sisi EMA200, tidak menabrak pivot R1/S1 kemarin',
+    'close candle sinyal', 'swing 8 candle / 1,8 ATR (8–50 pip)', 'TP1 2R (50%), TP2 3,5R (setelan bisa TP1 1,8R)', 'sesuai setelan: +1R, setelah TP1, atau tanpa BE',
+    'London 07:00–10:30 & New York 12:30–15:00 UTC, 1 trade/hari', '24 candle'),
+  SESSION_TARGET: S('SESSION TARGET', 'backtester.py', 'sweep high/low range Asia (12–45 pip) lalu close kembali masuk range',
+    'close candle sinyal', 'di balik wick sweep ∓ 0,4 ATR (8–50 pip)', 'TP1 2R (50%), TP2 3,5R (setelan bisa TP1 1,8R)', 'sesuai setelan: +1R, setelah TP1, atau tanpa BE',
+    'London 07:00–10:30 & New York 12:30–15:00 UTC, 1 trade/hari', '24 candle'),
+  TREND_FVG: S('TREND FVG', 'test_trend_fvg.py', 'EMA20 > EMA50 > EMA200 (jual: kebalikannya), candle menyentuh EMA20 lalu close kembali di sisi tren',
+    'close candle sinyal', 'di balik low/high 3 candle & EMA50 ∓ 0,4 ATR (8–35 pip)', 'TP1 2R (50%), TP2 3,5R', 'SL ke entry + spread di +1R',
+    'jam 07–10 & 12–15 UTC, 1 trade/hari', '20 candle'),
+  MTF_MOMENTUM: S('MTF MOMENTUM', 'test_mtf_momentum.py', 'konsensus MTF (EMA9/21, ZLEMA20, tren H1) bertahan 3 candle, ADX ≥ 18, tidak menabrak pivot R1/S1',
+    'close candle sinyal', 'max(1,5 ATR, 12 pip) (10–45 pip)', 'TP1 1,8R (50%), TP2 3,2R', 'SL ke entry + spread di +1R', '07–16 UTC, 1 trade/hari', '24 candle'),
+  H1_FLOW: S('H1 FLOW', 'test_h1_engine.py', 'candle H1: EMA20 > EMA50 > EMA200, pullback ke EMA20, RSI 45–68 (jual: kebalikannya, RSI 32–55)',
+    'close candle H1', 'di balik candle sebelumnya & EMA50 ∓ 0,5 ATR (15–55 pip)', 'TP1 2R (50%), TP2 3,5R', 'SL ke entry + spread di +1R', 'jam 07–10 & 12–15 UTC', '48 candle H1'),
+  SESSION_RANGE: S('SESSION RANGE', 'test_session_target.py', 'range Asia 12–40 pip disapu lalu close kembali masuk dengan candle searah',
+    'close candle sinyal', 'di balik wick sweep ∓ 0,3 ATR (≥ 6 pip)', 'satu target: sisi lain range Asia ∓ 2 pip (≥ 1,5 × SL)', 'SL ke entry + spread saat harga separuh jalan ke target',
+    '07:00–09:30 UTC, 1 trade/hari', '28 candle atau 16:00 UTC'),
+  ULTIMATE: S('ULTIMATE', 'test_ultimate.py', 'EMA9 > EMA21 > EMA50 > EMA200, candle sebelumnya menyentuh EMA21, close kembali di sisi EMA9',
+    'close candle sinyal', 'di balik candle sebelumnya & EMA50 ∓ 0,4 ATR (8–35 pip)', 'satu target 3,5R', 'di +0,8R SL dikunci +0,2R lalu trailing EMA21 ∓ 0,3 ATR',
+    '07–15 UTC, 1 trade/hari', '36 candle'),
+  OPTIMIZED: S('OPTIMIZED', 'test_loss_fixes.py', 'konsensus MTF bertahan 3 candle, ADX ≥ 18, di sisi EMA200', 'close candle sinyal',
+    'swing 8 candle / 1,8 ATR (12–45 pip)', 'TP1 2R (50%), TP2 3,5R', 'SL ke entry + spread di +0,85R', 'London 07:00–10:30 & New York 12:30–14:59 UTC, 1 trade/hari', '28 candle'),
+  SNIPER: S('SNIPER', 'optimize_test.py', 'range Asia 10–50 pip disapu & ditolak (wick ≥ 30 %), dekat/di sisi EMA200 atau RSI < 42 / > 58',
+    'close candle sinyal', 'di balik sweep ∓ 0,5 ATR (8–40 pip)', 'TP1 1,8R (50%), TP2 3,5R', 'SL ke entry + spread di +1R', '07:00–09:30 & 12:00–14:30 UTC, 1 trade/hari', '28 candle'),
+  SCALP_M1: S('SCALPER M1', 'test_3_be_modes.py', 'spread ≤ 16 % ATR M5, ADX M5 ≥ 18, close > EMA9 > EMA21 M5, body ≥ 0,9 × range M1, tren M15 searah, lalu sweep 13 candle / micro-CHoCH',
+    'close candle M1', '3–6 pip', 'TP1 1,8R (50%), TP2 3R', 'SL ke entry + spread setelah TP1', 'semua jam, jeda 5 menit antar scalp', '20 candle M1'),
+};
+/** One line: what a repository strategy trades. */
+export const instRuleText = (x) => `${x.arah}; entry ${x.entry}; SL ${x.sl}; ${x.target}; break-even: ${x.be}; ${x.jam}; tutup ${x.waktu}`;
 let state = null;  // GET /api/strategy: { strategy, choices, institutional: { symbols, tf, source } }
 let loading = null;
 
@@ -69,7 +101,7 @@ function injectStyle() {
 
 const CHOICE_TEXT = {
   smc: 'Aturan SMC SHARX: setiap BOS / CHoCH → entry di area FVG, SL ATR band, TP1 puncak break, TP2 lanjutan. Semua aset & timeframe.',
-  institutional: 'Teknik repo forex-institutional-scalper: arus dana 8 mata uang, ADR, sesi & killzone, D1/H4/H1, sweep likuiditas, VWAP, CHoCH, FVG, divergensi RSI, scalper 6 gerbang; training AI = backtester MTF_TREND / SESSION_TARGET. Hanya 28 pair forex + emas & perak (training di 15M); aset lain tetap SMC.',
+  institutional: 'Teknik repo forex-institutional-scalper: arus dana 8 mata uang, ADR, sesi & killzone, D1/H4/H1, sweep likuiditas, VWAP, CHoCH, FVG, divergensi RSI, scalper 6 gerbang; training AI memakai semua 9 strategi backtest repo (MTF TREND, SESSION TARGET, TREND FVG, MTF MOMENTUM, H1 FLOW, SESSION RANGE, ULTIMATE, OPTIMIZED, SNIPER) dan memilih yang terbaik per pair. Hanya 28 pair forex + emas & perak (training di 15M); aset lain tetap SMC.',
 };
 
 /** The ⚙ PENGATURAN button and its panel in the top bar. */

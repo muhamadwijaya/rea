@@ -5,6 +5,7 @@
 // a position at the same time; and one journal of both (a row puts both charts on that trade).
 import { api, esc, fmtPrice } from './util.js';
 import { SmcChart } from './smc-chart.js';
+import { INST_STRATEGY } from './strategy.js';
 
 const PREF = 'sharx.compare';
 const STRUCTURE = { swing: true, internal: true, pivots: false, ob: false, fvg: false, eq: false, liquidity: false, zones: false, ema: false, plan: false };
@@ -46,6 +47,10 @@ const STYLE = `
 .cmp-journal tbody tr { cursor: pointer; }
 .cmp-journal tbody tr:hover { background: var(--accent-bg); }
 .cmp-journal tr.new td:nth-child(2) { color: var(--accent-2); }
+.cmp-strats tr.sel td { background: var(--accent-bg); }
+.cmp-strats td:first-child { text-align: left; }
+.cmp-strats .btn { padding: 2px 7px; font-size: 9.5px; }
+.cmp table td.down { color: var(--bear); font-weight: 700; }
 .cmp-legend { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 10px; }
 `;
 
@@ -104,47 +109,81 @@ function statsHtml(d) {
     ${row('Entry di killzone London / NY', pct(a.killzoneShare), pct(b.killzoneShare))}
     ${row('Jurnal live (trade virtual tercatat)', `${pct(la.winRate)} <small>${la.trades} selesai · ${la.open} terbuka · ${la.pending} menunggu</small>`,
     `${pct(lb.winRate)} <small>${lb.trades} selesai · ${lb.open} terbuka</small>`)}
-    ${row('Setelan dipakai', `${d.smc.source} v${d.smc.version}`, `${d.institutional.source} v${d.institutional.version} · ${esc(d.institutional.params.strategy || '')}`)}
+    ${row('Setelan dipakai', `${d.smc.source} v${d.smc.version}`, d.institutional.source === 'pilihan'
+    ? `${esc(INST_STRATEGY[d.institutional.params.strategy]?.label || d.institutional.params.strategy)} <small>dipilih untuk dilihat, setelan bawaan repo</small>`
+    : `${d.institutional.source} v${d.institutional.version} · ${esc(INST_STRATEGY[d.institutional.params.strategy]?.label || d.institutional.params.strategy || '')}`)}
   </tbody></table>`;
+}
+
+/** The shown repository strategy's rules; the backtester's two follow their tuned setting (TP1, break-even, hours). */
+function newRules(pb) {
+  const x = INST_STRATEGY[pb.strategy] || INST_STRATEGY.MTF_TREND;
+  if (pb.strategy !== 'MTF_TREND' && pb.strategy !== 'SESSION_TARGET') return x;
+  return { ...x, target: `TP1 ${num(pb.min_rr, 2)}R (50%), TP2 ${num(pb.min_rr * 1.75, 2)}R`, be: BE_TEXT[pb.breakeven] || pb.breakeven,
+    jam: pb.killzone ? 'London 07:00–10:30 & New York 12:30–15:00 UTC, 1 trade/hari' : 'semua jam, 1 trade/hari', waktu: `${pb.hold || 24} candle` };
 }
 
 /** What the difference does to the chart, with the numbers measured on these candles. */
 function impactHtml(d) {
   const a = d.smc.stats, b = d.institutional.stats, pa = d.smc.params, pb = d.institutional.params;
-  const hold = pb.hold || 24;
+  const x = newRules(pb);
   const items = [
-    `<b>Jumlah kotak trade:</b> chart lama ${a.filled} posisi dari ${a.signals} setup (${a.statuses.cancelled} setup batal tampil sebagai area saja), chart baru ${b.filled} posisi${b.filled < a.filled ? ' — jauh lebih sepi karena banyak filter dan maksimal 1 trade per hari' : ''}.`,
-    `<b>Garis struktur:</b> chart lama menggambar ${d.smc.breaks.length} BOS/CHoCH (swing & internal); setiap patahan jadi dasar setup. Chart baru tidak menggambar BOS/CHoCH karena arah trade-nya dari tren M15 + H1, EMA200 dan pivot harian${pb.strategy === 'SESSION_TARGET' ? ', atau sweep range Asia' : ''}.`,
-    `<b>Garis entry:</b> lama memasang BUY/SELL LIMIT di area FVG (tanpa FVG: order block) dan menunggu harga kembali rata-rata ${num(a.waitBars)} candle (${pct(a.fillRate)} setup terisi); baru masuk langsung di close candle sinyal, jadi kotaknya mulai tepat di candle itu.`,
-    `<b>Kotak merah (SL):</b> lama rata-rata ${num(a.slPips)} pip (${num(a.slAtr, 2)}× ATR, dari ATR band ${num(pa.sl_atr, 2)}×), baru ${num(b.slPips)} pip (${num(b.slAtr, 2)}× ATR, dibatasi 8–50 pip seperti repo)${a.slPips != null && b.slPips != null ? ` — kotak merah ${b.slPips > a.slPips ? 'baru lebih lebar' : 'lama lebih lebar'}` : ''}.`,
-    `<b>Kotak hijau (target):</b> lama TP1 di puncak/lembah leg BOS/CHoCH (rata-rata ${num(a.rrTp1, 2)}R) lalu TP2 +${num(pa.ext, 3)}× leg (${num(a.rrTarget, 2)}R); baru selalu TP1 ${num(pb.min_rr, 2)}R dan TP2 ${num(pb.min_rr * 1.75, 2)}R, jadi tinggi kotak hijaunya seragam terhadap SL.`,
-    `<b>Panjang kotak:</b> lama rata-rata ${num(a.holdHours)} jam${pa.hold > 0 ? ` (ditutup paksa setelah ${pa.hold} candle)` : ' tanpa batas waktu'}; baru rata-rata ${num(b.holdHours)} jam karena ditutup paksa setelah ${hold} candle (${num(hold / 4)} jam) — label WAKTU.`,
-    `<b>Break-even:</b> lama memindah SL ke entry setelah TP1; baru: ${BE_TEXT[pb.breakeven] || pb.breakeven}. Keluar di titik itu berlabel BE (${a.all.breakevens} di lama, ${b.all.breakevens} di baru).`,
-    `<b>Jam muncul:</b> ${pct(b.killzoneShare)} entry baru di killzone London/NY${pb.killzone ? ' (filter wajib)' : ''}; lama ${pct(a.killzoneShare)} karena tidak memakai filter jam.`,
+    `<b>Jumlah kotak trade:</b> chart lama ${a.filled} posisi dari ${a.signals} setup (${a.statuses.cancelled} setup batal tampil sebagai area saja), chart baru ${b.filled} posisi${b.filled < a.filled ? ` — lebih sepi karena syarat entry ${esc(x.label)} lebih ketat` : ''}.`,
+    `<b>Garis struktur:</b> chart lama menggambar ${d.smc.breaks.length} BOS/CHoCH (swing & internal); setiap patahan jadi dasar setup. Chart baru (${esc(x.label)}) tidak menggambar BOS/CHoCH karena arah trade-nya dari: ${esc(x.arah)}.`,
+    `<b>Garis entry:</b> lama memasang BUY/SELL LIMIT di area FVG (tanpa FVG: order block) dan menunggu harga kembali rata-rata ${num(a.waitBars)} candle (${pct(a.fillRate)} setup terisi); baru masuk langsung di ${esc(x.entry)}, jadi kotaknya mulai tepat di candle itu.`,
+    `<b>Kotak merah (SL):</b> lama rata-rata ${num(a.slPips)} pip (${num(a.slAtr, 2)}× ATR, dari ATR band ${num(pa.sl_atr, 2)}×), baru ${num(b.slPips)} pip (${num(b.slAtr, 2)}× ATR; aturannya ${esc(x.sl)})${a.slPips != null && b.slPips != null ? ` — kotak merah ${b.slPips > a.slPips ? 'baru lebih lebar' : 'lama lebih lebar'}` : ''}.`,
+    `<b>Kotak hijau (target):</b> lama TP1 di puncak/lembah leg BOS/CHoCH (rata-rata ${num(a.rrTp1, 2)}R) lalu TP2 +${num(pa.ext, 3)}× leg (${num(a.rrTarget, 2)}R); baru ${esc(x.target)} (rata-rata ${num(b.rrTarget, 2)}R).`,
+    `<b>Panjang kotak:</b> lama rata-rata ${num(a.holdHours)} jam${pa.hold > 0 ? ` (ditutup paksa setelah ${pa.hold} candle)` : ' tanpa batas waktu'}; baru rata-rata ${num(b.holdHours)} jam, ditutup paksa setelah ${esc(x.waktu)} (label WAKTU).`,
+    `<b>Break-even:</b> lama memindah SL ke entry setelah TP1; baru: ${esc(x.be)}. Keluar di titik itu berlabel BE (${a.all.breakevens} di lama, ${b.all.breakevens} di baru).`,
+    `<b>Jam muncul:</b> ${pct(b.killzoneShare)} entry baru di killzone London/NY (aturannya: ${esc(x.jam)}); lama ${pct(a.killzoneShare)} karena tidak memakai filter jam.`,
   ];
-  if (!b.filled) items.push(`<b>Tidak ada trade baru:</b> strategi baru tidak membuka posisi di ${esc(d.symbol)} pada data ini.${d.symbol.startsWith('XA')
-    ? ' Untuk emas dan perak, batas SL 8–50 pip dari backtester repo tidak diskalakan, sehingga hampir semua setup ditolak (dipertahankan seperti repo).' : ' Filternya (tren MTF, pivot, killzone, satu trade sehari) tidak terpenuhi.'}`);
+  if (!b.filled) items.push(`<b>Tidak ada trade baru:</b> ${esc(x.label)} tidak membuka posisi di ${esc(d.symbol)} pada data ini.${d.symbol.startsWith('XA')
+    ? ' Untuk emas dan perak, batas SL dalam pip dari skrip repo tidak diskalakan, sehingga hampir semua setup ditolak (dipertahankan seperti repo).' : ' Syarat entry-nya tidak terpenuhi di periode ini.'} Coba strategi repo lain di tabel SEMUA STRATEGI REPO.`);
   return `<ul class="cmp-impact">${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
 }
 
 function rulesHtml(d) {
-  const pa = d.smc.params, pb = d.institutional.params, hold = pb.hold || 24;
+  const pa = d.smc.params, pb = d.institutional.params, x = newRules(pb);
   const rows = [
     ['Aset & timeframe', 'Semua aset, semua timeframe', '28 pair forex, emas & perak; 15M (aset/TF lain tetap memakai SMC)'],
-    ['Dasar arah', `Struktur: setiap BOS / CHoCH swing & internal (pivot ${pa.swing}/${pa.internal}), tanpa skip`,
-      pb.strategy === 'SESSION_TARGET' ? 'SESSION TARGET: sweep high/low range Asia lalu kembali ke dalam range' : 'MTF TREND: tren M15 searah H1, di sisi EMA200, menembus pivot harian R1/S1'],
-    ['Entry', `Limit di area FVG (tanpa FVG: order block); kedaluwarsa ${pa.expiry} candle; batal bila struktur berbalik`, 'Langsung di close candle sinyal'],
-    ['Stop loss', `ATR band ${num(pa.sl_atr, 2)}×`, 'Dari setup, dibatasi 8–50 pip (backtester repo)'],
-    ['Target', `TP1 puncak/lembah leg (50% ditutup), TP2 +${num(pa.ext, 3)}× leg`, `TP1 ${num(pb.min_rr, 2)}R (50% ditutup), TP2 ${num(pb.min_rr * 1.75, 2)}R`],
-    ['Break-even', 'SL ke entry setelah TP1', BE_TEXT[pb.breakeven] || pb.breakeven],
-    ['Filter jam', 'Tidak ada (24 jam)', pb.killzone ? 'Hanya killzone London 07:00–10:30 & New York 12:30–15:00 UTC' : 'Semua jam'],
-    ['Batas waktu', pa.hold > 0 ? `${pa.hold} candle` : 'Tidak ada', `${hold} candle (${num(hold / 4)} jam)`],
-    ['Frekuensi', 'Satu posisi sekaligus; setup baru di setiap patahan', 'Satu posisi sekaligus, maksimal 1 trade per hari'],
-    ['Belajar AI', 'Tuner SMC: pivot, ATR band, target, cakupan swing/internal', 'Tuner: strategi × mode break-even (+ TP1 1,8R, killzone mati)'],
+    ['Strategi', 'Aturan SMC SHARX', `${x.label} (${x.from})`],
+    ['Dasar arah', `Struktur: setiap BOS / CHoCH swing & internal (pivot ${pa.swing}/${pa.internal}), tanpa skip`, x.arah],
+    ['Entry', `Limit di area FVG (tanpa FVG: order block); kedaluwarsa ${pa.expiry} candle; batal bila struktur berbalik`, `Langsung di ${x.entry}`],
+    ['Stop loss', `ATR band ${num(pa.sl_atr, 2)}×`, x.sl],
+    ['Target', `TP1 puncak/lembah leg (50% ditutup), TP2 +${num(pa.ext, 3)}× leg`, x.target],
+    ['Break-even', 'SL ke entry setelah TP1', x.be],
+    ['Filter jam & frekuensi', 'Tidak ada (24 jam); satu posisi sekaligus, setup baru di setiap patahan', `${x.jam}; satu posisi sekaligus`],
+    ['Batas waktu', pa.hold > 0 ? `${pa.hold} candle` : 'Tidak ada', x.waktu],
+    ['Belajar AI', 'Tuner SMC: pivot, ATR band, target, cakupan swing/internal',
+      'Tuner mencoba ke-9 strategi repo (+ mode break-even & TP1 untuk MTF TREND / SESSION TARGET) dan memakai yang terbaik di data uji per pair'],
   ];
   return `<table class="co-table cmp-rules"><thead><tr><th>Aspek</th><th>${NAME.smc}</th><th>${NAME.institutional}</th></tr></thead><tbody>
     ${rows.map(([k, x, y]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(x)}</td><td>${esc(y)}</td></tr>`).join('')}</tbody></table>
     <div class="note">Sumber strategi baru: <a href="${esc(d.source)}" target="_blank" rel="noopener">karidasd/forex-institutional-scalper</a>. Setelan aktif tiap strategi bisa berbeda dari tabel ini setelah training AI meng-upgrade-nya (lihat "Setelan dipakai").</div>`;
+}
+
+/** Every strategy of the repository on the same candles, and its M1 scalper on the last days of M1 bars. */
+function strategiesHtml(d) {
+  const rows = (d.strategies || []).map((x) => {
+    const r = INST_STRATEGY[x.name] || { label: x.label, from: x.script };
+    const m = x.all, o = x.outOfSample;
+    return `<tr class="${x.shown ? 'sel' : ''}"><td><b>${esc(r.label)}</b>${x.active ? ' <span class="tag bull" title="Strategi yang dipakai training AI untuk pair ini sekarang">AKTIF</span>' : ''}${x.shown ? ' <span class="tag info">DI CHART</span>' : ''}<small>${esc(r.from)}</small></td>
+      <td>${m.trades}</td><td>${pct(m.winRate)}</td><td class="${m.expectancyR > 0 ? 'up' : m.expectancyR < 0 ? 'down' : ''}">${rr(m.expectancyR)}</td><td>${rr(m.totalR)}</td>
+      <td>${num(m.profitFactor, 2)}</td><td>${o.trades ? `${pct(o.winRate)} · ${rr(o.expectancyR)}` : '–'}<small>${o.trades} trade</small></td>
+      <td>${x.shown ? '' : `<button class="btn" data-show="${esc(x.name)}" title="Gambar strategi ini di chart bawah">TAMPILKAN</button>`}</td></tr>`;
+  }).join('');
+  const sc = d.scalper, sx = INST_STRATEGY.SCALP_M1;
+  const why = !sc || sc.trades ? '' : sc.flatShare >= 0.5
+    ? `Tidak ada trade: ${pct(sc.flatShare)} candle M1 dari sumber data gratis datar (high = low, satu harga per menit), jadi body, sweep dan micro-CHoCH M1 tidak terbaca. Scalper ini butuh candle broker (MT5) seperti di repo.`
+    : 'Tidak ada trade: syaratnya tidak terpenuhi di periode ini (spread 1,2 pip ≤ 16% ATR M5, ADX M5 ≥ 18, body M1 besar, sweep / micro-CHoCH searah EMA M5 & M15).';
+  const scalper = sc ? `<tr><td><b>${sx.label}</b> <span class="tag ghost">M1 · ${day(sc.from)} – ${day(sc.to)}</span><small>${sx.from} · BE setelah TP1</small>${why ? `<small>${why}</small>` : ''}</td>
+      <td>${sc.trades}</td><td>${pct(sc.winRate)}</td><td class="${sc.expectancyR > 0 ? 'up' : sc.expectancyR < 0 ? 'down' : ''}">${rr(sc.expectancyR)}</td><td>${rr(sc.totalR)}</td>
+      <td>${num(sc.profitFactor, 2)}</td><td>–<small>candle M1 terbatas 7 hari</small></td><td></td></tr>`
+    : `<tr><td><b>${sx.label}</b><small>${sx.from}</small></td><td colspan="7" class="dim">candle M1 / M5 belum tersedia</td></tr>`;
+  return `<table class="co-table cmp-strats"><thead><tr><th>Strategi repo</th><th>Trade</th><th>Win</th><th>Ekspektasi</th><th>Total R</th><th>PF</th><th>Data uji</th><th></th></tr></thead>
+    <tbody>${rows}${scalper}</tbody></table>
+    <div class="note">Setiap strategi dijalankan dengan aturannya sendiri pada candle 15M yang sama (H1 FLOW pada candle H1 dari candle itu; scalper pada candle M1 beberapa hari terakhir, spread 1,2 pip seperti repo tanpa broker).
+      Training AI memilih strategi dengan hasil terbaik di data uji untuk tiap pair (AKTIF). Kode tiap strategi diuji identik dengan skrip repo-nya.</div>`;
 }
 
 function meetingsHtml(d) {
@@ -183,7 +222,7 @@ export function mountStrategyCompare(el) {
       <span class="cmp-state dim"></span></div>
     <div class="cmp-pane"><div class="cmp-title"><b>STRATEGI LAMA · SMC</b><span class="dim cmp-sub-smc"></span></div>
       <div class="chart-shell cmp-chart cmp-chart-smc"><div class="chart-host"></div></div></div>
-    <div class="cmp-pane new"><div class="cmp-title"><b class="accent">STRATEGI BARU · INSTITUSIONAL</b><span class="dim cmp-sub-inst"></span></div>
+    <div class="cmp-pane new"><div class="cmp-title"><b class="accent cmp-name-inst">STRATEGI BARU · INSTITUSIONAL</b><span class="dim cmp-sub-inst"></span></div>
       <div class="chart-shell cmp-chart cmp-chart-inst"><div class="chart-host"></div></div></div>
     <div class="cmp-legend"><span>Kotak hijau = zona target, merah = zona SL, garis biru = entry; bagian redup = data latih, setelah garis kuning = data uji.
       Kedua chart bergeser dan zoom bersamaan. Klik baris jurnal untuk melihat trade itu di kedua chart.</span></div>
@@ -228,22 +267,27 @@ export function mountStrategyCompare(el) {
   const render = () => {
     const d = data;
     $('.cmp-sub-smc').textContent = `${d.smc.stats.filled} posisi · win ${pct(d.smc.stats.all.winRate)} · ${rr(d.smc.stats.all.expectancyR)}/trade · ${d.smc.source} v${d.smc.version}`;
-    $('.cmp-sub-inst').textContent = `${d.institutional.stats.filled} posisi · win ${pct(d.institutional.stats.all.winRate)} · ${rr(d.institutional.stats.all.expectancyR)}/trade · ${d.institutional.params.strategy || ''} · ${d.institutional.source} v${d.institutional.version}`;
+    const shown = INST_STRATEGY[d.institutional.params.strategy];
+    $('.cmp-name-inst').textContent = `STRATEGI BARU · ${shown?.label || d.institutional.params.strategy || 'INSTITUSIONAL'}`;
+    $('.cmp-sub-inst').textContent = `${d.institutional.stats.filled} posisi · win ${pct(d.institutional.stats.all.winRate)} · ${rr(d.institutional.stats.all.expectancyR)}/trade · ${shown?.from || ''} · ${d.institutional.source === 'pilihan' ? 'dipilih untuk dilihat' : `${d.institutional.source} v${d.institutional.version}`}`;
     $('.cmp-body').innerHTML = `<h5>RINGKASAN</h5>${summaryHtml(d)}
       <h5>STATISTIK BERDAMPINGAN</h5>${statsHtml(d)}
       <h5>DAMPAK KE CHART</h5>${impactHtml(d)}
       <h5>ATURAN TIAP STRATEGI</h5>${rulesHtml(d)}
+      <h5>SEMUA STRATEGI REPO (CANDLE YANG SAMA)</h5>${strategiesHtml(d)}
       <h5>POSISI BERSAMAAN</h5>${meetingsHtml(d)}
       <h5>JURNAL GABUNGAN (TERBARU DI ATAS)</h5>${journalHtml(d)}
       <div class="note">Statistik = simulasi kedua strategi dengan setelan aktifnya pada candle yang sama; baris LIVE = jurnal trade virtual yang benar-benar tercatat.
         Hasil virtual, bukan saran investasi.</div>`;
   };
 
-  const load = async (symbol) => {
+  let shownStrategy = null;  // a repository strategy chosen to be drawn (null: the one the training uses)
+  const load = async (symbol, strategyName = null) => {
     const my = ++seq;
+    shownStrategy = strategyName;
     $('.cmp-state').textContent = `mensimulasikan ${symbol}…`;
     try {
-      const d = await api(`/api/training/compare?symbol=${encodeURIComponent(symbol)}&tf=15m`);
+      const d = await api(`/api/training/compare?symbol=${encodeURIComponent(symbol)}&tf=15m${strategyName ? `&inst=${encodeURIComponent(strategyName)}` : ''}`);
       if (my !== seq) return;
       data = d;
       savePrefs({ ...prefs(), symbol: d.symbol });
@@ -270,7 +314,7 @@ export function mountStrategyCompare(el) {
   };
 
   $('.cmp-pick').innerHTML = FALLBACK.map((s) => `<option>${s}</option>`).join('');
-  $('.cmp-pick').addEventListener('change', (e) => load(e.target.value));
+  $('.cmp-pick').addEventListener('change', (e) => load(e.target.value, shownStrategy));
   $('.cmp-structure').addEventListener('click', (e) => {
     const on = !e.target.classList.contains('active');
     e.target.classList.toggle('active', on);
@@ -280,6 +324,12 @@ export function mountStrategyCompare(el) {
   $('.cmp-oos').addEventListener('click', () => { if (data) focus(data.split); });
   $('.cmp-all').addEventListener('click', () => charts?.old.chart.timeScale().setVisibleLogicalRange({ from: -5, to: (data?.candles.length || 0) + 8 }));
   $('.cmp-body').addEventListener('click', (e) => {
+    const show = e.target.closest('[data-show]');
+    if (show && data) {  // the training's own (AKTIF) one goes back to following the training on every pair
+      const name = show.dataset.show;
+      load(data.symbol, data.strategies?.find((x) => x.name === name)?.active ? null : name);
+      return;
+    }
     const row = e.target.closest('.cmp-journal tr[data-t]');
     if (row && !e.target.closest('a')) focus(Number(row.dataset.t));
   });

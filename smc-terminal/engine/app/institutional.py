@@ -1300,7 +1300,10 @@ def backtest(symbol: str, m15: Bars, h1: Bars | None = None, d1: Bars | None = N
 
 def resume(symbol: str, bars: Bars, a: Trade, min_rr: float = MIN_RR, breakeven: str = "1r") -> Trade:
     """Advance a stored trade (its signal bar `a.index` in `bars`) bar by bar from the bar after its fill, with the
-    rules of the setting it was opened with — for journal rows the active setting no longer regenerates."""
+    rules of the setting it was opened with — for journal rows the active setting no longer regenerates. A research
+    strategy's trade runs on with its own rules (resume_research)."""
+    if a.strategy in RESEARCH:
+        return resume_research(symbol, bars, a)
     pip = pip_size(symbol)
     for i in range(a.index + 1, len(bars)):
         if manage(a, i, bars.high, bars.low, bars.close, pip, min_rr, breakeven):
@@ -1334,3 +1337,680 @@ def summary(trades: list[Trade]) -> dict:
             "netPct": round(((equity - 10000.0) / 10000.0) * 100.0, 2),
             "expectancyR": float(round(((win_rate / 100.0) * avg_win) - (((100.0 - win_rate) / 100.0) * avg_loss), 2)),
             "maxDrawdownPct": float(round(abs(((eq - peak) / peak * 100.0).min()), 2))}
+
+
+# ------------------------------------------------------------------ the repository's research strategies (test_*.py)
+#
+# Besides backtester.py, the repository backtests one strategy per research script, each on the same M15 bars
+# (H1_FLOW on H1 bars, the scalper on M1 bars) with its own entry rule, windows, stop, targets, break-even and time
+# limit. They are ported here as written there; `exact=True` reproduces each script (tools/institutional_diff.py runs
+# them side by side). The scripts' docstrings promise more than their code does: test_trend_fvg.py describes strategies
+# B and C but implements only A, backtester.py names a JUDAS_SWING strategy it never implements, the H1 engine and
+# ULTIMATE describe a currency-strength filter they never apply, and backtest_today_scalper.py / compare_breakeven.py
+# import a compute_adx that scalper_engine.py does not define (they stop at import; test_3_be_modes.py runs the same
+# scalper simulation). Only the code is ported.
+#
+# SHARX corrections when not exact, as for the backtester: higher-timeframe filters (H1, M5, M15) from bars already
+# closed; a bar that reaches the break-even or profit-lock level and also touches the stop in force counts as the stop;
+# a close by the time limit after TP1 keeps the half taken at TP1; a stop hit after TP1 without the break-even move
+# loses the remaining half; ULTIMATE's trailing stop moves only forward and only from the bar after the one whose
+# close it is computed from; every bar up to the last is read and a trade still running is returned open.
+
+RESEARCH = {  # name: (label, script)
+    "TREND_FVG": ("TREND FVG", "test_trend_fvg.py"),
+    "MTF_MOMENTUM": ("MTF MOMENTUM", "test_mtf_momentum.py"),
+    "H1_FLOW": ("H1 FLOW", "test_h1_engine.py"),
+    "SESSION_RANGE": ("SESSION RANGE", "test_session_target.py"),
+    "ULTIMATE": ("ULTIMATE", "test_ultimate.py"),
+    "OPTIMIZED": ("OPTIMIZED", "test_loss_fixes.py"),
+    "SNIPER": ("SNIPER", "optimize_test.py"),
+}
+ALL_STRATEGIES = BT_STRATEGIES + tuple(RESEARCH)
+_TP12 = {  # strategy: (TP1 R with half closed, TP2 R, time limit in its bars, break-even trigger R)
+    "TREND_FVG": (2.0, 3.5, 20, 1.0),
+    "MTF_MOMENTUM": (1.8, 3.2, 24, 1.0),
+    "H1_FLOW": (2.0, 3.5, 48, 1.0),
+    "OPTIMIZED": (2.0, 3.5, 28, 0.85),
+    "SNIPER": (1.8, 3.5, 28, 1.0),
+}
+SESSION_RANGE_LIMIT = 28   # bars, or the 16:00 UTC session close
+ULTIMATE_LIMIT, ULTIMATE_TP, ULTIMATE_LOCK = 36, 3.5, (0.8, 0.2)  # at +0.8R the stop goes to +0.2R, then trails EMA21
+SCALP_BE_MODES = ("EARLY_BE", "TP1_THEN_BE", "NO_BE")  # test_3_be_modes.py: at +0.9R, only after TP1, never
+SCALP_TP, SCALP_LIMIT, SCALP_COOLDOWN = (1.8, 3.0), 20, 5
+
+
+def _rolling_range_atr(h, l, n: int = 14) -> np.ndarray:
+    """The scripts' ATR: mean high − low of the last n bars, back-filled."""
+    return (pd.Series(np.asarray(h, dtype=float)) - pd.Series(np.asarray(l, dtype=float))).rolling(n).mean().bfill().to_numpy()
+
+
+def _rsi_ewm(c, period: int = 14) -> np.ndarray:
+    """The scripts' RSI: gains and losses averaged with alpha 1/period (losses of 0 replaced by 1e-9)."""
+    s = pd.Series(np.asarray(c, dtype=float))
+    delta = s.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False).mean().replace(0, 1e-9)
+    return (100 - (100 / (1 + (gain / loss)))).to_numpy()
+
+
+def _persisted_mtf(c, ema9, ema21, h1_trend) -> np.ndarray:
+    """The MTF consensus of the scripts (EMA9 vs EMA21, close vs ZLEMA20, H1 trend), held for 3 bars."""
+    s = pd.Series(np.asarray(c, dtype=float))
+    zlema = (s + (s - s.shift(9))).ewm(span=20, adjust=False).mean().to_numpy()
+    with np.errstate(invalid="ignore"):
+        bull = (ema9 > ema21) & (c > zlema) & (h1_trend >= 0)
+        bear = (ema9 < ema21) & (c < zlema) & (h1_trend <= 0)
+    raw = np.where(bull, 1, np.where(bear, -1, 0))
+    out = np.zeros(len(raw), dtype=int)
+    for i in range(2, len(raw)):
+        w = raw[i - 2:i + 1]
+        out[i] = w[0] if (w[0] == w[1] == w[2] and w[0] != 0) else 0
+    return out
+
+
+def manage_tp12(a: Trade, i: int, h, l, c, pip: float, tp1_r: float, tp2_r: float, limit: int, exact: bool = False,
+                spread: float = SPREAD_PIPS, early_be: bool = True, be_at_tp1: bool = True,
+                round_limit: bool = False) -> bool:
+    """One bar of a trade under the research scripts' common management, in their order: stop to entry ± spread when
+    price reaches `a.one_r` (early_be), the stop, TP1 (half closes; the stop moves to entry ± spread when be_at_tp1),
+    TP2, then the close at market `limit` bars after the signal bar. Results in R as they book them: a stop after TP1
+    0.5 × TP1, at break-even 0, else −1; TP2 0.5 × TP1 + 0.5 × TP2; the time limit (close − entry) / stop."""
+    d = a.direction
+    hit = (lambda x: h[i] >= x) if d > 0 else (lambda x: l[i] <= x)
+    against = (lambda x: l[i] <= x) if d > 0 else (lambda x: h[i] >= x)
+    be_price = a.entry + d * spread * pip
+    closed, pnl = False, 0.0
+    if early_be and a.be_index is None and hit(a.one_r) and (exact or not against(a.stop_now)):
+        a.notes["stop"], a.be_index = be_price, i
+    stop_now = a.stop_now
+    if against(stop_now):
+        if a.tp1_index is not None:
+            pnl, a.status = (0.5 * tp1_r, "WIN_BE") if (exact or "stop" in a.notes) else (0.5 * tp1_r - 0.5, "WIN_HALF")
+        elif a.be_index is not None:
+            pnl, a.status = 0.0, "BE"
+        else:
+            pnl, a.status = -1.0, "LOSS"
+        closed, a.exit = True, stop_now
+    elif a.tp1_index is None and hit(a.tp1):
+        a.tp1_index = i
+        if be_at_tp1:
+            a.notes["stop"] = be_price
+    elif hit(a.tp2):
+        pnl, a.status, closed, a.exit = 0.5 * tp1_r + 0.5 * tp2_r, "WIN_FULL", True, a.tp2
+    if not closed and (i - a.index) >= limit:
+        close = c[i]
+        pips = (close - a.entry) / pip if d > 0 else (a.entry - close) / pip
+        rest = pips / a.sl_pips
+        if round_limit:
+            rest = round(rest, 2)
+        pnl = rest if (exact or a.tp1_index is None) else 0.5 * tp1_r + 0.5 * rest
+        closed, a.status, a.exit = True, "TIMEOUT", close
+    if closed:
+        a.r, a.pnl, a.closed = round(pnl, 2), pnl, i
+    return closed
+
+
+def manage_session_range(a: Trade, i: int, h, l, c, t, pip: float, exact: bool = False, spread: float = SPREAD_PIPS) -> bool:
+    """SESSION_RANGE: one target (the other side of the Asian range); stop to entry ± spread halfway to it; closed at
+    market at 16:00 UTC or SESSION_RANGE_LIMIT bars after the signal bar."""
+    d = a.direction
+    hit = (lambda x: h[i] >= x) if d > 0 else (lambda x: l[i] <= x)
+    against = (lambda x: l[i] <= x) if d > 0 else (lambda x: h[i] >= x)
+    closed, pnl = False, 0.0
+    if a.be_index is None and hit(a.notes["mid"]) and (exact or not against(a.stop_now)):
+        a.notes["stop"], a.be_index = a.entry + d * spread * pip, i
+    stop_now = a.stop_now
+    if against(stop_now):
+        pnl, a.status = (0.0, "BE") if a.be_index is not None else (-1.0, "LOSS")
+        closed, a.exit = True, stop_now
+    elif hit(a.tp2):
+        pnl, a.status, closed, a.exit = a.notes["rr"], "WIN", True, a.tp2
+    if not closed and (_hour(t[i]) >= 16 or (i - a.index) >= SESSION_RANGE_LIMIT):
+        close = c[i]
+        pips = (close - a.entry) / pip if d > 0 else (a.entry - close) / pip
+        pnl, closed, a.status, a.exit = pips / a.sl_pips, True, "SESSION_CLOSE", close
+    if closed:
+        a.r, a.pnl, a.closed = round(pnl, 2), pnl, i
+    return closed
+
+
+def manage_ultimate(a: Trade, i: int, h, l, c, pip: float, ema21, atr, exact: bool = False) -> bool:
+    """ULTIMATE: at +0.8R the stop goes to +0.2R, then trails EMA21 ∓ 0.3 ATR; one target at 3.5R; closed at market
+    ULTIMATE_LIMIT bars after the signal bar. A stop exit books (stop − entry) / stop distance."""
+    d = a.direction
+    hit = (lambda x: h[i] >= x) if d > 0 else (lambda x: l[i] <= x)
+    against = (lambda x: l[i] <= x) if d > 0 else (lambda x: h[i] >= x)
+    lock_at, lock_to = ULTIMATE_LOCK
+    closed, pnl = False, 0.0
+    if exact:  # the script: lock and trail on this bar's own high and EMA21, then the stop on this same bar
+        if a.be_index is None and hit(a.notes["lock"]):
+            a.notes["stop"], a.be_index = a.entry + d * (a.sl_pips * lock_to * pip), i
+        if a.be_index is not None and ((ema21[i] > a.stop_now) if d > 0 else (ema21[i] < a.stop_now)):
+            a.notes["stop"] = ema21[i] - (atr[i] * 0.3) if d > 0 else ema21[i] + (atr[i] * 0.3)
+    stop_now = a.stop_now
+    if against(stop_now):
+        pips = (stop_now - a.entry) / pip if d > 0 else (a.entry - stop_now) / pip
+        pnl = pips / a.sl_pips
+        closed, a.exit, a.status = True, stop_now, "PROFIT_TRAIL" if pnl > 0 else "LOSS"
+    elif hit(a.tp2):
+        pnl, closed, a.exit, a.status = ULTIMATE_TP, True, a.tp2, "TP_MAX"
+    elif not exact:  # (SHARX) the lock and the trail count from the next bar, and the trail never loosens the stop
+        if a.be_index is None and hit(a.notes["lock"]):
+            a.notes["stop"], a.be_index = a.entry + d * (a.sl_pips * lock_to * pip), i
+        if a.be_index is not None:
+            trail = ema21[i] - (atr[i] * 0.3) if d > 0 else ema21[i] + (atr[i] * 0.3)
+            if (trail > a.stop_now) if d > 0 else (trail < a.stop_now):
+                a.notes["stop"] = trail
+    if not closed and (i - a.index) >= ULTIMATE_LIMIT:
+        close = c[i]
+        pips = (close - a.entry) / pip if d > 0 else (a.entry - close) / pip
+        pnl, closed, a.status, a.exit = pips / a.sl_pips, True, "TIMEOUT", close
+    if closed:
+        a.r, a.pnl, a.closed = round(pnl, 2), pnl, i
+    return closed
+
+
+def _new_trade(d, name, i, entry, stop, tp1_r, tp2_r, be_r, pip, reason, rounded=None, level=None, **notes) -> Trade:
+    """A research trade opened at the close of bar i: TP1, TP2 and the break-even trigger as multiples of the stop
+    distance, computed as the scripts compute them (rounded to `rounded` digits like OPTIMIZED when given)."""
+    sl_pips = (entry - stop) / pip if d > 0 else (stop - entry) / pip
+    tp1 = entry + d * (sl_pips * tp1_r * pip) if tp1_r is not None else None
+    tp2 = entry + d * (sl_pips * tp2_r * pip)
+    one_r = entry + d * (sl_pips * be_r * pip)
+    if rounded is not None:
+        entry, stop, tp1, tp2, one_r, sl_pips = (round(entry, rounded), round(stop, rounded), round(tp1, rounded),
+                                                 round(tp2, rounded), round(one_r, rounded), round(sl_pips, 1))
+    return Trade(d, name, i, entry, stop, tp1 if tp1 is not None else tp2, tp2, one_r, sl_pips, reason, level=level,
+                 notes=dict(notes))
+
+
+def _research_loop(n: int, start: int, tail_cut: int, exact: bool, manage, signal) -> list[Trade]:
+    """The scripts' loop: a running trade is managed bar by bar (no new signal meanwhile); otherwise signal(i) may open
+    one at the close of bar i. Exact: bars start..n − tail_cut − 1 and a trade still running at the end is dropped."""
+    trades: list[Trade] = []
+    active: Trade | None = None
+    for i in range(start, n - tail_cut if exact else n):
+        if active is not None:
+            if manage(active, i):
+                trades.append(active)
+                active = None
+            continue
+        active = signal(i)
+    if active is not None and not exact:
+        trades.append(active)  # still running on the last bar
+    return trades
+
+
+def _trend_fvg(symbol: str, m15: Bars, exact: bool) -> list[Trade]:
+    """test_trend_fvg.py, strategy A — trend continuation: EMA20 > EMA50 > EMA200 with the close above EMA50 (below for
+    sells), a bar that dips to EMA20 and closes back above it; stop beyond the last 3 bars' low and EMA50 − 0.4 ATR
+    (8–35 pips); London 07–10 and New York 12–15 UTC hours, one trade a day."""
+    pip, spread, (tp1_r, tp2_r, limit, be_r) = pip_size(symbol), SPREAD_PIPS, _TP12["TREND_FVG"]
+    n = len(m15)
+    if n < 200:
+        return []
+    h, l, c, t = m15.high, m15.low, m15.close, m15.time
+    ema20, ema50, ema200 = _ema(c, 20), _ema(c, 50), _ema(c, 200)
+    atr = _rolling_range_atr(h, l)
+    hour, day = _hour(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        if not ((7 <= hour[i] <= 10) or (12 <= hour[i] <= 15)) or last_day[0] == day[i]:
+            return None
+        bull = ema20[i] > ema50[i] > ema200[i] and c[i] > ema50[i]
+        bear = ema20[i] < ema50[i] < ema200[i] and c[i] < ema50[i]
+        a = None
+        if bull and l[i] <= ema20[i] and c[i] > ema20[i]:
+            entry = c[i] + (spread * pip)
+            stop = min(l[i - 2:i + 1].min(), ema50[i]) - (atr[i] * 0.4)
+            if 8.0 <= (entry - stop) / pip <= 35.0:
+                a = _new_trade(1, "TREND_FVG", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Tren naik (EMA20 > EMA50 > EMA200), pullback ke EMA20")
+        elif bear and h[i] >= ema20[i] and c[i] < ema20[i]:
+            entry = c[i]
+            stop = max(h[i - 2:i + 1].max(), ema50[i]) + (atr[i] * 0.4) + (spread * pip)
+            if 8.0 <= (stop - entry) / pip <= 35.0:
+                a = _new_trade(-1, "TREND_FVG", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Tren turun (EMA20 < EMA50 < EMA200), pullback ke EMA20")
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 30, 5, exact, lambda a, i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, exact, spread), signal)
+
+
+def _mtf_momentum(symbol: str, m15: Bars, h1: Bars | None, d1: Bars | None, exact: bool) -> list[Trade]:
+    """test_mtf_momentum.py — the MTF consensus (EMA9/21, ZLEMA20, H1 trend) held 3 bars, on its first bar; ADX ≥ 18;
+    not into the previous day's R1 / S1; stop max(1.5 ATR, 12 pips) (10–45 pips); 07–16 UTC hours, one trade a day."""
+    pip, spread, (tp1_r, tp2_r, limit, be_r) = pip_size(symbol), SPREAD_PIPS, _TP12["MTF_MOMENTUM"]
+    n = len(m15)
+    if n < 200:
+        return []
+    h, l, c, t = m15.high, m15.low, m15.close, m15.time
+    ema9, ema21 = _ema(c, 9), _ema(c, 21)
+    adx, atr = _bt_adx(h, l, c, 14), _rolling_range_atr(h, l)
+    persisted = _persisted_mtf(c, ema9, ema21, _h1_trend(m15, h1, causal=not exact))
+    r1, s1 = _pivots(m15, d1)
+    hour, day = _hour(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        if not (7 <= hour[i] <= 16) or last_day[0] == day[i]:
+            return None
+        sig = persisted[i]
+        if sig == 0 or persisted[i - 1] != 0 or adx[i] < 18.0:
+            return None
+        a = None
+        if sig == 1:
+            if not np.isnan(r1[i]) and c[i] >= r1[i] * 0.999:
+                return None
+            entry = c[i] + (spread * pip)
+            stop = entry - max(atr[i] * 1.5, 12.0 * pip)
+            if 10.0 <= (entry - stop) / pip <= 45.0:
+                a = _new_trade(1, "MTF_MOMENTUM", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Momentum MTF (M15 + H1) bertahan 3 candle, ADX ≥ 18")
+        else:
+            if not np.isnan(s1[i]) and c[i] <= s1[i] * 1.001:
+                return None
+            entry = c[i]
+            stop = entry + max(atr[i] * 1.5, 12.0 * pip) + (spread * pip)
+            if 10.0 <= (stop - entry) / pip <= 45.0:
+                a = _new_trade(-1, "MTF_MOMENTUM", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Momentum MTF (M15 + H1) bertahan 3 candle, ADX ≥ 18")
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 50, 5, exact, lambda a, i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, exact, spread), signal)
+
+
+def h1_flow(symbol: str, h1: Bars, exact: bool = False) -> list[Trade]:
+    """test_h1_engine.py on H1 bars (indices are H1 bars) — EMA20 > EMA50 > EMA200 with a pullback of the previous bar
+    to EMA20 (within 0.2 %), the close back above EMA20 and RSI 45–68 (sells mirrored, RSI 32–55); stop beyond the
+    previous bar and EMA50 ∓ 0.5 ATR (15–55 pips); London 07–10 and New York 12–15 UTC hours, no daily limit."""
+    pip, spread, (tp1_r, tp2_r, limit, be_r) = pip_size(symbol), SPREAD_PIPS, _TP12["H1_FLOW"]
+    n = len(h1)
+    if n < 150:
+        return []
+    h, l, c, t = h1.high, h1.low, h1.close, h1.time
+    ema20, ema50, ema200 = _ema(c, 20), _ema(c, 50), _ema(c, 200)
+    atr, rsi = _rolling_range_atr(h, l), _rsi_ewm(c)
+    hour = _hour(t)
+
+    def signal(i):
+        if not ((7 <= hour[i] <= 10) or (12 <= hour[i] <= 15)):
+            return None
+        bull = (c[i] > ema20[i] > ema50[i] > ema200[i]) and (l[i - 1] <= ema20[i] * 1.002) and (c[i] > ema20[i]) and (45 <= rsi[i] <= 68)
+        bear = (c[i] < ema20[i] < ema50[i] < ema200[i]) and (h[i - 1] >= ema20[i] * 0.998) and (c[i] < ema20[i]) and (32 <= rsi[i] <= 55)
+        if bull:
+            entry = c[i] + (spread * pip)
+            stop = min(l[i - 1], ema50[i]) - (atr[i] * 0.5)
+            if 15.0 <= (entry - stop) / pip <= 55.0:
+                return _new_trade(1, "H1_FLOW", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Tren H1 naik, pullback ke EMA20, RSI 45–68")
+        elif bear:
+            entry = c[i]
+            stop = max(h[i - 1], ema50[i]) + (atr[i] * 0.5) + (spread * pip)
+            if 15.0 <= (stop - entry) / pip <= 55.0:
+                return _new_trade(-1, "H1_FLOW", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Tren H1 turun, pullback ke EMA20, RSI 32–55")
+        return None
+    return _research_loop(n, 50, 5, exact, lambda a, i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, exact, spread), signal)
+
+
+def _asian_range(day, hour, h, l, i):
+    asian = (day == day[i]) & (hour < 7)
+    if asian.sum() < 4:
+        return None
+    return h[asian].max(), l[asian].min()
+
+
+def _session_range(symbol: str, m15: Bars, exact: bool) -> list[Trade]:
+    """test_session_target.py — the Asian range (00–07 UTC, 12–40 pips) swept by this or the previous bar and closed back
+    inside with a candle in the trade's direction; stop beyond the sweep wick ∓ 0.3 ATR (≥ 6 pips); one target: the
+    other side of the range ∓ 2 pips (≥ 1.5 × the stop); stop to entry halfway; 07:00–09:30 UTC, one trade a day."""
+    pip, spread = pip_size(symbol), SPREAD_PIPS
+    n = len(m15)
+    if n < 200:
+        return []
+    o, h, l, c, t = m15.open, m15.high, m15.low, m15.close, m15.time
+    atr = _rolling_range_atr(h, l)
+    hour, minute, day = _hour(t), _minute(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        if not (7 <= hour[i] < 9 or (hour[i] == 9 and minute[i] <= 30)) or last_day[0] == day[i]:
+            return None
+        rng = _asian_range(day, hour, h, l, i)
+        if rng is None:
+            return None
+        a_high, a_low = rng
+        width = (a_high - a_low) / pip
+        if width < 12.0 or width > 40.0:
+            return None
+        a = None
+        if (l[i - 1] < a_low or l[i] < a_low) and c[i] > a_low and c[i] > o[i]:
+            entry = c[i] + (spread * pip)
+            stop = min(l[i - 1], l[i]) - (atr[i] * 0.3)
+            sl_pips, tp = (entry - stop) / pip, a_high - (2.0 * pip)
+            tp_pips = (tp - entry) / pip
+            if sl_pips >= 6.0 and tp_pips >= sl_pips * 1.5:
+                rr = round(tp_pips / sl_pips, 2)
+                a = Trade(1, "SESSION_RANGE", i, entry, stop, tp, tp, entry + sl_pips * pip, sl_pips,
+                          f"Sweep low Asia {a_low:.5f}, target high Asia", level=a_low,
+                          notes={"mid": entry + (tp_pips * 0.5 * pip), "rr": rr})
+        elif (h[i - 1] > a_high or h[i] > a_high) and c[i] < a_high and c[i] < o[i]:
+            entry = c[i]
+            stop = max(h[i - 1], h[i]) + (atr[i] * 0.3) + (spread * pip)
+            sl_pips, tp = (stop - entry) / pip, a_low + (2.0 * pip)
+            tp_pips = (entry - tp) / pip
+            if sl_pips >= 6.0 and tp_pips >= sl_pips * 1.5:
+                rr = round(tp_pips / sl_pips, 2)
+                a = Trade(-1, "SESSION_RANGE", i, entry, stop, tp, tp, entry - sl_pips * pip, sl_pips,
+                          f"Sweep high Asia {a_high:.5f}, target low Asia", level=a_high,
+                          notes={"mid": entry - (tp_pips * 0.5 * pip), "rr": rr})
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 50, 5, exact, lambda a, i: manage_session_range(a, i, h, l, c, t, pip, exact, spread), signal)
+
+
+def _ultimate(symbol: str, m15: Bars, exact: bool) -> list[Trade]:
+    """test_ultimate.py — EMA9 > EMA21 > EMA50 > EMA200 with the close above EMA50, the previous bar touching EMA21 and
+    the close back above EMA9 (sells mirrored); stop beyond the previous bar and EMA50 ∓ 0.4 ATR (8–35 pips); at +0.8R
+    the stop locks +0.2R, then trails EMA21 ∓ 0.3 ATR; target 3.5R; 07–15 UTC hours, one trade a day."""
+    pip, spread = pip_size(symbol), SPREAD_PIPS
+    n = len(m15)
+    if n < 200:
+        return []
+    h, l, c, t = m15.high, m15.low, m15.close, m15.time
+    ema9, ema21, ema50, ema200 = _ema(c, 9), _ema(c, 21), _ema(c, 50), _ema(c, 200)
+    atr = _rolling_range_atr(h, l)
+    hour, day = _hour(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        if not (7 <= hour[i] <= 15) or last_day[0] == day[i]:
+            return None
+        bull = (ema9[i] > ema21[i] > ema50[i] > ema200[i]) and (c[i] > ema50[i])
+        bear = (ema9[i] < ema21[i] < ema50[i] < ema200[i]) and (c[i] < ema50[i])
+        a = None
+        if bull and l[i - 1] <= ema21[i] and c[i] > ema9[i]:
+            entry = c[i] + (spread * pip)
+            stop = min(l[i - 1], ema50[i]) - (atr[i] * 0.4)
+            sl_pips = (entry - stop) / pip
+            if 8.0 <= sl_pips <= 35.0:
+                a = _new_trade(1, "ULTIMATE", i, entry, stop, 1.8, ULTIMATE_TP, 1.0, pip, "EMA9 > EMA21 > EMA50 > EMA200, pullback ke EMA21",
+                               lock=entry + (sl_pips * ULTIMATE_LOCK[0] * pip))
+        elif bear and h[i - 1] >= ema21[i] and c[i] < ema9[i]:
+            entry = c[i]
+            stop = max(h[i - 1], ema50[i]) + (atr[i] * 0.4) + (spread * pip)
+            sl_pips = (stop - entry) / pip
+            if 8.0 <= sl_pips <= 35.0:
+                a = _new_trade(-1, "ULTIMATE", i, entry, stop, 1.8, ULTIMATE_TP, 1.0, pip, "EMA9 < EMA21 < EMA50 < EMA200, pullback ke EMA21",
+                               lock=entry - (sl_pips * ULTIMATE_LOCK[0] * pip))
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 50, 5, exact, lambda a, i: manage_ultimate(a, i, h, l, c, pip, ema21, atr, exact), signal)
+
+
+def _optimized(symbol: str, m15: Bars, h1: Bars | None, exact: bool) -> list[Trade]:
+    """test_loss_fixes.py — the MTF consensus held 3 bars, on its first bar; ADX ≥ 18; above EMA200 for buys (below for
+    sells); stop at the 8-bar swing or 1.8 ATR, whichever is further (12–45 pips); break-even at +0.85R; prices rounded
+    to the instrument's digits; London 07:00–10:30 and New York 12:30–14:59 UTC, one trade a day."""
+    pip, dg, spread, (tp1_r, tp2_r, limit, be_r) = pip_size(symbol), digits(symbol), SPREAD_PIPS, _TP12["OPTIMIZED"]
+    n = len(m15)
+    if n < 150:
+        return []
+    h, l, c, t = m15.high, m15.low, m15.close, m15.time
+    ema9, ema21, ema200 = _ema(c, 9), _ema(c, 21), _ema(c, 200)
+    adx, atr = _bt_adx(h, l, c, 14), _rolling_range_atr(h, l)
+    persisted = _persisted_mtf(c, ema9, ema21, _h1_trend(m15, h1, causal=not exact))
+    hour, minute, day = _hour(t), _minute(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        london = (7 <= hour[i] <= 9) or (hour[i] == 10 and minute[i] <= 30)
+        new_york = (hour[i] == 12 and minute[i] >= 30) or (13 <= hour[i] <= 14)
+        if not (london or new_york) or last_day[0] == day[i]:
+            return None
+        sig = persisted[i]
+        if sig == 0 or persisted[i - 1] != 0 or adx[i] < 18.0:
+            return None
+        swing_low, swing_high = l[max(0, i - 8):i].min(), h[max(0, i - 8):i].max()
+        a = None
+        if sig == 1 and c[i] > ema200[i]:
+            entry = c[i] + (spread * pip)
+            stop = min(swing_low, entry - (atr[i] * 1.8))
+            if 12.0 <= (entry - stop) / pip <= 45.0:
+                a = _new_trade(1, "OPTIMIZED", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Konsensus MTF di atas EMA200, SL struktur", rounded=dg)
+        elif sig == -1 and c[i] < ema200[i]:
+            entry = c[i]
+            stop = max(swing_high, entry + (atr[i] * 1.8)) + (spread * pip)
+            if 12.0 <= (stop - entry) / pip <= 45.0:
+                a = _new_trade(-1, "OPTIMIZED", i, entry, stop, tp1_r, tp2_r, be_r, pip, "Konsensus MTF di bawah EMA200, SL struktur", rounded=dg)
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 50, 5, exact, lambda a, i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, exact, spread,
+                                                                    be_at_tp1=True, round_limit=True), signal)
+
+
+def _sniper(symbol: str, m15: Bars, exact: bool) -> list[Trade]:
+    """optimize_test.py — the Asian range (00–07 UTC, 10–50 pips) swept by this or the previous bar and rejected: the
+    close back inside in the trade's direction with a wick of ≥ 30 % of the bar, near or beyond EMA200 (or RSI < 42 /
+    > 58); stop beyond the sweep ∓ 0.5 ATR (8–40 pips); 07:00–09:30 and 12:00–14:30 UTC, one trade a day."""
+    pip, spread, (tp1_r, tp2_r, limit, be_r) = pip_size(symbol), SPREAD_PIPS, _TP12["SNIPER"]
+    n = len(m15)
+    if n < 200:
+        return []
+    o, h, l, c, t = m15.open, m15.high, m15.low, m15.close, m15.time
+    ema200, atr, rsi = _ema(c, 200), _rolling_range_atr(h, l), _rsi_ewm(c)
+    hour, minute, day = _hour(t), _minute(t), _day(t)
+    last_day = [None]
+
+    def signal(i):
+        london = (7 <= hour[i] < 9) or (hour[i] == 9 and minute[i] <= 30)
+        new_york = (12 <= hour[i] < 14) or (hour[i] == 14 and minute[i] <= 30)
+        if not (london or new_york) or last_day[0] == day[i]:
+            return None
+        rng = _asian_range(day, hour, h, l, i)
+        if rng is None:
+            return None
+        a_high, a_low = rng
+        width = (a_high - a_low) / pip
+        if width < 10.0 or width > 50.0:
+            return None
+        span = h[i] - l[i]
+        if span == 0:
+            return None
+        a = None
+        swept_low = l[i - 1] < a_low or l[i] < a_low
+        bull_reject = c[i] > a_low and c[i] > o[i]
+        if swept_low and bull_reject and (min(o[i], c[i]) - l[i]) / span >= 0.30 and ((c[i] >= ema200[i] * 0.995) or (rsi[i] < 42.0)):
+            entry = c[i] + (spread * pip)
+            stop = min(l[i - 1], l[i]) - (atr[i] * 0.5)
+            if 8.0 <= (entry - stop) / pip <= 40.0:
+                a = _new_trade(1, "SNIPER", i, entry, stop, tp1_r, tp2_r, be_r, pip, f"Sweep low Asia {a_low:.5f} ditolak (wick ≥ 30 %)", level=a_low)
+        swept_high = h[i - 1] > a_high or h[i] > a_high
+        bear_reject = c[i] < a_high and c[i] < o[i]
+        if a is None and swept_high and bear_reject and (h[i] - max(o[i], c[i])) / span >= 0.30 and ((c[i] <= ema200[i] * 1.005) or (rsi[i] > 58.0)):
+            entry = c[i]
+            stop = max(h[i - 1], h[i]) + (atr[i] * 0.5) + (spread * pip)
+            if 8.0 <= (stop - entry) / pip <= 40.0:
+                a = _new_trade(-1, "SNIPER", i, entry, stop, tp1_r, tp2_r, be_r, pip, f"Sweep high Asia {a_high:.5f} ditolak (wick ≥ 30 %)", level=a_high)
+        if a is not None:
+            last_day[0] = day[i]
+        return a
+    return _research_loop(n, 50, 10, exact, lambda a, i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, exact, spread), signal)
+
+
+def scalp_backtest(symbol: str, m1: Bars, m5: Bars | None, m15: Bars | None, be_mode: str = "TP1_THEN_BE",
+                   exact: bool = False) -> list[Trade]:
+    """test_3_be_modes.py — the scalper simulated on M1 bars (indices are M1 bars): spread ≤ 16 % of the M5 ATR, M5 ADX
+    (Wilder) ≥ 18 with the close beyond EMA9 beyond EMA21, an M1 body ≥ 0.9 × the 10-bar M1 range, the M15 EMA9/21
+    trend on the same side, then an M1 sweep of the last 13 bars or a micro-CHoCH; stop 3–6 pips beyond the last two
+    bars ∓ 0.3 M1 range, TP1 1.8R (half), TP2 3R, closed at market after 20 bars, 5 bars between scalps. `be_mode`:
+    EARLY_BE (stop to entry ± spread at +0.9R and at TP1), TP1_THEN_BE (only at TP1, the research's best), NO_BE.
+    Exact: only the last day of the M1 bars ("today" in the script); otherwise every day after the first."""
+    if be_mode not in SCALP_BE_MODES:
+        raise ValueError(f"mode break-even scalper tidak dikenal: {be_mode}")
+    pip, dg, spread = pip_size(symbol), digits(symbol), SPREAD_PIPS
+    if m5 is None or len(m5) < 50 or m1 is None or len(m1) < 100:
+        return []
+    n = len(m1)
+    o, h, l, c, t = m1.open, m1.high, m1.low, m1.close, m1.time
+    m5_ema9, m5_ema21 = _ema(m5.close, 9), _ema(m5.close, 21)
+    m5_adx, m5_atr = wilder_adx(m5.high, m5.low, m5.close, 14), _rolling_range_atr(m5.high, m5.low)
+    if exact:  # the M5 / M15 bar opened at or before the M1 bar opened (still forming)
+        j5 = np.searchsorted(m5.time, t, side="right") - 1
+    else:      # the newest M5 / M15 bar closed by the M1 bar's close
+        j5 = np.searchsorted(m5.time + 300, t + 60, side="right") - 1
+    ok5 = j5 >= 0
+    jj5 = np.clip(j5, 0, len(m5) - 1)
+    e9 = np.where(ok5, m5_ema9[jj5], np.nan)
+    e21 = np.where(ok5, m5_ema21[jj5], np.nan)
+    adx5 = np.where(ok5, m5_adx[jj5], np.nan)
+    atr5 = np.where(ok5, m5_atr[jj5], np.nan)
+    if m15 is not None and len(m15) >= 20:
+        bull15 = _ema(m15.close, 9) >= _ema(m15.close, 21)
+        j15 = (np.searchsorted(m15.time, t, side="right") if exact else np.searchsorted(m15.time + 900, t + 60, side="right")) - 1
+        m15_bull = np.where(j15 >= 0, bull15[np.clip(j15, 0, len(m15) - 1)], True)
+    else:
+        m15_bull = np.ones(n, dtype=bool)
+    m1_atr = _rolling_range_atr(h, l, 10)
+    day = _day(t)
+    if exact:
+        indices = np.nonzero(day == day[-1])[0]
+    else:
+        indices = np.nonzero(day > day[0])[0]
+    trades: list[Trade] = []
+    active: Trade | None = None
+    last_exit = -20
+    early, at_tp1 = be_mode == "EARLY_BE", be_mode in ("EARLY_BE", "TP1_THEN_BE")
+    tp1_r, tp2_r = SCALP_TP
+    for idx in indices:
+        if active is not None:
+            if manage_tp12(active, idx, h, l, c, pip, tp1_r, tp2_r, SCALP_LIMIT, exact, spread, early_be=early,
+                           be_at_tp1=at_tp1, round_limit=True):
+                trades.append(active)
+                active, last_exit = None, idx
+            continue
+        if idx - last_exit < SCALP_COOLDOWN or idx < 1:
+            continue
+        atr_p = atr5[idx] / pip
+        if atr_p > 0 and (spread / atr_p) * 100 > 16.0:
+            continue
+        price = c[idx]
+        if np.isnan(e9[idx]) or np.isnan(e21[idx]) or adx5[idx] < 18.0:
+            continue
+        bull, bear = price > e9[idx] > e21[idx], price < e9[idx] < e21[idx]
+        if not (bull or bear):
+            continue
+        range1 = m1_atr[idx]
+        if np.isnan(range1) or range1 <= 0 or abs(c[idx] - o[idx]) < range1 * 0.9:
+            continue
+        p = idx - 1
+        recent_low, recent_high = l[max(0, idx - 14):idx - 1].min(), h[max(0, idx - 14):idx - 1].max()
+        direction, setup = 0, ""
+        if bull and m15_bull[idx]:
+            if l[p] <= recent_low and price > recent_low:
+                direction, setup = 1, "M1 Liquidity Sweep"
+            elif price > h[p] and c[p] <= o[p]:
+                direction, setup = 1, "M1 Micro-CHoCH"
+        elif bear and not m15_bull[idx]:
+            if h[p] >= recent_high and price < recent_high:
+                direction, setup = -1, "M1 Liquidity Sweep"
+            elif price < l[p] and c[p] >= o[p]:
+                direction, setup = -1, "M1 Micro-CHoCH"
+        if not direction:
+            continue
+        if direction > 0:
+            entry = price + (spread * pip)
+            raw = min(l[idx], l[p]) - (range1 * 0.3)
+            sl_pips = max(3.0, min(6.0, round((entry - raw) / pip, 1)))
+            stop, tp1, tp2 = (round(entry - (sl_pips * pip), dg), round(entry + (sl_pips * 1.8 * pip), dg),
+                              round(entry + (sl_pips * 3.0 * pip), dg))
+            one_r = entry + (sl_pips * 0.9 * pip)
+        else:
+            entry = price
+            raw = max(h[idx], h[p]) + (range1 * 0.3) + (spread * pip)
+            sl_pips = max(3.0, min(6.0, round((raw - entry) / pip, 1)))
+            stop, tp1, tp2 = (round(entry + (sl_pips * pip), dg), round(entry - (sl_pips * 1.8 * pip), dg),
+                              round(entry - (sl_pips * 3.0 * pip), dg))
+            one_r = entry - (sl_pips * 0.9 * pip)
+        active = Trade(direction, "SCALP_M1", int(idx), entry, stop, tp1, tp2, one_r, sl_pips, setup)
+    if active is not None and not exact:
+        trades.append(active)
+    return trades
+
+
+def research(symbol: str, m15: Bars, strategy: str, exact: bool = False, h1: Bars | None = None,
+             d1: Bars | None = None) -> list[Trade]:
+    """One of the repository's research strategies on M15 bars (indices are M15 bars). H1 and D1 default to the bars
+    summed from these M15 bars (the repository reads its MetaTrader H1 / D1 bars); H1_FLOW runs on those H1 bars and
+    its trades are placed on the M15 bar that closes each H1 bar."""
+    if strategy not in RESEARCH:
+        raise ValueError(f"strategi riset tidak dikenal: {strategy}")
+    if strategy == "H1_FLOW":
+        hb = h1 if h1 is not None else _complete_hours(m15)
+        if hb is None:
+            return []
+        return [_to_m15(a, hb, m15) for a in h1_flow(symbol, hb, exact)]
+    if strategy == "TREND_FVG":
+        return _trend_fvg(symbol, m15, exact)
+    if strategy == "MTF_MOMENTUM":
+        return _mtf_momentum(symbol, m15, h1 if h1 is not None else hourly(m15), d1 if d1 is not None else daily(m15), exact)
+    if strategy == "SESSION_RANGE":
+        return _session_range(symbol, m15, exact)
+    if strategy == "ULTIMATE":
+        return _ultimate(symbol, m15, exact)
+    if strategy == "OPTIMIZED":
+        return _optimized(symbol, m15, h1 if h1 is not None else hourly(m15), exact)
+    return _sniper(symbol, m15, exact)
+
+
+def _complete_hours(m15: Bars) -> Bars | None:
+    """H1 bars summed from M15 bars, without a last hour whose four quarters are not all closed yet."""
+    hb = hourly(m15)
+    if hb is not None and len(hb) and int(m15.time[-1]) % 3600 != 2700:
+        hb = Bars(hb.time[:-1], hb.open[:-1], hb.high[:-1], hb.low[:-1], hb.close[:-1], hb.volume[:-1], hb.fetched_at)
+    return hb
+
+
+def _m15_of(hb: Bars, j: int | None, m15: Bars) -> int | None:
+    """The M15 bar that closes H1 bar j (the last M15 bar before the next hour)."""
+    if j is None:
+        return None
+    return int(np.searchsorted(m15.time, hb.time[j] + 3600, side="left")) - 1
+
+
+def _to_m15(a: Trade, hb: Bars, m15: Bars) -> Trade:
+    a.notes["h1"] = a.index
+    a.index = _m15_of(hb, a.index, m15)
+    a.closed, a.be_index, a.tp1_index = (_m15_of(hb, a.closed, m15), _m15_of(hb, a.be_index, m15),
+                                         _m15_of(hb, a.tp1_index, m15))
+    return a
+
+
+def resume_research(symbol: str, bars: Bars, a: Trade) -> Trade:
+    """Advance a stored research trade (its signal bar `a.index` in M15 `bars`) with its own strategy's rules."""
+    pip = pip_size(symbol)
+    h, l, c, t = bars.high, bars.low, bars.close, bars.time
+    if a.strategy == "H1_FLOW":
+        hb = _complete_hours(bars)
+        if hb is None:
+            return a
+        j = int(np.searchsorted(hb.time, bars.time[a.index] - (bars.time[a.index] % 3600), side="left"))
+        a.index = j
+        tp1_r, tp2_r, limit, _ = _TP12["H1_FLOW"]
+        for i in range(j + 1, len(hb)):
+            if manage_tp12(a, i, hb.high, hb.low, hb.close, pip, tp1_r, tp2_r, limit):
+                break
+        return _to_m15(a, hb, bars)
+    if a.strategy == "SESSION_RANGE":
+        step = lambda i: manage_session_range(a, i, h, l, c, t, pip)  # noqa: E731
+    elif a.strategy == "ULTIMATE":
+        ema21, atr = _ema(c, 21), _rolling_range_atr(h, l)
+        step = lambda i: manage_ultimate(a, i, h, l, c, pip, ema21, atr)  # noqa: E731
+    else:
+        tp1_r, tp2_r, limit, _ = _TP12[a.strategy]
+        step = lambda i: manage_tp12(a, i, h, l, c, pip, tp1_r, tp2_r, limit, round_limit=a.strategy == "OPTIMIZED")  # noqa: E731
+    for i in range(a.index + 1, len(bars)):
+        if step(i):
+            break
+    return a
