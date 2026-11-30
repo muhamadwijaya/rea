@@ -392,7 +392,7 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
 - **Fix19 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan:
-  - **Pembaca JARVIS** (35 cek lulus):
+  - **Pembaca JARVIS** (36 cek lulus):
     - Tanpa key, pembaca JARVIS memakai TTS aplikasi dan panel menyebutkannya.
     - Panel 🔊 dan ⚙ PENGATURAN menampilkan JARVIS / TTS / tanpa suara, dan pengaturan TTS disembunyikan.
     - Analisa berita dari antrean dibacakan JARVIS dalam 3 bagian. Tiap bagian dibungkus `EXTERNAL` dengan aturan
@@ -401,13 +401,20 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
     - Panggilan alat di tengah bacaan ditolak engine.
     - STOP: 0 potongan suara diteruskan sesudahnya.
     - Pengguna mengetik di tengah bacaan: berita ditahan, JARVIS menjawab, lalu berita dibacakan ulang dari awal.
+      Permintaan yang memakai alat (misalnya "tampilkan chart emas") tetap dijalankan.
     - TANPA SUARA: tanpa JARVIS dan tanpa TTS. SUARA TTS: TTS aplikasi, tanpa JARVIS.
     - JARVIS mati: bacaan menyalakannya tanpa mikrofon dan tanpa salam, tanpa komentar halaman, dan percakapan berhenti
       sendiri.
   - **Perbandingan strategi di UI APK** (9 cek lulus): engine APK, 3.969 candle, kedua chart tergambar (240 px), baris
     jurnal membawa kedua chart ke trade yang sama, tidak ada scroll ke samping, AAPL ditolak.
+  - **JARVIS membuka tab PERBANDINGAN STRATEGI** lewat `open_tab` ("buka tab perbandingan").
+  - Uji Fix15–Fix18 diulang dan lulus:
+    - layar, tab, alat-alat aplikasi dan rencana strategi baru;
+    - mikrofon native dan WebView: 36 alat, semua respons OK, 0 potongan mikrofon saat JARVIS bicara.
   - Tes ini menemukan dan memperbaiki dua bug lama: komentar JARVIS untuk chart berita yang ter-resolve lambat, dan
     penanda halaman dari percakapan sebelumnya.
+  - APK Fix19: UI web dan engine Python di dalamnya identik dengan salinan yang diuji, dan sertifikatnya sama dengan
+    Fix18.
   - **Belum diuji di HP dan dengan Gemini asli:**
     - apakah Gemini Live asli membaca teks panjang kata per kata tanpa merangkum;
     - pemakaian kuota bila banyak berita dibacakan;
