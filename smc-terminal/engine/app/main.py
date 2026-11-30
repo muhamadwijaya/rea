@@ -250,6 +250,13 @@ def training_chart(symbol: str, tf: str = "1h", bars: int | None = None, method:
                           take if take in ("tp1", "tp2") else "both", "close" if entry == "close" else "retest")
 
 
+@app.get("/training/compare")
+def training_compare(symbol: str, tf: str = "15m", bars: int | None = None) -> dict:
+    """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same candles (AI TRAINING, PERBANDINGAN STRATEGI)."""
+    market_data.timeframe(tf)  # validates the timeframe
+    return training.compare(symbol, tf, bars if bars and bars > 0 else None)
+
+
 @app.get("/strategy")
 def strategy_status() -> dict:
     return strategy.status()

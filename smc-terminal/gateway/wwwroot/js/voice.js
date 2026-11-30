@@ -12,7 +12,10 @@ import { aiResultHtml } from './ai-panel.js';
 
 const KEY = 'sharx.voice';
 const SETTINGS_VERSION = 2;  // v2: the natural Supertonic voice became the default
-const DEFAULTS = { enabled: false, scope: 'all', fullOnly: false, listen: true, engine: 'supertonic', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, version: SETTINGS_VERSION };
+const DEFAULTS = { enabled: false, scope: 'all', fullOnly: false, listen: true, engine: 'supertonic', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, reader: 'tts', version: SETTINGS_VERSION };
+// Who reads the analysis in the pop-up. On this PC: the app's voice or none. JARVIS on the PC (Mark LVII) is a separate
+// program that takes no text to read; on the phone, JARVIS can read it (Android app, its reader "JARVIS").
+const READERS = [['tts', 'Suara TTS aplikasi'], ['off', 'Tanpa suara — analisa hanya tampil di pop-up']];
 const ENGINE_MODELS = { supertonic: () => ['st3', 'stt'], piper: (persona) => (persona === 'jarvis' ? ['id', 'engb', 'stt'] : ['id', 'en', 'stt']) };
 const NATURAL_VOICES = [['M1', 'Pria 1'], ['M2', 'Pria 2'], ['M3', 'Pria 3'], ['M4', 'Pria 4'], ['M5', 'Pria 5'], ['F1', 'Wanita 1'], ['F2', 'Wanita 2'], ['F3', 'Wanita 3'], ['F4', 'Wanita 4'], ['F5', 'Wanita 5']];
 const TF_NAME = { '5m': '5 menit', '15m': '15 menit', '1h': '1 jam', '4h': '4 jam', '1d': 'harian' };
@@ -87,9 +90,20 @@ class Speaker {
 
   stop() {
     this.token++;
+    this.cancelSilent?.();
     this.audio.pause();
     this.audio.dispatchEvent(new Event('ended'));
     if ('speechSynthesis' in window) speechSynthesis.cancel();
+  }
+
+  /** No voice (reader "Tanpa suara"): the text stays on the card for about the time it takes to read it. */
+  silentSay(text, token) {
+    const words = String(text || '').split(/\s+/).filter(Boolean).length;
+    if (!words || token !== this.token) return Promise.resolve(token === this.token);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this.cancelSilent = null; resolve(token === this.token); }, Math.min(60000, Math.max(1500, words * 220)));
+      this.cancelSilent = () => { clearTimeout(timer); this.cancelSilent = null; resolve(false); };
+    });
   }
 
   /** The engine can speak this language: the natural voice, or Piper (also the engine's fallback for it). */
@@ -126,6 +140,7 @@ class Speaker {
   /** Reads `text`; resolves false when interrupted. `onPart(i, n)` reports progress. */
   async say(text, lang = 'id', onPart) {
     const token = this.token;
+    if (this.a.settings.reader === 'off') return this.silentSay(text, token);
     const parts = chunks(text);
     if (!parts.length) return true;
     if (!this.serverReady(lang)) return this.browserSay(parts, lang, token, onPart);
@@ -286,6 +301,10 @@ export class VoiceAssistant {
       <label class="check" title="Berita dari Google News hanya berisi judul untuk pembaca otomatis; sumber langsung (CNBC Indonesia, Kontan, detik, Bloomberg, …) bisa dibaca utuh"><input type="checkbox" data-k="fullOnly" ${s.fullOnly ? 'checked' : ''}> Hanya berita yang isinya bisa dibaca AI (lewati tautan Google News)</label>
       <label class="check"><input type="checkbox" data-k="listen" ${s.listen ? 'checked' : ''}> Jawab dengan suara ("ya" / "tidak") lewat mikrofon</label>
       <label class="check" title="Saat AI mulai menganalisa berita, chart aset yang diberitakan langsung dibuka"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita dianalisa</label>
+      <h5>PEMBACA ANALISA</h5>
+      <select class="input" data-k="reader">${READERS.map(([k, l]) => `<option value="${k}" ${s.reader === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <div class="note">${this.readerNote()}</div>
+      ${s.reader === 'off' ? '<div class="note va-note"></div>' : `
       <h5>SUARA</h5>
       <select class="input" data-k="engine">
         <option value="supertonic" ${s.engine === 'supertonic' ? 'selected' : ''}>Supertonic 3 — suara natural mirip manusia, Indonesia + English satu suara</option>
@@ -311,7 +330,16 @@ export class VoiceAssistant {
       <div class="toolbar"><button class="btn" data-act="dl-all">UNDUH YANG DIPERLUKAN</button><button class="btn" data-act="test">TES SUARA</button></div>
       <div class="note">Semua suara diproses offline di komputer ini, gratis dan tanpa batas. Supertonic 3: kode MIT, bobot model
         OpenRAIL-M (dilarang dipakai untuk meniru suara orang sungguhan). Model Piper untuk pemakaian pribadi. Tombol Y / N di keyboard juga bisa menjawab.</div>
-      <div class="note va-note"></div>`;
+      <div class="note va-note"></div>`}`;
+  }
+
+  /** The reader choices for ⚙ PENGATURAN (strategy.js), with what the chosen one does now. */
+  readerChoices() { return { value: this.settings.reader === 'off' ? 'off' : 'tts', choices: READERS, note: this.readerNote() }; }
+
+  readerNote() {
+    return this.settings.reader === 'off'
+      ? 'Tanpa suara: analisa tampil di pop-up selama kira-kira waktu membacanya, tanpa pertanyaan "bacakan isi lengkap?".'
+      : 'JARVIS di PC (Mark LVII) adalah program terpisah yang tidak menerima teks untuk dibacakan, jadi di PC analisa dibacakan suara TTS aplikasi atau tanpa suara. Di aplikasi Android, JARVIS bisa membacakannya.';
   }
 
   /** One setting from outside the panel (⚙ PENGATURAN): stored like the panel's own. */
@@ -566,7 +594,7 @@ export class VoiceAssistant {
     if (signals && !(await this.speak(signals))) return;
     if (!(await this.speak('Ini bukan saran investasi.'))) return;
     const rest = full.slice(first.length).trim();
-    if (!direct && r?.article?.fullText && rest.length > 80) {
+    if (!direct && r?.article?.fullText && rest.length > 80 && this.settings.reader !== 'off') {
       if (!(await this.speak('Mau saya bacakan isi berita lengkapnya? Jawab ya atau tidak.'))) return;
       if ((await this.ask()) === 'yes') {
         this.cardState('membacakan isi lengkap');

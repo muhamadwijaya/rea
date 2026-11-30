@@ -4,6 +4,7 @@
 import { api, esc, fmtPrice } from './util.js';
 import { SmcChart } from './smc-chart.js';
 import { accountInputs, accountLine, accountStats, effectiveSpec, fmtMoney, tradeMoney } from './account.js';
+import { mountStrategyCompare } from './strategy-compare.js';
 
 const STATUS = {
   pending: ['MENUNGGU ENTRY', 'neu'], open: ['POSISI TERBUKA', 'bull'], win: ['PROFIT ✔', 'bull'], loss: ['LOSS ✘', 'bear'],
@@ -933,10 +934,11 @@ export const trainingPage = {
           <div class="tr-equity"><canvas></canvas></div>
         </div>
         <div class="panel tabbed col-panel">
-          <div class="ptabs tr-tabs"><button data-v="board" class="active">PAPAN AKURASI ASET</button><button data-v="groups">GRUP PASAR</button><button data-v="journal">JURNAL SINYAL</button><button data-v="upgrades">LOG UPGRADE SMC</button><button data-v="live">LIVE CHART</button><button data-v="lab">TRAINING LAB</button></div>
+          <div class="ptabs tr-tabs"><button data-v="board" class="active">PAPAN AKURASI ASET</button><button data-v="groups">GRUP PASAR</button><button data-v="journal">JURNAL SINYAL</button><button data-v="upgrades">LOG UPGRADE SMC</button><button data-v="live">LIVE CHART</button><button data-v="lab">TRAINING LAB</button><button data-v="compare" title="Strategi lama (SMC) vs strategi baru (institusional) di candle yang sama: chart, statistik, dampak ke chart, jurnal">PERBANDINGAN STRATEGI</button></div>
           <div class="scroll tr-body"></div>
           <div class="tr-live hidden"></div>
           <div class="scroll tr-lab hidden"></div>
+          <div class="scroll tr-compare hidden"></div>
         </div>
       </div>`;
     this.el.querySelector('.tr-tabs').addEventListener('click', (e) => {
@@ -1007,9 +1009,16 @@ export const trainingPage = {
     const body = this.el.querySelector('.tr-body');
     const liveEl = this.el.querySelector('.tr-live');
     const labEl = this.el.querySelector('.tr-lab');
-    body.classList.toggle('hidden', this.tab === 'live' || this.tab === 'lab');
+    const compareEl = this.el.querySelector('.tr-compare');
+    body.classList.toggle('hidden', ['live', 'lab', 'compare'].includes(this.tab));
     liveEl.classList.toggle('hidden', this.tab !== 'live');
     labEl.classList.toggle('hidden', this.tab !== 'lab');
+    compareEl.classList.toggle('hidden', this.tab !== 'compare');
+    if (this.tab === 'compare') {
+      this.compare ||= mountStrategyCompare(compareEl);
+      this.compare.show();
+      return;
+    }
     if (this.tab === 'lab') {
       this.lab ||= mountTrainingLab(labEl);
       this.lab.show(d);

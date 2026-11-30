@@ -1775,6 +1775,155 @@ def chart(symbol: str, tf: str, bars_wanted: int | None = None, method: str = "s
     }
 
 
+def _repo_killzone(t_open: int) -> bool:
+    """The repository's killzones (London 07:00–10:00, New York 12:00–15:00 UTC, the London 4 PM fix 15:30–16:30)."""
+    at = datetime.fromtimestamp(int(t_open), ZoneInfo("UTC"))
+    minute = at.hour * 60 + at.minute
+    return any(a[0] * 60 + a[1] <= minute <= b[0] * 60 + b[1]
+               for key, a, b, _ in institutional.SESSIONS if "Killzone" in key or "Fix" in key)
+
+
+def _side_stats(sigs: list[Signal], bars: Bars, symbol: str, split_t: int, atr: np.ndarray, tf_sec: int) -> dict:
+    """What one strategy did on the compared candles: its metrics (all and out of sample) and how its trades look on the
+    chart — stop size, planned reward, waiting and holding time, frequency, direction and session of its entries."""
+    t = bars.time
+    pip = institutional.pip_size(symbol)
+    filled = [s for s in sigs if s.opened is not None]
+    closed = [s for s in filled if s.status in CLOSED]
+    risk = [(s, abs(s.entry - s.stop)) for s in filled if abs(s.entry - s.stop) > 0]
+    mean = lambda xs: round(float(np.mean(xs)), 2) if xs else None  # noqa: E731
+    weeks = max(1e-9, (int(t[-1]) - int(t[0])) / (7 * 86400))
+
+    def side(d):
+        xs = [s for s in closed if s.direction == d]
+        wins = sum(1 for s in xs if (s.r or 0) > 0)
+        return {"trades": len(xs), "winRate": round(wins / len(xs), 4) if xs else None}
+    atr_at = [float(atr[s.created]) for s, _ in risk if np.isfinite(atr[s.created]) and atr[s.created] > 0]
+    return {
+        "all": metrics(sigs), "outOfSample": metrics([s for s in sigs if t[s.created] >= split_t]),
+        "signals": len(sigs), "filled": len(filled), "fillRate": round(len(filled) / len(sigs), 4) if sigs else None,
+        "perWeek": round(len(filled) / weeks, 2),
+        "slPips": mean([r / pip for _, r in risk]),
+        "slAtr": mean([r / float(atr[s.created]) for s, r in risk if np.isfinite(atr[s.created]) and atr[s.created] > 0]),
+        "atr": round(float(np.mean(atr_at)) / pip, 2) if atr_at else None,
+        "rrTp1": mean([abs(s.tp1 - s.entry) / r for s, r in risk if s.tp1 is not None]),
+        "rrTarget": mean([abs(s.target - s.entry) / r for s, r in risk]),
+        "waitBars": mean([s.opened - s.created for s in filled]),
+        "holdHours": mean([(s.closed - s.opened) * tf_sec / 3600 for s in closed if s.closed is not None]),
+        "tp1Share": round(sum(1 for s in closed if s.tp1_hit is not None) / len(closed), 4) if closed else None,
+        "killzoneShare": round(sum(1 for s in filled if _repo_killzone(int(t[s.opened]))) / len(filled), 4) if filled else None,
+        "buy": side(1), "sell": side(-1),
+        "statuses": {k: sum(1 for s in sigs if s.status == k) for k in ("win", "loss", "be", "timeout", "cancelled", "open", "pending")},
+    }
+
+
+def _meetings(a: list[Signal], b: list[Signal], last: int) -> tuple[dict, dict, dict]:
+    """Where the two strategies held positions at the same time: each filled trade of one side meets the other side's
+    trade that overlaps it longest (open from entry to exit; `last` = the final bar for a trade still running), in
+    the same direction or the opposite one; a trade with no overlap is alone. Returns the summary and the meeting of
+    each trade, keyed (signal bar, direction), for both sides."""
+    span = lambda s: (s.opened, s.closed if s.closed is not None else last)  # noqa: E731
+    fa = [s for s in a if s.opened is not None]
+    fb = [s for s in b if s.opened is not None]
+
+    def meet(xs, others):
+        out = {}
+        for s in xs:
+            lo, hi = span(s)
+            best = max(((min(hi, span(o)[1]) - max(lo, span(o)[0]), o) for o in others
+                        if span(o)[0] <= hi and span(o)[1] >= lo), key=lambda x: x[0], default=None)
+            if best is not None:
+                out[(s.created, s.direction)] = ("same" if best[1].direction == s.direction else "opposite", best[1])
+        return out
+    met_a, met_b = meet(fa, fb), meet(fb, fa)
+    won = lambda s: s.status in CLOSED and (s.r or 0) > 0  # noqa: E731
+
+    def side(xs, met):
+        kinds = [met.get((s.created, s.direction), ("alone",))[0] for s in xs]
+        same = [s for s, k in zip(xs, kinds) if k == "same" and s.status in CLOSED]
+        return {"same": kinds.count("same"), "opposite": kinds.count("opposite"), "alone": kinds.count("alone"),
+                "sameWinRate": round(sum(1 for s in same if won(s)) / len(same), 4) if same else None,
+                "sameClosed": len(same)}
+    opposed = {(id(s), id(o)) for s in fa for o in fb
+               if s.direction != o.direction and span(o)[0] <= span(s)[1] and span(o)[1] >= span(s)[0]}
+    summary = {"smc": side(fa, met_a), "institutional": side(fb, met_b), "opposedPairs": len(opposed)}
+    return summary, met_a, met_b
+
+
+def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int | None = None) -> dict:
+    """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same closed candles of one pair, each with its
+    own learned setting: their trades (live journal rows in place of their re-simulated twins, as on the training
+    chart), their statistics side by side, where they held positions at the same time and one journal
+    of both. The statistics are the simulations on these candles; live rows are the journal actually recorded.
+    Where the two held positions at the same time: _meetings."""
+    inst = instruments.resolve(symbol)
+    if not strategy.covers(inst.symbol) or tf != strategy.INSTITUTIONAL_TF:
+        raise LabInvalid(f"Perbandingan strategi tersedia untuk 28 pair forex, emas dan perak di timeframe 15M "
+                         f"(strategi baru tidak berlaku untuk {inst.symbol} {tf.upper()}).")
+    bars = history(inst, tf, max(200, min(MAX_TRAIN_BARS, bars_wanted)) if bars_wanted else None)
+    if bars is None or len(bars) < 50:
+        bars = market_data.load(inst, tf)
+    bars = closed_bars(bars, tf)  # both strategies on exactly the same finished candles
+    if len(bars) < 100:
+        raise LabInvalid(f"Data {inst.symbol} {tf.upper()} belum cukup untuk dibandingkan ({len(bars)} candle).")
+    tf_sec = TF_SECONDS.get(tf, 3600)
+    t = bars.time
+    t0, t1 = int(t[0]), int(t[-1])
+    split_t = int(t0 + (t1 - t0) * SPLIT)
+    align = htf_alignment(inst, tf, bars, download=True)
+    atr = indicators.atr(bars.high, bars.low, bars.close, 14)
+    word = {1: "bullish", -1: "bearish"}
+    sides, sims, used = {}, {}, {}
+    for method in METHODS:
+        source, version, p = active(inst.symbol, tf, method)
+        if method == "smc":
+            p = replace(p, take="both")
+        used[method] = p
+        r = smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal) if method == "smc" else None
+        sigs = signals(bars, p, r, align, symbol=inst.symbol)
+        live = _live_rows("WHERE symbol=? AND tf=? AND created_t >= ? AND created_t <= ?", (inst.symbol, tf, t0, t1), method)
+        sims[method] = sigs
+        sides[method] = {"source": source, "version": version, "params": asdict(p), "live": live,
+                         "evidence": evidence(inst.symbol, tf, method),
+                         "stats": _side_stats(sigs, bars, inst.symbol, split_t, atr, tf_sec), "liveStats": _live_metrics(live),
+                         "breaks": [{"kind": b.kind, "direction": word[b.direction], "level": b.level, "scope": b.scope,
+                                     "fromT": int(t[b.pivot_index]), "toT": int(t[b.index])}
+                                    for st in ((r.swing, r.internal) if r is not None else ()) for b in st.breaks]}
+    summary, met_smc, met_inst = _meetings(sims["smc"], sims["institutional"], len(bars) - 1)
+    met = {"smc": met_smc, "institutional": met_inst}
+    journal = []
+    for method in METHODS:
+        info = sides[method]
+        live_of = {(row["created_t"], row["direction"]): row for row in info["live"]}
+        trades = []
+        for s in sims[method]:
+            created_t = int(t[s.created])
+            m = met[method].get((s.created, s.direction))
+            meet = {"kind": m[0], "otherT": int(t[m[1].opened]), "otherDirection": m[1].direction} if m else None
+            twin = live_of.get((created_t, s.direction))
+            if twin is not None:  # the live row takes the place of its twin and keeps where the twin met the other side
+                if meet:
+                    twin["meet"] = meet
+                continue
+            trades.append({**_row(inst, tf, info["version"], s, bars, created_t, None, used[method], tf_sec), "live": False,
+                           "sample": "oos" if created_t >= split_t else "is", **({"meet": meet} if meet else {})})
+        trades += [{**row, "live": True, "sample": "live"} for row in info["live"]]
+        trades.sort(key=lambda row: row["created_t"])
+        info["trades"] = trades
+        journal += [{**row, "strategy": method} for row in trades]
+        del info["live"]
+    journal.sort(key=lambda row: (row["created_t"], row["strategy"]), reverse=True)
+    return {
+        "instrument": inst.to_json(), "symbol": inst.symbol, "tf": tf, "strategy": strategy.current(),
+        "symbols": list(institutional.SYMBOLS), "split": split_t, "contract": contract(inst),
+        "pip": institutional.pip_size(inst.symbol), "from": t0, "to": t1, "bars": len(bars),
+        "candles": [{"t": int(t[i]), "o": float(bars.open[i]), "h": float(bars.high[i]), "l": float(bars.low[i]),
+                     "c": float(bars.close[i])} for i in range(len(bars))],
+        "smc": sides["smc"], "institutional": sides["institutional"], "meetings": summary, "journal": journal,
+        "source": institutional.SOURCE,
+    }
+
+
 def _activity(rows: list[dict], limit: int = 20) -> list[dict]:
     """Latest virtual-trading events (signal seen, entry, exit) of the live journal, newest first."""
     events = []

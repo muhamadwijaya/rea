@@ -1,7 +1,8 @@
 // Strategy setting and the new strategy's plan, shared by the desktop and the Android app.
 //   ⚙ PENGATURAN (top bar): STRATEGI LAMA (SMC) or STRATEGI BARU (institutional: the techniques of
-//   github.com/karidasd/forex-institutional-scalper, engine/app/institutional.py), and whether the chart of a news
-//   item's asset opens by itself once the AI has analysed the news (a setting of the news voice assistant).
+//   github.com/karidasd/forex-institutional-scalper, engine/app/institutional.py); for news: who reads the analysis in
+//   the pop-up (JARVIS on the phone, the app's TTS voice, or no voice) and whether the chart of a news item's asset
+//   opens by itself (both settings of the news voice assistant, voice.js).
 //   PLAN tab: with the new strategy, its plan for the asset (day-trade setup with every confluence and its points,
 //   the scalper's six gates, the market profile, lots for the balance) — /api/institutional.
 import { api, esc, fmtPrice } from './util.js';
@@ -42,6 +43,8 @@ const STYLE = `
 .st-choice input { margin-top: 2px; }
 .st-choice b { display: block; font-size: 11px; letter-spacing: .06em; }
 .st-choice small { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.45; margin-top: 2px; }
+.st-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 10.5px; }
+.st-field select { width: 100%; }
 .in-plan h5 { margin: 10px 0 5px; font-size: 9.5px; letter-spacing: .14em; color: var(--muted); }
 .in-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .in-reasons { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
@@ -82,6 +85,7 @@ export function mountSettings() {
   const render = () => {
     const now = strategyNow();
     const auto = voice()?.settings?.autoChart !== false;
+    const reader = voice()?.readerChoices?.();
     pop.innerHTML = `<h5>STRATEGI TRADING</h5>
       ${(state?.choices || [{ key: 'smc', label: 'STRATEGI LAMA · SMC' }, { key: 'institutional', label: 'STRATEGI BARU · INSTITUSIONAL' }]).map((c) => `
         <label class="st-choice ${c.key === now ? 'on' : ''}"><input type="radio" name="st-strategy" value="${esc(c.key)}" ${c.key === now ? 'checked' : ''}>
@@ -89,6 +93,9 @@ export function mountSettings() {
       <div class="note">Dipakai di tab PLAN, training AI (virtual trading, Lab, chart training) dan JARVIS. Hasil belajar tiap strategi disimpan terpisah: berpindah tidak menghapus apa pun.
         Sumber strategi baru: <a href="${SOURCE_URL}" target="_blank" rel="noopener">karidasd/forex-institutional-scalper</a> (lisensi MIT menurut README-nya).</div>
       <h5>BERITA</h5>
+      ${reader ? `<label class="st-field">Pembaca analisa berita di pop-up
+        <select class="input" data-st="reader">${reader.choices.map(([k, l]) => `<option value="${esc(k)}" ${k === reader.value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        ${reader.note ? `<div class="note">${esc(reader.note)}</div>` : ''}` : ''}
       <label class="check"><input type="checkbox" data-st="autoChart" ${auto ? 'checked' : ''} ${voice()?.setOption ? '' : 'disabled'}>
         Tampilkan chart aset otomatis saat berita dianalisa</label>
       <div class="note st-msg"></div>`;
@@ -112,6 +119,9 @@ export function mountSettings() {
       } catch (err) { render(); pop.querySelector('.st-msg').textContent = `Gagal menyimpan: ${err.message}`; }
     } else if (e.target.dataset.st === 'autoChart') {
       voice()?.setOption?.('autoChart', e.target.checked);
+    } else if (e.target.dataset.st === 'reader') {
+      voice()?.setOption?.('reader', e.target.value);
+      render();  // its note says what the chosen reader does now
     }
   });
   const mark = () => {

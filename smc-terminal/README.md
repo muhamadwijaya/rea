@@ -128,6 +128,10 @@ Tombol **🔊** di kanan atas mengaktifkan asisten suara (pengaturan disimpan di
 
 Kartu asisten menampilkan link artikel, hasil AI, tabel sinyal per timeframe dan tombol DETAIL ANALISA (analisa AI
 lengkap). Tanpa AI aktif (belum ada API key) arah diambil dari sentimen berita yang ditandai, dan itu disebutkan.
+
+**Pembaca analisa** (v3.21.6, panel 🔊 dan ⚙ PENGATURAN): **SUARA TTS** (suara di atas) atau **TANPA SUARA** (analisa
+hanya tampil di pop-up). Di aplikasi Android ada pilihan ketiga, **JARVIS**, yaitu analisa dibacakan JARVIS. Rinciannya
+ada di bagian "Pembaca analisa berita & PERBANDINGAN STRATEGI".
 Hasil analisa satu berita disimpan 30 menit, jadi tombol 🔊 berikutnya tidak memakai kuota AI lagi.
 
 Pilihan: semua berita bertag / hanya aset inti / hanya sentimen kuat; kecepatan & volume; mikrofon on/off; mesin suara.
@@ -296,6 +300,68 @@ MTF TREND 94 trade, win 43,6% (17 BE), ekspektasi +0,113R, PF 1,33; SESSION TARG
 ekspektasi −0,049R, PF 0,89. Tanpa batas killzone MTF TREND 262 trade, win 44,3%, +0,134R. Emas hampir tidak pernah
 trade di backtester repo: SL 8–50 pip dan range Asia 12–45 pip tidak diskalakan untuk emas (dibiarkan seperti repo).
 Angka masa lalu, bukan jaminan — bukan saran investasi.
+
+## Pembaca analisa berita & PERBANDINGAN STRATEGI (v3.21.6)
+
+### Pembaca analisa berita di pop-up
+
+Pilihannya ada di ⚙ PENGATURAN › BERITA dan di panel 🔊.
+
+**JARVIS** (khusus aplikasi Android, default):
+- JARVIS membacakan analisa di pop-up dengan suaranya sendiri lewat percakapan Gemini Live-nya. Suara TTS aplikasi
+  tidak dipakai.
+- Teks dikirim per bagian (±700 karakter) sebagai konten luar, dibungkus `EXTERNAL`. JARVIS membacanya kata per kata,
+  tanpa tambahan.
+- Selama bacaan, engine menolak setiap panggilan alat. Jadi isi berita tidak bisa menyuruh JARVIS bertindak.
+- Pop-up tetap tampil selama dibacakan.
+- ✕ / STOP SEMUA atau ketuk orb menghentikan bacaan seketika. Sisa suaranya tidak diteruskan ke HP.
+- Bila Anda mengetik, berbicara atau membuka halaman, bacaan berhenti. Berita itu dibacakan ulang setelah percakapan.
+- Bila percakapan JARVIS belum berjalan, JARVIS dinyalakan untuk membaca:
+  - tanpa mikrofon dan tanpa salam;
+  - tidak mengomentari halaman yang dibuka;
+  - berhenti sendiri 45 detik setelah antrean berita kosong.
+- Tanpa Gemini API key, suara TTS aplikasi yang membacakan sampai key diisi.
+- Bila JARVIS gagal membacakan, analisa tetap tampil tanpa suara.
+- Setiap bacaan memakai kuota Gemini Live akun Anda.
+
+**SUARA TTS**: suara aplikasi seperti sebelumnya.
+
+**TANPA SUARA**: pop-up tampil selama kira-kira waktu membacanya (±270 kata/menit), lalu lanjut ke berita berikutnya.
+
+Di desktop hanya ada SUARA TTS dan TANPA SUARA. JARVIS di PC (Mark LVII) adalah program terpisah dan tidak menerima teks
+untuk dibacakan.
+
+Ikut diperbaiki di HP:
+- Chart yang dibuka otomatis oleh asisten berita tidak lagi dianggap halaman yang dibuka Anda, juga bila asetnya baru
+  ter-resolve beberapa detik kemudian. Dulu JARVIS mengomentarinya dan bacaan berita terpotong.
+- Penanda halaman yang menunggu dari percakapan JARVIS sebelumnya kini dibatalkan saat percakapan berhenti.
+
+### AI TRAINING › PERBANDINGAN STRATEGI
+
+Tab ini membandingkan strategi lama (SMC) dan strategi baru (institusional) pada **candle 15M tertutup yang sama** dari
+satu pair (28 forex, emas, perak). Tiap strategi memakai setelan aktifnya, hasil training AI.
+
+- **Dua chart** yang bergeser dan zoom bersamaan:
+  - atas, strategi lama: BOS/CHoCH, area FVG, kotak trade;
+  - bawah, strategi baru: kotak trade, label BE dan WAKTU.
+- **Statistik berdampingan**:
+  - setup, trade terisi, trade per minggu;
+  - win rate dengan batas bawahnya, ekspektasi, total R, profit factor, drawdown;
+  - data uji (30% terakhir), BUY/SELL;
+  - jarak SL (pip dan ×ATR), target TP1/TP2 (R), TP1 tercapai;
+  - menunggu entry, lama posisi, entry di killzone, jurnal live.
+- **Dampak ke chart**, dengan angka yang diukur di candle itu:
+  - jumlah kotak trade dan garis struktur;
+  - garis entry: limit di area FVG vs close candle sinyal;
+  - lebar kotak merah (SL) dan hijau (target), panjang kotak;
+  - break-even dan jam muncul.
+- **Aturan tiap strategi**.
+- **Posisi bersamaan**: saat satu strategi membuka posisi, apakah strategi lain sedang memegang posisi searah,
+  berlawanan, atau tidak memegang apa pun.
+- **Jurnal gabungan**, terbaru di atas. Klik satu baris untuk membawa kedua chart ke trade itu.
+
+Statistiknya adalah simulasi kedua strategi di candle yang sama. Baris LIVE adalah jurnal trade virtual yang tercatat.
+JARVIS di HP bisa membuka tab ini, misalnya "buka perbandingan strategi".
 
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 
@@ -614,6 +680,7 @@ Engine Python — FastAPI (engine/)
 | `GET /api/benefits?market=saham-idx` | Jadwal dividen & benefit + hype |
 | `GET /api/training/summary` · `GET /api/training/asset?symbol=EURUSD&tf=1h` · `GET /api/training/chart?symbol=EURUSD&tf=1h&bars=5000&method=smc` | Virtual trading: akurasi, multi-timeframe, jurnal, upgrade, trade untuk live chart (`method`: smc, pattern, institutional — strategi baru, hanya 15M) |
 | `GET /api/strategy` · `POST /api/strategy` `{"strategy":"institutional"}` | Strategi trading: `smc` (lama) atau `institutional` (baru) |
+| `GET /api/training/compare?symbol=EURUSD&tf=15m&bars=5000` | Strategi lama vs baru di candle 15M tertutup yang sama: candle, trade & BOS/CHoCH tiap strategi, statistik, posisi bersamaan, jurnal gabungan (28 forex, emas, perak) |
 | `GET /api/institutional?symbol=EURUSD&balance=10000&risk=1` | Strategi baru untuk satu aset sekarang: profil pasar, setup day trade + poin konfluensi, gerbang scalper, ukuran lot |
 | `GET /api/training/lab` · `POST /api/training/lab/start` `{"markets":["forex"],"tfs":["5m"],"bars":5000}` · `POST /api/training/lab/stop` | Training lab (batch) |
 | `GET /api/training/session` · `GET /api/training/session/candles` · `POST /api/training/session/start` `{"symbol":"EURUSD","tf":"15m","bars":5000,"improve":true}` · `POST /api/training/session/stop` | Training live 1 aset (walk-forward; `improve` = terus perbaiki + ujian akhir) |
