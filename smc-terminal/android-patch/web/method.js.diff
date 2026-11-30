@@ -1,6 +1,6 @@
 --- a/assets/wwwroot/js/method.js
 +++ b/assets/wwwroot/js/method.js
-@@ -68,6 +68,34 @@
+@@ -68,6 +68,43 @@
      <p><b>Yang disetel AI</b>: panjang pivot, entry di tengah/tepi area, jarak stop (0,1–1,5 ATR), jarak TP2 (0,272–1,618× leg) dan kedaluwarsa. Setting versi lama yang melewati break tidak dipakai lagi. <b>Mode presisi</b> NORMAL ≥ 50%, KETAT ≥ 65%, SANGAT KETAT ≥ 80% (batas bawah win rate terbukti): makin ketat, win rate makin tinggi tetapi sinyal makin jarang.</p>
      <p><b>Terkualifikasi vs bayangan</b>: sinyal dihitung sebagai trade AI hanya bila parameternya sudah terbukti (batas bawah win rate ≥ 50% dan ekspektasi positif); sisanya dicatat sebagai trade bayangan untuk belajar. Angka "semua pasangan" bisa turun saat banyak aset belum terbukti ikut dilatih — itu pengenceran, bukan sinyal terbukti yang memburuk. Akurasi terukur ini juga menentukan bobot SMC saat dicocokkan dengan analisa AI.</p>
      <p>Target 70% dan tujuan 99% ditampilkan sebagai arah perbaikan; yang dilaporkan selalu hasil terukur. Tidak ada metode yang dapat menjamin 99% di pasar.</p>`],
@@ -31,15 +31,25 @@
 +    <li><b>Posisi bersamaan</b>: setiap posisi dipasangkan dengan posisi strategi lain yang paling lama tumpang-tindih waktunya (entry sampai keluar): searah, berlawanan, atau sendiri.</li>
 +    <li><b>Jurnal gabungan</b>: semua setup kedua strategi, terbaru di atas; baris LIVE dari jurnal trade virtual menggantikan simulasi kembarannya.</li></ul>
 +    <p>Satu periode dan satu aset bukan jaminan ke depan: bandingkan beberapa pair dan lihat data uji.</p>`],
-+  ['Pembaca analisa berita', `<p>Analisa berita di pop-up dibacakan oleh pilihan di ⚙ PENGATURAN: <b>JARVIS</b> (aplikasi Android), <b>SUARA TTS</b> aplikasi, atau <b>TANPA SUARA</b> (tampil selama kira-kira waktu membacanya). Dengan JARVIS, teksnya dikirim ke percakapan Gemini Live per bagian sebagai konten luar; JARVIS membacanya kata per kata, dan selama membaca engine menolak setiap panggilan alat, sehingga isi berita tidak bisa menyuruh JARVIS bertindak. Di PC, JARVIS (Mark LVII) program terpisah, jadi pilihannya TTS atau tanpa suara.</p>`],
++  ['Pembaca analisa berita', `<p>Analisa berita di pop-up dibacakan oleh pilihan di ⚙ PENGATURAN: <b>JARVIS</b> (aplikasi Android), <b>SUARA TTS</b> aplikasi, atau <b>TANPA SUARA</b> (tampil selama kira-kira waktu membacanya). Dengan JARVIS, teksnya dikirim ke percakapan Gemini Live per bagian sebagai konten luar; JARVIS membacanya kata per kata, dan selama membaca engine menolak setiap panggilan alat, sehingga isi berita tidak bisa menyuruh JARVIS bertindak. Di PC, JARVIS (Mark LVII) program terpisah, jadi pilihannya TTS atau tanpa suara.</p>
++    <p><b>Angka dibaca sebagai kata</b>: sebelum dibacakan (oleh JARVIS maupun TTS), harga, uang, persen, jam, rasio dan timeframe diubah menjadi kata — 5.000 → lima ribu, Rp 50.000 → lima puluh ribu rupiah, $50 → lima puluh dolar, 1,0850 → satu koma nol delapan lima nol, 5M → lima menit, 4H → empat jam, 1D → satu hari — jadi tidak ada yang dieja. JARVIS di HP tetap tersambung: sesi Gemini tidak ikut mati saat aplikasi ke latar belakang atau halaman dimuat ulang, menyambung ulang sendiri bila jaringan atau server putus, dan tidak lagi dimatikan 45 detik setelah membaca.</p>`],
++  ['Strategi AI · gerbang 80%', `<p>Pilihan ketiga di ⚙ PENGATURAN: <b>STRATEGI AI</b>, strategi buatan AI SHARX untuk semua aset &amp; timeframe. Cara kerjanya seperti trader mean-reversion profesional: hanya searah tren (di atas/bawah EMA200 dengan EMA50 menanjak/menurun, volatilitas normal), dan hanya pullback yang sudah terlalu jauh melawan tren:</p><ul>
++    <li><b>RSI(2)</b> di bawah 5 / 10 (jual: di atas 95 / 90);</li>
++    <li><b>Bollinger</b>: candle menembus pita 2–2,5σ melawan tren lalu close kembali di dalam;</li>
++    <li><b>EMA20</b>: harga menyentuh EMA20 lalu close kembali di sisi tren;</li>
++    <li><b>sapuan likuiditas</b>: low/high 20 candle disapu lalu ditolak (sumbu ≥ 50% range candle).</li></ul>
++    <p>Entry = limit 0,2 × ATR di bawah (sell: di atas) close candle sinyal, berlaku 3 candle. Target kecil (0,4–1 × ATR) dan stop lebih lebar (1,5–3,5 × ATR) diukur dari harga yang dibayar (limit + biaya pasar); posisi ditutup di harga pasar setelah batas waktunya. Win rate dan R selalu <b>setelah biaya</b> pulang-pergi: forex 1–1,8 pip, emas $0,30, perak $0,03, kripto 0,1%, saham AS 0,04%, saham IDX 0,35% (perkiraan akun ritel).</p>
++    <p><b>Gerbang 80%</b>: training mengevolusi setelan per aset &amp; timeframe (setup, ambang, target, stop) pada 55% riwayat pertama, memilih pada 20% berikutnya (validasi), lalu menguji pada 25% terakhir yang tidak dipakai memilih. Setelan diperdagangkan hanya bila win rate ≥ 80% di validasi <b>dan</b> di uji (uji ≥ 10 trade, batas bawah Wilson ≥ 70%, ekspektasi positif). <b>Penjaga live</b>: bila ≥ 10 dari 20 trade live terakhir setelan itu di bawah 80%, aset dijeda dan dievolusi lebih dulu; JARVIS di HP diberi tahu dan mengevolusinya sendiri. Aset yang belum lolos tetap dicatat (BELAJAR) tetapi tidak diperdagangkan.</p>
++    <p><b>Terukur</b> pada 39 pasangan aset &amp; timeframe (forex, emas, kripto, saham AS, saham IDX; data Yahoo): 4 lolos gerbang pada riwayat penuh. Uji jujur: setelan dipilih pada 80% riwayat pertama lalu diperdagangkan pada 20% terakhir yang belum pernah dilihat — 4 setelan yang lolos menang 92,4% dari 66 trade, +0,068R per trade. Gerbang yang hanya memakai data uji turun ke 81,6% dan −0,017R; karena itu validasi juga diwajibkan. Sampel kecil: hasil masa lalu, bukan jaminan, bukan saran investasi.</p>`],
  ];
  
  // Card titles grouped into tabs.
-@@ -79,6 +107,7 @@
+@@ -79,6 +116,8 @@
    ['arah', 'ARAH MARKET & BERITA', ['Arah market', 'Sentimen berita', 'Penandaan berita per aset', 'Halaman per pasar']],
    ['fund', 'FUNDAMENTAL & AI', ['Fundamental: rilis data ekonomi', 'Outlook gabungan & AI']],
    ['training', 'AI TRAINING', ['Virtual trading sinyal SMC', 'Upgrade SMC otomatis']],
 +  ['baru', 'STRATEGI BARU', ['Strategi baru · institusional', 'Training strategi baru', 'Perbandingan strategi lama vs baru', 'Pembaca analisa berita']],
++  ['stratai', 'STRATEGI AI', ['Strategi AI · gerbang 80%']],
    ['data', 'DATA & ARSITEKTUR', ['Sumber data & keterbatasan', 'Arsitektur']],
  ];
  

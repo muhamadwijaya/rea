@@ -435,6 +435,63 @@ EURUSD 15M (16 Sep – 30 Nov 2026), SMC lama 52 trade, win 57,7%, +0,089R per t
 trade, −0,10R. Pada candle yang sama H1 FLOW 23 trade, win 47,8%, +0,497R per trade (data uji 7 trade, +0,49R). Portnya
 sendiri tepat (0 selisih dengan skrip repo). Sampel per pair kecil; angka masa lalu, bukan jaminan, bukan saran investasi.
 
+## STRATEGI AI, JARVIS selalu tersambung & angka sebagai kata (v3.22.0)
+
+### STRATEGI AI · gerbang win rate 80%
+
+Pilihan ketiga di ⚙ PENGATURAN, untuk semua aset dan timeframe (`engine/app/ai_strategy.py`, metode training `ai`).
+
+- **Setup**: hanya searah tren (di atas/bawah EMA200 dengan EMA50 searah, volatilitas normal), dan hanya pullback yang
+  sudah terlalu jauh melawan tren:
+  - RSI(2) di bawah 5 / 10 (jual: di atas 95 / 90);
+  - candle menembus Bollinger 2–2,5σ lalu close kembali di dalam;
+  - harga menyentuh EMA20 lalu close kembali di sisi tren;
+  - low/high 20 candle disapu lalu ditolak.
+- **Order**: limit 0,2 × ATR dari close candle sinyal, berlaku 3 candle. Target kecil (0,4–1 × ATR) dan stop lebih lebar
+  (1,5–3,5 × ATR) diukur dari harga yang dibayar; ditutup di harga pasar setelah batas waktunya.
+- **Biaya ikut dihitung**: forex 1–1,8 pip, emas $0,30, perak $0,03, kripto 0,1%, saham AS 0,04%, saham IDX 0,35% per
+  transaksi pulang-pergi (perkiraan akun ritel). Setup yang targetnya sebagian besar habis untuk biaya tidak diambil.
+- **Evolusi**: training menyetel setup, ambang, target dan stop per aset & timeframe (24 → 54 setelan), memilih di data
+  validasi (55–75% riwayat) dan melaporkan data uji (25% terakhir) yang tidak dipakai memilih.
+- **Gerbang 80%**: setelan diperdagangkan hanya bila win rate ≥ 80% di validasi **dan** di uji (uji ≥ 10 trade, batas
+  bawah Wilson ≥ 70%, ekspektasi positif setelah biaya). Yang belum lolos berstatus BELAJAR: dicatat, tidak
+  diperdagangkan.
+- **Penjaga live**: bila 10 atau lebih dari 20 trade live terakhir setelan itu di bawah 80%, aset DIJEDA dan
+  dievolusi lebih dulu.
+- **AI TRAINING › STRATEGI AI**: status tiap aset & timeframe (AKTIF / DIJEDA / BELAJAR), data uji, validasi, live, dan
+  tombol EVOLUSI. TRAINING LAB dan LIVE CHART juga punya metode STRATEGI AI.
+- **JARVIS di HP**: alat `ai_strategy` dan `upgrade_ai_strategy`, visi strategi ini di prompt-nya, dan pengawas yang
+  memberi tahu JARVIS bila ada aset yang baru dijeda. JARVIS lalu mengevolusinya sendiri dan melaporkan hasilnya,
+  tetap dengan angka apa adanya dan tanpa menjanjikan win rate.
+
+**Terukur** (39 pasangan aset & timeframe, data Yahoo, setelah biaya):
+- Riwayat penuh: 4 lolos gerbang — AUDUSD 4H 91,7%, BTCUSD 1D 94,4%, SOLUSD 4H 93,8%, SPY 1D 86,7% di data uji, semuanya
+  dengan ekspektasi positif.
+- Uji di data yang belum pernah dilihat (setelan dipilih pada 80% riwayat pertama, lalu diperdagangkan pada 20%
+  terakhir): 4 setelan yang lolos menang 92,4% dari 66 trade, +0,068R per trade.
+- Gerbang yang hanya memakai data uji (tanpa validasi) turun ke 81,6% dan −0,017R di data baru. Karena itu dua-duanya
+  diwajibkan.
+- Tidak ada yang bisa menjamin win rate ke depan: gerbang dan penjaga live membatasi strategi ini pada aset yang
+  terbukti, dan menghentikan aset yang turun di bawah 80%. Sampel per aset kecil; ini bukan saran investasi.
+
+### JARVIS di HP
+
+- **Angka dibaca sebagai kata** (`engine/app/spoken.py`, dipakai JARVIS, suara Android dan suara desktop): 5.000 → lima
+  ribu, Rp 50.000 → lima puluh ribu rupiah, $50 → lima puluh dolar, 1,0850 → satu koma nol delapan lima nol, 1,25% →
+  satu koma dua lima persen, 1:2 → satu banding dua, 07:00 → pukul tujuh, 5M → lima menit, 4H → empat jam, 1D → satu
+  hari. Teks Indonesia dan Inggris, format angka sesuai bahasanya.
+- **Selalu tersambung**:
+  - sesi Gemini tidak ikut mati saat aplikasi ke latar belakang atau halaman dimuat ulang (halaman menyambung lagi ke
+    sesi yang sama, tanpa salam ulang);
+  - bila Gemini putus atau menolak sementara, engine terus mencoba dengan handle resumption (jeda 0,5 s sampai 30 s);
+  - goAway server dipindahkan ke koneksi baru tanpa terlihat;
+  - sesi yang dinyalakan untuk membaca berita tidak lagi mati 45 detik kemudian.
+- **Suara tanpa putus**: pemutar dengan buffer 0,3 detik yang membesar setelah ada jeda, latensi mode `playback`, dan
+  mikrofon tetap dijeda sepanjang jawaban JARVIS (di mode speaker), supaya suaranya sendiri tidak memotong jawaban.
+- **Suara bergaya JARVIS film**: suara bawaan Gemini (pilihan baru: Iapetus, Algieba, Sadaltager, Schedar, Rasalgethi,
+  Alnilam, Gacrux, dll.), gaya bicara pelayan AI yang tenang, presisi dan sedikit humor kering (memanggil "Tuan"), dan
+  efek suara halus (kejernihan + gema ruang). Bukan tiruan suara aktor. Mengganti suara langsung menyambung ulang sesi.
+
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 
 Setiap aset inti (TF 15M/1H/4H/1D) dan seluruh universe (TF 1D) dipantau. Strategi (kausal — hanya memakai bar

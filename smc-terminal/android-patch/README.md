@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix20 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo)
+# SHARX INVEST Android — patch Fix10–Fix21 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.20** (Fix20; Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.21** (Fix21; Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -285,6 +285,38 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Engine: `training.compare` di diff `app_training.py.diff`.
    - Gateway Android: `/api/training/compare`.
 
+## Fix21: JARVIS selalu tersambung, suara tanpa putus, angka sebagai kata, STRATEGI AI
+
+Rincian dan angka terukur ada di README utama, bagian "STRATEGI AI, JARVIS selalu tersambung & angka sebagai kata".
+
+1. **Angka dibaca sebagai kata** (`engine/app/spoken.py`, disalin oleh `build.sh`):
+   - Bacaan JARVIS (`read_aloud`) dan suara Android (`app_voice.py.diff`) memakai modul yang sama.
+   - Contoh: 5.000 → lima ribu, $50 → lima puluh dolar, 5M → lima menit, 1D → satu hari.
+   - Prompt JARVIS mewajibkan hal yang sama untuk jawabannya sendiri.
+2. **JARVIS selalu tersambung** (`jarvis_phone.py`, `jarvis-phone.js`):
+   - Sesi Gemini Live dimiliki engine, bukan socket halaman. Halaman yang putus (latar belakang, muat ulang) menyambung
+     lagi ke sesi yang sama: tanpa koneksi Gemini baru, tanpa salam ulang.
+   - Gemini putus atau menolak sementara: engine terus mencoba dengan handle resumption (0,5 s sampai 30 s; kuota habis:
+     tiap 60 s). Halaman menampilkan MENYAMBUNG ULANG, JARVIS tidak dimatikan.
+   - goAway: koneksi baru dibuka saat JARVIS tidak sedang menjawab, lalu koneksi lama ditutup, tanpa terlihat di halaman.
+   - Tidak ada lagi henti otomatis 45 detik setelah membaca berita, atau setelah menjawab perintah dari PC.
+   - Hanya key yang ditolak / kosong yang menghentikan JARVIS.
+3. **Suara tanpa putus**:
+   - Pemutar dengan buffer 0,3 detik yang membesar sampai 0,9 detik setelah ada jeda.
+   - AudioContext mode `playback`.
+   - Mikrofon tetap dijeda sepanjang jawaban (mode speaker), termasuk di sela potongan audio. Sebelumnya, sela kecil
+     membuka mikrofon sehingga JARVIS mendengar dirinya sendiri dan jawabannya terpotong.
+4. **Suara bergaya JARVIS film** (pengaturan JARVIS):
+   - Pilihan suara Gemini lebih banyak, dengan keterangannya.
+   - Gaya bicara pelayan AI yang tenang dan formal, memanggil "Tuan".
+   - Efek suara halus: kejernihan dan gema ruang.
+   - Mengganti suara atau gaya langsung menyambung ulang sesi. Tidak meniru suara aktor mana pun.
+5. **STRATEGI AI** (`engine/app/ai_strategy.py`, `ai-strategy.js` bersama desktop, `app_training.py.diff`,
+   `app_session.py.diff`, `training.js.diff`, `analysis.js.diff`, `method.js.diff`):
+   - Gateway Android: `/api/training/ai`, `/api/training/ai/evolve`, metode `ai` di chart training dan lab.
+   - JARVIS: alat `ai_strategy` dan `upgrade_ai_strategy`, visi strategi di prompt, dan pengawas (tiap 5 menit) yang
+     memberi tahu JARVIS bila ada aset yang baru dijeda, lalu JARVIS mengevolusinya sendiri.
+
 ## Fix20: semua strategi repo karidasd
 
 Sampai Fix19, strategi baru hanya memakai dua strategi `backtester.py` repo karidasd/forex-institutional-scalper (MTF
@@ -409,6 +441,28 @@ karidasd"):
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix21 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan (hasil di bawah apa adanya):
+  - **JARVIS selalu tersambung & suara** (24 cek lulus):
+    - Jawaban dengan 15 potongan audio yang datang terlambat sampai 0,25 detik diputar tanpa jeda; dengan penjadwalan
+      Fix20, jawaban yang sama punya 3–4 jeda.
+    - Gerbang mikrofon tertutup sekali untuk seluruh jawaban.
+    - Socket halaman diputus: tab JARVIS tetap menyala, halaman tersambung lagi tanpa koneksi Gemini baru dan tanpa
+      salam ulang. Halaman dimuat ulang: sama.
+    - Gemini memutus dan menolak 3 percobaan: engine mencoba terus, lalu melanjutkan dengan handle terakhir; JARVIS
+      tidak pernah mati.
+    - goAway: pindah ke koneksi baru dengan handle, halaman tidak melihat MENYAMBUNG ULANG.
+    - Bacaan berita sampai ke Gemini dengan angka dan timeframe sebagai kata.
+    - Gaya bicara, "Tuan" dan aturan angka ada di prompt; ganti suara → setup baru dengan suara itu; efek suara bisa
+      dimatikan di pemutar yang sedang berjalan.
+  - **STRATEGI AI lewat JARVIS** (14 cek lulus): data pasar asli; prompt memuat visi dan aturan jujurnya; `ai_strategy`
+    dan `upgrade_ai_strategy` berjalan; aset yang dijeda sampai ke JARVIS sekali dan JARVIS mengevolusinya tanpa
+    diminta; papan STRATEGI AI tampil di layar HP tanpa scroll ke samping.
+  - Regresi: pembaca berita (kini sesi tetap tersambung 60 detik setelah membaca), mikrofon native dan WebView, layar,
+    tab, alat aplikasi, strategi baru, perbandingan — lihat catatan Fix21 di README utama.
+  - **Belum diuji di HP sungguhan dan dengan Gemini asli**: suara di speaker HP (jeda/patah-patah di jaringan seluler
+    nyata), apakah Gemini asli mengikuti gaya bicara dan membaca angka sebagai kata, perilaku sesi saat Android
+    mematikan aplikasi di latar belakang, dan beban CPU evolusi STRATEGI AI di HP.
+
 - **Fix20 diuji di Chromium** dengan engine Python APK (salinan yang sama dengan isi APK) dan data Yahoo asli:
   - **Perbandingan strategi di UI APK** (14 cek lulus): ke-9 strategi repo diukur lewat gateway Android (EURUSD 3.969
     candle), tabel 10 baris (9 strategi + scalper M1) di layar HP tanpa scroll ke samping, TAMPILKAN menggambar
@@ -478,12 +532,12 @@ karidasd"):
 
 ```bash
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix20.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix21.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
 patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix20 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix21 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.
