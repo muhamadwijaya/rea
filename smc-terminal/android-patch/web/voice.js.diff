@@ -1,6 +1,6 @@
 --- a/assets/wwwroot/js/voice.js
 +++ b/assets/wwwroot/js/voice.js
-@@ -13,19 +13,36 @@
+@@ -13,19 +13,40 @@
  import { api, esc, on } from './util.js';
  import { aiResultHtml, dailyNewsHtml } from './ai-panel.js';
  import { Speaker } from './voice-audio.js';
@@ -9,7 +9,11 @@
  const KEY = 'sharx.voice';
  const SETTINGS_VERSION = 4;  // v3: restore clear, unprocessed narration after the playback fix
 -const DEFAULTS = { enabled: true, scope: 'all', fullOnly: false, listen: true, engine: window.SharxWindow ? 'android' : 'piper', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, version: SETTINGS_VERSION };
-+const DEFAULTS = { enabled: true, scope: 'all', fullOnly: false, listen: true, engine: window.SharxWindow ? 'android' : 'piper', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, version: SETTINGS_VERSION };
++const DEFAULTS = { enabled: true, scope: 'all', fullOnly: false, listen: true, engine: window.SharxWindow ? 'android' : 'piper', voice: 'M1', persona: 'natural', mixed: true, browserVoice: '', rate: 1.0, volume: 1.0, autoChart: true, reader: 'jarvis', version: SETTINGS_VERSION };
++// Who reads the analysis in the pop-up (voice-audio.js Speaker.reader): JARVIS on the phone by default; the app's own
++// voice is then not used. Without a Gemini key JARVIS cannot read: the app's voice reads until one is set.
++const READERS = [['jarvis', 'JARVIS — analisa dibacakan suara JARVIS (suara TTS aplikasi tidak dipakai)'],
++  ['tts', 'Suara TTS aplikasi'], ['off', 'Tanpa suara — analisa hanya tampil di pop-up']];
  const ENGINE_MODELS = { android: () => ['stt'], supertonic: () => ['st3', 'stt'], piper: (persona) => (persona === 'jarvis' ? ['id', 'engb', 'stt'] : ['id', 'en', 'stt']) };
  const NATURAL_VOICES = [['M1', 'Pria 1'], ['M2', 'Pria 2'], ['M3', 'Pria 3'], ['M4', 'Pria 4'], ['M5', 'Pria 5'], ['F1', 'Wanita 1'], ['F2', 'Wanita 2'], ['F3', 'Wanita 3'], ['F4', 'Wanita 4'], ['F5', 'Wanita 5']];
  const TF_NAME = { '5m': '5 menit', '15m': '15 menit', '1h': '1 jam', '4h': '4 jam', '1d': 'harian' };
@@ -38,7 +42,7 @@
  
  function loadSettings() {
    let saved = {};
-@@ -107,7 +124,7 @@
+@@ -107,7 +128,7 @@
      this.speaker = new Speaker(this);
      this.buildUi();
      this.tasks = new AnalysisQueue({execute:(job,active)=>this.executeJob(job,active),
@@ -47,7 +51,7 @@
        changed:()=>this.queueChanged()});
      this.tasks.restoring=true;
      this.restoreQueue();
-@@ -148,8 +165,8 @@
+@@ -148,8 +169,8 @@
        if (!b) return;
        if (b.dataset.va === 'yes' || b.dataset.va === 'no') this.answer?.(b.dataset.va);
        if (b.dataset.va === 'stop') this.stop();
@@ -58,29 +62,46 @@
        if (b.dataset.va === 'analysis' && this.current?.symbol) window.SMC.openAnalysis(this.current.symbol);
        if (b.dataset.va === 'detail') this.card.querySelector('.va-detail')?.classList.toggle('hidden');
        if (b.dataset.va === 'source' && this.currentResult?.article?.text) {
-@@ -183,6 +200,7 @@
+@@ -183,6 +204,11 @@
        <select class="input" data-k="scope">${SCOPES.map(([k, l]) => `<option value="${k}" ${s.scope === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
  
        <label class="check"><input type="checkbox" data-k="listen" ${s.listen ? 'checked' : ''}> Jawab dengan suara ("ya" / "tidak") lewat mikrofon</label>
 +      <label class="check" title="Saat berita atau kalender dianalisa, chart aset yang diberitakan dibuka otomatis"><input type="checkbox" data-k="autoChart" ${s.autoChart !== false ? 'checked' : ''}> Tampilkan chart aset otomatis saat berita dianalisa</label>
++      <h5>PEMBACA ANALISA</h5>
++      <select class="input" data-k="reader">${READERS.map(([k, l]) => `<option value="${k}" ${s.reader === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
++      ${this.readerNote() ? `<div class="note">${this.readerNote()}</div>` : ''}
++      ${this.speaker.reader() !== 'tts' ? `${this.speaker.reader() === 'jarvis' ? '<div class="toolbar"><button class="btn" data-act="test">TES PEMBACA JARVIS</button></div>' : ''}<div class="note va-note"></div>` : `
        <h5>SUARA</h5>
        <select class="input" data-k="engine">
          ${(pkg.android || window.SharxWindow) ? `<option value="android" ${s.engine === 'android' ? 'selected' : ''}>Suara Android langsung</option>` : ''}
-@@ -212,6 +230,13 @@
-       <div class="note va-note"></div>`;
-   }
- 
+@@ -209,7 +235,25 @@
+       <div class="toolbar"><button class="btn" data-act="dl-all">UNDUH YANG DIPERLUKAN</button><button class="btn" data-act="test">TES SUARA</button></div>
+       <div class="note">Suara Android mengikuti mesin dan bahasa yang terpasang di perangkat. Model offline opsional diproses di perangkat. Supertonic 3: kode MIT, bobot model
+         OpenRAIL-M (dilarang dipakai untuk meniru suara orang sungguhan). Model Piper untuk pemakaian pribadi. Tombol Y / N di keyboard juga bisa menjawab.</div>
+-      <div class="note va-note"></div>`;
++      <div class="note va-note"></div>`}`;
++  }
++
++  /** The reader choices for ⚙ PENGATURAN (strategy.js), with what the chosen one does now. */
++  readerChoices() { return { value: this.settings.reader || 'jarvis', choices: READERS, note: this.readerNote() }; }
++
++  readerNote() {
++    const chosen = this.settings.reader || 'jarvis', now = this.speaker.reader();
++    if (chosen === 'jarvis' && now !== 'jarvis') return 'JARVIS belum diatur: isi Gemini API key di tab JARVIS. Sampai itu, analisa dibacakan suara TTS aplikasi.';
++    if (now === 'jarvis') return 'JARVIS membacakan analisa di pop-up dengan suaranya sendiri; suara TTS aplikasi tidak dipakai. Bila percakapan JARVIS belum berjalan, ia dinyalakan tanpa mikrofon untuk membacakan, lalu berhenti lagi setelah antrean kosong. Setiap bacaan memakai kuota Gemini Live akun Anda. Ketuk orb atau ✕ di pop-up untuk menghentikan bacaan.';
++    if (now === 'off') return 'Tanpa suara: analisa tampil di pop-up selama kira-kira waktu membacanya, lalu lanjut ke berita berikutnya.';
++    return '';
++  }
++
 +  /** One setting from outside the panel (⚙ PENGATURAN): stored like the panel's own. */
 +  setOption(k, v) {
 +    this.settings[k] = v;
 +    saveSettings(this.settings);
 +    if (!this.pop?.classList.contains('hidden')) this.renderSettings();
-+  }
-+
+   }
+ 
    onSetting(e) {
-     const k = e.target.dataset.k;
-     if (!k) return;
-@@ -271,12 +296,12 @@
+@@ -271,12 +315,12 @@
      const c = this.current;
      this.card.classList.remove('hidden');
      this.card.innerHTML = `
@@ -96,7 +117,7 @@
      this.dragCard?.restore(); this.renderQueue();
    }
  
-@@ -327,7 +352,32 @@
+@@ -327,7 +371,32 @@
      }
    }
  
@@ -130,7 +151,7 @@
    analyzeAsset(symbol,options={}) { return this.enqueue({type:'asset',asset:symbol,options,at:Date.now(),direct:true,key:'asset:'+symbol+':'+(options.technical?.tf||'')}); }
    readAnalysis(result,technical=null) { return this.enqueue({type:'result',result,options:{technical},at:Date.now(),direct:true}); }
    analyzeCalendar(event,symbol) { return this.enqueue({type:'calendar',event,symbol,at:Date.now(),direct:true,key:'calendar:'+event.id+':'+(symbol||'')}); }
-@@ -344,15 +394,15 @@
+@@ -344,15 +413,15 @@
      const count=this.tasks?.pending.length||0,paused=!!this.tasks?.paused;
      const badge=this.card?.querySelector('.va-queue');if(badge)badge.textContent=count?count+' antrean':'';
      this.card?.querySelector('[data-va="resume"]')?.classList.toggle('hidden',!paused);
@@ -150,7 +171,7 @@
      if(!this.queueReady)return;
      clearTimeout(this.queueTimer);this.queueTimer=setTimeout(()=>{
        this.saveQueue();
-@@ -380,19 +430,62 @@
+@@ -380,19 +449,63 @@
      }catch{/* Keep server-side completions for the next active-session poll. */}
      finally{this.articleRetryTimer=setTimeout(()=>this.pollArticleRetries(),30000);}
    }
@@ -160,6 +181,7 @@
 +   *  asked for (automatic false) always shows its chart. */
 +  async navigateChart(symbol,active,tf='1h',automatic=true) {
 +    if(!symbol||!active()||(automatic&&this.settings.autoChart===false))return;
++    try{window.__sharxJarvis?.ownNav?.(symbol);}catch{/* JARVIS is not loaded */}  // not a page the user opened: JARVIS does not comment on it
      try{await window.SMC?.openAnalysis?.(symbol,tf||'1h',{fromAssistant:true});}catch{/* chart loading must not interrupt narration */}
    }
 -  async analysisFailed(job,retry,active) {
@@ -222,7 +244,7 @@
    }
    async executeJob(job,active) {
      this.cancelled=false;
-@@ -400,6 +493,7 @@
+@@ -400,6 +513,7 @@
        await this.navigateChart(job.item?.symbol,active);if(!active())return false;
        this.showCard(job.item,'membacakan isi sumber');return this.speaker.say(job.source,job.item?.lang==='en'?'en':'id');
      }
@@ -230,7 +252,7 @@
      if(job.type==='calendar')return this.handleCalendar(job,active);
      if(job.type==='asset'||job.type==='result')return this.handleAsset(job,active);
      return this.handle(job.item,job.direct,active,job);
-@@ -443,7 +537,7 @@
+@@ -443,7 +557,7 @@
        ${art.retryScheduled?'<div class="note">Isi lengkap belum tersedia. Percobaan ulang tersimpan dan berjalan saat aplikasi aktif. Hasil yang lebih lengkap masuk ke antrean analisa ulang.</div>':''}
        ${a ? `<div class="va-result"><span class="ai-signal sm ${c.signal === 'BELI' ? 'sig-buy' : c.signal === 'JUAL' ? 'sig-sell' : 'sig-neutral'}">${esc(c.signal)}</span>
            <b>${c.final}/100</b><span class="dim">${esc(a.horizon)} · ${esc(String(r.model || '').replace(/:free$/, ''))}</span><p>${esc(a.summary)}</p></div>`
@@ -239,7 +261,7 @@
        ${r?.strategyDirection?`<div class="note"><b>${r.article?'DAMPAK ARTIKEL: '+esc(a?.direction||'netral')+' · ':''}STRATEGI HARIAN: ${esc(r.strategyDirection)}</b>. Target mengikuti kecenderungan harian.</div>`:''}
        ${rows ? `<table class="va-tf"><thead><tr><th>TF</th><th>SMC</th><th>Target strategi harian</th><th>Presisi</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
        ${r?.trigger1m?.pattern ? `<div class="va-src"><span><span class="tag ${r.trigger1m.direction === 'bullish' ? 'bull' : 'bear'}">PEMICU 1M</span> ${esc(r.trigger1m.pattern)}
-@@ -505,20 +599,40 @@
+@@ -505,20 +619,40 @@
        .filter(Boolean).join(' ');
    }
  
@@ -292,7 +314,7 @@
    }
  
    async handleCalendar(job,active) {
-@@ -529,8 +643,25 @@
+@@ -529,8 +663,25 @@
      this.cardLine('Mengumpulkan berita publik, kondisi geopolitik dan candle SMC untuk aset terkait.');
      const controller=new AbortController();this.analysisController=controller;
      try {
@@ -319,7 +341,7 @@
        job.preparedResult=result;delete job.retryAt;this.queueChanged();this.current.symbol=result.primarySymbol;
        await this.navigateChart(result.primarySymbol,active);if(!active())return false;
        this.renderCalendar(result);const a=result.assessment,e=result.event;
-@@ -553,16 +684,65 @@
+@@ -553,16 +704,65 @@
      } finally {controller.abort();if(this.analysisController===controller)this.analysisController=null;}
    }
  
@@ -388,7 +410,7 @@
        job.preparedResult=result;delete job.retryAt;this.queueChanged();job.options?.onResult?.(result);
        if(!await this.present(item,result,true,controller,active))return false;
        const technical=this.technicalSpeech(job.options?.technical);
-@@ -576,18 +756,33 @@
+@@ -576,18 +776,33 @@
      const lang = item.lang === 'en' ? 'en' : 'id';
      const symbol = newsSymbol(item);
      await this.navigateChart(symbol,active);if(!active())return false;
@@ -430,7 +452,7 @@
        return await this.present(item,r,direct,controller,active);
      } finally {
        // Stop target polling when this article ends, including failed or cancelled speech.
-@@ -604,9 +799,7 @@
+@@ -604,9 +819,7 @@
      this.cardActions(`${r?.analysis ? '<button class="btn" data-va="detail">DETAIL ANALISA</button>' : ''}<button class="btn" data-va="analysis">BUKA CHART</button>
        ${r?.article?.extracted?'<button class="btn" data-va="source">BACAKAN SUMBER</button>':''}
        ${item.link?'<button class="btn" data-va="open">BUKA BERITA ↗</button>':''}<button class="btn danger" data-va="stop" title="Hentikan bacaan dan kosongkan antrean">STOP SEMUA</button>`);

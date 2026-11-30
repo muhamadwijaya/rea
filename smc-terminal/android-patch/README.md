@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix18 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru)
+# SHARX INVEST Android — patch Fix10–Fix19 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.18** (Fix18; Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.19** (Fix19; Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -258,6 +258,33 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Asisten suara berita tidak membacakan hasil itu untuk kedua kalinya.
    - `institutional_plan` dan `market_analysis` memberi JARVIS rencana strategi baru bila strategi itu aktif.
 
+## Fix19: JARVIS membacakan analisa berita, PERBANDINGAN STRATEGI
+
+1. **Pembaca analisa berita** (⚙ PENGATURAN › BERITA dan panel 🔊):
+   - Pilihannya **JARVIS** (default), **SUARA TTS** atau **TANPA SUARA**.
+   - Dengan JARVIS, suara TTS aplikasi tidak dipakai. Halaman mengirim teks per bagian (±700 karakter) ke engine
+     (`{type:'read'}`). Engine memberikannya ke Gemini Live sebagai giliran `[BACAKAN]` saat JARVIS bebas, dengan teks
+     dibungkus `EXTERNAL`. Setelah suaranya habis diputar, halaman lanjut ke bagian berikutnya.
+   - Selama bacaan, engine menolak setiap panggilan alat. Jadi isi berita tidak bisa menyuruh JARVIS bertindak.
+   - Bacaan JARVIS tidak lagi menghentikan antrean berita. Antrean hanya berhenti bila Anda mengetik, berbicara,
+     membuka halaman atau mendapat perintah dari PC; berita itu lalu dibacakan ulang setelah percakapan.
+   - STOP atau ketuk orb menghentikan bacaan. Sisa suara giliran itu tidak diteruskan (`read_stop`).
+   - Bila percakapan JARVIS belum berjalan, JARVIS dinyalakan untuk membaca, tanpa mikrofon dan tanpa salam. Percakapan
+     itu tidak mengomentari halaman dan berhenti sendiri 45 detik setelah antrean kosong.
+   - Tanpa Gemini API key, suara TTS aplikasi yang membaca. Bila JARVIS gagal, analisa tetap tampil tanpa suara.
+2. **Perbaikan JARVIS**:
+   - Chart yang dibuka otomatis oleh asisten berita tidak lagi dianggap halaman yang dibuka pengguna, juga bila asetnya
+     baru ter-resolve lebih dari 4 detik kemudian. Dulu JARVIS mengomentarinya dan bacaan berita terpotong.
+   - Penanda halaman yang masih menunggu dibatalkan saat percakapan berhenti. Dulu penanda itu bisa terkirim di
+     percakapan berikutnya.
+   - `open_tab` kini juga membuka tab panel AI TRAINING, misalnya "buka tab perbandingan".
+3. **AI TRAINING › PERBANDINGAN STRATEGI**: strategi lama dan baru pada candle 15M tertutup yang sama. Tab ini
+   menampilkan dua chart sinkron, statistik berdampingan, dampak ke chart yang terukur, aturan, posisi bersamaan dan
+   jurnal gabungan (rincian di README utama).
+   - Modul UI bersama desktop: `gateway/wwwroot/js/strategy-compare.js`, disalin oleh `build.sh`.
+   - Engine: `training.compare` di diff `app_training.py.diff`.
+   - Gateway Android: `/api/training/compare`.
+
 ## Terukur dan diuji
 
 - **Kode Python APK dijalankan di server ini** terhadap 3 berita terbaru dari setiap 40 feed:
@@ -364,6 +391,28 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix19 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan:
+  - **Pembaca JARVIS** (35 cek lulus):
+    - Tanpa key, pembaca JARVIS memakai TTS aplikasi dan panel menyebutkannya.
+    - Panel 🔊 dan ⚙ PENGATURAN menampilkan JARVIS / TTS / tanpa suara, dan pengaturan TTS disembunyikan.
+    - Analisa berita dari antrean dibacakan JARVIS dalam 3 bagian. Tiap bagian dibungkus `EXTERNAL` dengan aturan
+      `[BACAKAN]`.
+    - Selama bacaan: 0 panggilan TTS aplikasi, pop-up tetap tampil, tidak ada [SCREEN] karena chart berita.
+    - Panggilan alat di tengah bacaan ditolak engine.
+    - STOP: 0 potongan suara diteruskan sesudahnya.
+    - Pengguna mengetik di tengah bacaan: berita ditahan, JARVIS menjawab, lalu berita dibacakan ulang dari awal.
+    - TANPA SUARA: tanpa JARVIS dan tanpa TTS. SUARA TTS: TTS aplikasi, tanpa JARVIS.
+    - JARVIS mati: bacaan menyalakannya tanpa mikrofon dan tanpa salam, tanpa komentar halaman, dan percakapan berhenti
+      sendiri.
+  - **Perbandingan strategi di UI APK** (9 cek lulus): engine APK, 3.969 candle, kedua chart tergambar (240 px), baris
+    jurnal membawa kedua chart ke trade yang sama, tidak ada scroll ke samping, AAPL ditolak.
+  - Tes ini menemukan dan memperbaiki dua bug lama: komentar JARVIS untuk chart berita yang ter-resolve lambat, dan
+    penanda halaman dari percakapan sebelumnya.
+  - **Belum diuji di HP dan dengan Gemini asli:**
+    - apakah Gemini Live asli membaca teks panjang kata per kata tanpa merangkum;
+    - pemakaian kuota bila banyak berita dibacakan;
+    - suara JARVIS di speaker HP sungguhan.
+
 - **Fix18 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan. 19 cek lulus:
   - ⚙ PENGATURAN: pilihan strategi tersimpan di engine APK.
   - Tab PLAN EURUSD:
@@ -392,12 +441,12 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
 
 ```bash
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix18.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix19.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
 patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix18 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix19 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.

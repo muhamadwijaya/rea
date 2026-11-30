@@ -1,12 +1,84 @@
 --- a/assets/wwwroot/js/voice-audio.js
 +++ b/assets/wwwroot/js/voice-audio.js
-@@ -116,6 +116,9 @@
+@@ -55,6 +55,11 @@
+   stop() {
+     const previous = this.token;
+     this.token++;
++    if (this.jarvisActive) {  // JARVIS reads for the news assistant: its reading stops too
++      this.jarvisActive = false;
++      try { window.__sharxJarvis?.stopReading?.(); } catch { /* JARVIS is not loaded */ }
++    }
++    this.cancelSilent?.();
+     if (this.nativeActive) {
+       this.nativeActive = false;
+       fetch('/api/voice/android/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner: this.owner, token: previous }) }).catch(() => {});
+@@ -113,11 +118,30 @@
+     });
+   }
+ 
++  /** Who reads the news assistant's text (setting "reader"): 'jarvis' (JARVIS on the phone, once its Gemini key is set;
++   *  the app's own voice is then not used), 'tts' (the app's voice) or 'off' (no voice: the text only shows). */
++  reader(settings = this.a.settings) {
++    if (settings.reader === 'off') return 'off';
++    if (settings.reader === 'jarvis' && window.__sharxJarvis?.canRead?.()) return 'jarvis';
++    return 'tts';
++  }
++
    async say(text, lang = 'id', onPart) {
      this.stop();
      const token = this.token, settings = { ...this.a.settings };
+-    const parts = chunks(text, settings.engine === 'android' ? 1600 : 600);
 +    // JARVIS on the phone has the speaker and the microphone while its conversation runs: news reading waits for it
 +    while (window.__sharxJarvis?.busy?.() && token === this.token) await new Promise((r) => setTimeout(r, 400));
 +    if (token !== this.token) return false;
-     const parts = chunks(text, settings.engine === 'android' ? 1600 : 600);
++    // JARVIS loads with the app a few seconds after the news assistant: wait for it rather than use the app's voice
++    for (let i = 0; i < 50 && settings.reader === 'jarvis' && !window.__sharxJarvis && token === this.token; i++) {
++      await new Promise((r) => setTimeout(r, 400));
++    }
++    if (token !== this.token) return false;
++    const reader = this.reader(settings);
++    if (reader === 'off') return this.silentSay(text, token);
++    const parts = chunks(text, reader === 'jarvis' ? 700 : settings.engine === 'android' ? 1600 : 600);
      if (!parts.length) return true;
++    if (reader === 'jarvis') return this.jarvisSay(parts, lang, token);
      if (settings.engine === 'android') return this.nativeSay(parts, lang, token, settings, onPart);
+     settings.engine = this.serverEngine(lang, settings);
+     if (!settings.engine) return this.browserSay(parts, lang, token, settings, onPart);
+@@ -143,6 +167,37 @@
+     catch (e) { if (token === this.token) this.a.note(e.message); return false; }
+   }
+ 
++  /** JARVIS reads, part by part, in its own voice (jarvis-phone.js). When it cannot, the text stays on the card for
++   *  its reading time instead: the app's own voice is never used in this mode. */
++  async jarvisSay(parts, lang, token) {
++    for (let i = 0; i < parts.length; i++) {
++      if (token !== this.token) return false;
++      this.a.cardState?.(parts.length > 1 ? `JARVIS membacakan ${i + 1}/${parts.length}` : 'JARVIS membacakan');
++      this.jarvisActive = true;
++      let r;
++      try { r = await window.__sharxJarvis.read(parts[i], lang); } catch (e) { r = { ok: false, reason: e.message }; }
++      if (token !== this.token) return false;
++      this.jarvisActive = false;
++      if (!r?.ok) {
++        this.a.note(`JARVIS belum bisa membacakan (${r?.reason || 'gagal'}); analisa tampil tanpa suara.`);
++        return this.silentSay(parts.slice(i).join(' '), token);
++      }
++    }
++    return token === this.token;
++  }
++
++  /** No voice (reader "Tanpa suara", or JARVIS could not read): the text stays on the card for about the time it
++   *  takes to read it (~270 words a minute), then the assistant goes on. */
++  silentSay(text, token) {
++    const words = String(text || '').split(/\s+/).filter(Boolean).length;
++    if (!words || token !== this.token) return Promise.resolve(token === this.token);
++    this.a.cardState?.('tampil tanpa suara');
++    return new Promise((resolve) => {
++      const timer = setTimeout(() => { this.cancelSilent = null; resolve(token === this.token); }, Math.min(60000, Math.max(1500, words * 220)));
++      this.cancelSilent = () => { clearTimeout(timer); this.cancelSilent = null; resolve(false); };
++    });
++  }
++
+   async nativeSay(parts, lang, token, settings, onPart) {
+     this.controller = new AbortController();
+     this.nativeActive = true;

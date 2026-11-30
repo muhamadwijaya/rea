@@ -1,6 +1,10 @@
 --- a/assets/wwwroot/js/training.js
 +++ b/assets/wwwroot/js/training.js
-@@ -9,8 +9,9 @@
+@@ -6,11 +6,13 @@
+ import { api, esc, fmtPrice } from './util.js';
+ import { SmcChart } from './smc-chart.js';
+ import { accountInputs, accountLine, accountStats, effectiveSpec, fmtMoney, tradeMoney } from './account.js';
++import { mountStrategyCompare } from './strategy-compare.js';
  
  const STATUS = {
    pending: ['MENUNGGU ENTRY', 'neu'], open: ['POSISI TERBUKA', 'bull'], win: ['PROFIT ✔', 'bull'], loss: ['LOSS ✘', 'bear'],
@@ -11,7 +15,7 @@
  const MARKET_NAME = { forex: 'FOREX', 'saham-as': 'SAHAM AS', 'saham-idx': 'SAHAM IDX', kripto: 'KRIPTO' };
  const SOURCE = { asset: ['UPGRADE ASET', 'bull'], group: ['PARAMETER GRUP', 'info'], default: ['DEFAULT', 'ghost'] };
  const CONFLUENCE = { sweep: 'wajib sweep likuiditas', fvg: 'wajib FVG', both: 'wajib sweep + FVG' };
-@@ -23,7 +24,21 @@
+@@ -23,7 +25,21 @@
  const patternText = (p) => `CHART PATTERN · zigzag ${p.zz ?? 2}×ATR · breakout = close ≥ 0,25 ATR di luar garis + candle berikutnya tetap di luar
    · segitiga/wedge: breakout sebelum 3/4 jalan ke apex · entry ${p.entry === 'close' ? 'close candle konfirmasi' : 'retest garis'} · SL ATR band candle breakout ${p.sl_atr}×
    · TP1 % Bulkowski tinggi pola · TP2 100% measured move`;
@@ -34,7 +38,7 @@
  // results per chart pattern and breakout direction (pattern mode); the engine lists every pattern it reads, so the
  // ones that did not occur in this data are named too
  const patternLine = (rows) => {
-@@ -38,7 +53,7 @@
+@@ -38,7 +54,7 @@
  const ENTRY_BUTTONS = '<span class="tr-entry" title="Chart pattern: setelah breakout terkonfirmasi tunggu RETEST ke garis yang ditembus (limit di garis), atau entry langsung di CLOSE candle konfirmasi"><button data-entry="retest">ENTRY RETEST</button><button data-entry="close">ENTRY CLOSE KONFIRMASI</button></span>';
  // The session / replay info box lives in the left panel (above the equity curve), not over the chart.
  const slot = (name) => document.querySelector(`#tab-training .tr-slot-${name}`);
@@ -43,7 +47,7 @@
  // Precision level reached by a setting (lower bound of its proven win rate); thresholds come from the engine.
  function levelTag(modes, qualified, low) {
    if (!qualified) return '<span class="tag ghost">BAYANGAN</span>';
-@@ -115,18 +130,21 @@
+@@ -115,18 +131,21 @@
    const [label, cls] = STATUS[s.status] || [s.status, 'ghost'];
    const f = (v) => fmtPrice(v, decimals);
    const risk = Math.abs(s.entry - s.stop);
@@ -67,7 +71,7 @@
        <span class="chip">${s.tp1 != null ? 'TP2' : 'TP'} ${f(s.target)}</span><span class="chip">RR ${risk ? (Math.abs(s.target - s.entry) / risk).toFixed(2) : '–'}</span>
        ${s.r != null ? `<span class="chip ${s.r > 0 ? 'up' : 'down'}">hasil ${rr(s.r)}</span>` : ''}</div>
      ${s.reason ? `<div class="note">Keterangan: ${esc(s.reason)}</div>` : ''}
-@@ -153,7 +171,7 @@
+@@ -153,7 +172,7 @@
          const ev = d.evidence || {};
          const [srcLabel, srcCls] = SOURCE[d.source] || SOURCE.default;
          el.innerHTML = `
@@ -76,7 +80,7 @@
            <div class="tr-sig-top">${levelTag(d.modes, ev.qualified, ev.winRateLow)} <span class="tag ${srcCls}">${srcLabel}</span>
              <span class="dim">bukti ${pct(ev.winRate)} dari ${ev.trades ?? 0} trade (batas bawah ${pct(ev.winRateLow)})</span></div>
            ${contextHtml(d)}
-@@ -165,7 +183,7 @@
+@@ -165,7 +184,7 @@
            <div class="tr-stats">${statBlock('LIVE TERKUALIFIKASI', d.live)}${statBlock('BACKTEST OUT-OF-SAMPLE', bt)}</div>
            ${progress(d.live?.trades ? d.live.winRate : bt?.winRate, d.target, d.goal)}
            ${d.liveAll?.trades ? `<div class="note">Termasuk trade bayangan: ${pct(d.liveAll.winRate)} dari ${d.liveAll.trades} trade.</div>` : ''}
@@ -85,7 +89,7 @@
            <div class="note">Parameter aktif (${srcLabel.toLowerCase()}): ${esc(paramText(d.params))}.</div>`;
        } catch (e) {
          if (key === k) el.innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
-@@ -225,7 +243,8 @@
+@@ -225,7 +244,8 @@
    if (s.created_t > T) return null;
    if (s.closed_t != null && s.closed_t <= T) return s;
    if (s.status === 'cancelled' || !s.opened_t || s.opened_t > T) return { ...s, status: 'pending', opened_t: null, closed_t: null, r: null, exit: null, tp1_t: null, money: null };
@@ -95,7 +99,7 @@
  }
  const clock = (d) => d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':');
  
-@@ -252,6 +271,7 @@
+@@ -252,6 +272,7 @@
    const $ = (q) => el.querySelector(q);
    const prefs = { follow: false, smc: true, speed: 4, method: 'smc', entry: 'retest', ...loadChartPrefs() };
    const patternMode = () => prefs.method === 'pattern';
@@ -103,7 +107,7 @@
    let chart = null, current = null, summary = null, chartData = null, liveState = null, busy = false, seq = 0;
    let replay = null;  // { full, i, start, playing, acc, last, raf }
    const visible = () => el.offsetParent !== null && !document.hidden;
-@@ -268,8 +288,9 @@
+@@ -268,8 +289,9 @@
    const syncButtons = () => {
      $('.tr-follow').classList.toggle('active', prefs.follow);
      $('.tr-smc').classList.toggle('active', prefs.smc);
@@ -114,7 +118,7 @@
      $('.tr-entry').classList.toggle('hidden', !patternMode());
      el.querySelectorAll('.tr-entry button').forEach((b) => b.classList.toggle('active', b.dataset.entry === prefs.entry));
      el.querySelectorAll('.tr-speed button').forEach((b) => b.classList.toggle('active', +b.dataset.speed === prefs.speed));
-@@ -328,7 +349,7 @@
+@@ -328,7 +350,7 @@
      chart.until = T;
      chart.setTrades({ ...full, trades: withMoney(full.trades.map((s) => tradeAt(s, T)).filter(Boolean)) });
      const from = full.candles[start].t;
@@ -123,7 +127,7 @@
      const wins = done.filter((s) => s.r > 0).length;
      const total = done.reduce((a, s) => a + (s.r || 0), 0);
      const active = full.trades.filter((s) => { const v = tradeAt(s, T); return v && s.status !== 'cancelled' && (v.status === 'open' || v.status === 'pending'); }).length;
-@@ -401,7 +422,7 @@
+@@ -401,7 +423,7 @@
        if (my !== seq || replay) return;
        chartData = t;
        chart.setData({ ...t, candles: t.candles.map((c) => ({ ...c })) }, { keepRange });
@@ -132,7 +136,7 @@
        acct.market(t.instrument?.market);
        chart.setTrades({ ...t, trades: withMoney(t.trades) });
        if (!keepRange) liveState = null;
-@@ -460,7 +481,7 @@
+@@ -460,7 +482,7 @@
        <span>DATA UJI (OOS): <b class="${oos.winRate >= 0.5 ? 'up' : oos.winRate != null ? 'down' : ''}">${pct(oos.winRate)}</b> dari ${oos.trades ?? 0} trade · ekspektasi ${rr(oos.expectancyR)}</span>
        <span>LIVE: <b>${pct(t.live?.winRate)}</b> dari ${t.live?.trades ?? 0} selesai · ${live.length} sinyal tercatat</span>
        <span>AKTIF: ${open.length}</span>
@@ -141,7 +145,7 @@
        ${spec() ? accountLine(accountStats(t.trades, spec(), acct.balance(), acct.lot()), spec(), acct.lot()) : ''}
        <span class="tr-legend"><i class="lg-tp"></i>zona TP <i class="lg-sl"></i>zona SL <i class="lg-1r"></i>TP1 puncak / TP2 <i class="lg-live"></i>LIVE <i class="lg-is"></i>data latih (redup)</span>`;
    }
-@@ -500,14 +521,15 @@
+@@ -500,14 +522,15 @@
      save();
      load(false);
    });
@@ -159,7 +163,7 @@
    });
    syncButtons();
    setInterval(pollLive, 3000);
-@@ -640,11 +662,14 @@
+@@ -640,11 +663,14 @@
      $('.lab-improve').checked = prefs.improve;
      if (prefs.markets.length === 1) acct.market(prefs.markets[0]);  // balance currency & lot of the chosen market
      el.querySelectorAll('.lab-ctl .tr-method button').forEach((b) => b.classList.toggle('active', b.dataset.method === prefs.method));
@@ -175,7 +179,7 @@
    };
  
    async function loadAssets() {
-@@ -769,10 +794,10 @@
+@@ -769,10 +795,10 @@
      const T = data.candles[i - 1].t;
      const trades = (sess?.trades || []);
      chart.until = T;
@@ -188,7 +192,7 @@
      const wins = done.filter((t) => t.r > 0).length;
      const total = done.reduce((a, t) => a + (t.r || 0), 0);
      const segs = (sess?.segments || []).filter((sg) => sg.fromT <= T);
-@@ -788,7 +813,8 @@
+@@ -788,7 +814,8 @@
          <span>win <b class="${done.length ? (wins / done.length >= 0.5 ? 'up' : 'down') : ''}">${done.length ? pct(wins / done.length) : '–'}</b></span>
          <span class="${total > 0 ? 'up' : total < 0 ? 'down' : ''}">${total > 0 ? '+' : ''}${total.toFixed(2)}R</span></div>
        ${sess?.method === 'pattern' ? `<div class="rp-note">${patternLine(sess.patternStats)}</div>`
@@ -198,7 +202,7 @@
        ${labSpec() ? `<div class="rp-note">${accountLine(accountStats(done, labSpec(), acct.balance(), acct.lot()), labSpec(), acct.lot())}</div>` : ''}
        ${sess?.improve && sess.rounds?.length ? `<div class="rp-note">Putaran ${sess.rounds[sess.rounds.length - 1].round} · terbaik putaran
          ${sess.rounds.find((r) => r.best)?.round ?? '–'} (${pct(sess.rounds.find((r) => r.best)?.winRate)})${sess.exam ? ` · <b>UJIAN AKHIR ${pct(sess.exam.stats.winRate)}</b> dari ${sess.exam.stats.trades} trade${thin(sess.exam.stats.trades)}` : ''}
-@@ -798,7 +824,7 @@
+@@ -798,7 +825,7 @@
            : learned ? `Belajar terakhir di candle ${learned.bar}: ${learnText(learned)}`
              : 'Fase awal: AI belum belajar (setting default)'}</div>`;
      const hint = sess?.hint ? `<div class="note flat">${esc(sess.hint)}</div>` : '';
@@ -207,7 +211,29 @@
        ${sess.rounds.map((r) => `<tr class="${r.best ? 'sel' : ''}"><td>${r.round}</td><td>${r.combos.toLocaleString('id-ID')} kombinasi</td><td>${r.trades}</td><td>${pct(r.winRate)}</td><td>${pct(r.winRateLow)}</td><td>${rr(r.expectancyR)}</td><td>${r.best ? '<span class="tag bull">TERBAIK</span>' : '<span class="dim">tidak lebih baik</span>'}</td></tr>`).join('')}
        ${sess.exam ? `<tr><td><b>UJIAN AKHIR</b></td><td class="dim">candle ${sess.exam.from}–${sess.total} (tidak pernah dipakai belajar)</td><td>${sess.exam.stats.trades}</td><td><b class="${sess.exam.stats.winRate >= 0.5 ? 'up' : 'down'}">${pct(sess.exam.stats.winRate)}</b></td><td></td><td>${rr(sess.exam.stats.expectancyR)}</td><td>${thin(sess.exam.stats.trades)}</td></tr>` : ''}
        </tbody></table>` : '';
-@@ -955,11 +981,15 @@
+@@ -896,7 +923,7 @@
+   init() {
+     this.el = document.getElementById('tab-training');
+     this.tab=readPref('training.tab','ai');
+-    if(!['ai','board','groups','journal','upgrades','live','lab'].includes(this.tab))this.tab='ai';
++    if(!['ai','board','groups','journal','upgrades','live','lab','compare'].includes(this.tab))this.tab='ai';
+     this.el.dataset.subtab = this.tab;
+     this.precision = loadPrecision();
+     this.el.innerHTML = `
+@@ -910,10 +937,11 @@
+           <div class="tr-equity"><canvas></canvas></div>
+         </div>
+         <div class="panel tabbed col-panel">
+-          <div class="ptabs tr-tabs">${[['ai','AI OPENROUTER REALTIME'],['board','PAPAN AKURASI ASET'],['groups','GRUP PASAR'],['journal','JURNAL SINYAL'],['upgrades','LOG UPGRADE SMC'],['live','LIVE CHART'],['lab','TRAINING LAB']].map(([k,l])=>`<button data-v="${k}" class="${this.tab===k?'active':''}">${l}</button>`).join('')}</div>
++          <div class="ptabs tr-tabs">${[['ai','AI OPENROUTER REALTIME'],['board','PAPAN AKURASI ASET'],['groups','GRUP PASAR'],['journal','JURNAL SINYAL'],['upgrades','LOG UPGRADE SMC'],['live','LIVE CHART'],['lab','TRAINING LAB'],['compare','PERBANDINGAN STRATEGI']].map(([k,l])=>`<button data-v="${k}" class="${this.tab===k?'active':''}">${l}</button>`).join('')}</div>
+           <div class="scroll tr-ai hidden"></div><div class="scroll tr-body"></div>
+           <div class="tr-live hidden"></div>
+           <div class="scroll tr-lab hidden"></div>
++          <div class="scroll tr-compare hidden"></div>
+         </div>
+       </div>`;
+     this.el.querySelector('.tr-tabs').addEventListener('click', (e) => {
+@@ -955,11 +983,15 @@
        ['TRADE LIVE SELESAI', `${live.trades} / ${d.liveAll.trades}`, ''],
        ['EKSPEKTASI BACKTEST', rr(bt.expectancyR), bt.expectancyR > 0 ? 'up' : bt.expectancyR < 0 ? 'down' : ''],
        ['PASANGAN LOLOS', `${bt.pairs} / ${d.evaluatedPairs}`, 'up'],
@@ -224,7 +250,34 @@
        <div class="tr-modes"><span>MODE PRESISI</span>${modes.map((m) => `<button data-mode="${m.key}" class="${m === mode ? 'active' : ''}">${esc(modeText(m))}</button>`).join('')}</div>
        <h5>LIVE · ${esc(mode.label)} (${live.trades} selesai; semua termasuk bayangan: ${pct(d.liveAll.winRate)} dari ${d.liveAll.trades})</h5>${progress(live.winRate, d.target, d.goal)}
        <h5>BACKTEST OUT-OF-SAMPLE · ${esc(mode.label)} (${bt.trades} trade dari ${bt.pairs} pasangan; semua pasangan: ${pct(d.backtestAll.winRate)} dari ${d.backtestAll.trades})</h5>${progress(bt.winRate, d.target, d.goal)}
-@@ -1003,14 +1033,14 @@
+@@ -980,7 +1012,7 @@
+     const aiEl=this.el.querySelector('.tr-ai');
+     this.el.classList.toggle('capital-view',this.tab==='ai');aiEl.classList.toggle('hidden',this.tab!=='ai');
+     if(this.tab==='ai'){
+-      for(const e of this.el.querySelectorAll('.tr-body,.tr-live,.tr-lab'))e.classList.add('hidden');
++      for(const e of this.el.querySelectorAll('.tr-body,.tr-live,.tr-lab,.tr-compare'))e.classList.add('hidden');
+       this.capitalAI ||= mountCapitalAI(aiEl);this.capitalAI.show();return;
+     }
+     const d = this.data;
+@@ -988,9 +1020,16 @@
+     const body = this.el.querySelector('.tr-body');
+     const liveEl = this.el.querySelector('.tr-live');
+     const labEl = this.el.querySelector('.tr-lab');
+-    body.classList.toggle('hidden', this.tab === 'live' || this.tab === 'lab');
++    const compareEl = this.el.querySelector('.tr-compare');
++    body.classList.toggle('hidden', ['live', 'lab', 'compare'].includes(this.tab));
+     liveEl.classList.toggle('hidden', this.tab !== 'live');
+     labEl.classList.toggle('hidden', this.tab !== 'lab');
++    compareEl.classList.toggle('hidden', this.tab !== 'compare');
++    if (this.tab === 'compare') {
++      this.compare ||= mountStrategyCompare(compareEl);
++      this.compare.show();
++      return;
++    }
+     if (this.tab === 'lab') {
+       this.lab ||= mountTrainingLab(labEl);
+       this.lab.show(d);
+@@ -1003,14 +1042,14 @@
      }
      if (this.tab === 'board') {
        body.innerHTML = d.leaderboard.length ? `<table class="co-table tr-table"><thead><tr><th>Aset</th><th>TF</th><th>Status</th><th>Backtest win</th><th>Trade</th><th>Ekspektasi</th><th>Live win</th><th>Trade</th></tr></thead><tbody>
@@ -241,7 +294,7 @@
            <td class="${(g.test?.winRate || 0) >= d.target ? 'up' : ''}">${pct(g.test?.winRate)}</td><td>${g.test?.trades ?? 0}</td><td>${rr(g.test?.expectancyR)}</td>
            <td>${pct(g.valid?.winRate)} <span class="dim">(${g.valid?.trades ?? 0})</span></td><td><small>${esc(paramText(g.params))}</small></td></tr>`).join('')}</tbody></table>
          <div class="note">Parameter grup dipelajari dari gabungan aset satu pasar & timeframe: diurutkan di 60% awal riwayat, dipilih di 20% berikutnya (validasi), dan dilaporkan di 20% terakhir (data uji yang tidak ikut memilih).</div>`
-@@ -1018,13 +1048,13 @@
+@@ -1018,13 +1057,13 @@
      } else if (this.tab === 'journal') {
        body.innerHTML = d.recent.length ? `<table class="co-table tr-table"><thead><tr><th>Muncul</th><th>Aset</th><th>Arah</th><th>Entry / SL / TP</th><th>Status</th><th>Hasil</th></tr></thead><tbody>
          ${d.recent.map((s) => `<tr data-sym="${esc(s.symbol)}" data-tf="${esc(s.tf)}"><td>${dt(s.created_t)}<small class="dim">terdeteksi ${dt(s.first_seen)}</small></td>

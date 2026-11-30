@@ -7,6 +7,8 @@ import { esc, on, toast } from './util.js';
 import { extractPage } from './reader.js';
 
 const KEY = /^[A-HJKMNP-Z2-9]{8}$/;
+const READ_LIMIT_MS = 180000;  // one part of a news reading: its voice may play this long after the turn ended
+const NEWS_IDLE_MS = 45000;    // a conversation started only to read news ends after this without anything to read
 const ZOOMS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const STATE_LABEL = {
   idle: 'SIAP', connecting: 'MENYAMBUNG…', reconnecting: 'MENYAMBUNG ULANG…', listening: 'MENDENGARKAN', thinking: 'BERPIKIR',
@@ -150,20 +152,72 @@ const session = {
   working: false, quietUntil: 0, gate: false, gateTimer: null,
   turns: 0,  // answers finished in this conversation
   pausedMic: false,  // the microphone was paused because the app went to the background
+  // the news assistant's reader (voice.js, "Dibacakan oleh: JARVIS"): the part JARVIS reads now, and whether this
+  // conversation was started only for that (it ends again once the news assistant has nothing more to read)
+  reading: null, readSeq: 0, forNews: false, newsTimer: null,
 
   get active() { return !!this.ws; },
 
   busy() { return this.active && (this.working || !!this.player?.speaking || performance.now() < this.quietUntil); },
 
-  markWorking() {
+  /** JARVIS works. The news assistant gives way, except while JARVIS reads for it: then only the user (typing,
+   *  speaking, opening a page, a request from the PC) makes it give way. */
+  markWorking(byUser = false) {
     const was = this.busy();
     this.working = true;
-    if (!was) holdNews();
+    if (byUser) this.forNews = false;  // the user uses this conversation: it stays open
+    if (this.reading ? byUser : !was) holdNews();
   },
 
-  markDone() {
+  markDone(quiet = 2500) {
     this.working = false;
-    this.quietUntil = performance.now() + 2500;  // a short pause before the news assistant talks again
+    this.quietUntil = performance.now() + quiet;  // a short pause before the news assistant talks again
+  },
+
+  /** JARVIS reads one part of the news assistant's text aloud. Resolves { ok, reason } once its voice has played to
+   *  the end, or when the reading stopped or could not start. */
+  async read(text, lang = 'id') {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return { ok: true };
+    this.stopReading();
+    if (!status?.settings?.configured) return { ok: false, reason: 'JARVIS belum diatur (Gemini API key di tab JARVIS)' };
+    if (!this.active && !(await this.start({ mic: false, news: true }))) return { ok: false, reason: 'JARVIS tidak dapat tersambung' };
+    clearTimeout(this.newsTimer);
+    const id = `n${Date.now().toString(36)}${(++this.readSeq).toString(36)}`;
+    return new Promise((resolve) => {
+      const reading = { id, started: false };
+      reading.finish = (ok, reason = '') => {
+        if (this.reading !== reading) return;
+        this.reading = null;
+        clearTimeout(reading.timer);
+        resolve(ok ? { ok: true } : { ok: false, reason });
+        if (this.forNews) this.endNewsSoon();
+      };
+      // a reading that never reports back (a lost connection): the news assistant goes on
+      reading.timer = setTimeout(() => reading.finish(false, 'JARVIS tidak menyelesaikan bacaan'), READ_LIMIT_MS + clean.length * 150);
+      this.reading = reading;
+      this.send({ type: 'read', id, text: clean, lang: lang === 'en' ? 'en' : 'id' });
+    });
+  },
+
+  /** The news assistant stopped (or gives way): JARVIS's reading for it stops at once. */
+  stopReading() {
+    const reading = this.reading;
+    if (!reading) return;
+    this.send({ type: 'read_stop', id: reading.id });
+    if (reading.started) this.player?.flush();
+    reading.finish(false, 'dihentikan');
+  },
+
+  /** A conversation started only to read news ends once the news assistant has had nothing to read for a while. */
+  endNewsSoon() {
+    clearTimeout(this.newsTimer);
+    this.newsTimer = setTimeout(() => {
+      if (!this.active || !this.forNews) return;
+      const tasks = window.SMC?.voice?.tasks;
+      if (this.reading || this.busy() || tasks?.running || tasks?.current || tasks?.pending?.length) this.endNewsSoon();
+      else this.stop();
+    }, NEWS_IDLE_MS);
   },
 
   /** The microphone pauses while JARVIS or the news assistant is talking (it would hear them as the user). */
@@ -192,16 +246,19 @@ const session = {
     q('mic').textContent = mic ? '🎙 MIC ON' : '🔇 MIC OFF';
   },
 
-  async start({ mic = this.micWanted, greet = false } = {}) {
+  /** news: started by the news assistant to read for it (no microphone, no greeting; it ends again when idle). */
+  async start({ mic = this.micWanted, greet = false, news = false } = {}) {
     if (this.active) return true;
     if (!status?.settings?.configured) {
       this.setState('nokey');
+      if (news) return false;  // the news assistant says why on its card
       q('setup').open = true;
       toast('JARVIS', 'Isi Gemini API key dulu (gratis dari aistudio.google.com/apikey).');
       return false;
     }
     this.micOn = mic;
     this.ending = false;
+    this.forNews = news;
     this.player = new Player();
     // the engine pauses the phone's microphone while JARVIS talks on the speaker (it would hear itself)
     this.player.onPlaying = () => this.updateGate();
@@ -211,8 +268,8 @@ const session = {
     this.ws = ws;
     // the news assistant gives way while the user starts talking: a few seconds now, then whenever JARVIS works
     this.working = false;
-    this.quietUntil = performance.now() + 8000;
-    holdNews();
+    this.quietUntil = news ? 0 : performance.now() + 8000;
+    if (!news) holdNews();
     this.gate = false;
     clearInterval(this.gateTimer);
     this.gateTimer = setInterval(() => this.updateGate(), 250);
@@ -284,7 +341,7 @@ const session = {
     if (!clean) return;
     addLine('user', clean, true);
     if (!this.active && !(await this.start({ mic: false }))) return;
-    this.markWorking();
+    this.markWorking(true);
     this.send({ type: 'text', text: clean });
     this.setState('thinking');
   },
@@ -299,7 +356,7 @@ const session = {
       if (!(await this.start({ mic: false }))) return;
       this.forPc = true;
     }
-    this.markWorking();
+    this.markWorking(true);
     this.send({ type: 'text', text: clean, replyTo });
     this.setState('thinking');
   },
@@ -307,6 +364,7 @@ const session = {
   setMic(on) {
     this.micWanted = on;
     this.micOn = on;
+    if (on) this.forNews = false;  // the user talks in this conversation: it stays open
     if (on && this.active) this.startMic();
     if (!on && status?.nativeMic) {
       if (this.active) this.send({ type: 'mic', on: false });
@@ -375,23 +433,38 @@ const session = {
         if (this.player) this.player.rate = m.rate;
         break;
       case 'transcript':
-        this.markWorking();
+        this.markWorking(m.role === 'user');  // the user speaking takes over from a news reading
         streamLine(m.role === 'user' ? 'user' : 'model', m.text);
         break;
       case 'interrupted':
+        // the user cut in while JARVIS read the news: the news item waits and is read again after the conversation
+        if (this.reading?.started) holdNews();
         this.player?.flush();
         endLine('model');
         if (this.active) this.setState(this.micOn ? 'listening' : 'muted');
         break;
-      case 'turn_complete':
+      case 'turn_complete': {
         this.turns += 1;
         endLine('user');
         endLine('model');
+        const reading = !!this.reading?.started;  // a part of a news reading: the next part follows soon
         this.afterSpeech(() => {
-          this.markDone();
+          this.markDone(reading ? 400 : 2500);
           if (this.active && this.state !== 'connecting') this.setState(this.micOn ? 'listening' : 'muted');
           if (this.ending || this.forPc) this.stop();
         });
+        break;
+      }
+      case 'read_started':
+        if (this.reading?.id === m.id) this.reading.started = true;
+        break;
+      case 'read_done':
+        if (this.reading?.id === m.id) {
+          const reading = this.reading;
+          // its voice is still playing from the buffer: the part is done once it has been heard to the end
+          if (m.ok) this.afterSpeech(() => reading.finish(true), READ_LIMIT_MS);
+          else reading.finish(false, m.reason || 'JARVIS tidak membacakan');
+        }
         break;
       case 'tool':
         if (m.phase === 'start') this.markWorking();
@@ -418,10 +491,10 @@ const session = {
     }
   },
 
-  afterSpeech(fn) {
+  afterSpeech(fn, limit = 20000) {
     const started = performance.now();
     const check = () => {
-      if (!this.player?.speaking || performance.now() - started > 20000) fn();
+      if (!this.player?.speaking || performance.now() - started > limit) fn();
       else setTimeout(check, 200);
     };
     check();
@@ -460,6 +533,10 @@ const session = {
     }
     this.mic?.stop();
     this.mic = null;
+    this.reading?.finish(false, 'JARVIS berhenti');
+    clearTimeout(this.newsTimer);
+    clearTimeout(screenFollow.timer);  // a page waiting to be told belongs to this conversation
+    this.forNews = false;
     this.player?.close();
     this.player = null;
     this.queue = [];
@@ -487,7 +564,15 @@ function typing() {
   if (!root?.contains(el) || !el.matches?.(TYPING)) return false;
   return !!String(el.value || '').trim() || performance.now() - lastKey < 6000;
 }
-window.__sharxJarvis = { busy: () => session.busy() || typing() };
+window.__sharxJarvis = {
+  busy: () => session.busy() || typing(),
+  // the news assistant's reader "JARVIS" (voice.js / voice-audio.js): JARVIS reads its text instead of the app's voice
+  canRead: () => !!status?.settings?.configured,
+  read: (text, lang) => session.read(text, lang),
+  stopReading: () => session.stopReading(),
+  // the news assistant opens an asset's chart itself (auto chart): not a page the user opened
+  ownNav: (symbol) => markJarvisNav(symbol),
+};
 
 /** The news assistant gives way: its job in progress goes back to its queue and its voice stops. */
 function holdNews() {
@@ -629,6 +714,16 @@ async function openTab({ tab, symbol, timeframe } = {}) {
     return { result: `tab ${name} is open on the screen`, tab: name, page: currentScreen(button.closest('.an-tabs') ? button.dataset.t : null).label,
       shows: button.dataset.t === 'tv' ? '(a TradingView widget: not readable)' : shownText(pane, 1800) || '(empty)' };
   }
+  // the tabs of a page's own panel (AI TRAINING: PAPAN AKURASI … LIVE CHART, TRAINING LAB, PERBANDINGAN STRATEGI)
+  const views = [...(page?.querySelectorAll('.tabbed > .ptabs button[data-v]') || [])].filter(shownOnPage);
+  const view = find(views, 'v');
+  if (view) {
+    view.click();
+    await sleep(800);
+    const name = view.textContent.trim().replace(/\s+/g, ' ');
+    return { result: `tab ${name} is open on the screen`, tab: name, page: currentScreen().label,
+      note: 'its content may still be loading: call read_screen to read it' };
+  }
   const sections = [...(page?.querySelectorAll('.subtabs [data-sub]') || [])];
   const section = find(sections, 'sub');
   if (section) {
@@ -638,7 +733,7 @@ async function openTab({ tab, symbol, timeframe } = {}) {
       note: 'call read_screen to read it' };
   }
   return { result: 'no such tab on this page', page: currentScreen().label,
-    tabs: [...tabs, ...sections].map((b) => b.textContent.trim().replace(/\s+/g, ' ')) };
+    tabs: [...tabs, ...views, ...sections].map((b) => b.textContent.trim().replace(/\s+/g, ' ')) };
 }
 
 const AI_BUTTON_WAIT_MS = 235000;  // the app's AI analysis takes 20-120 s; the gateway gives it 240 s
@@ -729,14 +824,18 @@ function currentScreen(sideTab = null) {
 }
 
 function screenChanged(sideTab = null, { symbol = null } = {}) {
-  if (!session.active || status?.settings?.followScreen === false) return;
+  // a conversation the news assistant started only to read for it does not comment on the pages the user opens
+  if (!session.active || session.forNews || status?.settings?.followScreen === false) return;
   const now = performance.now();
   if (now - screenFollow.navAt < JARVIS_NAV_MS) return;
-  if (symbol && symbol.toUpperCase() === screenFollow.navSymbol && now < screenFollow.navUntil) return;
+  // the chart JARVIS or the news assistant opened (its address may change seconds later, when the asset is resolved)
+  const shown = String(symbol || currentScreen(sideTab).symbol || '').toUpperCase();
+  if (shown && shown === screenFollow.navSymbol && now < screenFollow.navUntil) return;
   clearTimeout(screenFollow.timer);
   const fire = (tries = 0) => {
     const s = currentScreen(sideTab);
-    if (s.page === 'jarvis' || !session.active) return;
+    // the conversation may have ended, or another started only to read news, while this waited
+    if (s.page === 'jarvis' || !session.active || session.forNews) return;
     if (s.section === 'analisa' && tries < 40) {  // an analysis still loading: JARVIS reads it once it is there
       const panel = document.querySelector(`#tab-${s.page} .sub-panel[data-sub="analisa"]`);
       if (!panel?.querySelector('.an-head') || panel.querySelector('.an-card .loading')) {
@@ -747,7 +846,7 @@ function screenChanged(sideTab = null, { symbol = null } = {}) {
     if (s.label === screenFollow.last && performance.now() - screenFollow.lastAt < SCREEN_REPEAT_MS) return;
     screenFollow.last = s.label;
     screenFollow.lastAt = performance.now();
-    session.markWorking();  // the news assistant gives way: JARVIS is about to talk about this page
+    session.markWorking(true);  // the news assistant gives way: JARVIS is about to talk about this page
     const turns = session.turns;
     setTimeout(() => {  // JARVIS never took it up (still busy elsewhere): release the news assistant
       if (session.turns === turns && session.working && !session.player?.speaking) session.markDone();

@@ -1,6 +1,6 @@
 --- a/assets/wwwroot/js/method.js
 +++ b/assets/wwwroot/js/method.js
-@@ -68,6 +68,16 @@
+@@ -68,6 +68,23 @@
      <p><b>Yang disetel AI</b>: panjang pivot, entry di tengah/tepi area, jarak stop (0,1–1,5 ATR), jarak TP2 (0,272–1,618× leg) dan kedaluwarsa. Setting versi lama yang melewati break tidak dipakai lagi. <b>Mode presisi</b> NORMAL ≥ 50%, KETAT ≥ 65%, SANGAT KETAT ≥ 80% (batas bawah win rate terbukti): makin ketat, win rate makin tinggi tetapi sinyal makin jarang.</p>
      <p><b>Terkualifikasi vs bayangan</b>: sinyal dihitung sebagai trade AI hanya bila parameternya sudah terbukti (batas bawah win rate ≥ 50% dan ekspektasi positif); sisanya dicatat sebagai trade bayangan untuk belajar. Angka "semua pasangan" bisa turun saat banyak aset belum terbukti ikut dilatih — itu pengenceran, bukan sinyal terbukti yang memburuk. Akurasi terukur ini juga menentukan bobot SMC saat dicocokkan dengan analisa AI.</p>
      <p>Target 70% dan tujuan 99% ditampilkan sebagai arah perbaikan; yang dilaporkan selalu hasil terukur. Tidak ada metode yang dapat menjamin 99% di pasar.</p>`],
@@ -14,14 +14,21 @@
 +  ['Training strategi baru', `<p>Training AI memakai <b>backtester repo</b> di 15M: <b>MTF TREND</b> (EMA9/21 dan close vs ZLEMA20 searah tren H1, bertahan 3 candle, ADX ≥ 18, di atas/bawah EMA200, tidak terlalu dekat pivot R1/S1 kemarin; SL = swing 8 candle / 1,8 ATR) dan <b>SESSION TARGET</b> (range Asia 12–45 pip, candle sebelumnya menyapu low/high Asia lalu close kembali masuk; SL di balik wick ± 0,4 ATR). Entry di close candle sinyal (BUY + spread 1,2 pip), SL 8–50 pip, maksimal 1 trade/hari di jendela London 07:00–10:30 &amp; New York 12:30–15:00 UTC, BE di +1R, TP1 2R (50%), TP2 3,5R, ditutup di harga pasar setelah 24 candle. Status BREAK-EVEN (0 R) dihitung sebagai trade, bukan menang.</p>
 +    <p><b>Yang disetel AI</b> (aturannya tetap aturan repo): strategi MTF TREND / SESSION TARGET × tiga mode break-even dari riset repo (+1R, hanya setelah TP1, tanpa BE); pencarian lebih luas menambah TP1 1,8R lalu juga di luar killzone. Setting baru dipakai hanya bila lebih baik di data out-of-sample — sama ketatnya dengan SMC. Catatan strategi baru disimpan terpisah (<code>training-institutional.db</code>): berpindah strategi tidak menghapus apa pun.</p>
 +    <p><b>Koreksi SHARX</b> atas kode repo: divergensi RSI ikut dihitung (repo membacanya dari kunci yang tidak pernah diisi); tren H1 dari candle H1 yang sudah tutup (repo memakai candle H1 yang belum tutup = melihat masa depan); candle yang menyentuh +1R dan stop sekaligus dihitung stop; tutup paksa setelah TP1 menyimpan setengah posisi yang sudah ditutup; tanpa BE, stop sesudah TP1 = sisa posisi rugi 1R; lot dalam mata uang akun. <b>Diuji</b> dengan mode <code>exact</code> yang mereproduksi repo pada data pasar yang direkam: ±223.000 pengecekan (5.319 trade backtest, 605 setup day trade, scalper dan semua gerbangnya) tanpa selisih. Emas: backtester repo tidak menskalakan SL 8–50 pip dan range Asia 12–45 pip untuk emas, sehingga pada volatilitas sekarang hampir tidak pernah trade di training.</p>`],
++  ['Perbandingan strategi lama vs baru', `<p><b>AI TRAINING › PERBANDINGAN STRATEGI</b> menjalankan kedua strategi pada <b>candle 15M tertutup yang sama</b> dari satu pair (28 forex, emas, perak), masing-masing dengan setelan aktifnya hasil training. Dua chart bergeser dan zoom bersamaan: atas strategi lama (BOS/CHoCH, area FVG, kotak trade), bawah strategi baru.</p><ul>
++    <li><b>Statistik</b>: simulasi pada candle itu, untuk semua data dan data uji (30% terakhir, tidak dipakai memilih setelan). Win rate disertai batas bawah Wilson; break-even (0 R) dihitung sebagai trade, bukan menang.</li>
++    <li><b>Dampak ke chart</b> diukur, bukan dikira: jumlah kotak, jeda menunggu entry (limit di FVG vs close candle sinyal), lebar kotak merah (jarak SL dalam pip dan ×ATR 14), tinggi kotak hijau (target dalam R), panjang kotak (lama posisi), break-even dan jam entry (killzone London 07:00–10:00, New York 12:00–15:00, London Fix 15:30–16:30 UTC).</li>
++    <li><b>Posisi bersamaan</b>: setiap posisi dipasangkan dengan posisi strategi lain yang paling lama tumpang-tindih waktunya (entry sampai keluar): searah, berlawanan, atau sendiri.</li>
++    <li><b>Jurnal gabungan</b>: semua setup kedua strategi, terbaru di atas; baris LIVE dari jurnal trade virtual menggantikan simulasi kembarannya.</li></ul>
++    <p>Satu periode dan satu aset bukan jaminan ke depan: bandingkan beberapa pair dan lihat data uji.</p>`],
++  ['Pembaca analisa berita', `<p>Analisa berita di pop-up dibacakan oleh pilihan di ⚙ PENGATURAN: <b>JARVIS</b> (aplikasi Android), <b>SUARA TTS</b> aplikasi, atau <b>TANPA SUARA</b> (tampil selama kira-kira waktu membacanya). Dengan JARVIS, teksnya dikirim ke percakapan Gemini Live per bagian sebagai konten luar; JARVIS membacanya kata per kata, dan selama membaca engine menolak setiap panggilan alat, sehingga isi berita tidak bisa menyuruh JARVIS bertindak. Di PC, JARVIS (Mark LVII) program terpisah, jadi pilihannya TTS atau tanpa suara.</p>`],
  ];
  
  // Card titles grouped into tabs.
-@@ -79,6 +89,7 @@
+@@ -79,6 +96,7 @@
    ['arah', 'ARAH MARKET & BERITA', ['Arah market', 'Sentimen berita', 'Penandaan berita per aset', 'Halaman per pasar']],
    ['fund', 'FUNDAMENTAL & AI', ['Fundamental: rilis data ekonomi', 'Outlook gabungan & AI']],
    ['training', 'AI TRAINING', ['Virtual trading sinyal SMC', 'Upgrade SMC otomatis']],
-+  ['baru', 'STRATEGI BARU', ['Strategi baru · institusional', 'Training strategi baru']],
++  ['baru', 'STRATEGI BARU', ['Strategi baru · institusional', 'Training strategi baru', 'Perbandingan strategi lama vs baru', 'Pembaca analisa berita']],
    ['data', 'DATA & ARSITEKTUR', ['Sumber data & keterbatasan', 'Arsitektur']],
  ];
  
