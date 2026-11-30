@@ -414,7 +414,11 @@ karidasd"):
     candle), tabel 10 baris (9 strategi + scalper M1) di layar HP tanpa scroll ke samping, TAMPILKAN menggambar
     SESSION TARGET lewat `inst=` dengan hasil yang sama dengan barisnya, judul chart ikut berganti. Scalper M1 EURUSD:
     0 trade karena 100% candle M1 Yahoo datar, dan tabel menyebutkannya.
-  - Regresi JARVIS strategi baru: lihat catatan uji di bawah (hasil dilaporkan apa adanya).
+  - **Regresi JARVIS strategi baru** (19 cek lulus, diulang setelah perubahan label chart): ⚙ PENGATURAN, tab PLAN,
+    chart training INSTITUSIONAL EURUSD 15M, chart otomatis, tombol ANALISA DENGAN AI lewat JARVIS (jawaban AI
+    disimulasikan), alat `institutional_plan`.
+  - Chart: keluar lewat trailing stop ULTIMATE berlabel TRAIL (dulu BE atau TP), posisi terbuka yang SL-nya sudah
+    dikunci berlabel OPEN · LOCK.
   - **Belum diuji di HP**: tampilan tabel di layar HP sungguhan, dan lama training ulang ke-9 strategi di CPU HP.
 
 - **Fix19 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan:

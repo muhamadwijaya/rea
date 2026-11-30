@@ -1,23 +1,25 @@
 --- a/assets/wwwroot/js/smc-chart.js
 +++ b/assets/wwwroot/js/smc-chart.js
-@@ -8,11 +8,14 @@
+@@ -8,11 +8,16 @@
    text: '#c9d6e6', dim: '#5d7896', grid: 'rgba(21, 76, 124, .35)', bg: '#001b33',
  };
  
 -/** How a closed trade ended: SL (the stop itself), BE (TP1, then back to entry), TP (TP2 / target), WAKTU (time). */
 +/** How a closed trade ended: SL (the stop itself), BE (the stop at entry: after TP1, or the new strategy's +1R move),
-+ * TP (TP2 / target), WAKTU (time). The new strategy's break-even stop sits at entry + spread (inst.bePrice). */
++ * TP (TP2 / target), WAKTU (time), TRAIL (ULTIMATE's locked / trailing stop). The new strategy's break-even stop sits at
++ * entry + spread (inst.bePrice). */
  const exitKind = (s) => {
    if (s.status === 'loss') return 'SL';
    if (s.status === 'timeout') return 'WAKTU';
 -  if (s.status === 'win' && s.exit != null && Math.abs(s.exit - s.entry) <= Math.abs(s.entry) * 1e-12) return 'BE';
 +  if (s.status === 'be') return 'BE';
++  if (s.inst?.status === 'PROFIT_TRAIL') return 'TRAIL';
 +  const be = s.inst?.bePrice ?? s.entry;
 +  if (s.status === 'win' && s.exit != null && Math.abs(s.exit - be) <= Math.abs(s.entry) * 1e-9) return 'BE';
    return s.status === 'win' ? 'TP' : '';
  };
  const rgba = (hex, a) => {
-@@ -138,6 +141,13 @@
+@@ -138,6 +143,13 @@
      return last;
    }
  
@@ -31,7 +33,7 @@
    applyPlanLines() {
      for (const pl of this.priceLines) this.candles.removePriceLine(pl);
      this.priceLines = [];
-@@ -285,9 +295,12 @@
+@@ -285,9 +297,12 @@
          ctx.setLineDash([]);
          continue;
        }
@@ -46,7 +48,7 @@
        ctx.fillStyle = rgba(C.bull, 0.16 * faint); ctx.fillRect(x1, Math.min(yE, yT), x2 - x1, Math.abs(yT - yE));
        ctx.fillStyle = rgba(C.bear, 0.16 * faint); ctx.fillRect(x1, Math.min(yE, yS), xb - x1, Math.abs(yS - yE));
        const color = s.status === 'open' ? C.blue : s.r > 0 ? C.bull : s.r < 0 ? C.bear : C.neu;
-@@ -300,9 +313,9 @@
+@@ -300,9 +315,9 @@
        ctx.beginPath(); ctx.moveTo(x1, yS); ctx.lineTo(xb, yS); ctx.stroke();
        ctx.strokeStyle = rgba(C.text, 0.55 * faint); ctx.lineWidth = 1;
        ctx.beginPath(); ctx.moveTo(x1, yE); ctx.lineTo(x2, yE); ctx.stroke();
@@ -58,12 +60,12 @@
        }
        if (s.tp1 != null) {  // TP1 at the BOS / CHoCH extreme: half closes here, the rest runs to TP2
          const y1 = Y(s.tp1);
-@@ -332,7 +345,7 @@
+@@ -332,7 +347,7 @@
        if (xt !== null && s.tp1 != null && Y(s.tp1) !== null) dot(xb, Y(s.tp1), rgba(C.bull, faint));  // TP1 reached
        const yX = s.exit != null && s.closed_t ? Y(s.exit) : null;  // where it really closed: SL on the red line
        if (yX !== null) dot(x2, yX, rgba(how === 'SL' ? C.bear : how === 'BE' ? C.text : how === 'WAKTU' ? C.neu : C.bull, faint));
 -      const label = s.status === 'open' ? (s.tp1_t ? 'OPEN · BE' : 'OPEN')
-+      const label = s.status === 'open' ? ((s.inst ? s.be_t : s.tp1_t) ? 'OPEN · BE' : 'OPEN')
++      const label = s.status === 'open' ? ((s.inst ? s.be_t : s.tp1_t) ? (s.inst?.strategy === 'ULTIMATE' ? 'OPEN · LOCK' : 'OPEN · BE') : 'OPEN')
          : `${how} ${s.r > 0 ? '+' : ''}${(s.r ?? 0).toFixed(2)}R ${s.r > 0 ? '✔' : '✘'}${s.money != null ? ` ${s.money}` : ''}`;
        const text = s.live ? `${label} LIVE` : label;
        const lw = text.length * 6.2, ly = top - 7 < 8 ? bottom + 8 : top - 7;

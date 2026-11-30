@@ -399,6 +399,9 @@ SESSION TARGET. Repo itu punya tujuh strategi lain di skrip risetnya, plus satu 
   - tutup paksa setelah TP1 menyimpan setengah yang sudah ditutup;
   - trailing ULTIMATE hanya mengencang, mulai candle berikutnya;
   - trade yang masih berjalan di akhir data tetap terbuka (skrip membuangnya).
+- **Chart**: keluar lewat trailing stop ULTIMATE berlabel TRAIL, posisi yang SL-nya sudah dikunci berlabel OPEN · LOCK.
+- **Diuji**: 212 tes engine lulus. E2E desktop 40 cek lulus (tabel strategi, TAMPILKAN, pilihan tetap saat pair diganti,
+  kembali ke AKTIF). E2E APK 14 cek dan regresi JARVIS strategi baru 19 cek lulus. Belum diuji di HP sungguhan.
 
 **Terukur** (mode SHARX, 10 pair, data 15M Yahoo 7 Sep – 27 Nov 2026, 53.748 candle, spread 1,2 pip):
 

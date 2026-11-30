@@ -8,11 +8,13 @@ const C = {
 };
 
 /** How a closed trade ended: SL (the stop itself), BE (the stop at entry: after TP1, or the new strategy's +1R move),
- * TP (TP2 / target), WAKTU (time). The new strategy's break-even stop sits at entry + spread (inst.bePrice). */
+ * TP (TP2 / target), WAKTU (time), TRAIL (ULTIMATE's locked / trailing stop). The new strategy's break-even stop sits at
+ * entry + spread (inst.bePrice). */
 const exitKind = (s) => {
   if (s.status === 'loss') return 'SL';
   if (s.status === 'timeout') return 'WAKTU';
   if (s.status === 'be') return 'BE';
+  if (s.inst?.status === 'PROFIT_TRAIL') return 'TRAIL';
   const be = s.inst?.bePrice ?? s.entry;
   if (s.status === 'win' && s.exit != null && Math.abs(s.exit - be) <= Math.abs(s.entry) * 1e-9) return 'BE';
   return s.status === 'win' ? 'TP' : '';
@@ -335,7 +337,7 @@ export class SmcChart {
       if (xt !== null && s.tp1 != null && Y(s.tp1) !== null) dot(xb, Y(s.tp1), rgba(C.bull, faint));  // TP1 reached
       const yX = s.exit != null && s.closed_t ? Y(s.exit) : null;  // where it really closed: SL on the red line
       if (yX !== null) dot(x2, yX, rgba(how === 'SL' ? C.bear : how === 'BE' ? C.text : how === 'WAKTU' ? C.neu : C.bull, faint));
-      const label = s.status === 'open' ? ((s.inst ? s.be_t : s.tp1_t) ? 'OPEN · BE' : 'OPEN')
+      const label = s.status === 'open' ? ((s.inst ? s.be_t : s.tp1_t) ? (s.inst?.strategy === 'ULTIMATE' ? 'OPEN · LOCK' : 'OPEN · BE') : 'OPEN')
         : `${how} ${s.r > 0 ? '+' : ''}${(s.r ?? 0).toFixed(2)}R ${s.r > 0 ? '✔' : '✘'}${s.money != null ? ` ${s.money}` : ''}`;
       const text = s.live ? `${label} LIVE` : label;
       const lw = text.length * 6.2, ly = top - 7 < 8 ? bottom + 8 : top - 7;
