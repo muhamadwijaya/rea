@@ -8,7 +8,7 @@ import { extractPage } from './reader.js';
 
 const KEY = /^[A-HJKMNP-Z2-9]{8}$/;
 const READ_LIMIT_MS = 180000;  // one part of a news reading: its voice may play this long after the turn ended
-const NEWS_IDLE_MS = 45000;    // a conversation started only to read news ends after this without anything to read
+const LINE_RETRY_MS = [250, 500, 1000, 2000, 4000, 8000];  // the page reconnects its line to the engine (JARVIS stays on)
 const ZOOMS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const STATE_LABEL = {
   idle: 'SIAP', connecting: 'MENYAMBUNG…', reconnecting: 'MENYAMBUNG ULANG…', listening: 'MENDENGARKAN', thinking: 'BERPIKIR',
@@ -79,17 +79,27 @@ class Mic {
   }
 }
 
+/** JARVIS's voice: Gemini's 24 kHz chunks, played back to back without breaks. The chunks arrive in bursts over the
+ *  network and through a busy phone; a reply starts once `lead` seconds of it are queued, so a late chunk still finds
+ *  the queue playing. When the queue runs dry mid-reply anyway (a break you would hear), later replies wait longer. */
 class Player {
-  constructor() {
-    this.ctx = new AudioContext({ sampleRate: 24000 });
+  constructor(fx = true) {
+    // 'playback': the larger audio buffers of media playback, so a busy phone does not crackle or drop samples
+    this.ctx = new AudioContext({ latencyHint: 'playback' });
     this.rate = 24000;
     this.at = 0;
     this.sources = new Set();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 512;
     this.analyser.connect(this.ctx.destination);
+    this.input = this.ctx.createGain();  // every chunk plays into this: straight to the speaker, or through the effect
+    this.setFx(fx);
     this.samples = new Uint8Array(this.analyser.fftSize);
     this.lastEnd = 0;
+    this.lead = 0.3;         // seconds queued before a reply starts (grows after a break, up to 0.9)
+    this.underruns = 0;      // breaks: the queue ran dry before the reply's next chunk arrived
+    this.turnOpen = false;   // a reply is still arriving: short gaps between its chunks are not its end
+    this.lastChunk = 0;
   }
 
   play(buffer) {
@@ -101,10 +111,19 @@ class Player {
     audio.copyToChannel(floats, 0);
     const src = this.ctx.createBufferSource();
     src.buffer = audio;
-    src.connect(this.analyser);
-    this.at = Math.max(this.at, this.ctx.currentTime + 0.06);
+    src.connect(this.input);
+    const now = this.ctx.currentTime;
+    if (this.at < now + 0.02) {  // nothing queued: a new reply, or this one ran dry
+      if (this.turnOpen && this.at > 0) {
+        this.underruns += 1;
+        this.lead = Math.min(0.9, this.lead + 0.15);
+      }
+      this.at = now + this.lead;
+    }
     src.start(this.at);
     this.at += audio.duration;
+    this.turnOpen = true;
+    this.lastChunk = performance.now();
     const idle = !this.sources.size;
     this.sources.add(src);
     if (idle) this.onPlaying?.(true);
@@ -117,16 +136,66 @@ class Player {
     };
   }
 
+  /** The reply is complete (or was cut off): no more of its chunks will come. */
+  endTurn() { this.turnOpen = false; }
+
+  /** The JARVIS voice effect (setting "Efek suara JARVIS"): a cleaner low end, a little more presence, gentle
+   *  levelling and a short, quiet room, the polished sound of an assistant in a film. Gemini's voice itself is kept;
+   *  nobody's voice is imitated. */
+  setFx(on) {
+    this.fxOn = !!on;
+    this.input.disconnect();
+    if (!on) {
+      this.input.connect(this.analyser);
+      return;
+    }
+    if (!this.fx) {
+      const c = this.ctx;
+      const node = (make, set) => { const n = make.call(c); set(n); return n; };
+      const hp = node(c.createBiquadFilter, (n) => { n.type = 'highpass'; n.frequency.value = 90; });
+      const warm = node(c.createBiquadFilter, (n) => { n.type = 'lowshelf'; n.frequency.value = 200; n.gain.value = 1.5; });
+      const presence = node(c.createBiquadFilter, (n) => { n.type = 'peaking'; n.frequency.value = 3200; n.Q.value = 0.9; n.gain.value = 2.5; });
+      const level = node(c.createDynamicsCompressor, (n) => {
+        n.threshold.value = -22; n.knee.value = 12; n.ratio.value = 3; n.attack.value = 0.004; n.release.value = 0.18;
+      });
+      const room = node(c.createConvolver, (n) => { n.buffer = this.impulse(0.32); });
+      const wet = node(c.createGain, (n) => { n.gain.value = 0.14; });
+      const dry = node(c.createGain, (n) => { n.gain.value = 0.92; });
+      hp.connect(warm).connect(presence).connect(level);
+      level.connect(dry).connect(this.analyser);
+      level.connect(room).connect(wet).connect(this.analyser);
+      this.fx = hp;
+    }
+    this.input.connect(this.fx);
+  }
+
+  /** A short decaying room (deterministic noise): the reverb of the voice effect. */
+  impulse(seconds) {
+    const rate = this.ctx.sampleRate;
+    const n = Math.floor(rate * seconds);
+    const buffer = this.ctx.createBuffer(1, n, rate);
+    const data = buffer.getChannelData(0);
+    let seed = 7;
+    for (let i = 0; i < n; i++) {
+      seed = (seed * 16807) % 2147483647;
+      data[i] = ((seed / 2147483647) * 2 - 1) * (1 - i / n) ** 3.2;
+    }
+    return buffer;
+  }
+
   flush() {
     const busy = this.sources.size > 0;
     for (const s of this.sources) { try { s.stop(); } catch { /* already ended */ } }
     this.sources.clear();
     this.at = 0;
+    this.turnOpen = false;
     this.lastEnd = performance.now();
     if (busy) this.onPlaying?.(false);
   }
 
-  get speaking() { return this.sources.size > 0; }
+  /** JARVIS is talking: its audio plays, or its reply is still arriving. In speaker mode the microphone stays paused
+   *  through the gaps between chunks too: it would hear JARVIS and cut the reply off. */
+  get speaking() { return this.sources.size > 0 || (this.turnOpen && performance.now() - this.lastChunk < 5000); }
 
   /** True while JARVIS talks and briefly after, so the phone speaker's echo is not sent back as the user's voice. */
   get echoWindow() { return this.speaking || performance.now() - this.lastEnd < 450; }
@@ -147,14 +216,18 @@ const session = {
   // micOn: this conversation listens; micWanted: the user's MIC choice for conversations they start (a typed command or
   // a request from the PC starts one without the microphone and leaves the choice alone)
   ws: null, mic: null, player: null, state: 'idle', micOn: true, micWanted: true, micLevel: 0, model: null, ending: false,
-  queue: [], bubbles: { user: null, model: null }, forPc: false,
+  queue: [], bubbles: { user: null, model: null },
+  // JARVIS stays on: the engine keeps the Gemini conversation while this page's line to it comes and goes (the app in
+  // the background, a reload); the page reconnects its line by itself
+  lineRetry: 0, lineTimer: null, readyWaiters: [],
   // working: JARVIS is taking a request, running tools or answering; the news assistant waits until it is done
   working: false, quietUntil: 0, gate: false, gateTimer: null,
   turns: 0,  // answers finished in this conversation
   pausedMic: false,  // the microphone was paused because the app went to the background
   // the news assistant's reader (voice.js, "Dibacakan oleh: JARVIS"): the part JARVIS reads now, and whether this
-  // conversation was started only for that (it ends again once the news assistant has nothing more to read)
-  reading: null, readSeq: 0, forNews: false, newsTimer: null,
+  // conversation was started only for that (it stays on, but says nothing about the pages the user opens until the
+  // user talks to it)
+  reading: null, readSeq: 0, forNews: false,
 
   get active() { return !!this.ws; },
 
@@ -165,7 +238,7 @@ const session = {
   markWorking(byUser = false) {
     const was = this.busy();
     this.working = true;
-    if (byUser) this.forNews = false;  // the user uses this conversation: it stays open
+    if (byUser) this.forNews = false;  // the user uses this conversation now
     if (this.reading ? byUser : !was) holdNews();
   },
 
@@ -182,7 +255,6 @@ const session = {
     this.stopReading();
     if (!status?.settings?.configured) return { ok: false, reason: 'JARVIS belum diatur (Gemini API key di tab JARVIS)' };
     if (!this.active && !(await this.start({ mic: false, news: true }))) return { ok: false, reason: 'JARVIS tidak dapat tersambung' };
-    clearTimeout(this.newsTimer);
     const id = `n${Date.now().toString(36)}${(++this.readSeq).toString(36)}`;
     return new Promise((resolve) => {
       const reading = { id, started: false };
@@ -191,7 +263,6 @@ const session = {
         this.reading = null;
         clearTimeout(reading.timer);
         resolve(ok ? { ok: true } : { ok: false, reason });
-        if (this.forNews) this.endNewsSoon();
       };
       // a reading that never reports back (a lost connection): the news assistant goes on
       reading.timer = setTimeout(() => reading.finish(false, 'JARVIS tidak menyelesaikan bacaan'), READ_LIMIT_MS + clean.length * 150);
@@ -207,17 +278,6 @@ const session = {
     this.send({ type: 'read_stop', id: reading.id });
     if (reading.started) this.player?.flush();
     reading.finish(false, 'dihentikan');
-  },
-
-  /** A conversation started only to read news ends once the news assistant has had nothing to read for a while. */
-  endNewsSoon() {
-    clearTimeout(this.newsTimer);
-    this.newsTimer = setTimeout(() => {
-      if (!this.active || !this.forNews) return;
-      const tasks = window.SMC?.voice?.tasks;
-      if (this.reading || this.busy() || tasks?.running || tasks?.current || tasks?.pending?.length) this.endNewsSoon();
-      else this.stop();
-    }, NEWS_IDLE_MS);
   },
 
   /** The microphone pauses while JARVIS or the news assistant is talking (it would hear them as the user). */
@@ -246,7 +306,7 @@ const session = {
     q('mic').textContent = mic ? '🎙 MIC ON' : '🔇 MIC OFF';
   },
 
-  /** news: started by the news assistant to read for it (no microphone, no greeting; it ends again when idle). */
+  /** news: started by the news assistant to read for it (no microphone, no greeting). JARVIS then stays on. */
   async start({ mic = this.micWanted, greet = false, news = false } = {}) {
     if (this.active) return true;
     if (!status?.settings?.configured) {
@@ -259,13 +319,10 @@ const session = {
     this.micOn = mic;
     this.ending = false;
     this.forNews = news;
-    this.player = new Player();
+    this.player = new Player(status?.settings?.voiceFx !== false);
     // the engine pauses the phone's microphone while JARVIS talks on the speaker (it would hear itself)
     this.player.onPlaying = () => this.updateGate();
     await this.player.ctx.resume().catch(() => {});
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/jarvis/live`);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
     // the news assistant gives way while the user starts talking: a few seconds now, then whenever JARVIS works
     this.working = false;
     this.quietUntil = news ? 0 : performance.now() + 8000;
@@ -274,34 +331,59 @@ const session = {
     clearInterval(this.gateTimer);
     this.gateTimer = setInterval(() => this.updateGate(), 250);
     this.setState('connecting');
-    return new Promise((resolve) => {
-      let settled = false;
-      const settle = (v) => { if (!settled) { settled = true; resolve(v); } };
-      ws.onopen = () => ws.send(JSON.stringify({ type: 'start' }));
-      ws.onmessage = (e) => {
-        if (typeof e.data !== 'string') {
-          this.markWorking();
-          this.player?.play(e.data);
-          if (this.state !== 'speaking') this.setState('speaking');
-          return;
-        }
-        let m;
-        try { m = JSON.parse(e.data); } catch { return; }
-        if (m.type === 'ready') {
-          this.model = m.model;
-          q('model').textContent = `${m.model}${m.resumed ? ' · lanjut' : ''}`;
-          this.setState(this.micOn ? 'listening' : 'muted');
-          if (this.micOn) this.startMic();
-          while (this.queue.length) this.send(this.queue.shift());
-          if (greet) this.send({ type: 'app_started' });  // JARVIS says in one sentence that it is ready
-          settle(true);
-        } else this.onMessage(m, settle);
-      };
-      ws.onclose = () => {
-        if (this.ws === ws) this.stop(false);
-        settle(false);
-      };
-    });
+    this.lineRetry = 0;
+    const ready = new Promise((resolve) => this.readyWaiters.push(resolve));
+    this.openLine(greet);
+    return ready;
+  },
+
+  /** Resolves the callers of start(): JARVIS is ready (true), or cannot run at all (false: no key, key refused). */
+  settleReady(ok) {
+    const waiting = this.readyWaiters;
+    this.readyWaiters = [];
+    waiting.forEach((resolve) => resolve(ok));
+  },
+
+  /** The page's line to the engine. It starts JARVIS's conversation, or attaches to the one that kept running while
+   *  this page was away; when it drops, the page reconnects it and JARVIS stays on. */
+  openLine(greet = false) {
+    clearTimeout(this.lineTimer);
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/jarvis/live`);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'start' }));
+    ws.onmessage = (e) => {
+      if (this.ws !== ws) return;
+      if (typeof e.data !== 'string') {
+        this.markWorking();
+        this.player?.play(e.data);
+        if (this.state !== 'speaking') this.setState('speaking');
+        return;
+      }
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === 'ready') {
+        this.lineRetry = 0;
+        this.model = m.model;
+        q('model').textContent = `${m.model}${m.resumed ? ' · lanjut' : ''}`;
+        // back on a conversation that kept running: a reading the engine ended meanwhile is over for the page too
+        if (m.attached) this.reading?.finish(false, 'sambungan halaman terputus');
+        this.setState(this.micOn ? 'listening' : 'muted');
+        if (this.micOn) this.startMic();
+        while (this.queue.length) this.send(this.queue.shift());
+        if (greet && !m.attached) this.send({ type: 'app_started' });  // JARVIS says in one sentence that it is ready
+        greet = false;
+        this.settleReady(true);
+      } else this.onMessage(m);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;  // stopped, or replaced by a newer line
+      this.mic?.stop();  // the WebView microphone (desktop tests) streams over this line
+      this.mic = null;
+      this.setState('reconnecting');
+      const wait = LINE_RETRY_MS[Math.min(this.lineRetry++, LINE_RETRY_MS.length - 1)];
+      this.lineTimer = setTimeout(() => { if (this.ws === ws) this.openLine(); }, wait);
+    };
   },
 
   async startMic() {
@@ -347,15 +429,12 @@ const session = {
   },
 
   /** A request JARVIS on the PC (or SHARX desktop) sent to this phone; the engine returns the spoken answer to the PC.
-   *  A conversation started only for it ends again after the answer. */
+   *  JARVIS stays on afterwards. */
   async fromPc(text, replyTo) {
     const clean = String(text || '').trim();
     if (!clean) return;
     addLine('pc', clean, true);
-    if (!this.active) {
-      if (!(await this.start({ mic: false }))) return;
-      this.forPc = true;
-    }
+    if (!this.active && !(await this.start({ mic: false }))) return;
     this.markWorking(true);
     this.send({ type: 'text', text: clean, replyTo });
     this.setState('thinking');
@@ -364,7 +443,7 @@ const session = {
   setMic(on) {
     this.micWanted = on;
     this.micOn = on;
-    if (on) this.forNews = false;  // the user talks in this conversation: it stays open
+    if (on) this.forNews = false;  // the user talks in this conversation
     if (on && this.active) this.startMic();
     if (!on && status?.nativeMic) {
       if (this.active) this.send({ type: 'mic', on: false });
@@ -381,6 +460,10 @@ const session = {
    *  no microphone, and nothing is sent to Gemini for nothing); the user's MIC choice stays. */
   background(hidden) {
     if (!this.active) return;
+    if (!hidden && this.ws?.readyState === WebSocket.CLOSED) {  // the line dropped while away: reconnect it now
+      this.lineRetry = 0;
+      this.openLine();
+    }
     const talking = ['thinking', 'speaking'].includes(this.state);
     if (hidden && this.micOn) {
       this.pausedMic = true;
@@ -408,7 +491,7 @@ const session = {
     this.setState(this.micOn ? 'listening' : 'muted');
   },
 
-  onMessage(m, settle) {
+  onMessage(m) {
     switch (m.type) {
       case 'mic':
         if (m.error) {
@@ -439,19 +522,21 @@ const session = {
       case 'interrupted':
         // the user cut in while JARVIS read the news: the news item waits and is read again after the conversation
         if (this.reading?.started) holdNews();
+        this.player?.endTurn();
         this.player?.flush();
         endLine('model');
         if (this.active) this.setState(this.micOn ? 'listening' : 'muted');
         break;
       case 'turn_complete': {
         this.turns += 1;
+        this.player?.endTurn();
         endLine('user');
         endLine('model');
         const reading = !!this.reading?.started;  // a part of a news reading: the next part follows soon
         this.afterSpeech(() => {
           this.markDone(reading ? 400 : 2500);
-          if (this.active && this.state !== 'connecting') this.setState(this.micOn ? 'listening' : 'muted');
-          if (this.ending || this.forPc) this.stop();
+          if (this.active && !['connecting', 'reconnecting'].includes(this.state)) this.setState(this.micOn ? 'listening' : 'muted');
+          if (this.ending) this.stop();
         });
         break;
       }
@@ -476,15 +561,16 @@ const session = {
       case 'screen_dropped':  // the page was not told to JARVIS (setting off, or JARVIS stayed busy): nothing to wait for
         if (this.working && !this.player?.speaking) this.markDone();
         break;
-      case 'error':
-        this.setState(m.code === 'no_key' ? 'nokey' : 'error');
+      case 'error':  // a missing or refused key: nothing to retry (everything else the engine retries by itself)
         addLine('note', m.message);
         toast('JARVIS', m.message);
-        settle?.(false);
+        if (m.code !== 'no_key' && m.code !== 'key') break;
+        this.settleReady(false);
         this.stop(false, m.code === 'no_key' ? 'nokey' : 'error');
         break;
-      case 'closed':
-        addLine('note', 'Sambungan JARVIS terputus.');
+      case 'closed':  // the engine gave up (a refused key)
+        addLine('note', 'JARVIS berhenti: Gemini menolak sambungan.');
+        this.settleReady(false);
         this.stop(false, 'error');
         break;
       default:
@@ -527,6 +613,8 @@ const session = {
   stop(sendStop = true, state = 'idle') {
     const ws = this.ws;
     this.ws = null;
+    clearTimeout(this.lineTimer);
+    this.settleReady(false);
     if (ws) {
       if (sendStop && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stop' }));
       try { ws.close(); } catch { /* closed */ }
@@ -534,13 +622,11 @@ const session = {
     this.mic?.stop();
     this.mic = null;
     this.reading?.finish(false, 'JARVIS berhenti');
-    clearTimeout(this.newsTimer);
     clearTimeout(screenFollow.timer);  // a page waiting to be told belongs to this conversation
     this.forNews = false;
     this.player?.close();
     this.player = null;
     this.queue = [];
-    this.forPc = false;
     this.pausedMic = false;
     this.working = false;
     this.quietUntil = 0;
@@ -572,6 +658,9 @@ window.__sharxJarvis = {
   stopReading: () => session.stopReading(),
   // the news assistant opens an asset's chart itself (auto chart): not a page the user opened
   ownNav: (symbol) => markJarvisNav(symbol),
+  // JARVIS's voice playback, for diagnosis: breaks (queue ran dry mid-reply), the queue lead, the voice effect
+  audio: () => ({ underruns: session.player?.underruns ?? 0, lead: session.player?.lead ?? null, fx: !!session.player?.fxOn,
+    speaking: !!session.player?.speaking, line: session.ws?.readyState ?? null, state: session.state }),
 };
 
 /** The news assistant gives way: its job in progress goes back to its queue and its voice stops. */
@@ -1032,6 +1121,10 @@ function build() {
               <label>PANGGIL SAYA <input data-p="uname" maxlength="40" placeholder="(opsional)"></label>
               <label>SUARA <select data-p="voice"></select></label>
             </div>
+            <label class="jp-check"><input type="checkbox" data-p="vstyle"> Gaya bicara JARVIS seperti di film: tenang,
+              formal, presisi, sedikit humor kering, memanggil Anda "Tuan"</label>
+            <label class="jp-check"><input type="checkbox" data-p="vfx"> Efek suara JARVIS: suara lebih jernih dan berwibawa
+              dengan gema ruang yang halus (suara asli Gemini, bukan tiruan suara aktor)</label>
             <label class="jp-check"><input type="checkbox" data-p="duplex"> Mode headset: bisa memotong JARVIS dengan suara
               (di speaker HP, mikrofon jeda saat JARVIS bicara)</label>
             <label class="jp-check"><input type="checkbox" data-p="gsearch"> Pencarian Google untuk info terbaru</label>
@@ -1135,10 +1228,11 @@ function build() {
       status = await call('settings', {
         assistantName: q('aname').value, userName: q('uname').value, voice: q('voice').value,
         duplex: q('duplex').checked, googleSearch: q('gsearch').checked, followScreen: q('follow').checked,
-        autoStart: q('autostart').checked,
+        autoStart: q('autostart').checked, voiceStyle: q('vstyle').checked, voiceFx: q('vfx').checked,
       });
       render();
-      toast('JARVIS', session.active ? 'Tersimpan. Berlaku di percakapan berikutnya (SELESAI lalu MULAI).' : 'Pengaturan tersimpan.');
+      session.player?.setFx(status.settings?.voiceFx !== false);
+      toast('JARVIS', status.refreshed ? 'Tersimpan. JARVIS menyambung ulang dengan suara & gaya baru.' : 'Pengaturan tersimpan.');
     } catch (err) { toast('JARVIS', err.message); }
   });
   q('pcform').addEventListener('submit', async (e) => {
@@ -1261,7 +1355,10 @@ function render() {
   q('keyline').textContent = s.configured ? `Key tersimpan${s.encrypted ? ' (terenkripsi Android Keystore)' : ''}.` : 'Belum ada key.';
   q('aname').value = s.assistantName || 'JARVIS';
   q('uname').value = s.userName || '';
-  q('voice').innerHTML = (status.voices || []).map((v) => `<option ${v === s.voice ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  q('voice').innerHTML = (status.voices || []).map((v) => `<option value="${esc(v)}" ${v === s.voice ? 'selected' : ''}>${esc(v)}${
+    status.voiceInfo?.[v] ? ` — ${esc(status.voiceInfo[v])}` : ''}</option>`).join('');
+  q('vstyle').checked = s.voiceStyle !== false;
+  q('vfx').checked = s.voiceFx !== false;
   q('duplex').checked = !!s.duplex;
   q('gsearch').checked = s.googleSearch !== false;
   q('follow').checked = s.followScreen !== false;

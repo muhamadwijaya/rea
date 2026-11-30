@@ -1,0 +1,37 @@
+--- a/app/voice.py
++++ b/app/voice.py
+@@ -252,28 +252,14 @@
+ 
+ # ------------------------------------------------------------------ text-to-speech
+ 
+-_NUM_GROUPS = re.compile(r"(?<=\d)\.(?=\d{3}\b)")
+-
+-
+ def normalize(text: str, lang: str) -> str:
+-    """Make prices, percents and symbols readable aloud."""
+-    t = re.sub(r"\s+", " ", text or "").strip()
+-    t = t.replace("&", " dan " if lang == "id" else " and ")
++    """Make prices, percents, money, times and chart timeframes readable aloud: written as words by app.spoken
++    (5.000 → lima ribu, 1,0845 → satu koma nol delapan empat lima, 5M → lima menit), then the app's acronyms."""
++    from .spoken import spoken
++    t = spoken(re.sub(r"\s+", " ", text or "").strip(), lang)
+     if lang == "id":
+-        t = re.sub(r"(\d{1,3}(?:,\d{3})+)\.(\d+)", lambda m: m[1].replace(',','')+','+m[2], t)
+-        t = _NUM_GROUPS.sub("", t)  # 18.150 → 18150 (Indonesian thousands separator)
+-        t = re.sub(r"(\d+)\.(\d+)", r"\1,\2", t)
+-        # Fractional digits must be spoken individually: 1,0845 is not 1 comma 845.
+-        digits = ("nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan")
+-        t = re.sub(r"(\d+),(\d+)", lambda m: m[1] + " koma " + " ".join(digits[int(d)] for d in m[2]), t)
+-        t = re.sub(r"(\d)\s?%", r"\1 persen", t)
+-        t = t.replace("%", " persen")
+-        t = re.sub(r"\bRp\.?\s?", "rupiah ", t)
+-        t = re.sub(r"US\$\s?|\$\s?", "dolar AS ", t)
+-        for word, spoken in {"AI": "a i", "SMC": "es em se", "USD": "dolar Amerika Serikat", "SL": "batas rugi", "TP": "target", "BUY": "beli", "SELL": "jual"}.items():
+-            t = re.sub(r"\b" + word + r"\b", spoken, t)
+-    else:
+-        t = re.sub(r"(\d)\s?%", r"\1 percent", t)
++        for word, said in {"AI": "a i", "SMC": "es em se", "USD": "dolar Amerika Serikat", "SL": "batas rugi", "TP": "target", "BUY": "beli", "SELL": "jual"}.items():
++            t = re.sub(r"\b" + word + r"\b", said, t)
+     return t
+ 
+ 

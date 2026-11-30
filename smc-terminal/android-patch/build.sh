@@ -45,7 +45,7 @@ mkdir -p "$work/add" "$work/wheels"
 cp -r "$here/python/add/." "$work/add/"
 # STRATEGI BARU (institutional strategy, karidasd/forex-institutional-scalper) and the strategy setting: the desktop
 # engine's own modules, unchanged
-cp "$here/../engine/app/institutional.py" "$here/../engine/app/strategy.py" "$work/add/app/"
+cp "$here/../engine/app/institutional.py" "$here/../engine/app/strategy.py" "$here/../engine/app/spoken.py" "$work/add/app/"
 python3 -m pip download "websockets==15.0.1" --no-deps --only-binary=:all: --platform any --python-version 3.13 -q -d "$work/wheels"
 check f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f "$work/wheels/websockets-15.0.1-py3-none-any.whl"
 unzip -q "$work/wheels/websockets-15.0.1-py3-none-any.whl" 'websockets/*' -x '*.c' '*.pyi' -d "$work/add"

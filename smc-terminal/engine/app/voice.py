@@ -247,22 +247,10 @@ def _download_natural() -> None:
 
 # ------------------------------------------------------------------ text-to-speech
 
-_NUM_GROUPS = re.compile(r"(?<=\d)\.(?=\d{3}\b)")
-
-
 def normalize(text: str, lang: str) -> str:
-    """Make prices, percents and symbols readable aloud."""
-    t = re.sub(r"\s+", " ", text or "").strip()
-    t = t.replace("&", " dan " if lang == "id" else " and ")
-    if lang == "id":
-        t = _NUM_GROUPS.sub("", t)  # 18.150 → 18150 (Indonesian thousands separator)
-        t = re.sub(r"(\d),(\d)", r"\1 koma \2", t)
-        t = re.sub(r"(\d)\s?%", r"\1 persen", t)
-        t = re.sub(r"\bRp\.?\s?", "rupiah ", t)
-        t = re.sub(r"US\$\s?|\$\s?", "dolar AS ", t)
-    else:
-        t = re.sub(r"(\d)\s?%", r"\1 percent", t)
-    return t[:MAX_TTS_CHARS]
+    """Make prices, percents, money, times and timeframes readable aloud: written as words (app.spoken)."""
+    from .spoken import spoken
+    return spoken(re.sub(r"\s+", " ", text or "").strip(), lang)[:MAX_TTS_CHARS]
 
 
 # --- languages inside one text: English words and phrases in Indonesian news are read by the English voice

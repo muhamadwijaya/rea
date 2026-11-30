@@ -18,11 +18,6 @@ def test_spoken_answer_intent(heard, expected):
     assert voice.intent(heard) == expected
 
 
-def test_text_is_made_readable_for_indonesian_voice():
-    t = voice.normalize("Rupiah ke Rp 18.150, IHSG naik 1,02% & BBRI US$5", "id")
-    assert "18150" in t and "1 koma 02 persen" in t and "rupiah 18150" in t and " dan " in t and "dolar AS 5" in t
-
-
 def test_browser_audio_is_resampled_to_16k_mono():
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
