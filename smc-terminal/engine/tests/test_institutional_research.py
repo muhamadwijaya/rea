@@ -186,6 +186,14 @@ def test_scalper_statistics_say_when_the_m1_bars_have_no_range(store, monkeypatc
     assert training._scalp_stats(eur, m15) is None
 
 
+def test_evaluations_made_before_every_strategy_was_searched_are_redone_first(store):
+    now, key = 1_000_000.0, ("EURUSD", "15m")
+    recent = {key: now - 60}
+    assert training._due(key, recent, {"basis": training.HISTORY_BASIS}, now, "institutional") is True
+    assert training._due(key, recent, {"basis": training.basis_of("institutional")}, now, "institutional") is False
+    assert training._due(key, recent, {"basis": training.HISTORY_BASIS}, now, "smc") is False  # SMC is not re-done
+
+
 def test_the_tuner_tries_every_strategy_and_the_journal_resumes_them(store):
     names = {p.strategy for p in training._institutional_grid(0)}
     assert names == set(inst.ALL_STRATEGIES)

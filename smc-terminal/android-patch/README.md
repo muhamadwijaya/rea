@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix19 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi)
+# SHARX INVEST Android — patch Fix10–Fix20 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.19** (Fix19; Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.20** (Fix20; Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -285,6 +285,24 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Engine: `training.compare` di diff `app_training.py.diff`.
    - Gateway Android: `/api/training/compare`.
 
+## Fix20: semua strategi repo karidasd
+
+Sampai Fix19, strategi baru hanya memakai dua strategi `backtester.py` repo karidasd/forex-institutional-scalper (MTF
+TREND dan SESSION TARGET). Fix20 memakai semuanya (rincian dan angka terukur di README utama, bagian "Semua strategi repo
+karidasd"):
+
+1. **Engine** (`engine/app/institutional.py`, disalin oleh `build.sh`): tujuh strategi riset repo (TREND FVG, MTF
+   MOMENTUM, H1 FLOW, SESSION RANGE, ULTIMATE, OPTIMIZED, SNIPER) dan simulasi scalper M1 (`test_3_be_modes.py`), masing-
+   masing dengan manajemen trade skripnya sendiri. Mode `exact` identik dengan skrip repo (0 selisih).
+2. **Training AI** (`app_training.py.diff`): tuner strategi baru mencoba ke-9 strategi per pair dan memakai yang terbaik di
+   data out-of-sample. Setelan strategi baru dari Fix19 dievaluasi ulang lebih dulu. Jurnal trade virtual melanjutkan
+   trade sesuai strateginya masing-masing.
+3. **PERBANDINGAN STRATEGI** (`strategy-compare.js` bersama desktop): tabel SEMUA STRATEGI REPO (ke-9 strategi pada candle
+   yang sama dan scalper M1), badge AKTIF dan DI CHART, tombol TAMPILKAN untuk menggambar strategi lain. Gateway Android
+   meneruskan `inst=` ke `training.compare`. Baris scalper menyebutkan bila candle M1 sumber data datar (EURUSD, GBPUSD,
+   AUDUSD, NZDUSD di Yahoo), sehingga scalper tidak bisa entry.
+4. Teks setelan training (`training.js.diff`) dan kartu METODOLOGI (`method.js.diff`) menjelaskan strategi yang dipakai.
+
 ## Terukur dan diuji
 
 - **Kode Python APK dijalankan di server ini** terhadap 3 berita terbaru dari setiap 40 feed:
@@ -391,6 +409,14 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix20 diuji di Chromium** dengan engine Python APK (salinan yang sama dengan isi APK) dan data Yahoo asli:
+  - **Perbandingan strategi di UI APK** (14 cek lulus): ke-9 strategi repo diukur lewat gateway Android (EURUSD 3.969
+    candle), tabel 10 baris (9 strategi + scalper M1) di layar HP tanpa scroll ke samping, TAMPILKAN menggambar
+    SESSION TARGET lewat `inst=` dengan hasil yang sama dengan barisnya, judul chart ikut berganti. Scalper M1 EURUSD:
+    0 trade karena 100% candle M1 Yahoo datar, dan tabel menyebutkannya.
+  - Regresi JARVIS strategi baru: lihat catatan uji di bawah (hasil dilaporkan apa adanya).
+  - **Belum diuji di HP**: tampilan tabel di layar HP sungguhan, dan lama training ulang ke-9 strategi di CPU HP.
+
 - **Fix19 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan:
   - **Pembaca JARVIS** (36 cek lulus):
     - Tanpa key, pembaca JARVIS memakai TTS aplikasi dan panel menyebutkannya.
@@ -448,12 +474,12 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
 
 ```bash
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix19.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix20.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
 patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix19 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix20 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.

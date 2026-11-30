@@ -363,6 +363,75 @@ satu pair (28 forex, emas, perak). Tiap strategi memakai setelan aktifnya, hasil
 Statistiknya adalah simulasi kedua strategi di candle yang sama. Baris LIVE adalah jurnal trade virtual yang tercatat.
 JARVIS di HP bisa membuka tab ini, misalnya "buka perbandingan strategi".
 
+## Semua strategi repo karidasd (v3.21.7)
+
+Sampai v3.21.6, STRATEGI BARU hanya memakai dua strategi dari `backtester.py` repo
+[karidasd/forex-institutional-scalper](https://github.com/karidasd/forex-institutional-scalper): MTF TREND dan
+SESSION TARGET. Repo itu punya tujuh strategi lain di skrip risetnya, plus satu simulasi scalper M1. Semuanya kini ada di
+`engine/app/institutional.py`, masing-masing dengan aturan dan manajemen trade dari skripnya sendiri.
+
+| Strategi | Skrip repo | Inti aturan |
+|---|---|---|
+| MTF TREND | backtester.py | EMA9/21 + ZLEMA20 searah tren H1 3 candle, ADX ≥ 18, sisi EMA200, pivot R1/S1; TP1 2R, TP2 3,5R |
+| SESSION TARGET | backtester.py | sweep range Asia 12–45 pip lalu close kembali masuk; TP1 2R, TP2 3,5R |
+| TREND FVG | test_trend_fvg.py | EMA20 > 50 > 200, sentuh EMA20 lalu close di sisi tren; SL 8–35 pip |
+| MTF MOMENTUM | test_mtf_momentum.py | konsensus MTF 3 candle, ADX ≥ 18; TP1 1,8R, TP2 3,2R |
+| H1 FLOW | test_h1_engine.py | candle H1: EMA20 > 50 > 200, pullback ke EMA20, RSI 45–68; SL 15–55 pip |
+| SESSION RANGE | test_session_target.py | sweep range Asia 12–40 pip; satu target di sisi lain range |
+| ULTIMATE | test_ultimate.py | EMA9 > 21 > 50 > 200, sentuh EMA21; kunci +0,2R di +0,8R lalu trailing EMA21 |
+| OPTIMIZED | test_loss_fixes.py | konsensus MTF + EMA200; SL 12–45 pip, BE +0,85R |
+| SNIPER | optimize_test.py | sweep range Asia yang ditolak (wick ≥ 30%) dekat EMA200 / RSI ekstrem |
+| Scalper M1 | test_3_be_modes.py | M1/M5/M15, SL 3–6 pip, TP1 1,8R, TP2 3R, BE setelah TP1 |
+
+- **Training AI** mencoba ke-9 strategi 15M untuk tiap pair dan memakai yang terbaik di data out-of-sample, dengan aturan
+  seketat sebelumnya. Setelan strategi baru yang dibuat sebelum v3.21.7 dievaluasi ulang lebih dulu.
+- **PERBANDINGAN STRATEGI** punya tabel **SEMUA STRATEGI REPO**: ke-9 strategi pada candle yang sama, plus scalper M1.
+  - AKTIF = yang dipakai training untuk pair itu; DI CHART = yang digambar.
+  - TAMPILKAN menggambar strategi lain di chart bawah dengan setelan bawaan repo. Pilihan itu tetap saat pair diganti.
+  - TAMPILKAN di baris AKTIF kembali mengikuti training.
+- **Diuji identik** dengan skrip repo (mode `exact`, `engine/tools/institutional_diff.py` bagian `research` dan
+  `scalpbt`), 0 selisih:
+  - 51.190 pengecekan ke-7 strategi riset (4.352 trade);
+  - 1.860 pengecekan scalper M1 (124 potongan hari × 3 mode break-even).
+- **Koreksi SHARX** (mode normal):
+  - filter H1/M5/M15 dari candle yang sudah tutup;
+  - candle yang menyentuh level BE dan stop sekaligus dihitung stop;
+  - tutup paksa setelah TP1 menyimpan setengah yang sudah ditutup;
+  - trailing ULTIMATE hanya mengencang, mulai candle berikutnya;
+  - trade yang masih berjalan di akhir data tetap terbuka (skrip membuangnya).
+
+**Terukur** (mode SHARX, 10 pair, data 15M Yahoo 7 Sep – 27 Nov 2026, 53.748 candle, spread 1,2 pip):
+
+| Strategi | Trade | Win | Ekspektasi | Total |
+|---|---|---|---|---|
+| H1 FLOW | 204 | 33,3% | +0,109R | +22,1R |
+| MTF TREND | 94 | 43,6% | +0,113R | +10,7R |
+| OPTIMIZED | 246 | 35,4% | +0,049R | +12,1R |
+| MTF MOMENTUM | 158 | 31,6% | +0,026R | +4,1R |
+| SNIPER | 113 | 30,1% | −0,016R | −1,8R |
+| SESSION TARGET | 214 | 30,8% | −0,049R | −10,6R |
+| ULTIMATE | 344 | 53,2% | −0,069R | −23,6R |
+| TREND FVG | 369 | 30,1% | −0,112R | −41,4R |
+| SESSION RANGE | 81 | 17,3% | −0,176R | −14,2R |
+| Scalper M1 (BE setelah TP1) | 280 | 26,4% | −0,322R | −90,2R |
+
+Scalper M1 memakai candle M1 19–27 Nov 2026:
+- EURUSD, GBPUSD, AUDUSD dan NZDUSD tidak punya trade: candle M1 Yahoo untuk pair itu datar (high = low, satu harga per
+  menit). Tabel di aplikasi menyebutkan alasan ini.
+- Emas dan perak 193 trade (−0,53R dan −0,38R per trade); empat pair forex lainnya 87 trade, −0,02R per trade.
+
+**Tidak bisa diambil** dari repo:
+- `backtest_today_scalper.py` dan `compare_breakeven.py` gagal di repo itu sendiri: keduanya mengimpor `compute_adx`
+  yang tidak ada di `scalper_engine.py`.
+- JUDAS SWING hanya disebut namanya.
+- Strategi B dan C di `test_trend_fvg.py` hanya dideskripsikan, tanpa kode.
+- Klaim win rate 48–62% di README repo (skor konfluensi ≥ 55) tidak pernah di-backtest di repo itu.
+
+Kenapa strategi lama terlihat lebih bagus di v3.21.6: training hanya bisa memilih MTF TREND atau SESSION TARGET. Di
+EURUSD 15M (16 Sep – 30 Nov 2026), SMC lama 52 trade, win 57,7%, +0,089R per trade (data uji −0,306R); MTF TREND 14
+trade, −0,10R. Pada candle yang sama H1 FLOW 23 trade, win 47,8%, +0,497R per trade (data uji 7 trade, +0,49R). Portnya
+sendiri tepat (0 selisih dengan skrip repo). Sampel per pair kecil; angka masa lalu, bukan jaminan, bukan saran investasi.
+
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 
 Setiap aset inti (TF 15M/1H/4H/1D) dan seluruh universe (TF 1D) dipantau. Strategi (kausal — hanya memakai bar

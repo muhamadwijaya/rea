@@ -370,7 +370,7 @@ def test_an_smc_group_split_by_the_new_strategy_keeps_its_setting(store, monkeyp
 
     def fake_train(market, tf, pairs, method="smc"):  # records it as train_group does: done for now
         trained.append((market, tf, method))
-        training._groups[method][(market, tf)] = (1, training.default_for(method, tf), {"basis": training.HISTORY_BASIS})
+        training._groups[method][(market, tf)] = (1, training.default_for(method, tf), {"basis": training.basis_of(method)})
         with training._db_lock:
             training._db(method).execute("INSERT OR REPLACE INTO tracking(symbol, tf, since, last_tuned) VALUES (?,?,?,?)",
                                          ("@" + market, tf, 0, int(__import__("time").time())))

@@ -87,6 +87,12 @@ UNIVERSE_TFS = ("1d",)
 TUNE_EVERY = 6 * 3600
 HISTORY_BASIS = 6  # older evaluations are re-done first: short history (1), area rule (2, 3), latest-pivot CHoCH (4),
 # leg-origin stop with a time exit (5)
+INSTITUTIONAL_BASIS = 7  # the new strategy's: its search covers every strategy of the repository (7)
+
+
+def basis_of(method: str) -> int:
+    """The evaluation basis of a strategy: an evaluation made on another one is re-done first."""
+    return INSTITUTIONAL_BASIS if method == "institutional" else HISTORY_BASIS
 PREFETCH = 40  # long histories downloaded together for the next pairs due
 RETRY_AFTER = 30 * 60  # a group or pair whose tuning failed waits this long before the next attempt
 TF_SECONDS = {"1m": 60, "5m": 300, "10m": 600, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
@@ -981,14 +987,14 @@ def tune_group(pairs: list[tuple[str, Bars]], tf_key: str, current: Params) -> t
             valid += b
             test += c
         return {"train": metrics(train), "valid": metrics(valid), "test": metrics(test), "pairs": len(pairs),
-                "basis": HISTORY_BASIS}
+                "basis": basis_of(current.method)}
 
     def evaluate(p: Params):
         report = pooled(p)
         return _score(report["train"], GROUP_MIN_TRAIN), p, report
 
     current_report = pooled(current)
-    current_report["basis"] = HISTORY_BASIS
+    current_report["basis"] = basis_of(current.method)
     ranked = sorted((evaluate(p) for p in _grid(tf_key, 0, current.method)), key=lambda x: x[0], reverse=True)
     best, best_report = current, current_report
     best_valid = _score(current_report["valid"], GROUP_MIN_VALID)
@@ -1416,7 +1422,7 @@ def tune_pair(inst: instruments.Instrument, tf: str, bars: Bars, align: np.ndarr
                     _save_params(inst.symbol, tf, {"inherit": True}, inherited, now, method)
                     _params[method].pop((inst.symbol, tf), None)
                     report = inherited
-        report = {**report, "basis": HISTORY_BASIS, "bars": len(bars)}
+        report = {**report, "basis": basis_of(method), "bars": len(bars)}
         _evals[method][(inst.symbol, tf)] = report
         db.execute("UPDATE tracking SET last_tuned=?, report=? WHERE symbol=? AND tf=?",
                    (now, json.dumps(report), inst.symbol, tf))
@@ -2142,7 +2148,7 @@ def _group_pairs(chosen: list[tuple[instruments.Instrument, Bars]], tf: str) -> 
 def _due(key: tuple[str, str], last: dict, report: dict | None, now: float, method: str = "smc") -> bool:
     if now - _failed.get((method, *key), 0) < RETRY_AFTER:
         return False
-    return (report or {}).get("basis") != HISTORY_BASIS or now - last.get(key, 0) >= TUNE_EVERY
+    return (report or {}).get("basis") != basis_of(method) or now - last.get(key, 0) >= TUNE_EVERY
 
 
 def _tune_next() -> None:
