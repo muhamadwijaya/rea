@@ -457,8 +457,13 @@ karidasd"):
   - **STRATEGI AI lewat JARVIS** (14 cek lulus): data pasar asli; prompt memuat visi dan aturan jujurnya; `ai_strategy`
     dan `upgrade_ai_strategy` berjalan; aset yang dijeda sampai ke JARVIS sekali dan JARVIS mengevolusinya tanpa
     diminta; papan STRATEGI AI tampil di layar HP tanpa scroll ke samping.
-  - Regresi: pembaca berita (kini sesi tetap tersambung 60 detik setelah membaca), mikrofon native dan WebView, layar,
-    tab, alat aplikasi, strategi baru, perbandingan — lihat catatan Fix21 di README utama.
+  - Regresi, semua lulus:
+    - pembaca berita: 36 cek (kini sesi tetap tersambung 60 detik setelah membaca);
+    - strategi baru: 19 cek; perbandingan strategi: 14 cek;
+    - mikrofon native dan WebView: 38 alat, semua respons OK, 0 potongan mikrofon saat JARVIS bicara;
+    - layar, tab, dan alat aplikasi: tanpa error.
+  - APK Fix21: UI web dan engine Python di dalamnya identik dengan salinan yang diuji, dan sertifikatnya sama dengan
+    Fix20 (bisa dipasang di atasnya).
   - **Belum diuji di HP sungguhan dan dengan Gemini asli**: suara di speaker HP (jeda/patah-patah di jaringan seluler
     nyata), apakah Gemini asli mengikuti gaya bicara dan membaca angka sebagai kata, perilaku sesi saat Android
     mematikan aplikasi di latar belakang, dan beban CPU evolusi STRATEGI AI di HP.
