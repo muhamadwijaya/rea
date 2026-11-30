@@ -25,6 +25,7 @@ const TOOL_LABEL = {
   open_tab: 'buka tab',
   press_ai_analysis: 'analisa dengan AI',
   institutional_plan: 'strategi baru',
+  ai_strategy: 'strategi AI', upgrade_ai_strategy: 'evolusi strategi AI',
   market_overview: 'arah market', screener: 'screener', alerts: 'alert', company_report: 'laporan perusahaan',
   dividends: 'dividen & benefit', training_stats: 'hasil training',
 };

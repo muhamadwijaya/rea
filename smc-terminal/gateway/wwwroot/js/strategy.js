@@ -1,6 +1,7 @@
 // Strategy setting and the new strategy's plan, shared by the desktop and the Android app.
-//   ⚙ PENGATURAN (top bar): STRATEGI LAMA (SMC) or STRATEGI BARU (institutional: the techniques of
-//   github.com/karidasd/forex-institutional-scalper, engine/app/institutional.py); for news: who reads the analysis in
+//   ⚙ PENGATURAN (top bar): STRATEGI LAMA (SMC), STRATEGI BARU (institutional: the techniques of
+//   github.com/karidasd/forex-institutional-scalper, engine/app/institutional.py) or STRATEGI AI (SHARX's own setups
+//   behind an 80 % win-rate gate, engine/app/ai_strategy.py); for news: who reads the analysis in
 //   the pop-up (JARVIS on the phone, the app's TTS voice, or no voice) and whether the chart of a news item's asset
 //   opens by itself (both settings of the news voice assistant, voice.js).
 //   PLAN tab: with the new strategy, its plan for the asset (day-trade setup with every confluence and its points,
@@ -101,6 +102,7 @@ function injectStyle() {
 
 const CHOICE_TEXT = {
   smc: 'Aturan SMC SHARX: setiap BOS / CHoCH → entry di area FVG, SL ATR band, TP1 puncak break, TP2 lanjutan. Semua aset & timeframe.',
+  ai: 'Strategi buatan AI SHARX untuk semua aset & timeframe: pullback searah tren (RSI(2), Bollinger, EMA20, sapuan likuiditas) dengan limit order, target kecil yang sering tercapai, stop & batas waktu, dihitung setelah biaya. Hanya diperdagangkan di aset yang lolos gerbang win rate 80% di data yang tidak dipakai memilih setelannya; dijeda otomatis bila trade live-nya turun di bawah 80%, lalu dievolusi oleh training dan JARVIS. Bukan jaminan hasil.',
   institutional: 'Teknik repo forex-institutional-scalper: arus dana 8 mata uang, ADR, sesi & killzone, D1/H4/H1, sweep likuiditas, VWAP, CHoCH, FVG, divergensi RSI, scalper 6 gerbang; training AI memakai semua 9 strategi backtest repo (MTF TREND, SESSION TARGET, TREND FVG, MTF MOMENTUM, H1 FLOW, SESSION RANGE, ULTIMATE, OPTIMIZED, SNIPER) dan memilih yang terbaik per pair. Hanya 28 pair forex + emas & perak (training di 15M); aset lain tetap SMC.',
 };
 
@@ -119,7 +121,8 @@ export function mountSettings() {
     const auto = voice()?.settings?.autoChart !== false;
     const reader = voice()?.readerChoices?.();
     pop.innerHTML = `<h5>STRATEGI TRADING</h5>
-      ${(state?.choices || [{ key: 'smc', label: 'STRATEGI LAMA · SMC' }, { key: 'institutional', label: 'STRATEGI BARU · INSTITUSIONAL' }]).map((c) => `
+      ${(state?.choices || [{ key: 'smc', label: 'STRATEGI LAMA · SMC' }, { key: 'institutional', label: 'STRATEGI BARU · INSTITUSIONAL' },
+    { key: 'ai', label: 'STRATEGI AI · JARVIS' }]).map((c) => `
         <label class="st-choice ${c.key === now ? 'on' : ''}"><input type="radio" name="st-strategy" value="${esc(c.key)}" ${c.key === now ? 'checked' : ''}>
           <span><b>${esc(c.label)}</b><small>${esc(CHOICE_TEXT[c.key] || '')}</small></span></label>`).join('')}
       <div class="note">Dipakai di tab PLAN, training AI (virtual trading, Lab, chart training) dan JARVIS. Hasil belajar tiap strategi disimpan terpisah: berpindah tidak menghapus apa pun.
@@ -145,9 +148,10 @@ export function mountSettings() {
       try {
         await setStrategy(e.target.value);
         render();
-        pop.querySelector('.st-msg').textContent = e.target.value === 'institutional'
-          ? 'Strategi baru aktif untuk 28 pair forex, emas & perak. Training AI mulai mengisi catatannya sendiri.'
-          : 'Strategi lama (SMC) aktif untuk semua aset.';
+        pop.querySelector('.st-msg').textContent = {
+          institutional: 'Strategi baru aktif untuk 28 pair forex, emas & perak. Training AI mulai mengisi catatannya sendiri.',
+          ai: 'Strategi AI aktif untuk semua aset. Training mulai mengevolusi setelannya; hanya aset yang lolos gerbang 80% yang diperdagangkan (AI TRAINING › STRATEGI AI).',
+        }[e.target.value] || 'Strategi lama (SMC) aktif untuk semua aset.';
       } catch (err) { render(); pop.querySelector('.st-msg').textContent = `Gagal menyimpan: ${err.message}`; }
     } else if (e.target.dataset.st === 'autoChart') {
       voice()?.setOption?.('autoChart', e.target.checked);
@@ -157,8 +161,8 @@ export function mountSettings() {
     }
   });
   const mark = () => {
-    btn.classList.toggle('new', strategyNow() === 'institutional');
-    btn.textContent = strategyNow() === 'institutional' ? '⚙ STRATEGI BARU' : '⚙ PENGATURAN';
+    btn.classList.toggle('new', strategyNow() !== 'smc');
+    btn.textContent = { institutional: '⚙ STRATEGI BARU', ai: '⚙ STRATEGI AI' }[strategyNow()] || '⚙ PENGATURAN';
   };
   window.addEventListener('sharx:strategy', mark);
   loadStrategy().then(mark).catch(() => { /* engine warming up: asked again when the panel opens */ });

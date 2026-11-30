@@ -267,10 +267,23 @@ public static class Api
                 return Results.BadRequest(new { error = "invalid_timeframe", message = $"Timeframe {tf} tidak dikenal" });
             }
             var window = bars is > 0 ? $"&bars={bars.Value}" : "";
-            var mode = method is "pattern" or "institutional" ? $"&method={method}" : "";  // chart patterns / the new strategy instead of SMC
+            var mode = method is "pattern" or "institutional" or "ai" ? $"&method={method}" : "";  // chart patterns / the new strategy / STRATEGI AI instead of SMC
             mode += take is "tp1" or "tp2" ? $"&take={take}" : "";  // only TP1 / only TP2 instead of both
             mode += entry == "close" ? "&entry=close" : "";  // chart patterns: breakout close instead of the retest
             var response = await engine.GetAsync($"training/chart?symbol={Uri.EscapeDataString(symbol)}&tf={tf}{window}{mode}", ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.Status);
+        });
+
+        // STRATEGI AI: every evaluated pair with its 80 % gate status; evolving it now (one asset / pair, or the paused ones).
+        api.MapGet("/training/ai", async (EngineClient engine, CancellationToken ct) =>
+        {
+            var response = await engine.GetAsync("training/ai", ct);
+            return Results.Content(response.Body, "application/json", statusCode: response.Status);
+        });
+
+        api.MapPost("/training/ai/evolve", async (AiEvolveRequest body, EngineClient engine, CancellationToken ct) =>
+        {
+            var response = await engine.PostJsonAsync("training/ai/evolve", new { symbol = body.Symbol, tf = body.Tf, max = body.Max }, ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
         });
 
@@ -322,7 +335,7 @@ public static class Api
 
         api.MapPost("/training/session/start", async (SessionRequest body, EngineClient engine, CancellationToken ct) =>
         {
-            var response = await engine.PostJsonAsync("training/session/start", new { symbol = body.Symbol, tf = body.Tf, bars = body.Bars, improve = body.Improve, method = body.Method is "pattern" or "institutional" ? body.Method : "smc", take = body.Take is "tp1" or "tp2" ? body.Take : "both", entry = body.Entry == "close" ? "close" : "retest" }, ct);
+            var response = await engine.PostJsonAsync("training/session/start", new { symbol = body.Symbol, tf = body.Tf, bars = body.Bars, improve = body.Improve, method = body.Method is "pattern" or "institutional" or "ai" ? body.Method : "smc", take = body.Take is "tp1" or "tp2" ? body.Take : "both", entry = body.Entry == "close" ? "close" : "retest" }, ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
         });
 
@@ -445,6 +458,7 @@ public static class Api
     public sealed record NewsAiRequest(string Id, string? Symbol);
 
     public sealed record LabRequest(string[] Markets, string[] Tfs, int Bars);
+    public sealed record AiEvolveRequest(string? Symbol, string? Tf, int? Max);
 
     public sealed record SessionRequest(string Symbol, string Tf, int Bars, bool Improve = false, string? Method = null, string? Take = null, string? Entry = null);
 

@@ -63,7 +63,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from . import candles, fundamental, indicators, institutional, instruments, market_data, newsctx, paths, patterns, smc, strategy
+from . import ai_strategy, candles, fundamental, indicators, institutional, instruments, market_data, newsctx, paths, patterns, smc, strategy
 from .errors import EngineError
 from .market_data import Bars
 
@@ -96,11 +96,13 @@ def basis_of(method: str) -> int:
 PREFETCH = 40  # long histories downloaded together for the next pairs due
 RETRY_AFTER = 30 * 60  # a group or pair whose tuning failed waits this long before the next attempt
 TF_SECONDS = {"1m": 60, "5m": 300, "10m": 600, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
-CLOSED = ("win", "loss", "be", "timeout")  # a finished trade (wins = R > 0; "be" = stopped at break-even, 0 R)
+CLOSED = ("win", "loss", "be", "timeout")
+MIN_BARS = {"smc": 50, "institutional": 150, "ai": 260}  # bars a strategy needs (the AI setups: EMA200 and its warm-up)  # a finished trade (wins = R > 0; "be" = stopped at break-even, 0 R)
 # Strategies with their own learned settings, journal and evidence (strategy.py chooses which one a pair uses):
-# "smc" = the SMC rule below, "institutional" = the backtester of karidasd/forex-institutional-scalper (institutional.py).
-METHODS = ("smc", "institutional")
-DB_FILES = {"smc": "training.db", "institutional": "training-institutional.db"}
+# "smc" = the SMC rule below, "institutional" = the backtester of karidasd/forex-institutional-scalper (institutional.py),
+# "ai" = STRATEGI AI, SHARX's own high-probability setups behind an 80 % gate (ai_strategy.py).
+METHODS = ("smc", "institutional", "ai")
+DB_FILES = {"smc": "training.db", "institutional": "training-institutional.db", "ai": "training-ai.db"}
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,15 @@ class Params:
     strategy: str = "MTF_TREND"  # MTF_TREND | SESSION_TARGET
     breakeven: str = "1r"  # stop to entry ± spread at +1R and TP1 ("1r"), only at TP1 ("tp1"), never ("none")
     killzone: bool = True  # only in the peak London (07:00–10:30 UTC) and New York (12:30–15:00 UTC) windows
+    # method "ai" (STRATEGI AI, ai_strategy.py): the setup, its threshold (RSI level or Bollinger σ), the target and
+    # the limit's pull-back in ATR (`sl_atr` = the stop, `hold` = the time limit, `expiry` = the limit's life), the
+    # sides traded and the trend's EMA
+    trigger: str = "RSI2"
+    trig: float = 10.0
+    tp_atr: float = 0.6
+    pull: float = 0.2
+    side: str = "both"
+    trend_len: int = 200
 
     def key(self) -> str:
         return json.dumps(asdict(self), sort_keys=True)
@@ -145,6 +156,8 @@ class Params:
         targets; they are no longer used. The institutional method follows the repository's backtester."""
         if self.method == "institutional":
             return self.strategy in institutional.ALL_STRATEGIES and self.breakeven in institutional.BE_MODES
+        if self.method == "ai":
+            return self.trigger in ai_strategy.SETUPS and self.side in ("both", "long", "short")
         return (self.scope == "both" and self.kinds == "all" and self.zone == "fvg" and self.target == "tp12"
                 and self.min_rr <= 0 and not self.pd_filter and not self.trend_filter and self.confluence == "none"
                 and self.mtf == "none" and self.hold <= 0)
@@ -183,8 +196,27 @@ def institutional_params(tf_key: str = strategy.INSTITUTIONAL_TF) -> Params:
                   strategy="MTF_TREND", breakeven="1r", killzone=True)
 
 
+AI_HOLD = {"1m": 30, "5m": 36, "15m": 32, "1h": 24, "4h": 18, "1d": 10, "1w": 6}  # bars before a trade closes at market
+
+
+def ai_params(tf_key: str = "1h") -> Params:
+    """Where STRATEGI AI starts on a timeframe: the RSI(2) pullback in the trend, a buy (sell) limit 0.2 × ATR below
+    (above) the signal close valid for 3 bars, target 0.6 × ATR and stop 2.5 × ATR from the price paid, closed at
+    market after AI_HOLD bars. Every setting is then evolved per asset and timeframe by the tuner."""
+    return Params(swing=0, internal=0, method="ai", scope="ai", entry="limit", target="atr", trend_filter=False,
+                  min_rr=0.0, sl_atr=2.5, expiry=3, hold=AI_HOLD.get(tf_key, 24), trigger="RSI2", trig=10.0, tp_atr=0.6,
+                  pull=0.2, side="both", trend_len=200)
+
+
 def default_for(method: str, tf_key: str) -> Params:
+    if method == "ai":
+        return ai_params(tf_key)
     return institutional_params(tf_key) if method == "institutional" else default_params(tf_key)
+
+
+def store_of(p: Params) -> str:
+    """The strategy (METHODS) whose records a setting belongs to; chart patterns belong to the SMC mode."""
+    return p.method if p.method in ("institutional", "ai") else "smc"
 
 
 # ATR band of the breakout candle: measured on 57 core assets × 15m–1d with retest entries, 2 × ATR had the best
@@ -515,6 +547,8 @@ def signals(bars: Bars, p: Params, r: smc.SmcResult | None = None, align: np.nda
         return pattern_signals(bars, p, r, align, one_position)
     if p.method == "institutional":
         return institutional_signals(bars, p, symbol, align)
+    if p.method == "ai":
+        return ai_signals(bars, p, symbol, align, one_position)
     if r is None:
         r = smc.analyze(o, h, l, c, p.swing, p.internal)
     used = {"internal": ("internal",), "swing": ("swing",), "both": ("swing", "internal")}.get(p.scope, ("internal",))
@@ -658,6 +692,46 @@ def pattern_signals(bars: Bars, p: Params, r: smc.SmcResult | None = None, align
         if p.entry != "close" and pat.slope:
             s.entry_slope, s.entry_line0 = pat.slope, line_k
         out.append(_apply_take(simulate(bars, s, set(), p.expiry, p.hold)))
+    return one_at_a_time(out) if one_position else out
+
+
+def ai_fee(symbol: str | None, price: float) -> float:
+    """Round-trip trading cost of one STRATEGI AI trade of `symbol` at `price` (ai_strategy.cost)."""
+    inst = instruments.find(symbol) if symbol else None
+    return ai_strategy.cost(symbol or "", inst.market if inst else "", price)
+
+
+def ai_net(s: Signal, fee: float) -> Signal:
+    """R of a STRATEGI AI trade after costs: measured from the price actually paid (the limit plus the round-trip
+    cost), in units of the stop distance from that price — the target is placed from it, so a win is the planned
+    reward, a stop −1 R, a time exit whatever is left after the cost."""
+    if s.r is None or s.exit is None:
+        return s
+    paid = s.entry + s.direction * fee
+    risk = abs(paid - s.stop)
+    if risk > 0:
+        s.r = round(float((s.exit - paid) * s.direction / risk), 3)
+    return s
+
+
+def ai_signals(bars: Bars, p: Params, symbol: str | None, align: np.ndarray | None = None,
+               one_position: bool = True) -> list[Signal]:
+    """STRATEGI AI: the setups of ai_strategy as limit orders with the target and stop measured from the price paid
+    (limit + round-trip cost), simulated like every other trade (fill, stop first when a bar touches both, time exit
+    after `hold` bars), R after costs. A setup whose target would mostly pay the cost (cost ≥ 35 % of the target) is
+    not traded."""
+    o, h, l, c = bars.open, bars.high, bars.low, bars.close
+    out = []
+    for i, d, limit, a, why in ai_strategy.setups(o, h, l, c, p.trigger, p.trig, p.pull, p.side, p.trend_len):
+        fee = ai_fee(symbol, limit)
+        if fee >= 0.35 * p.tp_atr * a:
+            continue
+        paid = limit + d * fee
+        s = Signal(d, p.trigger, "ai", i, float(limit), float(paid - d * p.sl_atr * a), float(paid + d * p.tp_atr * a),
+                   manage="none", reason=f"{ai_strategy.LABELS[p.trigger]}: {why}",
+                   align=None if align is None else float(align[i]) * d)
+        simulate(bars, s, set(), p.expiry, p.hold)
+        out.append(ai_net(s, fee))
     return one_at_a_time(out) if one_position else out
 
 
@@ -825,9 +899,18 @@ def wilson_low(wins: int, n: int, z: float = 1.0) -> float:
     return (centre - margin) / denom
 
 
+AI_SPLIT = (0.55, 0.75)  # STRATEGI AI: learned < 55 % ≤ chosen < 75 % ≤ gated (a test the choice never saw)
+
+
 def walk_forward(bars: Bars, p: Params, r: smc.SmcResult | None = None, align: np.ndarray | None = None,
                  symbol: str | None = None) -> dict:
     sigs = signals(bars, p, r, align, symbol=symbol)
+    if p.method == "ai":  # three parts: the tuner chooses on "validation", the 80 % gate reads "outOfSample"
+        t0, t1 = bars.time[0], bars.time[-1]
+        a, b = t0 + (t1 - t0) * AI_SPLIT[0], t0 + (t1 - t0) * AI_SPLIT[1]
+        return {"inSample": metrics([s for s in sigs if bars.time[s.created] < a]),
+                "validation": metrics([s for s in sigs if a <= bars.time[s.created] < b]),
+                "outOfSample": metrics([s for s in sigs if bars.time[s.created] >= b]), "all": metrics(sigs)}
     split_t = bars.time[0] + (bars.time[-1] - bars.time[0]) * SPLIT
     ins = [s for s in sigs if bars.time[s.created] < split_t]
     oos = [s for s in sigs if bars.time[s.created] >= split_t]
@@ -857,6 +940,9 @@ def _grid(tf_key: str, level: int = 0, method: str = "smc"):
         return
     if method == "institutional":
         yield from _institutional_grid(level)
+        return
+    if method == "ai":
+        yield from _ai_grid(tf_key, level)
         return
     base = default_params(tf_key)
     lengths = {(base.swing, base.internal), (max(4, base.swing - 4), base.internal), (base.swing + 4, base.internal + 1)}
@@ -902,6 +988,21 @@ def _institutional_grid(level: int = 0):
         yield replace(base, strategy=name)
 
 
+def _ai_grid(tf_key: str, level: int = 0):
+    """STRATEGI AI's evolution: the four setups with their thresholds, the target and the stop in ATR; level 1 adds a
+    nearer and a farther target and a tighter stop (24 → 54 settings). The tuner keeps the setting with the best lower
+    bound of its win rate (positive expectancy after costs) on the validation part; the 80 % gate decides whether it
+    is traded (evidence)."""
+    base = ai_params(tf_key)
+    thresholds = {"RSI2": (5.0, 10.0), "BAND": (2.0, 2.5), "EMA": (0.0,), "SWEEP": (0.0,)}
+    targets, stops = (0.5, 0.8), (2.0, 3.0)
+    if level >= 1:  # level 2 stays level 1: trading one side only fitted the history and failed on unseen bars
+        targets, stops = (0.4, 0.6, 1.0), (1.5, 2.5, 3.5)
+    for trigger, levels in thresholds.items():
+        for trig, tp, sl in itertools.product(levels, targets, stops):
+            yield replace(base, trigger=trigger, trig=trig, tp_atr=tp, sl_atr=sl)
+
+
 def grid_size(tf_key: str, level: int = 0, method: str = "smc") -> int:
     return sum(1 for _ in _grid(tf_key, level, method))
 
@@ -920,8 +1021,8 @@ def tune(bars: Bars, tf_key: str, current: Params, align: np.ndarray | None = No
     analyses: dict[tuple[int, int], smc.SmcResult] = {}
 
     def analysis_for(p: Params) -> smc.SmcResult | None:
-        if p.method == "institutional":
-            return None  # its own indicators, no SMC structure
+        if p.method in ("institutional", "ai"):
+            return None  # their own indicators, no SMC structure
         key = (p.swing, p.internal)
         if key not in analyses:
             analyses[key] = smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal)
@@ -938,11 +1039,13 @@ def tune(bars: Bars, tf_key: str, current: Params, align: np.ndarray | None = No
     candidates = (replace(q, take=current.take, **({"entry": current.entry} if current.method == "pattern" else {}))
                   for q in _grid(tf_key, level, current.method))
     ranked = sorted((evaluate(p) for p in candidates), key=lambda x: x[0], reverse=True)
-    best, best_report, best_oos = current, current_report, _score(current_report["outOfSample"], MIN_OOS_TRADES)
+    # STRATEGI AI chooses on its validation part, so its out-of-sample part (the 80 % gate) stays unseen by the choice
+    chosen_on = "validation" if current.method == "ai" else "outOfSample"
+    best, best_report, best_oos = current, current_report, _score(current_report[chosen_on], MIN_OOS_TRADES)
     for is_score, p, report in ranked[:8]:
         if is_score < 0:
             break
-        oos_score = _score(report["outOfSample"], MIN_OOS_TRADES)
+        oos_score = _score(report[chosen_on], MIN_OOS_TRADES)
         if oos_score > best_oos + MIN_IMPROVEMENT:
             best, best_report, best_oos = p, report, oos_score
     return best, best_report, current_report
@@ -980,7 +1083,7 @@ def tune_group(pairs: list[tuple[str, Bars]], tf_key: str, current: Params) -> t
         train, valid, test = [], [], []
         for sym, bars in pairs:
             key = (sym, p.swing, p.internal)
-            if p.method != "institutional" and key not in analyses:
+            if p.method not in ("institutional", "ai") and key not in analyses:
                 analyses[key] = smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal)
             a, b, c = _parts(bars, signals(bars, p, analyses.get(key), symbol=sym))
             train += a
@@ -1087,7 +1190,7 @@ def _db(method: str = "smc") -> sqlite3.Connection:
             if raw.get("inherit"):
                 continue  # the asset went back to its group's parameters
             entry = (version, Params(**raw), json.loads(report or "{}"))
-            if not entry[1].follows_rule or (entry[1].method == "institutional") != (method == "institutional"):
+            if not entry[1].follows_rule or store_of(entry[1]) != method:
                 continue  # an earlier version's setting (skipped breaks / other targets): the rule replaces it
             if symbol.startswith("@"):
                 _groups[method][(symbol[1:], tf)] = entry
@@ -1140,6 +1243,23 @@ def evidence(symbol: str, tf: str, method: str | None = None) -> dict:
         m = own_eval
     trades, wins = m.get("trades", 0) or 0, m.get("wins", 0) or 0
     low = wilson_low(wins, trades) if trades else 0.0
+    if method == "ai":  # STRATEGI AI trades only behind its 80 % gate, and pauses when its live trades fall below it
+        own_valid = (_evals[method].get((symbol, tf)) or {}).get("validation") or {}
+        if source == "asset":
+            v = ((_params[method].get((symbol, tf)) or (0, None, {}))[2] or {}).get("validation") or own_valid
+        elif source == "group":
+            v = ((_groups[method].get((_market_of(symbol), tf)) or (0, None, {}))[2] or {}).get("valid") or {}
+        else:
+            v = own_valid
+        qualified = ai_strategy.gate(m, v, low)
+        own_n, own_w = own_eval.get("trades", 0) or 0, own_eval.get("wins", 0) or 0
+        if qualified and source == "group" and own_n >= ai_strategy.GATE_MIN_TRADES and own_w / own_n < ai_strategy.GATE_WIN_RATE:
+            qualified = False  # the market's setting stays below the gate on this asset
+        guard = ai_guard(symbol, tf)
+        return {"source": source, "trades": trades, "wins": wins, "winRate": round(wins / trades, 4) if trades else None,
+                "winRateLow": round(low, 4) if trades else None, "expectancyR": m.get("expectancyR"),
+                "qualified": qualified and not guard["paused"], "passed": qualified, "paused": guard["paused"],
+                "gate": ai_strategy.GATE_WIN_RATE, "liveGuard": guard, "method": method}
     qualified = trades >= QUALIFY_MIN_TRADES[source] and low >= QUALIFY_LOW and (m.get("expectancyR") or 0) > 0
     # a group setting that clearly fails on this particular asset does not qualify it
     if qualified and source == "group" and own_eval.get("trades", 0) >= 8 and (own_eval.get("expectancyR") or 0) <= 0:
@@ -1147,6 +1267,34 @@ def evidence(symbol: str, tf: str, method: str | None = None) -> dict:
     return {"source": source, "trades": trades, "wins": wins, "winRate": round(wins / trades, 4) if trades else None,
             "winRateLow": round(low, 4) if trades else None, "expectancyR": m.get("expectancyR"), "qualified": qualified,
             "method": method}
+
+
+_ai_live = {"at": 0.0, "rows": {}}  # closed traded STRATEGI AI rows per pair, newest first (read once a minute)
+AI_LIVE_TTL = 60.0
+
+
+def _ai_closed_rows() -> dict[tuple[str, str], list[tuple[int, float]]]:
+    now = time.monotonic()
+    if now - _ai_live["at"] > AI_LIVE_TTL:
+        with _db_lock:
+            rows = _db("ai").execute("SELECT symbol, tf, version, r FROM signals WHERE qualified=1 AND status IN "
+                                     "('win', 'loss', 'be', 'timeout') ORDER BY closed_t DESC").fetchall()
+        by_pair: dict[tuple[str, str], list[tuple[int, float]]] = {}
+        for symbol, tf, version, r in rows:
+            by_pair.setdefault((symbol, tf), []).append((version, r or 0.0))
+        _ai_live.update(at=now, rows=by_pair)
+    return _ai_live["rows"]
+
+
+def ai_guard(symbol: str, tf: str) -> dict:
+    """STRATEGI AI's live guard: the last LIVE_WINDOW closed trades the pair took with its active setting; the pair
+    is paused (its signals no longer traded, and it is re-tuned first) once LIVE_MIN_TRADES or more of them are below
+    the 80 % gate."""
+    _, version, _ = active(symbol, tf, "ai")
+    rows = [r for v, r in _ai_closed_rows().get((symbol, tf), []) if v == version][:ai_strategy.LIVE_WINDOW]
+    n, wins = len(rows), sum(1 for r in rows if r > 0)
+    paused = n >= ai_strategy.LIVE_MIN_TRADES and wins / n < ai_strategy.GATE_WIN_RATE
+    return {"trades": n, "wins": wins, "winRate": round(wins / n, 4) if n else None, "paused": paused}
 
 
 def pivot_lengths(symbol: str, tf: str) -> tuple[int, int] | None:
@@ -1202,9 +1350,9 @@ def track(inst: instruments.Instrument, tf: str, bars: Bars) -> int:
     """
     now = int(time.time())
     method = method_of(inst.symbol, tf)
-    if method == "institutional":
+    if method in ("institutional", "ai"):  # their setups are read on finished candles only
         bars = closed_bars(bars, tf, now)
-        if len(bars) < 150:
+        if len(bars) < MIN_BARS[method]:
             return 0
     _, version, p = active(inst.symbol, tf, method)
     ev = evidence(inst.symbol, tf, method)
@@ -1277,16 +1425,32 @@ def track(inst: instruments.Instrument, tf: str, bars: Bars) -> int:
                     written += 1
                 continue
             if status in ("pending", "open") and created_t in index_of:
-                olds.append((sid, status, first_seen, ver, created_t, simulate(bars, Signal(
+                x = simulate(bars, Signal(
                     direction, "", "", index_of[created_t], entry, stop, target, manage=manage or "none", tp1=tp1,
                     origin=origin if tp1 is not None else None, ext=ext if tp1 is not None and origin is not None else None),
-                    set(), p.expiry, p.hold)))
+                    set(), p.expiry, p.hold)
+                if method == "ai":
+                    ai_net(x, ai_fee(inst.symbol, entry))
+                olds.append((sid, status, first_seen, ver, created_t, x))
+            elif method == "ai" and status == "open" and opened_t is not None:
+                # its signal bar left these bars: run it on to its time limit (closed there at market) after costs
+                start = bar(opened_t + 1)
+                last_bar = bar(opened_t + tf_sec * p.hold)
+                run = Signal(direction, "", "", -1, entry, stop, target, status="open", opened=-1)
+                advance(bars, run, start, min(len(bars), last_bar + 1))
+                if run.status == "open" and last_bar < len(bars):
+                    rest = float((bars.close[last_bar] - entry) * direction / max(abs(entry - stop), 1e-12))
+                    run.status, run.closed, run.exit, run.r = "timeout", last_bar, float(bars.close[last_bar]), rest
+                    run.reason = "batas waktu, ditutup di harga pasar"
+                ai_net(run, ai_fee(inst.symbol, entry))
+                resumed.append((sid, status, run))
+                held.append((-1, run.closed if run.closed is not None else math.inf))
             elif status == "open" and opened_t is not None:
                 start = bar(max(opened_t, tp1_t or 0) + 1)  # first bar after the fill / TP1 already processed
                 run = Signal(direction, "", "", -1, entry, stop, target, status="open", manage=manage or "none", tp1=tp1,
                              opened=-1, tp1_hit=start - 1 if tp1_t is not None else None)
                 advance(bars, run, start, len(bars))
-                resumed.append((sid, status, run))
+                resumed.append((sid, status, run))  # (SMC: no time limit)
                 held.append((-1, run.closed if run.closed is not None else math.inf))
             elif status == "pending" and int(bars.time[-1]) > created_t + tf_sec * p.expiry:
                 db.execute("UPDATE signals SET status='cancelled', closed_t=?, reason=?, updated=? WHERE id=?",
@@ -1331,6 +1495,8 @@ def track(inst: instruments.Instrument, tf: str, bars: Bars) -> int:
                                           at(run.tp1_hit), now, sid))
                 written += 1
         db.commit()
+    if method == "ai" and written:
+        _ai_live["at"] = 0.0  # the live guard reads the new rows
     return written
 
 
@@ -1488,7 +1654,10 @@ def _in_use(symbol: str, tf: str, method: str) -> bool:
     """Whether `method` is the strategy pair (symbol, tf) uses now; a group key "@market" counts for a strategy in
     use on that timeframe."""
     if symbol.startswith("@"):
-        return method == "smc" or (strategy.current() == "institutional" and tf == strategy.INSTITUTIONAL_TF)
+        if strategy.current() == "ai":
+            return method == "ai"
+        return method == "smc" or (method == "institutional" and strategy.current() == "institutional"
+                                   and tf == strategy.INSTITUTIONAL_TF)
     return strategy.method_for(symbol, tf) == method
 
 
@@ -1685,10 +1854,10 @@ def asset(symbol: str, tf: str) -> dict:
     source, version, p = active(inst.symbol, tf, method)
     rows = sorted(_live_rows("WHERE symbol=? AND tf=?", (inst.symbol, tf), method), key=lambda r: r["created_t"], reverse=True)
     bars = market_data.cached(inst, tf)
-    if bars is not None and method == "institutional":
+    if bars is not None and method in ("institutional", "ai"):
         bars = closed_bars(bars, tf)
     recent: list[dict] = []
-    if bars is not None and len(bars) > (150 if method == "institutional" else 50):
+    if bars is not None and len(bars) > MIN_BARS[method]:
         tf_sec = TF_SECONDS.get(tf, 3600)
         for s in signals(bars, p, None, htf_alignment(inst, tf, bars), symbol=inst.symbol)[-5:][::-1]:
             created_t = int(bars.time[s.created])
@@ -1762,24 +1931,26 @@ def chart(symbol: str, tf: str, bars_wanted: int | None = None, method: str = "s
             raise LabInvalid(f"Strategi institusional hanya untuk 28 pair forex, emas dan perak di timeframe 15M "
                              f"({inst.symbol} {tf.upper()} memakai SMC).")
         source, version, p = active(inst.symbol, tf, "institutional")
+    elif method == "ai":
+        source, version, p = active(inst.symbol, tf, "ai")
     elif method == "pattern":
         source, version, p = "pattern", 0, replace(pattern_params(tf), entry="close" if entry == "close" else "retest")
     else:
         method = "smc"
         source, version, p = active(inst.symbol, tf, "smc")
-    if method != "institutional":
+    if method not in ("institutional", "ai"):
         p = replace(p, take=take if take in ("tp1", "tp2") else "both")  # the targets the viewer chose
     bars = history(inst, tf, max(200, min(MAX_TRAIN_BARS, bars_wanted)) if bars_wanted else None)
     if bars is None or len(bars) < 50:
         bars = market_data.load(inst, tf)
-    if method == "institutional":
+    if method in ("institutional", "ai"):
         bars = closed_bars(bars, tf)
     tf_sec = TF_SECONDS.get(tf, 3600)
     t = bars.time
     t0, t1 = int(t[0]), int(t[-1])
-    split_t = int(t0 + (t1 - t0) * SPLIT)
-    r = None if method == "institutional" else smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal)
-    store = "institutional" if method == "institutional" else "smc"
+    split_t = int(t0 + (t1 - t0) * (AI_SPLIT[1] if method == "ai" else SPLIT))  # the part the strategy was tested on
+    r = None if method in ("institutional", "ai") else smc.analyze(bars.open, bars.high, bars.low, bars.close, p.swing, p.internal)
+    store = method if method in ("institutional", "ai") else "smc"
     live = (_live_rows("WHERE symbol=? AND tf=? AND created_t >= ?", (inst.symbol, tf, t0), store)
             if method != "pattern" else [])
     replaced = {(row["created_t"], row["direction"]) for row in live}
@@ -1910,6 +2081,9 @@ def _scalp_stats(inst: instruments.Instrument, m15: Bars) -> dict | None:
             "flatShare": round(float(np.mean(m1.high - m1.low <= 0)), 4)}
 
 
+COMPARED = ("smc", "institutional")  # PERBANDINGAN STRATEGI: STRATEGI LAMA beside STRATEGI BARU
+
+
 def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int | None = None,
             inst_strategy: str | None = None) -> dict:
     """STRATEGI LAMA (SMC) beside STRATEGI BARU (institusional) on the same closed candles of one pair, each with its
@@ -1938,7 +2112,7 @@ def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int |
     word = {1: "bullish", -1: "bearish"}
     sides, sims, used = {}, {}, {}
     chosen = inst_strategy if inst_strategy in institutional.ALL_STRATEGIES else None
-    for method in METHODS:
+    for method in COMPARED:
         source, version, p = active(inst.symbol, tf, method)
         if method == "smc":
             p = replace(p, take="both")
@@ -1959,7 +2133,7 @@ def compare(symbol: str, tf: str = strategy.INSTITUTIONAL_TF, bars_wanted: int |
     summary, met_smc, met_inst = _meetings(sims["smc"], sims["institutional"], len(bars) - 1)
     met = {"smc": met_smc, "institutional": met_inst}
     journal = []
-    for method in METHODS:
+    for method in COMPARED:
         info = sides[method]
         live_of = {(row["created_t"], row["direction"]): row for row in info["live"]}
         trades = []
@@ -2014,6 +2188,88 @@ def _activity(rows: list[dict], limit: int = 20) -> list[dict]:
     return events[:limit]
 
 
+AI_STATUS = {"aktif": "AKTIF", "dijeda": "DIJEDA", "belajar": "BELAJAR"}
+
+
+def _ai_pair(symbol: str, tf: str) -> dict:
+    ev = evidence(symbol, tf, "ai")
+    source, version, p = active(symbol, tf, "ai")
+    rep = ((_params["ai"].get((symbol, tf)) or (0, None, {}))[2] if source == "asset" else
+           (_groups["ai"].get((_market_of(symbol), tf)) or (0, None, {}))[2] if source == "group" else
+           _evals["ai"].get((symbol, tf))) or {}
+    valid = rep.get("validation") or rep.get("valid") or {}
+    status = "aktif" if ev["qualified"] else "dijeda" if ev["paused"] else "belajar"
+    return {"symbol": symbol, "tf": tf, "market": _market_of(symbol), "status": status, "label": AI_STATUS[status],
+            "version": version, "source": source, "setup": p.trigger, "setupLabel": ai_strategy.LABELS.get(p.trigger, p.trigger),
+            "trig": p.trig, "tpAtr": p.tp_atr, "slAtr": p.sl_atr, "hold": p.hold,
+            "test": {k: ev.get(k) for k in ("trades", "wins", "winRate", "winRateLow", "expectancyR")},
+            "validation": {k: valid.get(k) for k in ("trades", "wins", "winRate", "expectancyR")}, "live": ev["liveGuard"]}
+
+
+def ai_board(limit: int = 400) -> dict:
+    """STRATEGI AI (AI TRAINING tab and JARVIS's ai_strategy): every pair it has evaluated with its gate status —
+    AKTIF (passes the 80 % gate, traded), DIJEDA (passed, but its live trades fell below 80 %: re-tuned first) or
+    BELAJAR (not proven yet: its signals are recorded, not traded) — and the live record of its traded signals."""
+    with _db_lock:
+        _db("ai")
+        keys = set(_evals["ai"]) | set(_params["ai"])
+    pairs = [_ai_pair(symbol, tf) for symbol, tf in keys if not symbol.startswith("@")]
+    order = {"aktif": 0, "dijeda": 1, "belajar": 2}
+    pairs.sort(key=lambda x: (order[x["status"]], -(x["test"]["winRate"] or 0), -(x["test"]["trades"] or 0)))
+    counts = {k: sum(1 for x in pairs if x["status"] == k) for k in order}
+    live = [r for rows in _ai_closed_rows().values() for _, r in rows]
+    wins = sum(1 for r in live if r > 0)
+    return {"strategy": strategy.current(), "active": strategy.current() == "ai", "counts": counts, "evaluated": len(pairs),
+            "gate": {"winRate": ai_strategy.GATE_WIN_RATE, "low": ai_strategy.GATE_LOW, "trades": ai_strategy.GATE_MIN_TRADES,
+                     "validTrades": ai_strategy.GATE_VALID_TRADES, "liveWindow": ai_strategy.LIVE_WINDOW,
+                     "liveMin": ai_strategy.LIVE_MIN_TRADES, "split": AI_SPLIT},
+            "live": {"trades": len(live), "wins": wins, "winRate": round(wins / len(live), 4) if live else None,
+                     "expectancyR": round(float(np.mean(live)), 3) if live else None},
+            "pairs": pairs[:limit], "setups": ai_strategy.LABELS, "tuning": _progress.get("tuning")}
+
+
+AI_EVOLVE_MAX = 6  # pairs evolved in one request (JARVIS waits for the answer)
+
+
+def ai_evolve(symbol: str | None = None, tf: str | None = None, max_pairs: int = AI_EVOLVE_MAX) -> dict:
+    """Evolve STRATEGI AI now (JARVIS's upgrade_ai_strategy, the page's EVOLUSI SEKARANG): one pair, one asset's
+    timeframes, or — without a symbol — the paused pairs first, then those closest to the gate. Each is tuned on its
+    full history like the background training does (a new setting only when it is better on the validation part),
+    and reported before → after."""
+    max_pairs = max(1, min(AI_EVOLVE_MAX, int(max_pairs or AI_EVOLVE_MAX)))
+    if symbol:
+        inst = instruments.resolve(symbol)
+        tfs = [tf] if tf else ([t for t in CORE_TFS if t != "5m"] if getattr(inst, "core", False) else list(UNIVERSE_TFS))
+        for t in tfs:
+            market_data.timeframe(t)
+        targets = [(inst, t) for t in tfs][:max_pairs]
+    else:
+        board = ai_board()["pairs"]
+        ranked = [x for x in board if x["status"] == "dijeda"] + [x for x in board if x["status"] == "belajar"]
+        targets = []
+        for x in ranked[:max_pairs]:
+            inst = instruments.find(x["symbol"])
+            if inst is not None:
+                targets.append((inst, x["tf"]))
+    results = []
+    for inst, t in targets:
+        bars = history(inst, t)
+        if bars is None or len(bars) < MIN_BARS["ai"]:
+            results.append({"symbol": inst.symbol, "tf": t, "result": "data belum cukup",
+                            "bars": 0 if bars is None else len(bars)})
+            continue
+        before = _ai_pair(inst.symbol, t)
+        with _db_lock:
+            _since(inst.symbol, t, int(time.time()), "ai")
+            _db("ai").commit()
+        upgrade = tune_pair(inst, t, bars, htf_alignment(inst, t, bars), level=1, method="ai")
+        after = _ai_pair(inst.symbol, t)
+        results.append({"symbol": inst.symbol, "tf": t, "upgraded": upgrade is not None, "before": before, "after": after,
+                        "result": ("setelan baru v{}".format(after["version"]) if upgrade else "setelan lama tetap terbaik")})
+    _ai_live["at"] = 0.0
+    return {"results": results, "counts": ai_board()["counts"]}
+
+
 def precision_level(ev: dict) -> str | None:
     """Highest precision mode a pair's evidence reaches (None = shadow / not proven)."""
     if not ev.get("qualified"):
@@ -2036,9 +2292,9 @@ def current_setup(inst: instruments.Instrument, tf: str, direction: int) -> dict
                  "createdT": r["created_t"], "manage": r["manage"] or "none", "live": True}
     else:
         bars = market_data.cached(inst, tf)
-        if bars is not None and method == "institutional":
+        if bars is not None and method in ("institutional", "ai"):
             bars = closed_bars(bars, tf)
-        if bars is None or len(bars) < (150 if method == "institutional" else 50):
+        if bars is None or len(bars) < MIN_BARS[method]:
             return None
         sig = next((s for s in reversed(signals(bars, p, None, htf_alignment(inst, tf, bars), symbol=inst.symbol))
                     if s.direction == direction and s.status in ("pending", "open")), None)
@@ -2049,7 +2305,7 @@ def current_setup(inst: instruments.Instrument, tf: str, direction: int) -> dict
     risk = abs(setup["entry"] - setup["stop"])
     ev = evidence(inst.symbol, tf, method)
     return {**setup, "rr": round(abs(setup["target"] - setup["entry"]) / risk, 2) if risk else None,
-            "source": f"virtual trading v{version}" + (" · institusional" if method == "institutional" else ""),
+            "source": f"virtual trading v{version}" + {"institutional": " · institusional", "ai": " · strategi AI"}.get(method, ""),
             "paramSource": source, "evidence": ev, "level": precision_level(ev), "method": method}
 
 
@@ -2058,6 +2314,18 @@ BE_TEXT = {"1r": "stop pindah ke entry + spread saat harga mencapai +1R (dan saa
 
 
 def cancel_rules(p: Params, tf: str) -> list[str]:
+    if p.method == "ai":
+        hours = TF_SECONDS.get(tf, 3600) * p.hold / 3600
+        return [
+            f"order limit {p.pull:g} × ATR di bawah (sell: di atas) close candle sinyal, berlaku {p.expiry} candle",
+            "batal bila harga mencapai target sebelum entry, atau close menembus stop sebelum entry",
+            f"target {p.tp_atr:g} × ATR dan stop {p.sl_atr:g} × ATR dari harga yang dibayar (limit + spread/biaya)",
+            f"ditutup di harga pasar setelah {p.hold} candle ({hours:.0f} jam)" if hours < 72 else
+            f"ditutup di harga pasar setelah {p.hold} candle ({hours / 24:.0f} hari)",
+            f"hanya diperdagangkan bila setelan ini lolos gerbang win rate {ai_strategy.GATE_WIN_RATE:.0%} di data uji; "
+            "dijeda otomatis bila trade live-nya turun di bawah itu",
+            "satu posisi sekaligus per aset & timeframe",
+        ]
     if p.method == "institutional":  # filled at the signal bar's close: nothing waits; how the open trade is run
         return [
             "entry langsung di harga close candle sinyal (tanpa order tertunda, tidak ada yang bisa batal)",
@@ -2148,6 +2416,9 @@ def _group_pairs(chosen: list[tuple[instruments.Instrument, Bars]], tf: str) -> 
 def _due(key: tuple[str, str], last: dict, report: dict | None, now: float, method: str = "smc") -> bool:
     if now - _failed.get((method, *key), 0) < RETRY_AFTER:
         return False
+    if (method == "ai" and not key[0].startswith("@") and now - last.get(key, 0) >= RETRY_AFTER
+            and ai_guard(key[0], key[1])["paused"]):
+        return True  # its live trades fell below the gate: evolve it now
     return (report or {}).get("basis") != basis_of(method) or now - last.get(key, 0) >= TUNE_EVERY
 
 

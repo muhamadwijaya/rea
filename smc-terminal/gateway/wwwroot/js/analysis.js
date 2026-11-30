@@ -85,7 +85,10 @@ export class AnalysisView {
       this.instPlanData = null;
       if (strategyNow() === 'institutional') {
         box.innerHTML = `<div class="note">STRATEGI BARU hanya untuk 28 pair forex, emas &amp; perak — ${esc(sym)} memakai strategi lama (SMC).</div>`;
-      }
+      } else if (strategyNow() === 'ai') {
+        box.innerHTML = '<div class="note">STRATEGI AI aktif: sinyal virtual trading di bawah adalah setup strategi AI untuk timeframe ini, '
+          + 'diperdagangkan hanya bila lolos gerbang win rate 80% (AI TRAINING › STRATEGI AI). Skenario SMC tetap tampil sebagai pembanding.</div>';
+      } else box.innerHTML = '';
     }
     this.applyStrategyLines();
   }

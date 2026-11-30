@@ -246,8 +246,23 @@ def training_asset(symbol: str, tf: str = "1h") -> dict:
 def training_chart(symbol: str, tf: str = "1h", bars: int | None = None, method: str = "smc", take: str = "both",
                    entry: str = "retest") -> dict:
     market_data.timeframe(tf)  # validates the timeframe
-    return training.chart(symbol, tf, bars, method if method in ("pattern", "institutional") else "smc",
+    return training.chart(symbol, tf, bars, method if method in ("pattern", "institutional", "ai") else "smc",
                           take if take in ("tp1", "tp2") else "both", "close" if entry == "close" else "retest")
+
+
+@app.get("/training/ai")
+def training_ai() -> dict:
+    """STRATEGI AI: every evaluated pair with its 80 % gate status and the live record of its traded signals."""
+    return training.ai_board()
+
+
+@app.post("/training/ai/evolve")
+def training_ai_evolve(body: dict | None = None) -> dict:
+    """Evolve STRATEGI AI now: one asset (its timeframes) or one pair, else the paused pairs and those closest to the
+    gate (at most a few per request)."""
+    b = body or {}
+    return training.ai_evolve(str(b.get("symbol") or "").strip() or None, str(b.get("tf") or "").strip() or None,
+                              int(b.get("max") or training.AI_EVOLVE_MAX))
 
 
 @app.get("/training/compare")

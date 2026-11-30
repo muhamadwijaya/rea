@@ -27,6 +27,7 @@ cp "$here/web/reader.js" "$work/raw/assets/wwwroot/js/reader.js"
 cp "$here/../gateway/wwwroot/js/jarvis.js" "$work/raw/assets/wwwroot/js/jarvis.js"
 cp "$here/../gateway/wwwroot/js/strategy.js" "$work/raw/assets/wwwroot/js/strategy.js"  # ⚙ PENGATURAN + new strategy plan
 cp "$here/../gateway/wwwroot/js/strategy-compare.js" "$work/raw/assets/wwwroot/js/strategy-compare.js"  # AI TRAINING › PERBANDINGAN STRATEGI
+cp "$here/../gateway/wwwroot/js/ai-strategy.js" "$work/raw/assets/wwwroot/js/ai-strategy.js"  # AI TRAINING › STRATEGI AI
 cp "$here/../gateway/wwwroot/css/jarvis.css" "$work/raw/assets/wwwroot/css/jarvis.css"
 cp "$here/web/jarvis-phone.js" "$here/web/jarvis-worklet.js" "$here/web/jarvis-plan.js" "$work/raw/assets/wwwroot/js/"
 cp "$here/web/jarvis-phone.css" "$work/raw/assets/wwwroot/css/"
@@ -45,7 +46,8 @@ mkdir -p "$work/add" "$work/wheels"
 cp -r "$here/python/add/." "$work/add/"
 # STRATEGI BARU (institutional strategy, karidasd/forex-institutional-scalper) and the strategy setting: the desktop
 # engine's own modules, unchanged
-cp "$here/../engine/app/institutional.py" "$here/../engine/app/strategy.py" "$here/../engine/app/spoken.py" "$work/add/app/"
+cp "$here/../engine/app/institutional.py" "$here/../engine/app/strategy.py" "$here/../engine/app/spoken.py" \
+  "$here/../engine/app/ai_strategy.py" "$work/add/app/"
 python3 -m pip download "websockets==15.0.1" --no-deps --only-binary=:all: --platform any --python-version 3.13 -q -d "$work/wheels"
 check f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f "$work/wheels/websockets-15.0.1-py3-none-any.whl"
 unzip -q "$work/wheels/websockets-15.0.1-py3-none-any.whl" 'websockets/*' -x '*.c' '*.pyi' -d "$work/add"

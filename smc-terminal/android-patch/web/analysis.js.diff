@@ -18,7 +18,7 @@
  
  const LAYERS = [
    ['swing', 'Struktur swing'], ['internal', 'Internal'], ['pivots', 'HH/HL/LH/LL'], ['ob', 'Order block'],
-@@ -66,6 +69,41 @@
+@@ -66,6 +69,44 @@
      this.liveState = null;
      setInterval(() => this.pollLive(), LIVE_POLL_MS);
      setInterval(() => this.renderClock(), 1000);
@@ -46,7 +46,10 @@
 +      this.instPlanData = null;
 +      if (strategyNow() === 'institutional') {
 +        box.innerHTML = `<div class="note">STRATEGI BARU hanya untuk 28 pair forex, emas &amp; perak — ${esc(sym)} memakai strategi lama (SMC).</div>`;
-+      }
++      } else if (strategyNow() === 'ai') {
++        box.innerHTML = '<div class="note">STRATEGI AI aktif: sinyal virtual trading di bawah adalah setup strategi AI untuk timeframe ini, '
++          + 'diperdagangkan hanya bila lolos gerbang win rate 80% (AI TRAINING › STRATEGI AI). Skenario SMC tetap tampil sebagai pembanding.</div>';
++      } else box.innerHTML = '';
 +    }
 +    this.applyStrategyLines();
 +  }
@@ -60,7 +63,7 @@
    }
  
    $(sel) { return this.el.querySelector(sel); }
-@@ -251,6 +289,7 @@
+@@ -251,6 +292,7 @@
        this.current.symbol = d.instrument.symbol;
        this.savePrefs();
        this.ensureChart()?.setData(d, { keepRange: sameView });
@@ -68,7 +71,7 @@
        if (!sameView) this.liveState = null;
        this.renderLegend(d);
        if (!silent) setTimeout(() => this.pollLive(), 50);
-@@ -258,12 +297,14 @@
+@@ -258,12 +300,14 @@
        else {
          const p = this.$('.an-head .p');
          if (p) p.textContent = fmtPrice(d.price, d.instrument.decimals);
@@ -83,7 +86,7 @@
        if (!silent&&!fromAssistant) window.SMC.voice?.analyzeAsset(d.instrument.symbol, { technical:d, onResult:r=>{
          if (this.current.symbol===r.symbol) this.aiPanel?.setResult(r);
        }});
-@@ -369,8 +410,11 @@
+@@ -369,8 +413,11 @@
          <div class="mtf-row" data-tf="${esc(t.tf)}" style="cursor:pointer" title="Buka TF ${esc(t.tf.toUpperCase())}"><b>${esc(t.tf.toUpperCase())}</b><span>${trendText(t.swingTrend)} <span class="dim">swing</span></span><span>${trendText(t.internalTrend)} <span class="dim">int</span></span><span class="num" style="text-align:right;color:${dirHex(t.direction)}">${fmtScore(t.score)}</span></div>`).join('')}
        <div class="note">${mtf.aligned ? '✔ ' : '⚠ '}${esc(mtf.note)} Skor gabungan ${fmtScore(mtf.score)} (bobot 1D 45% · 4H 35% · 1H 20%). Klik baris untuk membuka timeframe itu.</div>` : '<div class="empty">Tidak tersedia.</div>');
  
@@ -96,7 +99,7 @@
      if (this.sideTab === 'plan') this.planTraining.load(inst.symbol, this.current.tf, inst.decimals);
      pane('narasi', `<ul class="narr">${d.narrative.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`);
      pane('level', `<div class="levels">
-@@ -417,6 +461,7 @@
+@@ -417,6 +464,7 @@
      const target = () => this.$('.sym-news');
      try {
        const res = await api(`/api/symbol-news?symbol=${encodeURIComponent(symbol)}`);

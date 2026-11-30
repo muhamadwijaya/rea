@@ -47,7 +47,7 @@
          return {**info, "candles": [], "smc": None}
      d = training.default_params(info["tf"])
 -    r = smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
-+    r = None if method == "institutional" else smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
++    r = None if method in ("institutional", "ai") else smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
      word = {1: "bullish", -1: "bearish"}
      return {**info, "candles": [{"t": int(b.time[i]), "o": float(b.open[i]), "h": float(b.high[i]), "l": float(b.low[i]),
                                   "c": float(b.close[i])} for i in range(len(b))],
@@ -63,8 +63,8 @@
            entry: str = "retest") -> dict:
 -    if method not in ("smc", "pattern"):
 -        raise training.LabInvalid("Metode harus smc atau pattern.")
-+    if method not in ("smc", "pattern", "institutional"):
-+        raise training.LabInvalid("Metode harus smc, pattern atau institutional.")
++    if method not in ("smc", "pattern", "institutional", "ai"):
++        raise training.LabInvalid("Metode harus smc, pattern, institutional atau ai.")
      if take not in ("both", "tp1", "tp2"):
          raise training.LabInvalid("Target harus TP1, TP2 atau keduanya.")
      if tf not in training.CORE_TFS:
@@ -78,7 +78,7 @@
      global _bars
      with _lock:
          if _s.get("state") in ("loading", "running"):
-@@ -160,11 +168,13 @@
+@@ -160,11 +168,15 @@
  
  
  def _forward(b: Bars, tf: str, align, level: int, publish, method: str = "smc", take: str = "both",
@@ -90,10 +90,12 @@
          p = replace(training.pattern_params(tf), entry="close" if entry == "close" else "retest")
 +    elif method == "institutional":  # its own management: half at TP1, the rest at TP2 (no target choice)
 +        p, take = training.institutional_params(tf), "both"
++    elif method == "ai":  # STRATEGI AI: one target, its stop and time limit (no target choice)
++        p, take = training.ai_params(tf), "both"
      else:
          p = training.default_params(tf)
      p, version = replace(p, take=take), 1  # the targets chosen for this session
-@@ -176,12 +186,14 @@
+@@ -176,12 +188,14 @@
              return None
          event = None
          if a > 0:  # learn from the candles before this stretch only
@@ -110,16 +112,16 @@
          trades = _trades(b, raw, tf_sec)
          segments.append({"index": k, "from": a, "to": z, "fromT": int(b.time[a]), "toT": int(b.time[z - 1]),
                           "version": version, "learn": event})
-@@ -209,6 +221,8 @@
+@@ -209,6 +223,8 @@
              except Exception as exc:
                  raise training.LabInvalid(f"Data harga {inst.symbol} {tf} tidak bisa diambil dari Yahoo saat ini "
                                            f"({getattr(exc, 'message', exc)}). Coba lagi sebentar lagi.") from exc
-+        if method == "institutional":
-+            b = training.closed_bars(b, tf)  # it enters at a candle's close: the forming candle is not read
++        if method in ("institutional", "ai"):
++            b = training.closed_bars(b, tf)  # their setups are read on finished candles: the forming one is not read
          if len(b) < MIN_BARS:
              raise training.LabInvalid(f"Riwayat {inst.symbol} {tf} terlalu pendek ({0 if b is None else len(b)} candle).")
          align = training.htf_alignment(inst, tf, b, download=True)
-@@ -219,16 +233,17 @@
+@@ -219,16 +235,17 @@
          level = 0
          if not improve:
              _set(stage="training maju dari candle terlama")
@@ -135,7 +137,7 @@
 -            _set(stage="menyimpan hasil ke AI")
 -            upgrade = training.tune_pair(inst, tf, b, align, level)
 -            _set(saved={"upgrade": bool(upgrade), "version": training.active(inst.symbol, tf)[1], "level": level})
-+        if state == "done" and method in ("smc", "institutional"):  # keep what was learned: the usual tuning on all
++        if state == "done" and method in ("smc", "institutional", "ai"):  # keep what was learned: the usual tuning on all
 +            _set(stage="menyimpan hasil ke AI")                       # candles + the dictionary, in that strategy's records
 +            upgrade = training.tune_pair(inst, tf, b, align, level, method)
 +            _set(saved={"upgrade": bool(upgrade), "version": training.active(inst.symbol, tf, method)[1], "level": level,
@@ -143,7 +145,7 @@
          elif state == "done":  # chart patterns: the session's own result; the learned settings belong to the SMC mode
              _set(saved={"upgrade": False, "version": 0, "level": level, "method": method})
      except Exception as exc:  # reported in the status
-@@ -239,7 +254,8 @@
+@@ -239,7 +256,8 @@
          _set(state=state, stage=None, finishedAt=int(time.time()))
  
  
@@ -153,12 +155,12 @@
      """Improvement rounds on the candles before the exam, each with a wider search; then the final exam. Returns the
      search level of the best round (None: stopped)."""
      cut = max(MIN_BARS, len(b) - max(MIN_EXAM, int(len(b) * EXAM_SHARE)))
-@@ -249,9 +265,10 @@
+@@ -249,9 +267,10 @@
      rounds: list[dict] = []
      for level in range(training.MAX_LEVEL + 1):
          combos = training.grid_size(tf, level, method)
 -        _set(stage=f"putaran {level + 1}: belajar maju dengan {combos} kombinasi SMC")
-+        word = {"pattern": "chart pattern", "institutional": "institusional"}.get(method, "SMC")
++        word = {"pattern": "chart pattern", "institutional": "institusional", "ai": "strategi AI"}.get(method, "SMC")
 +        _set(stage=f"putaran {level + 1}: belajar maju dengan {combos} kombinasi {word}")
          first = best is None
 -        out = _forward(work, tf, work_align, level, _publish if first else None, method, take, entry)
@@ -166,7 +168,7 @@
          if out is None:
              return None
          trades, segments, p, _ = out
-@@ -276,7 +293,7 @@
+@@ -276,7 +295,7 @@
      _set(stage="ujian akhir pada candle yang tidak pernah dipakai belajar")
      tf_sec = training.TF_SECONDS.get(tf, 3600)
      exam = [_trade(b, s, 0, -1, tf_sec, best["p"], exam=True)

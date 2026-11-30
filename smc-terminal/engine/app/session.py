@@ -109,7 +109,7 @@ def candles() -> dict:
     if b is None:
         return {**info, "candles": [], "smc": None}
     d = training.default_params(info["tf"])
-    r = None if method == "institutional" else smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
+    r = None if method in ("institutional", "ai") else smc.analyze(b.open, b.high, b.low, b.close, d.swing, d.internal)
     word = {1: "bullish", -1: "bearish"}
     return {**info, "candles": [{"t": int(b.time[i]), "o": float(b.open[i]), "h": float(b.high[i]), "l": float(b.low[i]),
                                  "c": float(b.close[i])} for i in range(len(b))],
@@ -122,8 +122,8 @@ def candles() -> dict:
 
 def start(symbol: str, tf: str, bars: int, improve: bool = False, method: str = "smc", take: str = "both",
           entry: str = "retest") -> dict:
-    if method not in ("smc", "pattern", "institutional"):
-        raise training.LabInvalid("Metode harus smc, pattern atau institutional.")
+    if method not in ("smc", "pattern", "institutional", "ai"):
+        raise training.LabInvalid("Metode harus smc, pattern, institutional atau ai.")
     if take not in ("both", "tp1", "tp2"):
         raise training.LabInvalid("Target harus TP1, TP2 atau keduanya.")
     if tf not in training.CORE_TFS:
@@ -175,6 +175,8 @@ def _forward(b: Bars, tf: str, align, level: int, publish, method: str = "smc", 
         p = replace(training.pattern_params(tf), entry="close" if entry == "close" else "retest")
     elif method == "institutional":  # its own management: half at TP1, the rest at TP2 (no target choice)
         p, take = training.institutional_params(tf), "both"
+    elif method == "ai":  # STRATEGI AI: one target, its stop and time limit (no target choice)
+        p, take = training.ai_params(tf), "both"
     else:
         p = training.default_params(tf)
     p, version = replace(p, take=take), 1  # the targets chosen for this session
@@ -221,8 +223,8 @@ def _run(inst, tf: str, n: int, improve: bool, method: str = "smc", take: str = 
             except Exception as exc:
                 raise training.LabInvalid(f"Data harga {inst.symbol} {tf} tidak bisa diambil dari Yahoo saat ini "
                                           f"({getattr(exc, 'message', exc)}). Coba lagi sebentar lagi.") from exc
-        if method == "institutional":
-            b = training.closed_bars(b, tf)  # it enters at a candle's close: the forming candle is not read
+        if method in ("institutional", "ai"):
+            b = training.closed_bars(b, tf)  # their setups are read on finished candles: the forming one is not read
         if len(b) < MIN_BARS:
             raise training.LabInvalid(f"Riwayat {inst.symbol} {tf} terlalu pendek ({0 if b is None else len(b)} candle).")
         align = training.htf_alignment(inst, tf, b, download=True)
@@ -239,7 +241,7 @@ def _run(inst, tf: str, n: int, improve: bool, method: str = "smc", take: str = 
             level = _improve(b, tf, align, method, take, entry, inst.symbol)
             if level is None:
                 state = "stopped"
-        if state == "done" and method in ("smc", "institutional"):  # keep what was learned: the usual tuning on all
+        if state == "done" and method in ("smc", "institutional", "ai"):  # keep what was learned: the usual tuning on all
             _set(stage="menyimpan hasil ke AI")                       # candles + the dictionary, in that strategy's records
             upgrade = training.tune_pair(inst, tf, b, align, level, method)
             _set(saved={"upgrade": bool(upgrade), "version": training.active(inst.symbol, tf, method)[1], "level": level,
@@ -265,7 +267,7 @@ def _improve(b: Bars, tf: str, align, method: str = "smc", take: str = "both", e
     rounds: list[dict] = []
     for level in range(training.MAX_LEVEL + 1):
         combos = training.grid_size(tf, level, method)
-        word = {"pattern": "chart pattern", "institutional": "institusional"}.get(method, "SMC")
+        word = {"pattern": "chart pattern", "institutional": "institusional", "ai": "strategi AI"}.get(method, "SMC")
         _set(stage=f"putaran {level + 1}: belajar maju dengan {combos} kombinasi {word}")
         first = best is None
         out = _forward(work, tf, work_align, level, _publish if first else None, method, take, entry, symbol)

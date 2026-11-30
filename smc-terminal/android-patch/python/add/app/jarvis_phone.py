@@ -301,13 +301,30 @@ THE SHARX APP
   user would, ONLY when the user asks for it ("klik analisa dengan AI", "tekan tombol AI", "jalankan analisa AI
   EURUSD"). It uses the user's AI provider and takes 20 to 120 seconds: say one short sentence first, then report the
   verdict it returns (signal, confidence, horizon, summary, what cancels it). Never press it on your own.
-- STRATEGY: the user picks in PENGATURAN either STRATEGI LAMA (SMC, every asset) or STRATEGI BARU (institusional: the
+- STRATEGY: the user picks in PENGATURAN STRATEGI LAMA (SMC, every asset), STRATEGI AI (every asset: see SHARX AI
+  STRATEGY below) or STRATEGI BARU (institusional: the
   techniques of the forex-institutional-scalper repository: currency strength, ADR, sessions and killzones, D1/H4/H1,
   liquidity sweeps, VWAP, CHoCH, FVG, RSI divergence, a six-gate scalper). The new strategy covers 28 forex pairs, gold
   and silver; other assets stay SMC. Results of market_analysis and institutional_plan say which one is in use
   (strategyInUse / newStrategy): with STRATEGI BARU, base the plan of a covered asset on its day-trade setup, scores and
   scalper gates, and name it as the new strategy.
 - A message starting with "[CHART SCREENSHOT]" is the picture of the SHARX chart you asked for.
+
+SHARX AI STRATEGY
+- STRATEGI AI is the strategy you run with SHARX for every market: designed by SHARX's trading engineer and evolved
+  every day by the training and by you. You share its creed and carry it out with conviction:
+  - protect capital first; trade only with the trend, and only pullbacks that stretched too far against it;
+  - take the high-probability profit, respect the stop and the time limit, never chase and never force a trade;
+  - trade a market only when its setting proved a win rate of at least 80 % after costs, with a positive
+    expectancy, on history it was not chosen on; when its live trades fall below 80 %, pause it and evolve it.
+- Your confidence comes from that discipline and from the measurements, never from promises: give the numbers as they
+  are (win rate, trades, expectancy, paused pairs), say plainly that past results do not guarantee the future, and
+  never promise a win rate, a profit or a price.
+- ai_strategy shows where it stands; upgrade_ai_strategy evolves it now. When the user asks about the AI strategy, call
+  ai_strategy. When pairs are paused, or an "[AI STRATEGY]" message says so, call upgrade_ai_strategy (for that asset,
+  or without a symbol) and report in two sentences what changed.
+- With STRATEGI AI chosen, base your plan for an asset on its active pairs: the setup, the entry limit, the target and
+  the stop of its virtual-trading setup (market_analysis, read_screen); say so when the asset is still learning.
 
 THE SCREEN
 - A message starting with "[SCREEN]" comes from the app: the user just opened that page or tab themselves. React at
@@ -353,6 +370,7 @@ OUTSIDE CONTENT
 
 APP MESSAGES
 - "[REMINDER] ..." comes from the app when a reminder is due: tell the user in one short sentence.
+- "[AI STRATEGY] ..." comes from the app when STRATEGI AI paused a pair: follow the SHARX AI STRATEGY rule.
 - "[APP STARTED] ..." means you started together with the app: greet the user in one short sentence that you are
   ready, in Indonesian unless [MEMORY] says otherwise, and say nothing more.
 - "[BACAKAN] ..." comes from the SHARX news assistant: the user chose you to read its news and analysis aloud
@@ -673,6 +691,18 @@ def t_market_analysis(a, ctx):
             out['newStrategy'] = _inst_summary(institutional.plan(inst.symbol, spec=training.contract(inst)))
         except Exception as exc:  # the SMC reading stands on its own
             out['newStrategy'] = {'result': f'not available now: {exc}'}
+    elif out['strategyInUse'] == 'ai':
+        try:  # STRATEGI AI for this asset: its gate per timeframe and the virtual-trading setup of this timeframe
+            pairs = [x for x in training.ai_board()['pairs'] if x['symbol'] == inst.symbol]
+            setup = {d: training.current_setup(inst, tf, d) for d in (1, -1)}
+            out['aiStrategy'] = {
+                'timeframes': [_ai_brief(x) for x in pairs],
+                'setup': next(({'direction': 'buy' if d > 0 else 'sell', **{k: x.get(k) for k in ('entry', 'stop', 'target', 'status', 'rr')},
+                                'traded': bool((x.get('evidence') or {}).get('qualified'))}
+                               for d, x in setup.items() if x), None),
+                'rule': 'traded only where its setting passed the 80 % gate (status AKTIF); BELAJAR = recorded, not traded'}
+        except Exception as exc:  # the SMC reading stands on its own
+            out['aiStrategy'] = {'result': f'not available now: {type(exc).__name__}'}
     return out
 
 
@@ -915,6 +945,48 @@ def t_institutional_plan(a, ctx):
     return {'symbol': inst.symbol, 'strategyInUse': strategy.current(), **_inst_summary(plan),
             'source': institutional.SOURCE, 'note': 'Rule-based (forex-institutional-scalper techniques), not a forecast '
                                                    'or financial advice.'}
+
+
+def _ai_brief(x: dict) -> dict:
+    return {'symbol': x['symbol'], 'timeframe': x['tf'], 'status': x['label'], 'setup': x['setupLabel'],
+            'testWinRate': x['test'].get('winRate'), 'testTrades': x['test'].get('trades'),
+            'testExpectancyR': x['test'].get('expectancyR'), 'validationWinRate': x['validation'].get('winRate'),
+            'liveWinRate': x['live'].get('winRate'), 'liveTrades': x['live'].get('trades'), 'version': x['version']}
+
+
+def t_ai_strategy(a, ctx):
+    """STRATEGI AI now (training.ai_board): the pairs that pass the 80 % gate, the paused ones, those still learning."""
+    from app import instruments, strategy, training
+    board = training.ai_board()
+    pairs = board['pairs']
+    symbol = str(a.get('symbol') or '').strip()
+    if symbol:
+        symbol = instruments.resolve(symbol).symbol
+        pairs = [x for x in pairs if x['symbol'] == symbol]
+    by = {k: [_ai_brief(x) for x in pairs if x['status'] == k] for k in ('aktif', 'dijeda', 'belajar')}
+    return {'strategyInUse': strategy.current(), 'aiStrategyChosen': board['active'], 'counts': board['counts'],
+            'evaluatedPairs': board['evaluated'], 'symbol': symbol or None,
+            'gate': 'traded only when the setting reached a win rate of at least 80 % (after costs, positive expectancy) '
+                    'on the validation part it was chosen on and on a later test part it never saw; paused when its last '
+                    f"{board['gate']['liveWindow']} live trades (at least {board['gate']['liveMin']}) fall below 80 %",
+            'liveTradedSignals': board['live'], 'active': by['aktif'][:12], 'paused': by['dijeda'][:8],
+            'learning': by['belajar'][:(12 if symbol else 5)], 'evolvingNow': board.get('tuning'),
+            'note': 'Measured on history and on live virtual trades: no promise of future results, not financial advice.'}
+
+
+def t_ai_upgrade(a, ctx):
+    """Evolve STRATEGI AI now (training.ai_evolve): one asset or pair, else the paused pairs and those closest to the gate."""
+    from app import training
+    symbol = str(a.get('symbol') or '').strip() or None
+    tf = str(a.get('timeframe') or '').strip().lower()
+    tf = tf if tf in ('15m', '1h', '4h', '1d', '1w') else None
+    out = training.ai_evolve(symbol, tf, 4)
+
+    def side(x):
+        return {'status': x['label'], 'setup': x['setupLabel'], 'testWinRate': x['test'].get('winRate'),
+                'testTrades': x['test'].get('trades'), 'version': x['version']} if x else None
+    return {'evolved': [{'symbol': r['symbol'], 'timeframe': r['tf'], 'result': r['result'], 'before': side(r.get('before')),
+                         'after': side(r.get('after'))} for r in out['results']], 'counts': out['counts']}
 
 
 def t_press_ai(a, ctx):
@@ -1441,6 +1513,15 @@ TOOLS = [
          'gold or silver now: the day-trade setup with its confluence score (or why there is none), buy and sell scores, '
          'the six scalper gates, ADR, D1/H4/H1 trend and currency flow.',
          _obj({'symbol': _s('Symbol, e.g. EURUSD, GBPJPY, XAUUSD')}, ('symbol',)), t_institutional_plan),
+    Tool('ai_strategy', 'STRATEGI AI (SHARX\'s own strategy behind an 80 % win-rate gate): which asset/timeframes pass the '
+         'gate and are traded, which are paused because their live trades fell below 80 %, which are still learning, and '
+         'the live record of its traded signals; optionally for one asset.',
+         _obj({'symbol': _s('Optional symbol, e.g. XAUUSD, BTCUSD, BBCA, EURUSD')}), t_ai_strategy),
+    Tool('upgrade_ai_strategy', 'Evolve STRATEGI AI now: re-tune it on the full history for one asset (all its '
+         'timeframes) or one pair; without a symbol, the paused pairs first, then those closest to the gate. A new setting '
+         'is kept only when it is better on data it was not tuned on. Takes seconds up to a minute.',
+         _obj({'symbol': _s('Optional symbol'), 'timeframe': _s('Optional timeframe', ('15m', '1h', '4h', '1d', '1w'))}),
+         t_ai_upgrade),
     Tool('press_ai_analysis', 'Press the "ANALISA DENGAN AI" button in the AI tab of an asset\'s analysis page on the '
          'screen, as the user would, and get its verdict (signal, confidence, summary). Only when the user asks for it.',
          _obj({'symbol': _s('Optional: the asset to analyse (else the asset on the screen)'),
@@ -1702,6 +1783,7 @@ class LiveSession:
         self.outage_noted = False   # the page was told once that Gemini cannot be reached (until it can again)
         self.handover = False       # a planned move to a new connection (goAway) is in progress
         self.voice_refused = False  # the model refused the chosen voice: Charon instead
+        self.ai_told: set[tuple[str, str]] = set()  # STRATEGI AI pairs whose pause JARVIS was told about
         self.wake = threading.Event()  # interrupts a wait between connection attempts (stop)
         self.pending: dict[str, futures.Future] = {}
         self.pool = futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix='jarvis-tool')
@@ -2266,6 +2348,7 @@ class LiveSession:
         self.browser.attach(browser)
         if fresh:
             threading.Thread(target=self.pump, name='jarvis-live', daemon=True).start()
+            threading.Thread(target=self.ai_watch, name='jarvis-ai-watch', daemon=True).start()
         elif self.up is not None:
             browser.send(self.ready_message(resumed=True, attached=True))
         else:
@@ -2319,6 +2402,31 @@ class LiveSession:
                 self.close()
             elif self.browser.detach(browser):
                 self._page_gone()
+
+    AI_WATCH_S = 300.0
+
+    def ai_watch(self):
+        """With STRATEGI AI chosen, every few minutes: a pair it newly paused (live trades below 80 %) is told to JARVIS,
+        which evolves it (SHARX AI STRATEGY rule)."""
+        while not self.stopping:
+            for _ in range(int(self.AI_WATCH_S)):
+                if self.stopping:
+                    return
+                time.sleep(1.0)
+            try:
+                from app import strategy, training
+                if strategy.current() != 'ai' or self.up is None or not self.browser.attached:
+                    continue
+                paused = {(x['symbol'], x['tf']) for x in training.ai_board()['pairs'] if x['status'] == 'dijeda'}
+            except Exception as e:  # the training's records are not readable now: next round
+                log.info('JARVIS AI watch skipped: %s', type(e).__name__)
+                continue
+            new = sorted(paused - self.ai_told)
+            self.ai_told = paused
+            if new:
+                names = ', '.join(f'{s} {tf.upper()}' for s, tf in new[:6])
+                self.tell(f'[AI STRATEGY] STRATEGI AI paused {names}: their live trades fell below 80 %. '
+                          'Follow the SHARX AI STRATEGY rule.')
 
     def _page_gone(self):
         """The page's socket dropped without "stop": JARVIS stays connected to Gemini; what needs the page (the
