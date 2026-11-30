@@ -85,7 +85,7 @@
 +  if p=='/training/session/start':return session.start(b['symbol'],b.get('tf','5m'),int(b.get('bars',5000)),b.get('improve',False),b.get('method') if b.get('method') in ('pattern','institutional','ai') else 'smc',b.get('take') if b.get('take') in ('tp1','tp2') else 'both','close' if b.get('entry')=='close' else 'retest')
    if p=='/training/session/stop':return session.stop()
 +  if p=='/strategy':
-+   # STRATEGI LAMA (SMC) or STRATEGI BARU (institutional, karidasd/forex-institutional-scalper)
++   # STRATEGI LAMA (SMC), STRATEGI BARU (institutional, karidasd/forex-institutional-scalper) or STRATEGI AI
 +   from app import strategy
 +   return strategy.set_current(str(b.get('strategy',''))) if method=='POST' else strategy.status()
 +  if p=='/institutional':

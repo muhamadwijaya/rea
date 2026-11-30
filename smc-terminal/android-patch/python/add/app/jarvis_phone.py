@@ -2409,24 +2409,32 @@ class LiveSession:
         """With STRATEGI AI chosen, every few minutes: a pair it newly paused (live trades below 80 %) is told to JARVIS,
         which evolves it (SHARX AI STRATEGY rule)."""
         while not self.stopping:
-            for _ in range(int(self.AI_WATCH_S)):
-                if self.stopping:
-                    return
-                time.sleep(1.0)
-            try:
-                from app import strategy, training
-                if strategy.current() != 'ai' or self.up is None or not self.browser.attached:
-                    continue
-                paused = {(x['symbol'], x['tf']) for x in training.ai_board()['pairs'] if x['status'] == 'dijeda'}
-            except Exception as e:  # the training's records are not readable now: next round
-                log.info('JARVIS AI watch skipped: %s', type(e).__name__)
-                continue
-            new = sorted(paused - self.ai_told)
-            self.ai_told = paused
-            if new:
-                names = ', '.join(f'{s} {tf.upper()}' for s, tf in new[:6])
-                self.tell(f'[AI STRATEGY] STRATEGI AI paused {names}: their live trades fell below 80 %. '
-                          'Follow the SHARX AI STRATEGY rule.')
+            waited = 0.0
+            while waited < self.AI_WATCH_S and not self.stopping:
+                time.sleep(0.5)
+                waited += 0.5
+            if not self.stopping:
+                self.ai_check()
+
+    def ai_check(self) -> str | None:
+        """One round of ai_watch: the app message given to JARVIS, if a pair was newly paused."""
+        try:
+            from app import strategy, training
+            if strategy.current() != 'ai' or self.up is None or not self.browser.attached:
+                return None
+            paused = {(x['symbol'], x['tf']) for x in training.ai_board()['pairs'] if x['status'] == 'dijeda'}
+        except Exception as e:  # the training's records are not readable now: next round
+            log.info('JARVIS AI watch skipped: %s', type(e).__name__)
+            return None
+        new = sorted(paused - self.ai_told)
+        self.ai_told = paused
+        if not new:
+            return None
+        names = ', '.join(f'{s} {tf.upper()}' for s, tf in new[:6])
+        text = (f'[AI STRATEGY] STRATEGI AI paused {names}: their live trades fell below 80 %. '
+                'Follow the SHARX AI STRATEGY rule.')
+        self.tell(text)
+        return text
 
     def _page_gone(self):
         """The page's socket dropped without "stop": JARVIS stays connected to Gemini; what needs the page (the

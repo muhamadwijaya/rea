@@ -354,9 +354,9 @@ public static class Api
 
         api.MapPost("/strategy", async (StrategyRequest body, EngineClient engine, CancellationToken ct) =>
         {
-            if (body.Strategy is not ("smc" or "institutional"))
+            if (body.Strategy is not ("smc" or "institutional" or "ai"))
             {
-                return Results.BadRequest(new { error = "invalid_argument", message = "Strategi harus smc atau institutional" });
+                return Results.BadRequest(new { error = "invalid_argument", message = "Strategi harus smc, institutional atau ai" });
             }
             var response = await engine.PostJsonAsync("strategy", new { strategy = body.Strategy }, ct);
             return Results.Content(response.Body, "application/json", statusCode: response.Status);
