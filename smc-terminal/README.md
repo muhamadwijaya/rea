@@ -70,6 +70,7 @@ watchlist) yang bergulir di dalam panelnya sendiri.
 | **Kalender** | Kalender ekonomi minggu ini + countdown event high-impact + kalender TradingView |
 | **Metodologi** | Tab CARA KERJA 7 LANGKAH · STRUKTUR · OB/FVG/LIKUIDITAS · SKOR · ARAH & BERITA · DATA & ARSITEKTUR |
 | **JARVIS** | Asisten AI suara di PC (Mark LVII): pasang & jalankan di PC ini, panel kendalinya tampil di tab, dan PC ↔ HP saling kontrol ↓ [JARVIS](#jarvis-mark-lvii) |
+| **God's Eye** | God's Eye View resmi (globe 3D dunia nyata: pesawat, kapal, satelit, cuaca, kamera publik, radio, AI suara/chat): dipasang & dijalankan apa adanya di PC ini, tampil penuh di jendela SHARX; HP membukanya dari PC lewat Wi-Fi ↓ [GOD'S EYE](#gods-eye-view-v3230) |
 
 **Aset**: 57 aset inti (`config/watchlist.json`, dipindai SMC 1H/4H/1D) + **universe ±2.100 aset**
 (`config/universe.json`): seluruh S&P 500 + saham AS populer & ETF, seluruh saham BEI yang tersedia di Yahoo
@@ -492,6 +493,72 @@ Pilihan ketiga di ⚙ PENGATURAN, untuk semua aset dan timeframe (`engine/app/ai
   Alnilam, Gacrux, dll.), gaya bicara pelayan AI yang tenang, presisi dan sedikit humor kering (memanggil "Tuan"), dan
   efek suara halus (kejernihan + gema ruang). Bukan tiruan suara aktor. Mengganti suara langsung menyambung ulang sesi.
 
+## GOD'S EYE VIEW (v3.23.0)
+
+Tab **GOD'S EYE** menjalankan [**God's Eye View**](https://github.com/bilawalsidhu/gods-eye-view) (© 2026 Bilawal Sidhu,
+lisensi MIT): globe 3D dunia nyata dari sinyal publik (pesawat, kapal, satelit, cuaca, kamera publik, radio, citra
+Sentinel-2, transit, SDR) dengan asisten suara/chat AI, MCP server, Director Mode, tampilan CRT/NVG/FLIR/Noir, kokpit,
+dan lainnya.
+
+Supaya fiturnya **100% sama**, SHARX tidak menyalin atau menulis ulang God's Eye View. Tombol PASANG mengunduh
+repositori resminya dan menjalankannya **tanpa modifikasi**, persis langkah README-nya (`npm ci`, `npm run doctor`,
+`npm run dev`). Semua fitur, tombol, dan pengaturan adalah milik God's Eye View sendiri, dan PERBARUI mengikuti versi
+terbarunya. God's Eye View™ adalah merek dagang Metaversity LLC, dipakai berdasarkan lisensi oleh Halfpixel, Inc.;
+SHARX tidak berafiliasi dengan proyek itu. Data tiap lapisan mengikuti ketentuan sumbernya (DATA_SOURCES.md proyeknya).
+Menurut proyeknya sendiri, data bisa tertunda, tidak lengkap, atau salah: **jangan dipakai untuk keputusan
+investasi**, navigasi, atau keadaan darurat.
+
+1. **PASANG** (sekali, butuh **Node.js 24 LTS**, 24.14 ke atas, atau 26):
+   - Node.js dicari di PATH dan folder pemasangan standar, lalu dinilai dengan aturan `npm run doctor` God's Eye View
+     (24.14+ dan 26 didukung, 25 diperingatkan, di bawah 24.14 ditolak sebelum mengunduh apa pun). SHARX **tidak**
+     memasang Node.js sendiri: tab memberi tautan ke [nodejs.org](https://nodejs.org/). Versi di bawah 24.22.1
+     (atau 26.12.1) diberi saran pembaruan keamanan, seperti README God's Eye View.
+   - Mengunduh arsip `main` repositori resmi ke `%LOCALAPPDATA%\SharxInvest\godseye\app` (±60 MB, commit tercatat).
+   - `npm ci` (dependensi persis dari package-lock, ±500 MB; unduhan Chrome milik Puppeteer dilewati seperti image Docker
+     proyeknya, karena hanya dipakai skrip QA-nya), lalu `npm run doctor` harus melaporkan "Ready".
+   - **PERBARUI** mengulang langkah yang sama. Key (`.env`, disimpan dari panel POWER UP), cache (`.gev-cache`) dan log
+     (`.gev-logs`) tidak disentuh; file yang dihapus di versi baru ikut dihapus.
+2. **JALANKAN**: `npm run dev -- --host 127.0.0.1 --port 4173 --strictPort` (cara README-nya; hanya PC ini). Output
+   tercatat di `logs/godseye.log` dan log tab.
+3. **Tampilan**: God's Eye View sengaja menolak ditampilkan di dalam halaman web lain (`X-Frame-Options: DENY`,
+   `frame-ancestors 'none'`), dan mode embed resminya hanya menampilkan globe tanpa panel. Karena itu jendela SHARX
+   menampilkannya di **WebView2 tersendiri** yang menutupi area tab, sebagai halaman penuh seperti tab browser, bukan
+   iframe. Perlindungan itu tidak diakali. Tampilan ini mengikuti ukuran dan zoom jendela, disembunyikan sementara saat
+   dialog/menu SHARX menutupinya atau saat pindah tab, dan muncul lagi tanpa memuat ulang. Tautan keluar terbuka di
+   browser bawaan; izin mikrofon (GEV MIC), lokasi, dan clipboard ditanyakan lewat dialog izin WebView2 seperti di
+   browser. **BROWSER ↗** membuka server yang sama di Chrome/Edge, misalnya untuk SDR lewat USB atau bila tampilan
+   terasa berat (saran README-nya untuk tampilan tertanam). Di mode browser (`start-browser`) tab memberi tombol
+   **BUKA GOD'S EYE VIEW** ke tab sendiri.
+4. **Key** (opsional; tanpa key sudah jalan: citra Esri, pesawat, satelit, gempa, cuaca, kamera publik, radio): klik
+   chip **POWER UP** di pojok kanan bawah God's Eye View → Provider Settings → SAVE KEYS. Key ditulis God's Eye View ke
+   `.env` foldernya sendiri dan tidak pernah dikirim ke SHARX.
+5. **BAGIKAN KE HP (WI-FI)**, opsional, mati secara bawaan: God's Eye View dijalankan ulang dengan `--host 0.0.0.0`
+   (cara "Sharing an instance" README-nya). Sebelum aktif, peringatan resminya ditampilkan dan harus dikonfirmasi:
+   server yang terlihat di jaringan lokal meminjamkan API key Anda kepada siapa pun yang menjangkaunya, jadi pasang
+   kuota/anggaran di penyedia key. Provider Settings tetap hanya menjawab PC ini (aturan God's Eye View). Tab
+   menampilkan **Alamat untuk HP**. Windows bisa meminta izin firewall untuk Node.js; pilih jaringan Private.
+6. God's Eye View yang dijalankan dari tab ikut ditutup saat SHARX ditutup (job object yang sama dengan engine).
+   God's Eye View yang sudah berjalan di luar SHARX di port 4173 terdeteksi dan tetap tampil.
+
+**HP Android (Fix22)**: God's Eye View butuh Node.js, yang tidak ada di aplikasi HP. Tab GOD'S EYE di HP membuka God's
+Eye View yang berjalan di PC (BAGIKAN KE HP aktif) lewat Wi-Fi, layar penuh, dengan semua panelnya. Ada tiga fitur yang
+oleh browser hanya diizinkan di alamat aman, bukan di alamat HTTP jaringan lokal: mikrofon (GEV MIC), lokasi, dan SDR
+USB. Ketiganya dipakai di PC; di HP pertanyaan ke AI-nya lewat **CHAT** (ketik). JARVIS di HP bisa membuka tab ini
+("buka God's Eye"). Lihat [android-patch/README.md](android-patch/README.md#fix22-gods-eye-gods-eye-view-dari-pc).
+
+**Diuji di server Linux ini** (bukan Windows):
+- God's Eye View asli (commit `a9bd09a`, v0.3.0) dipasang dari tab memakai Node.js 24.23.0. Arsipnya dibuat dengan
+  `git archive` dari klon resmi, karena unduhan arsip GitHub diblokir proxy server ini (403). Hasilnya: `npm ci` 231
+  paket dalam ±11 detik, `npm run doctor` "Ready", server Vite siap ±1,3 detik, dan halaman God's Eye View lengkap di
+  Chromium (DATA LAYERS, UTILITIES, AUTHORING, VISUAL, CONTEXT, POWER UP, CHAT, STORIES) tanpa error.
+- 42 cek E2E tab desktop: mode browser, protokol tampilan jendela (dengan host tiruan: posisi dalam piksel perangkat,
+  sembunyi saat dialog/pindah tab, toast tidak menyembunyikan, MUAT ULANG), berbagi LAN (alamat untuk HP, Provider
+  Settings menolak perangkat lain, kembali ke PC saja), HENTIKAN/PERBARUI/JALANKAN, `.env` tetap setelah PERBARUI.
+- Node.js 22 ditolak sebelum mengunduh. Regresi JARVIS setelah kodenya berbagi helper dengan GOD'S EYE: pasang,
+  jalankan, perbarui (file usang dihapus), arsip salah, path berbahaya, HTTP 404, dan permintaan dari situs lain ditolak.
+- Kode jendela desktop (WebView2 kedua) dan `GodsEyeHooks.java` hanya dikompilasi; belum dijalankan di Windows / HP
+  sungguhan.
+
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 
 Setiap aset inti (TF 15M/1H/4H/1D) dan seluruh universe (TF 1D) dipantau. Strategi (kausal — hanya memakai bar
@@ -771,6 +838,9 @@ Gateway C# — ASP.NET Core 8 (gateway/)
    • refresh screener & arah market berkala, alert (CHoCH/BOS baru, bias berubah, berita kuat, event ≤ 30 mnt)
    • EngineSupervisor: menjalankan engine Python tersembunyi, cek /health, restart otomatis bila crash,
      proses anak terikat job object Windows sehingga tidak pernah tertinggal
+   • JarvisService (Mark LVII) & GodsEyeService (God's Eye View, Node.js): memasang dari arsip repositori resminya dan
+     menjalankannya di PC ini (LocalApps.cs: unduhan, ekstrak aman, proses anak, log); jendela desktop menampilkan
+     God's Eye View di WebView2 kedua di atas tab GOD'S EYE
    │  HTTP lokal 127.0.0.1
    ▼
 Engine Python — FastAPI (engine/)
@@ -798,6 +868,8 @@ Engine Python — FastAPI (engine/)
 - **Kategori berita → pasar**: `gateway/Services/Markets.cs`.
 - **JARVIS** (`Terminal` di `appsettings.json`): `JarvisDirectory` (folder pemasangan), `JarvisArchiveUrl` (arsip
   Mark LVII), `JarvisPython` (Python 3.11–3.13 tertentu), `JarvisDashboardPort` (8000, tetap di Mark LVII).
+- **GOD'S EYE** (`Terminal`): `GodsEyeDirectory` (folder pemasangan), `GodsEyeArchiveUrl` (arsip God's Eye View),
+  `GodsEyeNode` (node.exe tertentu, Node.js 24.14+ atau 26), `GodsEyePort` (4173, port yang dipakai README-nya).
 
 ## API
 
@@ -833,6 +905,7 @@ Engine Python — FastAPI (engine/)
 | `GET /api/calendar` · `/api/alerts` · `/api/stats` · `/api/health` | Kalender, alert, KPI, status |
 | `GET /api/jarvis/status?after=N` · `POST /api/jarvis/install` · `/cancel` · `/start` · `/stop` | JARVIS (Mark LVII): status, log sejak baris N, pasang/perbarui, jalankan, hentikan. Hanya dari loopback; POST butuh header `X-Sharx-Action: 1` |
 | `POST /api/jarvis/phone/pair` `{"address":"192.168.1.7:8010","key":"ABCD2345"}` · `/phone/command` `{"text":"…"}` · `/phone/unpair` | PC → HP: pasangkan JARVIS di HP, kirim perintah (jawaban HP di `message`), lupakan HP |
+| `GET /api/godseye/status?after=N` · `POST /api/godseye/install` · `/cancel` · `/start` · `/stop` · `/lan` `{"enabled":true}` | GOD'S EYE (God's Eye View): status (Node.js, pemasangan, proses, server, alamat untuk HP), log sejak baris N, pasang/perbarui, jalankan, hentikan, berbagi di jaringan lokal. Hanya dari loopback; POST butuh header `X-Sharx-Action: 1` |
 
 ## Sumber data & keterbatasan
 

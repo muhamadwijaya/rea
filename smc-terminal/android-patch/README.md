@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix21 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung)
+# SHARX INVEST Android — patch Fix10–Fix22 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung, GOD'S EYE)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.21** (Fix21; Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.22** (Fix22; Fix21 = .21, Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -285,6 +285,29 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Engine: `training.compare` di diff `app_training.py.diff`.
    - Gateway Android: `/api/training/compare`.
 
+## Fix22: GOD'S EYE (God's Eye View dari PC)
+
+Rincian ada di README utama, bagian "GOD'S EYE VIEW".
+
+1. **Tab GOD'S EYE** (`godseye.js` dan `godseye.css` bersama desktop, `web/index.html.diff`, `web/app.js.diff`):
+   - God's Eye View (Bilawal Sidhu, MIT) butuh Node.js, yang tidak ada di aplikasi HP. Jadi aplikasi resminya berjalan
+     di PC (tab GOD'S EYE di SHARX desktop, dengan BAGIKAN KE HP aktif), dan HP membuka God's Eye View di PC itu.
+   - Isi **ALAMAT PC** (mis. `192.168.1.5:4173`, tertulis "Alamat untuk HP" di PC), lalu tekan **BUKA**. Hanya alamat
+     jaringan lokal yang diterima (192.168.x.x, 10.x.x.x, 172.16–31.x.x, VPN pribadi 100.64.0.0/10 seperti Tailscale,
+     link-local). PC dicek dulu; bila tidak menjawab, tab menjelaskan sebabnya. Alamat diingat.
+2. **Layar penuh God's Eye View** (`GodsEyeHooks.java`, bridge `SharxGodsEye`, hook smali `openWeb`, `onBackPressed`,
+   `onActivityResult`, `onDestroy`):
+   - WebView tersendiri di atas aplikasi, sebagai halaman penuh seperti di browser. God's Eye View menolak tampil di
+     dalam halaman lain (`X-Frame-Options: DENY`).
+   - Tombol ✕ TUTUP, ⟳ MUAT ULANG, CHROME ↗. Tombol Kembali keluar dari layar penuh elemen (Street Level), lalu menutup.
+     Menutup hanya menyembunyikan halaman, jadi membuka lagi kembali ke keadaan yang sama tanpa memuat ulang.
+   - Pemilih file sistem untuk input file God's Eye View (scene, lampiran chat). Tautan ke situs lain terbuka di browser.
+   - Halaman dari PC tidak diberi bridge aplikasi apa pun, dan permintaan kamera/mikrofon ditolak.
+   - Batas dari browser untuk halaman HTTP di jaringan lokal (bukan alamat aman): mikrofon (GEV MIC), lokasi dan SDR USB
+     tidak tersedia, jadi ketiganya dipakai di PC. Di HP, AI-nya dipakai lewat **CHAT** (ketik). Ekspor file scene
+     (blob) disimpan dari PC. Provider Settings (key) hanya bisa dari PC; itu aturan God's Eye View sendiri.
+3. **JARVIS di HP** bisa membuka tab ini: `open_page` menerima `godseye` ("buka God's Eye").
+
 ## Fix21: JARVIS selalu tersambung, suara tanpa putus, angka sebagai kata, STRATEGI AI
 
 Rincian dan angka terukur ada di README utama, bagian "STRATEGI AI, JARVIS selalu tersambung & angka sebagai kata".
@@ -441,6 +464,20 @@ karidasd"):
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix22 diuji di Chromium** dengan engine Python APK dan God's Eye View asli (commit `a9bd09a`) yang dipasang dan
+  dibagikan oleh tab GOD'S EYE SHARX desktop di server ini:
+  - Tab GOD'S EYE di HP (14 cek lulus): tab ada di bar atas HP, halaman menjelaskan cara memakainya, lisensi, merek dagang
+    dan peringatan proyeknya tampil, tanpa scroll ke samping; alamat publik ditolak; PC yang tidak menjawab dilaporkan
+    tanpa membuka apa pun; PC yang menjawab dibuka lewat `SharxGodsEye` (port bawaan 4173); alamat diingat.
+  - God's Eye View asli dibuka dari alamat jaringan server ini di ukuran layar HP: halaman lengkap dengan CHAT, tanpa
+    error. Mikrofon memang tidak tersedia untuk halaman HTTP di jaringan lokal (aturan browser), dan Provider Settings
+    menolak perangkat lain (aturan God's Eye View).
+  - JARVIS di HP: `open_page` menerima `godseye`. Regresi lulus: buka tab apa pun tanpa error, selalu tersambung 24 cek.
+  - APK Fix22: UI web dan engine Python di dalamnya identik dengan salinan yang diuji, versi 3.20-independent.22,
+    `GodsEyeHooks` ada di `classes2.dex`, dan sertifikatnya sama dengan Fix21 (bisa dipasang di atasnya).
+  - **Belum diuji di HP sungguhan**: `GodsEyeHooks.java` (WebView layar penuh, tombol Kembali, pemilih file, layar penuh
+    Street Level) hanya dikompilasi. Kecepatan globe 3D di GPU HP dan koneksi Wi-Fi rumah juga belum diukur.
+
 - **Fix21 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan (hasil di bawah apa adanya):
   - **JARVIS selalu tersambung & suara** (24 cek lulus):
     - Jawaban dengan 15 potongan audio yang datang terlambat sampai 0,25 detik diputar tanpa jeda; dengan penjadwalan
@@ -537,12 +574,12 @@ karidasd"):
 
 ```bash
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix21.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix22.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
 patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix21 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix22 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.
