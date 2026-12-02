@@ -532,32 +532,36 @@ investasi**, navigasi, atau keadaan darurat.
 4. **Key** (opsional; tanpa key sudah jalan: citra Esri, pesawat, satelit, gempa, cuaca, kamera publik, radio): klik
    chip **POWER UP** di pojok kanan bawah God's Eye View → Provider Settings → SAVE KEYS. Key ditulis God's Eye View ke
    `.env` foldernya sendiri dan tidak pernah dikirim ke SHARX.
-5. **BAGIKAN KE HP (WI-FI)**, opsional, mati secara bawaan: God's Eye View dijalankan ulang dengan `--host 0.0.0.0`
+5. **BAGIKAN DI JARINGAN LOKAL**, opsional, mati secara bawaan: God's Eye View dijalankan ulang dengan `--host 0.0.0.0`
    (cara "Sharing an instance" README-nya). Sebelum aktif, peringatan resminya ditampilkan dan harus dikonfirmasi:
    server yang terlihat di jaringan lokal meminjamkan API key Anda kepada siapa pun yang menjangkaunya, jadi pasang
    kuota/anggaran di penyedia key. Provider Settings tetap hanya menjawab PC ini (aturan God's Eye View). Tab
-   menampilkan **Alamat untuk HP**. Windows bisa meminta izin firewall untuk Node.js; pilih jaringan Private.
+   menampilkan alamatnya di jaringan lokal. Windows bisa meminta izin firewall untuk Node.js; pilih jaringan Private.
+   HP tidak memakainya: SHARX Android menjalankan God's Eye View sendiri.
 6. God's Eye View yang dijalankan dari tab ikut ditutup saat SHARX ditutup (job object yang sama dengan engine).
    God's Eye View yang sudah berjalan di luar SHARX di port 4173 terdeteksi dan tetap tampil.
 
-**HP Android (Fix22)**: God's Eye View butuh Node.js, yang tidak ada di aplikasi HP. Tab GOD'S EYE di HP membuka God's
-Eye View yang berjalan di PC (BAGIKAN KE HP aktif) lewat Wi-Fi, layar penuh, dengan semua panelnya. Ada tiga fitur yang
-oleh browser hanya diizinkan di alamat aman, bukan di alamat HTTP jaringan lokal: mikrofon (GEV MIC), lokasi, dan SDR
-USB. Ketiganya dipakai di PC; di HP pertanyaan ke AI-nya lewat **CHAT** (ketik). JARVIS di HP bisa membuka tab ini
-("buka God's Eye"). Lihat [android-patch/README.md](android-patch/README.md#fix22-gods-eye-gods-eye-view-dari-pc).
+**HP Android (Fix23, tanpa PC)**: HP menjalankan God's Eye View sendiri, dengan langkah yang sama: arsip resmi, `npm ci`,
+pemeriksaan resminya, lalu servernya di `127.0.0.1:4173`, tampil layar penuh di atas SHARX. Node.js 24 dan esbuild yang
+dibutuhkannya dibawa di dalam APK, karena Android hanya menjalankan program yang ada di dalam APK. Halaman di alamat HP
+sendiri adalah halaman aman, jadi mikrofon (GEV MIC) dan POWER UP bekerja di HP. Tombol **CHROME ↗** membuka server yang
+sama di Chrome untuk yang tidak ada di WebView aplikasi (SDR lewat USB, izin lokasi, simpan file ekspor). JARVIS di HP bisa
+membuka tab ini ("buka God's Eye"). Rincian dan status di
+[android-patch/README.md](android-patch/README.md#fix23-gods-eye-berjalan-sendiri-di-hp-tanpa-pc). Fix22 (membuka God's
+Eye View dari PC lewat Wi-Fi) digantikan cara ini.
 
 **Diuji di server Linux ini** (bukan Windows):
 - God's Eye View asli (commit `a9bd09a`, v0.3.0) dipasang dari tab memakai Node.js 24.23.0. Arsipnya dibuat dengan
   `git archive` dari klon resmi, karena unduhan arsip GitHub diblokir proxy server ini (403). Hasilnya: `npm ci` 231
   paket dalam ±11 detik, `npm run doctor` "Ready", server Vite siap ±1,3 detik, dan halaman God's Eye View lengkap di
   Chromium (DATA LAYERS, UTILITIES, AUTHORING, VISUAL, CONTEXT, POWER UP, CHAT, STORIES) tanpa error.
-- 42 cek E2E tab desktop: mode browser, protokol tampilan jendela (dengan host tiruan: posisi dalam piksel perangkat,
-  sembunyi saat dialog/pindah tab, toast tidak menyembunyikan, MUAT ULANG), berbagi LAN (alamat untuk HP, Provider
-  Settings menolak perangkat lain, kembali ke PC saja), HENTIKAN/PERBARUI/JALANKAN, `.env` tetap setelah PERBARUI.
+- 37 cek E2E tab desktop: mode browser, protokol tampilan jendela (dengan host tiruan: posisi dalam piksel perangkat,
+  sembunyi saat dialog/pindah tab, toast tidak menyembunyikan, MUAT ULANG), berbagi LAN (alamatnya, Provider Settings
+  menolak perangkat lain, kembali ke PC saja), HENTIKAN/PERBARUI/JALANKAN, `.env` tetap setelah PERBARUI.
 - Node.js 22 ditolak sebelum mengunduh. Regresi JARVIS setelah kodenya berbagi helper dengan GOD'S EYE: pasang,
   jalankan, perbarui (file usang dihapus), arsip salah, path berbahaya, HTTP 404, dan permintaan dari situs lain ditolak.
 - Kode jendela desktop (WebView2 kedua) dan `GodsEyeHooks.java` hanya dikompilasi; belum dijalankan di Windows / HP
-  sungguhan.
+  sungguhan. Uji GOD'S EYE di HP: lihat android-patch/README.md (Fix23).
 
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 

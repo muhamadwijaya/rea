@@ -285,28 +285,43 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Engine: `training.compare` di diff `app_training.py.diff`.
    - Gateway Android: `/api/training/compare`.
 
-## Fix22: GOD'S EYE (God's Eye View dari PC)
+## Fix23: GOD'S EYE berjalan sendiri di HP (tanpa PC)
 
-Rincian ada di README utama, bagian "GOD'S EYE VIEW".
+Menggantikan Fix22, yang membuka God's Eye View dari PC lewat Wi-Fi. Rincian fitur ada di README utama, bagian
+"GOD'S EYE VIEW".
 
-1. **Tab GOD'S EYE** (`godseye.js` dan `godseye.css` bersama desktop, `web/index.html.diff`, `web/app.js.diff`):
-   - God's Eye View (Bilawal Sidhu, MIT) butuh Node.js, yang tidak ada di aplikasi HP. Jadi aplikasi resminya berjalan
-     di PC (tab GOD'S EYE di SHARX desktop, dengan BAGIKAN KE HP aktif), dan HP membuka God's Eye View di PC itu.
-   - Isi **ALAMAT PC** (mis. `192.168.1.5:4173`, tertulis "Alamat untuk HP" di PC), lalu tekan **BUKA**. Hanya alamat
-     jaringan lokal yang diterima (192.168.x.x, 10.x.x.x, 172.16–31.x.x, VPN pribadi 100.64.0.0/10 seperti Tailscale,
-     link-local). PC dicek dulu; bila tidak menjawab, tab menjelaskan sebabnya. Alamat diingat.
-2. **Layar penuh God's Eye View** (`GodsEyeHooks.java`, bridge `SharxGodsEye`, hook smali `openWeb`, `onBackPressed`,
-   `onActivityResult`, `onDestroy`):
-   - WebView tersendiri di atas aplikasi, sebagai halaman penuh seperti di browser. God's Eye View menolak tampil di
-     dalam halaman lain (`X-Frame-Options: DENY`).
-   - Tombol ✕ TUTUP, ⟳ MUAT ULANG, CHROME ↗. Tombol Kembali keluar dari layar penuh elemen (Street Level), lalu menutup.
-     Menutup hanya menyembunyikan halaman, jadi membuka lagi kembali ke keadaan yang sama tanpa memuat ulang.
-   - Pemilih file sistem untuk input file God's Eye View (scene, lampiran chat). Tautan ke situs lain terbuka di browser.
-   - Halaman dari PC tidak diberi bridge aplikasi apa pun, dan permintaan kamera/mikrofon ditolak.
-   - Batas dari browser untuk halaman HTTP di jaringan lokal (bukan alamat aman): mikrofon (GEV MIC), lokasi dan SDR USB
-     tidak tersedia, jadi ketiganya dipakai di PC. Di HP, AI-nya dipakai lewat **CHAT** (ketik). Ekspor file scene
-     (blob) disimpan dari PC. Provider Settings (key) hanya bisa dari PC; itu aturan God's Eye View sendiri.
-3. **JARVIS di HP** bisa membuka tab ini: `open_page` menerima `godseye` ("buka God's Eye").
+1. **God's Eye View dijalankan oleh HP sendiri** (`python/add/app/godseye_phone.py`, rute `/api/godseye/*` di
+   `android_gateway.py.diff`, tab `godseye.js` yang sama dengan desktop):
+   - PASANG: arsip resmi dari GitHub (±60 MB), lalu `npm ci` dengan npm bawaan aplikasi (±200 MB diunduh, ±500 MB di
+     penyimpanan aplikasi), lalu pemeriksaan resminya `scripts/setup-doctor.mjs` (yang dijalankan `npm run doctor`).
+   - JALANKAN: servernya (`node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4173 --strictPort`, program yang
+     dijalankan `npm run dev`) lalu God's Eye View terbuka layar penuh sendiri. HENTIKAN, BATALKAN, PERBARUI dan log sama
+     seperti di desktop. Key (`.env` dari POWER UP), cache dan log tetap saat PERBARUI.
+   - Mengapa tidak lewat `npm run dev`/`npm run doctor` persis: shim `.bin` npm memakai `#!/usr/bin/env node`, dan
+     `/usr/bin/env` tidak ada di Android. Programnya sama; pemeriksaan "npm di PATH" pada doctor memang gagal di Android
+     dan dicatat di log.
+2. **Program di dalam APK** (`build.sh` langkah 5, `node/build-node-android.sh`):
+   - Android (target SDK 29+) hanya menjalankan program yang ada di dalam APK, bukan dari penyimpanan aplikasi. Jadi
+     Node.js 24.23.0 (`lib/arm64-v8a/libnode.so`, dibangun dari source resmi nodejs.org dengan Android NDK r28c, API 26,
+     halaman 16 KB) dan esbuild 0.25.12 (`libesbuild.so`, biner resmi `@esbuild/android-arm64`, integritas npm dicek)
+     dibawa sebagai pustaka native. esbuild milik God's Eye View diarahkan ke sana lewat pengaturannya sendiri,
+     `ESBUILD_BINARY_PATH`. npm dan `runtime.json` ada di aset `godseye/`, bersama lisensi Node.js dan esbuild.
+   - Versi God's Eye View yang memakai esbuild lain ditolak sebelum pemasangan yang ada diubah (perlu APK baru).
+   - Hanya HP ARM64 (arm64-v8a). Di HP x86_64 tab menjelaskan bahwa God's Eye View tidak bisa berjalan.
+3. **Layar penuh** (`GodsEyeHooks.java`, hook smali `openWeb`, `onBackPressed`, `onActivityResult`, `onResume`,
+   `onPause`, `onDestroy`):
+   - WebView tersendiri di atas aplikasi, halaman penuh `http://127.0.0.1:4173` seperti di browser (God's Eye View
+     menolak tampil di dalam halaman lain). Alamat lain tidak dibuka.
+   - Alamat HP sendiri adalah halaman aman, jadi mikrofon GEV MIC diizinkan (dengan izin mikrofon SHARX, diminta bila
+     belum); izin lain (kamera, lokasi) ditolak. Selama God's Eye View tampil, halaman SHARX dijeda, sehingga mikrofon
+     JARVIS ikut dijeda.
+   - ✕ TUTUP / Kembali menyembunyikan God's Eye View tanpa menghentikan server; ⟳ MUAT ULANG; CHROME ↗ membuka server yang
+     sama di Chrome, untuk SDR lewat USB-OTG (WebUSB tidak ada di WebView), izin lokasi, dan menyimpan file ekspor.
+   - Server yang masih dimulai dicoba lagi otomatis selama 2 menit.
+4. JARVIS di HP bisa membuka tab ini: `open_page` menerima `godseye`.
+
+**Status:** APK Fix23 belum dibangun. Build Node.js untuk Android (`node/build-node-android.sh`) masih menunggu izin
+untuk dijalankan di server build, jadi belum ada `libnode.so`. Fix22 tetap versi terpasang terakhir.
 
 ## Fix21: JARVIS selalu tersambung, suara tanpa putus, angka sebagai kata, STRATEGI AI
 
@@ -464,19 +479,18 @@ karidasd"):
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
-- **Fix22 diuji di Chromium** dengan engine Python APK dan God's Eye View asli (commit `a9bd09a`) yang dipasang dan
-  dibagikan oleh tab GOD'S EYE SHARX desktop di server ini:
-  - Tab GOD'S EYE di HP (14 cek lulus): tab ada di bar atas HP, halaman menjelaskan cara memakainya, lisensi, merek dagang
-    dan peringatan proyeknya tampil, tanpa scroll ke samping; alamat publik ditolak; PC yang tidak menjawab dilaporkan
-    tanpa membuka apa pun; PC yang menjawab dibuka lewat `SharxGodsEye` (port bawaan 4173); alamat diingat.
-  - God's Eye View asli dibuka dari alamat jaringan server ini di ukuran layar HP: halaman lengkap dengan CHAT, tanpa
-    error. Mikrofon memang tidak tersedia untuk halaman HTTP di jaringan lokal (aturan browser), dan Provider Settings
-    menolak perangkat lain (aturan God's Eye View).
-  - JARVIS di HP: `open_page` menerima `godseye`. Regresi lulus: buka tab apa pun tanpa error, selalu tersambung 24 cek.
-  - APK Fix22: UI web dan engine Python di dalamnya identik dengan salinan yang diuji, versi 3.20-independent.22,
-    `GodsEyeHooks` ada di `classes2.dex`, dan sertifikatnya sama dengan Fix21 (bisa dipasang di atasnya).
-  - **Belum diuji di HP sungguhan**: `GodsEyeHooks.java` (WebView layar penuh, tombol Kembali, pemilih file, layar penuh
-    Street Level) hanya dikompilasi. Kecepatan globe 3D di GPU HP dan koneksi Wi-Fi rumah juga belum diukur.
+- **Fix23 diuji di server Linux ini, dengan pengganti untuk program Android** (Node.js 24.23.0 dan esbuild 0.25.12
+  versi Linux di tempat `libnode.so`/`libesbuild.so`, npm 11.21.3 dari distribusi Node.js yang sama), engine Python APK,
+  dan arsip dari klon resmi God's Eye View (commit `a9bd09a`):
+  - 22 cek lulus di UI HP: halaman tanpa PC; Node.js/esbuild bawaan tampil; PASANG selesai (±14 detik di server ini:
+    npm dari aset, `npm ci` lewat `ESBUILD_BINARY_PATH`, doctor); JALANKAN menyalakan server di 127.0.0.1:4173 dan
+    membuka God's Eye View sendiri sekali; BUKA dan CHROME ↗; God's Eye View lengkap dengan mikrofon tersedia (halaman
+    aman) dan POWER UP membuka 13 key; HENTIKAN; esbuild beda versi ditolak saat JALANKAN dan PERBARUI tanpa merusak
+    pemasangan.
+  - HP tanpa Node.js bawaan (x86_64): status, PASANG dan JALANKAN menjelaskan bahwa HP ARM64 dibutuhkan.
+  - Hook Java dan smali dikompilasi dan diterapkan ke `MainActivity` uji.
+  - **Belum diuji**: Node.js yang dibangun untuk Android (belum dibangun), APK Fix23, dan semuanya di HP sungguhan
+    (kecepatan `npm ci` dan globe 3D di HP, mikrofon WebView, CHROME ↗ ke server aplikasi).
 
 - **Fix21 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan (hasil di bawah apa adanya):
   - **JARVIS selalu tersambung & suara** (24 cek lulus):
@@ -573,12 +587,13 @@ karidasd"):
 ## Build
 
 ```bash
-APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix22.apk
+./node/build-node-android.sh android-ndk-r28c node-out   # sekali per versi Node.js: 1–3 jam
+APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar NODE_ANDROID=node-out \
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix23.apk
 ```
 
-Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, diunduh saat build), curl, unzip, zip dan
-patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
+Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, dan esbuild diunduh saat build), openssl,
+curl, unzip, zip dan patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
 Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix22 juga). Simpan keystore itu di tempat aman
