@@ -278,7 +278,8 @@ MARKETS
 THE SHARX APP
 - You can use every part of the app. open_page shows a page: dashboard; the market pages forex, saham-as, saham-idx
   and kripto with their sections (analisa = SMC chart, screener, berita = news, arah = market direction, fundamental,
-  benefit = dividends); training; kalender; metodologi; jarvis.
+  benefit = dividends); training; kalender; metodologi; jarvis; godseye (God's Eye View: a live 3D globe of public
+  signals such as flights, ships, satellites and weather, from the user's PC; not for investment decisions).
 - For "analyse X" or "analisa X", say one short sentence, then call analyze_asset once. It opens the chart, sends you a
   screenshot of it, reads the newest related news (each article opens in the app and closes by itself) and checks the
   calendar. When the screenshot arrives, give the analysis: what the chart shows (trend, structure, key levels), the
@@ -1538,8 +1539,9 @@ TOOLS = [
     Tool('open_chart', 'Show the SHARX chart and analysis page of a symbol on the phone screen.',
          _obj({'symbol': _s('Symbol'), 'timeframe': _s('Timeframe', ('5m', '15m', '1h', '4h', '1d'))}, ('symbol',)), client=True),
     Tool('open_page', 'Show any page of the SHARX app: dashboard, a market page and its section, AI training, calendar, '
-         'methodology or JARVIS.',
-         _obj({'page': _s('Page', ('dashboard', 'forex', 'saham-as', 'saham-idx', 'kripto', 'training', 'kalender', 'metodologi', 'jarvis')),
+         'methodology, JARVIS or GOD\'S EYE (God\'s Eye View from the PC).',
+         _obj({'page': _s('Page', ('dashboard', 'forex', 'saham-as', 'saham-idx', 'kripto', 'training', 'kalender', 'metodologi', 'jarvis',
+                                   'godseye')),
                'section': _s('Section of a market page', ('analisa', 'screener', 'berita', 'arah', 'fundamental', 'benefit')),
                'symbol': _s('Symbol for the analisa section'), 'timeframe': _s('Timeframe for the analisa section')}, ('page',)),
          client=True),

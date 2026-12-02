@@ -5,6 +5,7 @@ import dashboard from './dashboard.js';
 import calendar from './calendar.js';
 import method from './method.js';
 import jarvis from './jarvis.js';
+import godseye from './godseye.js';
 import { trainingPage } from './training.js';
 import { VoiceAssistant } from './voice.js';
 import { mountSettings } from './strategy.js';
@@ -31,6 +32,7 @@ const modules = {
   kalender: calendar,
   metode: method,
   jarvis,
+  godseye,
 };
 const initialized = new Set();
 let current = null;
@@ -68,6 +70,7 @@ function route() {
   const tab = modules[name] ? name : 'dashboard';
   $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+  $('.tab-btn.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // a narrow window scrolls the bar to it
   if (!initialized.has(tab)) {
     initialized.add(tab);
     modules[tab].init?.(store);
@@ -415,6 +418,13 @@ function boot() {
   tick();
   setInterval(tick, 1000);
   tv.tickerTape($('#tv-tape'));
+  // a mouse wheel over the top bar scrolls its tabs sideways when they do not fit the window
+  $('#tabs').addEventListener('wheel', (e) => {
+    const bar = e.currentTarget;
+    if (bar.scrollWidth <= bar.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    bar.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
   route();
   connectRealtime();
   refreshAll();

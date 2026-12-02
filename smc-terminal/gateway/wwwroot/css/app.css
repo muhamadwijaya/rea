@@ -511,6 +511,9 @@ table.data td.r, table.data th.r { text-align: right; }
 
 /* ------------------------------------------------------------------ responsive (still one screen down to ~1100px) */
 @media (max-width: 1640px) { .sessions { display: none; } }
+/* every tab stays in the top bar down to laptop widths (1366 px); below that the bar scrolls to the open tab */
+@media (max-width: 1760px) { .tabs { gap: 1px; } .tab-btn { padding: 6px 8px; letter-spacing: .08em; } }
+@media (max-width: 1500px) { .topbar { gap: 12px; } .tab-btn { padding: 5px 6px; letter-spacing: .03em; font-size: 11px; } }
 @media (max-width: 1500px) {
   .mkt-title .muted { display: none; }
   .market-tiles { grid-template-columns: 1fr; }

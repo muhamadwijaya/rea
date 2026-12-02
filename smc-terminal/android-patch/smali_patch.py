@@ -1,9 +1,12 @@
-"""Hooks MainActivity (smali, decoded by apktool) into com.sharx.invest.ReaderHooks:
+"""Hooks MainActivity (smali, decoded by apktool) into com.sharx.invest.ReaderHooks and GodsEyeHooks:
 
 - external(Uri): links leaving the app open the in-app reader / the app chart instead of another app;
-- openWeb(): installs the SharxReader bridge once the app WebView is the content view (before its first page loads);
-- onBackPressed(): inside the reader the back key goes back a page or closes the reader;
-- onDestroy(): releases the reader and fetcher WebViews.
+- openWeb(): installs the SharxReader and SharxGodsEye bridges once the app WebView is the content view (before its
+  first page loads);
+- onBackPressed(): the back key closes God's Eye View (the PC's, shown full screen); inside the reader it goes back a
+  page or closes the reader;
+- onActivityResult(): the system file picker answers God's Eye View's own file inputs;
+- onDestroy(): releases the reader, fetcher and God's Eye View WebViews.
 
 Usage: python3 smali_patch.py path/to/smali/com/sharx/invest/MainActivity.smali
 """
@@ -33,12 +36,25 @@ body = body.replace(anchor, anchor + """
     iget-object v0, p0, Lcom/sharx/invest/MainActivity;->web:Landroid/webkit/WebView;
 
     invoke-static {p0, v0}, Lcom/sharx/invest/ReaderHooks;->install(Landroid/app/Activity;Landroid/webkit/WebView;)V
+
+    iget-object v0, p0, Lcom/sharx/invest/MainActivity;->web:Landroid/webkit/WebView;
+
+    invoke-static {p0, v0}, Lcom/sharx/invest/GodsEyeHooks;->install(Landroid/app/Activity;Landroid/webkit/WebView;)V
 """)
 s = s[:ow] + body + s[owe:]
 
 anchor = ".method public onBackPressed()V\n    .locals 4\n"
 assert s.count(anchor) == 1, "onBackPressed not found"
 s = s.replace(anchor, anchor + """
+    invoke-static {p0}, Lcom/sharx/invest/GodsEyeHooks;->back(Landroid/app/Activity;)Z
+
+    move-result v0
+
+    if-eqz v0, :sharx_godseye_not_open
+
+    return-void
+
+    :sharx_godseye_not_open
     invoke-static {p0}, Lcom/sharx/invest/ReaderHooks;->back(Landroid/app/Activity;)Z
 
     move-result v0
@@ -54,6 +70,22 @@ anchor = ".method protected onDestroy()V\n    .locals 2\n"
 assert s.count(anchor) == 1, "onDestroy not found"
 s = s.replace(anchor, anchor + """
     invoke-static {}, Lcom/sharx/invest/ReaderHooks;->destroy()V
+
+    invoke-static {}, Lcom/sharx/invest/GodsEyeHooks;->destroy()V
+""")
+
+anchor = "    invoke-super {p0, p1, p2, p3}, Landroid/app/Activity;->onActivityResult(IILandroid/content/Intent;)V\n"
+assert s.count(anchor) == 1, "onActivityResult not found"
+s = s.replace(anchor, anchor + """
+    invoke-static {p1, p2, p3}, Lcom/sharx/invest/GodsEyeHooks;->activityResult(IILandroid/content/Intent;)Z
+
+    move-result v0
+
+    if-eqz v0, :sharx_godseye_no_result
+
+    return-void
+
+    :sharx_godseye_no_result
 """)
 open(path, "w", encoding="utf-8").write(s)
 print("MainActivity hooked")

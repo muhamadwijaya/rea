@@ -878,7 +878,7 @@ async function readerExtract({ url, item, timeoutMs = 40000 } = {}) {
 // app/jarvis_phone.py), which reacts to it. Pages JARVIS opened itself are not told back; the same page is told again
 // only after a few minutes.
 const PAGE_LABEL = { dashboard: 'Dashboard', forex: 'Forex', 'saham-as': 'Saham AS', 'saham-idx': 'Saham IDX', kripto: 'Kripto',
-  training: 'AI Training', kalender: 'Kalender ekonomi', metode: 'Metodologi', jarvis: 'JARVIS' };
+  training: 'AI Training', kalender: 'Kalender ekonomi', metode: 'Metodologi', jarvis: 'JARVIS', godseye: "GOD'S EYE (God's Eye View dari PC)" };
 const SECTION_LABEL = { analisa: 'Analisa SMC', screener: 'Screener', berita: 'Berita', arah: 'Arah market',
   fundamental: 'Fundamental & AI', benefit: 'Dividen & benefit' };
 const SCREEN_WAIT_MS = 1500;      // the user settles on a page

@@ -26,6 +26,14 @@ public sealed class TerminalOptions
     public string? JarvisPython { get; set; }
     /// <summary>JARVIS tab: port of the Mark LVII dashboard (fixed at 8000 by Mark LVII).</summary>
     public int JarvisDashboardPort { get; set; } = 8000;
+    /// <summary>GOD'S EYE tab: folder of the God's Eye View install; defaults to the per-user data folder.</summary>
+    public string? GodsEyeDirectory { get; set; }
+    /// <summary>GOD'S EYE tab: zip archive of the official God's Eye View repository that PASANG downloads.</summary>
+    public string GodsEyeArchiveUrl { get; set; } = "https://github.com/bilawalsidhu/gods-eye-view/archive/refs/heads/main.zip";
+    /// <summary>GOD'S EYE tab: node executable (Node.js 24.14+ or 26); found automatically when empty.</summary>
+    public string? GodsEyeNode { get; set; }
+    /// <summary>GOD'S EYE tab: port of its server (4173, the port God's Eye View documents).</summary>
+    public int GodsEyePort { get; set; } = 4173;
     public List<FeedConfig> Feeds { get; set; } = new();
 }
 

@@ -75,6 +75,21 @@ public static class GatewayHost
         builder.Services.AddSingleton<JarvisService>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<JarvisService>());
 
+        // GOD'S EYE tab: God's Eye View (Bilawal Sidhu, MIT) installed in the per-user data folder and run on this PC
+        builder.Services.AddSingleton(new GodsEyeOptions(
+            string.IsNullOrWhiteSpace(options.GodsEyeDirectory) ? AppPaths.File("godseye") : options.GodsEyeDirectory,
+            Path.Combine(options.LogDirectory ?? Path.Combine(root, "logs"), "godseye.log"),
+            new Uri(options.GodsEyeArchiveUrl),
+            options.GodsEyeNode,
+            options.GodsEyePort));
+        builder.Services.AddHttpClient(GodsEyeService.HttpName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan; // bounded by the download's own 10-minute limit
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("SHARX-INVEST");
+        });
+        builder.Services.AddSingleton<GodsEyeService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<GodsEyeService>());
+
         builder.Services.AddSingleton<Broadcaster>();
         builder.Services.AddSingleton<MarketState>();
         builder.Services.AddSingleton<NewsStore>();
@@ -97,6 +112,7 @@ public static class GatewayHost
         app.MapHub<MarketHub>("/hub/market");
         app.MapTerminalApi();
         app.MapJarvisApi();
+        app.MapGodsEyeApi();
         app.Logger.LogInformation("SHARX INVEST gateway — engine {Engine} ({Mode}), {Feeds} feed berita",
             options.EngineUrl, options.ManageEngine ? "dikelola gateway" : "eksternal", options.Feeds.Count);
         return app;

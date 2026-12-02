@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/jarvis.css">
+  <link rel="stylesheet" href="css/godseye.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
   <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -38,6 +39,7 @@
       <button class="tab-btn" data-tab="kalender">KALENDER</button>
       <button class="tab-btn" data-tab="metode">METODOLOGI</button>
       <button class="tab-btn" data-tab="jarvis" title="JARVIS: asisten AI suara">JARVIS</button>
+      <button class="tab-btn" data-tab="godseye" title="GOD'S EYE VIEW: globe 3D dunia nyata (aplikasi resmi, open source)">GOD'S EYE</button>
     </nav>
     <div class="top-right">
       <div class="sessions" id="sessions"></div>
@@ -141,6 +143,9 @@
 
     <!-- ============================================================ JARVIS (built by js/jarvis.js) -->
     <section class="tab-panel" id="tab-jarvis"></section>
+
+    <!-- ============================================================ GOD'S EYE (built by js/godseye.js) -->
+    <section class="tab-panel" id="tab-godseye"></section>
   </main>
 
   <footer class="statusbar">

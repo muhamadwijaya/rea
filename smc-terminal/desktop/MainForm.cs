@@ -39,6 +39,14 @@ internal sealed class MainForm : Form
     private FormWindowState _windowedState = FormWindowState.Maximized;
     private bool _shuttingDown;
     private bool _shutdownComplete;
+    private CoreWebView2Environment? _env;
+    // GOD'S EYE tab: God's Eye View in a browser view of its own, over the tab's stage (a top-level page as in a
+    // browser tab; God's Eye View refuses to be framed by another page)
+    private WebView2? _eye;
+    private Task? _eyeCreating;
+    private Uri? _eyeUrl;
+    private Rectangle _eyeBounds;
+    private bool _eyeFullScreen;
 
     public MainForm(string root)
     {
@@ -58,7 +66,14 @@ internal sealed class MainForm : Form
         KeyDown += OnKeyDown;
         // Any size / position / state change is saved automatically (debounced).
         ResizeEnd += (_, _) => QueueSave();
-        Resize += (_, _) => QueueSave();
+        Resize += (_, _) =>
+        {
+            QueueSave();
+            if (_eye is not null && _eyeFullScreen)
+            {
+                _eye.Bounds = ClientRectangle;
+            }
+        };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveWindow(); };
         _restoring = false;
     }
@@ -169,6 +184,7 @@ internal sealed class MainForm : Form
 
     private void ShowSplash(string status, string detail)
     {
+        HideEye();
         _splash.Visible = true;
         _anim.Start();
         SetStatus(status, detail);
@@ -212,6 +228,7 @@ internal sealed class MainForm : Form
             var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(DataDirectory, "WebView2"), options);
             await _web.EnsureCoreWebView2Async(env);
+            _env = env;
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -262,7 +279,9 @@ internal sealed class MainForm : Form
             {
                 e.Cancel = true;
                 OpenExternal(uri);
+                return;
             }
+            HideEye(); // the page is loaded again: its GOD'S EYE tab shows the view again when it is opened
         };
         core.NavigationCompleted += (_, e) =>
         {
@@ -290,6 +309,14 @@ internal sealed class MainForm : Form
         }
         catch (ArgumentException)
         {
+            return;
+        }
+        if (message.StartsWith("godseye:", StringComparison.Ordinal))
+        {
+            if (Uri.TryCreate(e.Source, UriKind.Absolute, out var source) && IsHome(source))
+            {
+                OnGodsEyeMessage(message["godseye:".Length..]);
+            }
             return;
         }
         switch (message)
@@ -341,6 +368,145 @@ internal sealed class MainForm : Form
             // no default browser registered
         }
     }
+
+    // ------------------------------------------------------------------ GOD'S EYE: God's Eye View over the tab's stage
+
+    /// <summary>The GOD'S EYE tab asks for the view: "hello" (answered "ok"), "show x y w h" (device pixels of the page,
+    /// which fills the window), "hide", "reload". Only God's Eye View started on this PC is shown: its address comes from
+    /// the gateway, never from the page.</summary>
+    private async void OnGodsEyeMessage(string text)
+    {
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return;
+        }
+        switch (parts[0])
+        {
+            case "hello":
+                PostEye("ok");
+                break;
+            case "hide":
+                HideEye();
+                break;
+            case "reload":
+                _eye?.CoreWebView2?.Reload();
+                break;
+            case "show" when parts.Length == 5:
+                var n = new int[4];
+                for (var i = 0; i < 4; i++)
+                {
+                    if (!int.TryParse(parts[i + 1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out n[i]))
+                    {
+                        return;
+                    }
+                }
+                try
+                {
+                    await ShowEyeAsync(new Rectangle(n[0], n[1], n[2], n[3]));
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException)
+                {
+                    PostEye("state crashed");
+                }
+                break;
+        }
+    }
+
+    private async Task ShowEyeAsync(Rectangle bounds)
+    {
+        var view = _gateway?.Services.GetService<GodsEyeService>()?.ViewUrl;
+        if (view is null || !Uri.TryCreate(view, UriKind.Absolute, out var url) || !url.IsLoopback)
+        {
+            HideEye();
+            PostEye("state offline");
+            return;
+        }
+        if (_eye is null)
+        {
+            _eyeCreating ??= CreateEyeAsync();
+            await _eyeCreating;
+            if (_eye?.CoreWebView2 is null)
+            {
+                return;
+            }
+        }
+        var eye = _eye;
+        _eyeBounds = Rectangle.Intersect(bounds, ClientRectangle);
+        if (_eyeBounds.Width < 40 || _eyeBounds.Height < 40)
+        {
+            HideEye();
+            return;
+        }
+        eye.Bounds = _eyeFullScreen ? ClientRectangle : _eyeBounds;
+        if (_eyeUrl is null || !SameOrigin(_eyeUrl, url))
+        {
+            _eyeUrl = url;
+            PostEye("state loading");
+            eye.CoreWebView2.Navigate(url.ToString());
+        }
+        if (!eye.Visible)
+        {
+            eye.Visible = true;
+        }
+        eye.BringToFront();
+    }
+
+    private async Task CreateEyeAsync()
+    {
+        if (_env is null)
+        {
+            return;
+        }
+        var eye = new WebView2 { DefaultBackgroundColor = Color.Black, Visible = false };
+        Controls.Add(eye);
+        await eye.EnsureCoreWebView2Async(_env);
+        var core = eye.CoreWebView2;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("SMC_DEVTOOLS") == "1";
+        // permissions (microphone for GEV MIC, location, clipboard) keep WebView2's own prompt, as a browser asks
+        core.NewWindowRequested += (_, e) =>
+        {
+            // God's Eye View's links (sources, attributions, stories) open in the default browser
+            e.Handled = true;
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri))
+            {
+                OpenExternal(uri);
+            }
+        };
+        core.NavigationStarting += (_, e) =>
+        {
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+                && (_eyeUrl is null || !SameOrigin(uri, _eyeUrl)))
+            {
+                e.Cancel = true;
+                OpenExternal(uri);
+            }
+        };
+        core.NavigationCompleted += (_, e) => PostEye(e.IsSuccess ? "state loaded" : $"state failed {e.WebErrorStatus}");
+        core.ProcessFailed += (_, _) => PostEye("state crashed");
+        core.ContainsFullScreenElementChanged += (_, _) =>
+        {
+            // God's Eye View's own full screen (Street Level) fills the window, as in a browser
+            _eyeFullScreen = core.ContainsFullScreenElement;
+            eye.Bounds = _eyeFullScreen ? ClientRectangle : _eyeBounds;
+            eye.BringToFront();
+        };
+        _eye = eye;
+    }
+
+    private void HideEye()
+    {
+        if (_eye is { Visible: true })
+        {
+            _eye.Visible = false;
+        }
+    }
+
+    private void PostEye(string message) => _web.CoreWebView2?.PostWebMessageAsString("godseye:" + message);
+
+    private static bool SameOrigin(Uri a, Uri b) =>
+        a.Scheme == b.Scheme && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
 
     // ------------------------------------------------------------------ full screen
 

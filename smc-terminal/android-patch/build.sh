@@ -29,6 +29,9 @@ cp "$here/../gateway/wwwroot/js/strategy.js" "$work/raw/assets/wwwroot/js/strate
 cp "$here/../gateway/wwwroot/js/strategy-compare.js" "$work/raw/assets/wwwroot/js/strategy-compare.js"  # AI TRAINING › PERBANDINGAN STRATEGI
 cp "$here/../gateway/wwwroot/js/ai-strategy.js" "$work/raw/assets/wwwroot/js/ai-strategy.js"  # AI TRAINING › STRATEGI AI
 cp "$here/../gateway/wwwroot/css/jarvis.css" "$work/raw/assets/wwwroot/css/jarvis.css"
+# GOD'S EYE tab (shared with the desktop app): the PC's God's Eye View, opened full screen by GodsEyeHooks
+cp "$here/../gateway/wwwroot/js/godseye.js" "$work/raw/assets/wwwroot/js/godseye.js"
+cp "$here/../gateway/wwwroot/css/godseye.css" "$work/raw/assets/wwwroot/css/godseye.css"
 cp "$here/web/jarvis-phone.js" "$here/web/jarvis-worklet.js" "$here/web/jarvis-plan.js" "$work/raw/assets/wwwroot/js/"
 cp "$here/web/jarvis-phone.css" "$work/raw/assets/wwwroot/css/"
 
@@ -60,10 +63,11 @@ for f in $files; do mkdir -p "$work/patched/$(dirname "$f")"; cp "$work/py/$f" "
 python3 "$here/repack_app.py" "$work/raw/assets/chaquopy/app.imy" "$work/patched" "$work/app.imy" "$work/raw/assets/chaquopy/build.json" "$work/add"
 cp "$work/app.imy" "$work/raw/assets/chaquopy/app.imy"
 
-# 5) ReaderHooks + JarvisHooks → classes2.dex
+# 5) ReaderHooks + JarvisHooks + GodsEyeHooks → classes2.dex
 mkdir -p "$work/classes" "$work/dex"
 javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -d "$work/classes" \
-  "$here/java/com/sharx/invest/ReaderHooks.java" "$here/java/com/sharx/invest/JarvisHooks.java"
+  "$here/java/com/sharx/invest/ReaderHooks.java" "$here/java/com/sharx/invest/JarvisHooks.java" \
+  "$here/java/com/sharx/invest/GodsEyeHooks.java"
 "$BUILD_TOOLS/d8" --min-api 26 --release --lib "$ANDROID_JAR" --output "$work/dex" $(find "$work/classes" -name '*.class')
 
 # 6) build, add the dex, align, sign
