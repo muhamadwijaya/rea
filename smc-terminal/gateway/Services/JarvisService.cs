@@ -1,12 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace SmcTerminal.Gateway.Services;
 
@@ -58,41 +55,33 @@ public sealed record JarvisResult(bool Ok, string? Error, string Message);
 /// is not part of SHARX. The process started here is owned by the gateway: it is placed in the same kill-on-close job as
 /// the engine and is closed when the app closes.
 /// </summary>
-public sealed partial class JarvisService(JarvisOptions options, IHttpClientFactory http, ILogger<JarvisService> log) : IHostedService, IDisposable
+public sealed class JarvisService(JarvisOptions options, IHttpClientFactory http, ILogger<JarvisService> log) : IHostedService, IDisposable
 {
     public const string HttpName = "jarvis";
     public const string Source = "https://github.com/FatihMakes/Mark-LVII";
     public const string License = "CC BY-NC 4.0";
     public const string LicenseUrl = "https://creativecommons.org/licenses/by-nc/4.0/";
 
-    private const long MaxArchiveBytes = 100L << 20;   // the repository archive is ~1 MB
-    private const long MaxExtractedBytes = 400L << 20;
-    private const int MaxEntries = 20_000;
-    private const int KeptLines = 400;
+    private static readonly ArchiveLimits Limits = new(100L << 20, 400L << 20, 20_000); // the repository archive is ~1 MB
     private const int ShownLines = 150;
-    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private readonly object _gate = new();
-    private readonly LinkedList<(long Seq, string Text)> _lines = new();
+    private readonly OutputLog _output = new();
+    private readonly JsonFile<JarvisInstall> _manifestFile = new(options.ManifestFile, log);
     private readonly CancellationTokenSource _stopping = new();
     private readonly SemaphoreSlim _probeLock = new(1, 1);
     private readonly HttpClient _probe = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(1.5),
     }) { Timeout = TimeSpan.FromSeconds(3) };
-    private StreamWriter? _logWriter;
     private JarvisJobState? _job;
     private CancellationTokenSource? _jobCts;
     private Task _jobTask = Task.CompletedTask;
     private Process? _process;
     private JarvisProcessState _processState = new("stopped", null, null, null, null);
     private JarvisDashboardState? _dashboard;
-    private (DateTime Stamp, JarvisInstall? Value) _manifest;
-    private long _lineSeq;
 
     private sealed record PythonInfo(string Path, int Major, int Minor, string Version);
-
-    private sealed class JarvisException(string message) : Exception(message);
 
     // ------------------------------------------------------------------ status
 
@@ -103,9 +92,9 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         lock (_gate)
         {
             var view = install is null ? null : new JarvisInstallView(install.Commit, install.InstalledAt, install.PythonVersion, install.SetupOk);
-            var lines = _lines.Where(l => l.Seq > after).Select(l => l.Text).ToList();
+            var (seq, lines) = _output.Since(after, ShownLines);
             return new JarvisStatus("local", Source, License, LicenseUrl, options.AppDirectory, IsInstalled(install), view, _job,
-                _processState, dashboard, PhoneState(), _lineSeq, lines.Count > ShownLines ? lines[^ShownLines..] : lines);
+                _processState, dashboard, PhoneState(), seq, lines);
         }
     }
 
@@ -159,17 +148,19 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         {
             Directory.CreateDirectory(options.Root);
             Step("python", "Mencari Python 3.11–3.13 …");
-            var python = await FindPythonAsync(ct) ?? throw new JarvisException(
+            var python = await FindPythonAsync(ct) ?? throw new LocalAppException(
                 "Python 3.11–3.13 tidak ditemukan. Pasang Python 3.12 dari https://www.python.org/downloads/ " +
                 "(centang \"Add python.exe to PATH\"), lalu tekan PASANG lagi.");
             Line($"Python {python.Version}: {python.Path}");
 
             Step("download", $"Mengunduh Mark LVII dari {options.Archive} …");
             var zip = Path.Combine(options.Root, "download.zip");
-            await DownloadAsync(zip, ct);
+            await RepoArchive.DownloadAsync(http.CreateClient(HttpName), options.Archive, zip, Limits, "Mark LVII", Line, ct);
 
             Step("extract", "Membuka arsip …");
-            var (commit, files) = Extract(zip, ct);
+            var (commit, files) = RepoArchive.Extract(zip, options.StagingDirectory, options.AppDirectory,
+                ReadManifest()?.Files ?? Array.Empty<string>(), new[] { "main.py", "setup.py", "requirements.txt" }, Limits,
+                "Mark LVII", Line, ct);
             File.Delete(zip);
             Line($"{files.Count} file Mark LVII{(commit is null ? "" : $" (commit {commit[..7]})")} di {options.AppDirectory}");
             // written before setup.py: a later install still knows which files came from the archive
@@ -184,7 +175,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
             var code = await RunToolAsync(options.VenvPython, new[] { "setup.py" }, options.AppDirectory, ct);
             if (code != 0)
             {
-                throw new JarvisException($"setup.py gagal (exit {code}). Lihat log; periksa koneksi internet lalu tekan PASANG lagi.");
+                throw new LocalAppException($"setup.py gagal (exit {code}). Lihat log; periksa koneksi internet lalu tekan PASANG lagi.");
             }
 
             Step("check", "Memeriksa modul JARVIS dan dashboard …");
@@ -193,7 +184,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
                 options.AppDirectory, ct);
             if (code != 0)
             {
-                throw new JarvisException("Modul JARVIS belum lengkap setelah setup.py (lihat log). Tekan PASANG lagi.");
+                throw new LocalAppException("Modul JARVIS belum lengkap setelah setup.py (lihat log). Tekan PASANG lagi.");
             }
             WriteManifest(new JarvisInstall(commit, DateTimeOffset.Now, python.Path, python.Version, options.Archive.ToString(), true, files));
             Finish("done", null);
@@ -202,7 +193,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         {
             Finish("canceled", "Pemasangan dibatalkan.");
         }
-        catch (JarvisException ex)
+        catch (LocalAppException ex)
         {
             Finish("failed", ex.Message);
         }
@@ -336,167 +327,6 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         }
     }
 
-    private async Task DownloadAsync(string target, CancellationToken ct)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        var client = http.CreateClient(HttpName);
-        using var response = await client.GetAsync(options.Archive, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new JarvisException($"Unduhan Mark LVII gagal: HTTP {(int)response.StatusCode} dari {response.RequestMessage?.RequestUri?.Host}.");
-        }
-        if (response.Content.Headers.ContentLength > MaxArchiveBytes)
-        {
-            throw new JarvisException("Arsip Mark LVII lebih besar dari 100 MB; unduhan dihentikan.");
-        }
-        var part = target + ".part";
-        long done = 0;
-        await using (var source = await response.Content.ReadAsStreamAsync(timeout.Token))
-        await using (var file = File.Create(part))
-        {
-            var buffer = new byte[81920];
-            var report = 1L << 20;
-            int read;
-            while ((read = await source.ReadAsync(buffer, timeout.Token)) > 0)
-            {
-                done += read;
-                if (done > MaxArchiveBytes)
-                {
-                    throw new JarvisException("Arsip Mark LVII lebih besar dari 100 MB; unduhan dihentikan.");
-                }
-                await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
-                if (done >= report)
-                {
-                    Line($"  {done / 1048576.0:0.0} MB");
-                    report += 1L << 20;
-                }
-            }
-        }
-        File.Move(part, target, overwrite: true);
-        Line($"Terunduh {done / 1024.0:0} KB.");
-    }
-
-    /// <summary>
-    /// Unpacks the archive into a staging folder, then moves its files over the app folder. Files the user or Mark LVII
-    /// created there (config/api_keys.json, memory, plugins, downloads) are not in the archive and stay; files a previous
-    /// archive had and this one no longer has are removed.
-    /// </summary>
-    private (string? Commit, List<string> Files) Extract(string zipPath, CancellationToken ct)
-    {
-        var staging = options.StagingDirectory;
-        if (Directory.Exists(staging))
-        {
-            Directory.Delete(staging, recursive: true);
-        }
-        Directory.CreateDirectory(staging);
-        var stagingRoot = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
-        var files = new List<string>();
-        using (var archive = ZipFile.OpenRead(zipPath))
-        {
-            if (archive.Entries.Count is 0 or > MaxEntries)
-            {
-                throw new JarvisException("Arsip Mark LVII tidak valid.");
-            }
-            var first = archive.Entries[0].FullName;
-            var slash = first.IndexOf('/');
-            if (slash <= 0)
-            {
-                throw new JarvisException("Arsip Mark LVII tidak berisi folder proyek.");
-            }
-            var prefix = first[..(slash + 1)];
-            long total = 0;
-            foreach (var entry in archive.Entries)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal))
-                {
-                    throw new JarvisException("Arsip Mark LVII berisi file di luar folder proyek.");
-                }
-                var relative = entry.FullName[prefix.Length..];
-                if (relative.Length == 0 || relative.EndsWith('/'))
-                {
-                    continue; // folder entry
-                }
-                var target = SafePath(stagingRoot, relative) ?? throw new JarvisException($"Arsip Mark LVII berisi path tidak aman: {relative}");
-                total += entry.Length;
-                if (total > MaxExtractedBytes)
-                {
-                    throw new JarvisException("Isi arsip Mark LVII terlalu besar.");
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                entry.ExtractToFile(target, overwrite: true);
-                files.Add(relative);
-            }
-        }
-        foreach (var required in new[] { "main.py", "setup.py", "requirements.txt" })
-        {
-            if (!files.Contains(required))
-            {
-                throw new JarvisException($"Arsip ini bukan Mark LVII ({required} tidak ada).");
-            }
-        }
-        var commit = ZipComment(zipPath);
-
-        var appRoot = Path.GetFullPath(options.AppDirectory) + Path.DirectorySeparatorChar;
-        var previous = ReadManifest()?.Files ?? Array.Empty<string>();
-        Directory.CreateDirectory(options.AppDirectory);
-        foreach (var relative in files)
-        {
-            var target = SafePath(appRoot, relative)!;
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Move(SafePath(stagingRoot, relative)!, target, overwrite: true);
-        }
-        var current = new HashSet<string>(files, StringComparer.Ordinal);
-        foreach (var stale in previous.Where(f => !current.Contains(f)))
-        {
-            var path = SafePath(appRoot, stale);
-            if (path is not null && File.Exists(path))
-            {
-                File.Delete(path);
-                Line($"  dihapus (tidak ada lagi di Mark LVII): {stale}");
-            }
-        }
-        Directory.Delete(staging, recursive: true);
-        return (commit, files);
-    }
-
-    /// <summary>The full path of an archive-relative path inside <paramref name="root"/>, or null when it would leave it.</summary>
-    private static string? SafePath(string root, string relative)
-    {
-        if (relative.Length == 0 || relative.Contains('\0') || Path.IsPathRooted(relative) || relative.Contains(':'))
-        {
-            return null;
-        }
-        var full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-        return full.StartsWith(root, PathComparison) ? full : null;
-    }
-
-    /// <summary>GitHub writes the commit of an archive into the zip comment (end-of-central-directory record).</summary>
-    private static string? ZipComment(string path)
-    {
-        using var stream = File.OpenRead(path);
-        var length = (int)Math.Min(stream.Length, 22 + 65535);
-        var buffer = new byte[length];
-        stream.Seek(-length, SeekOrigin.End);
-        stream.ReadExactly(buffer);
-        for (var i = length - 22; i >= 0; i--)
-        {
-            if (buffer[i] != 0x50 || buffer[i + 1] != 0x4b || buffer[i + 2] != 5 || buffer[i + 3] != 6)
-            {
-                continue;
-            }
-            var size = buffer[i + 20] | (buffer[i + 21] << 8);
-            if (i + 22 + size > length)
-            {
-                return null;
-            }
-            var comment = Encoding.ASCII.GetString(buffer, i + 22, size).Trim();
-            return comment.Length == 40 && comment.All(Uri.IsHexDigit) ? comment.ToLowerInvariant() : null;
-        }
-        return null;
-    }
-
     private async Task EnsureVenvAsync(PythonInfo python, CancellationToken ct)
     {
         var current = File.Exists(options.VenvPython) ? await ProbePythonAsync(options.VenvPython, Array.Empty<string>(), ct) : null;
@@ -513,40 +343,15 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         var code = await RunToolAsync(python.Path, new[] { "-m", "venv", options.VenvDirectory }, options.Root, ct);
         if (code != 0 || !File.Exists(options.VenvPython))
         {
-            throw new JarvisException("Gagal membuat virtualenv Python untuk JARVIS (lihat log).");
+            throw new LocalAppException("Gagal membuat virtualenv Python untuk JARVIS (lihat log).");
         }
         // newer pip resolves wheels of current packages; a failure here is not fatal, setup.py reports real problems
         await RunToolAsync(options.VenvPython, new[] { "-m", "pip", "install", "--upgrade", "pip" }, options.Root, ct);
     }
 
     /// <summary>Runs one install step with its output in the log; cancelling kills its whole process tree.</summary>
-    private async Task<int> RunToolAsync(string exe, IEnumerable<string> args, string workingDirectory, CancellationToken ct)
-    {
-        using var process = new Process { StartInfo = StartInfo(exe, args, workingDirectory) };
-        process.OutputDataReceived += (_, e) => Line(e.Data);
-        process.ErrorDataReceived += (_, e) => Line(e.Data);
-        try
-        {
-            process.Start();
-        }
-        catch (Win32Exception ex)
-        {
-            throw new JarvisException($"Tidak bisa menjalankan {Path.GetFileName(exe)}: {ex.Message}");
-        }
-        KillOnCloseJob.TryAssign(process, log);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        try
-        {
-            await process.WaitForExitAsync(ct);
-            return process.ExitCode;
-        }
-        catch (OperationCanceledException)
-        {
-            Kill(process);
-            throw;
-        }
-    }
+    private Task<int> RunToolAsync(string exe, IEnumerable<string> args, string workingDirectory, CancellationToken ct) =>
+        ChildProcess.RunAsync(StartInfo(exe, args, workingDirectory), Line, log, ct);
 
     // ------------------------------------------------------------------ run
 
@@ -660,55 +465,13 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         _ = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(_ => process.Dispose(), TaskScheduler.Default);
     }
 
-    private static async Task<bool> WaitExitAsync(Process process, TimeSpan timeout)
-    {
-        using var cts = new CancellationTokenSource(timeout);
-        try
-        {
-            await process.WaitForExitAsync(cts.Token);
-            return true;
-        }
-        catch (OperationCanceledException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return true;
-        }
-    }
+    private static Task<bool> WaitExitAsync(Process process, TimeSpan timeout) => ChildProcess.WaitExitAsync(process, timeout);
 
-    private void Kill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
-        {
-            log.LogDebug("JARVIS kill: {Message}", ex.Message);
-        }
-    }
+    private void Kill(Process process) => ChildProcess.Kill(process, log);
 
     private static ProcessStartInfo StartInfo(string exe, IEnumerable<string> args, string workingDirectory)
     {
-        var psi = new ProcessStartInfo(exe)
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            CreateNoWindow = true, // no console window; the HUD of Mark LVII is a normal window
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var arg in args)
-        {
-            psi.ArgumentList.Add(arg);
-        }
+        var psi = ChildProcess.StartInfo(exe, args, workingDirectory); // no console window; the HUD of Mark LVII is a normal window
         // Mark LVII and setup.py print emoji: a redirected stream on Windows would otherwise use the ANSI code page
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         psi.Environment["PYTHONUNBUFFERED"] = "1";
@@ -792,42 +555,9 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         return Encoding.UTF8.GetString(buffer, 0, total);
     }
 
-    /// <summary>The PC's address on the local network, for the phone. Connecting a UDP socket sends no packet: the
-    /// system only picks the outgoing interface. Without a route, the first private IPv4 address of an active adapter.</summary>
-    private static string? LanAddress()
-    {
-        try
-        {
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-            socket.Connect(new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53));
-            if (socket.LocalEndPoint is IPEndPoint endpoint && !IPAddress.IsLoopback(endpoint.Address) && !endpoint.Address.Equals(IPAddress.Any))
-            {
-                return endpoint.Address.ToString();
-            }
-        }
-        catch (SocketException)
-        {
-            // no default route
-        }
-        try
-        {
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-                .Select(a => a.Address)
-                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && IsPrivate(a))?.ToString();
-        }
-        catch (NetworkInformationException)
-        {
-            return null;
-        }
-    }
+    private static string? LanAddress() => LocalNetwork.LanAddress();
 
-    private static bool IsPrivate(IPAddress address)
-    {
-        var b = address.GetAddressBytes();
-        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168);
-    }
+    private static bool IsPrivate(IPAddress address) => LocalNetwork.IsPrivate(address);
 
     // ------------------------------------------------------------------ PC → phone
 
@@ -894,17 +624,17 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         var port = 8010;
         if (colon > 0 && (!int.TryParse(text[(colon + 1)..], out port) || port is < 1 or > 65535))
         {
-            throw new JarvisException("Port HP tidak valid (bawaan 8010).");
+            throw new LocalAppException("Port HP tidak valid (bawaan 8010).");
         }
         if (!IPAddress.TryParse(host, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
         {
-            throw new JarvisException("Isi alamat IP HP, mis. 192.168.1.7:8010 (tertulis di tab JARVIS di HP).");
+            throw new LocalAppException("Isi alamat IP HP, mis. 192.168.1.7:8010 (tertulis di tab JARVIS di HP).");
         }
         var b = ip.GetAddressBytes();
         var allowed = IPAddress.IsLoopback(ip) || IsPrivate(ip) || (b[0] == 100 && b[1] is >= 64 and <= 127) || (b[0] == 169 && b[1] == 254);
         if (!allowed)
         {
-            throw new JarvisException("Hanya alamat jaringan lokal (mis. 192.168.x.x) atau VPN pribadi yang bisa dipakai.");
+            throw new LocalAppException("Hanya alamat jaringan lokal (mis. 192.168.x.x) atau VPN pribadi yang bisa dipakai.");
         }
         return $"{ip}:{port}";
     }
@@ -938,7 +668,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         {
             target = ParsePhoneAddress(address);
         }
-        catch (JarvisException ex)
+        catch (LocalAppException ex)
         {
             return Fail("invalid_address", ex.Message);
         }
@@ -1024,82 +754,11 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
 
     // ------------------------------------------------------------------ manifest and log
 
-    private JarvisInstall? ReadManifest()
-    {
-        var file = options.ManifestFile;
-        DateTime stamp;
-        try
-        {
-            stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-        lock (_gate)
-        {
-            if (_manifest.Stamp == stamp && stamp != DateTime.MinValue)
-            {
-                return _manifest.Value;
-            }
-        }
-        JarvisInstall? value = null;
-        if (stamp != DateTime.MinValue)
-        {
-            try
-            {
-                value = JsonSerializer.Deserialize<JarvisInstall>(File.ReadAllText(file));
-            }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-            {
-                log.LogWarning("JARVIS installed.json unreadable: {Message}", ex.Message);
-            }
-        }
-        lock (_gate)
-        {
-            _manifest = (stamp, value);
-        }
-        return value;
-    }
+    private JarvisInstall? ReadManifest() => _manifestFile.Read();
 
-    private void WriteManifest(JarvisInstall install)
-    {
-        var temp = options.ManifestFile + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(install, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, options.ManifestFile, overwrite: true);
-    }
+    private void WriteManifest(JarvisInstall install) => _manifestFile.Write(install);
 
-    [GeneratedRegex(@"\x1B\[[0-9;?]*[ -/]*[@-~]")]
-    private static partial Regex AnsiEscape();
-
-    private void Line(string? text)
-    {
-        if (text is null)
-        {
-            return;
-        }
-        // progress bars redraw with carriage returns; only the last state of a line is kept
-        var line = text.TrimEnd('\r');
-        var cr = line.LastIndexOf('\r');
-        var clean = AnsiEscape().Replace(cr >= 0 ? line[(cr + 1)..] : line, "").TrimEnd();
-        if (clean.Length == 0)
-        {
-            return;
-        }
-        if (clean.Length > 500)
-        {
-            clean = clean[..500] + " …";
-        }
-        lock (_gate)
-        {
-            _lines.AddLast((++_lineSeq, clean));
-            while (_lines.Count > KeptLines)
-            {
-                _lines.RemoveFirst();
-            }
-            _logWriter?.WriteLine($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {clean}");
-        }
-    }
+    private void Line(string? text) => _output.Line(text);
 
     private static JarvisResult Fail(string error, string message) => new(false, error, message);
 
@@ -1107,27 +766,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
 
     Task IHostedService.StartAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(options.LogFile)!);
-            var info = new FileInfo(options.LogFile);
-            if (info.Exists && info.Length > 5_000_000)
-            {
-                File.Move(options.LogFile, options.LogFile + ".old", overwrite: true);
-            }
-            var writer = new StreamWriter(new FileStream(options.LogFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite), Encoding.UTF8)
-            {
-                AutoFlush = true,
-            };
-            lock (_gate)
-            {
-                _logWriter = writer;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            log.LogWarning("JARVIS log unavailable: {Message}", ex.Message);
-        }
+        _output.Open(options.LogFile, log);
         return Task.CompletedTask;
     }
 
@@ -1142,11 +781,7 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         // the desktop app gives the whole gateway 10 s to stop; whatever is left still ends with the kill-on-close job
         await Task.WhenAny(job, Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None));
         await StopJarvisAsync(TimeSpan.FromSeconds(4));
-        lock (_gate)
-        {
-            _logWriter?.Dispose();
-            _logWriter = null;
-        }
+        _output.Dispose();
     }
 
     public void Dispose()
@@ -1155,10 +790,6 @@ public sealed partial class JarvisService(JarvisOptions options, IHttpClientFact
         _jobCts?.Dispose();
         _stopping.Dispose();
         _probeLock.Dispose();
-        lock (_gate)
-        {
-            _logWriter?.Dispose();
-            _logWriter = null;
-        }
+        _output.Dispose();
     }
 }

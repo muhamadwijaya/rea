@@ -4,19 +4,14 @@ using SmcTerminal.Gateway.Services;
 namespace SmcTerminal.Gateway;
 
 /// <summary>
-/// /api/jarvis: install, start and stop Mark LVII on this PC and read its state for the JARVIS tab.
-/// These requests download and run a program, so they are accepted only from the app's own page on the loopback
-/// address: the Host must be loopback (a DNS name rebound to 127.0.0.1 is refused), the connection must come from this
-/// PC, and changes need the <c>X-Sharx-Action</c> header, which a page of another site cannot send without a CORS
-/// preflight that the gateway never approves.
+/// /api/jarvis: install, start and stop Mark LVII on this PC and read its state for the JARVIS tab. These requests
+/// download and run a program, so they are accepted only from the app's own page on this PC (<see cref="LocalPage"/>).
 /// </summary>
 public static class JarvisApi
 {
-    public const string ActionHeader = "X-Sharx-Action";
-
     public static void MapJarvisApi(this WebApplication app)
     {
-        var jarvis = app.MapGroup("/api/jarvis").AddEndpointFilter(LocalPageOnly);
+        var jarvis = app.MapGroup("/api/jarvis").AddEndpointFilter(LocalPage.Only("Kontrol JARVIS hanya dari aplikasi SHARX di PC ini."));
         jarvis.MapGet("/status", async (long? after, JarvisService service, CancellationToken ct) =>
             Results.Json(await service.StatusAsync(after ?? 0, ct)));
         jarvis.MapPost("/install", async (JarvisService service, CancellationToken ct) => Reply(await service.BeginInstallAsync(ct)));
@@ -38,22 +33,34 @@ public static class JarvisApi
     private static IResult Reply(JarvisResult result) => result.Ok
         ? Results.Json(new { ok = true, message = result.Message })
         : Results.Json(new { error = result.Error, message = result.Message }, statusCode: StatusCodes.Status409Conflict);
+}
 
-    private static async ValueTask<object?> LocalPageOnly(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        var request = http.Request;
-        var remote = http.Connection.RemoteIpAddress;
-        var change = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method);
-        var site = request.Headers["Sec-Fetch-Site"].ToString();
-        if (!IsLoopbackHost(request.Host.Host) || remote is null || !IPAddress.IsLoopback(remote)
-            || (change && (request.Headers[ActionHeader] != "1" || site is "cross-site" or "same-site")))
+/// <summary>
+/// Requests that download and run programs on this PC (the JARVIS and GOD'S EYE tabs) are accepted only from the app's
+/// own page on the loopback address: the Host must be loopback (a DNS name rebound to 127.0.0.1 is refused), the
+/// connection must come from this PC, and changes need the <c>X-Sharx-Action</c> header, which a page of another site
+/// cannot send without a CORS preflight that the gateway never approves.
+/// </summary>
+public static class LocalPage
+{
+    public const string ActionHeader = "X-Sharx-Action";
+
+    /// <summary>The endpoint filter; <paramref name="refusal"/> is the message of a refused request.</summary>
+    public static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Only(string refusal) =>
+        async (context, next) =>
         {
-            return Results.Json(new { error = "forbidden", message = "Kontrol JARVIS hanya dari aplikasi SHARX di PC ini." },
-                statusCode: StatusCodes.Status403Forbidden);
-        }
-        return await next(context);
-    }
+            var http = context.HttpContext;
+            var request = http.Request;
+            var remote = http.Connection.RemoteIpAddress;
+            var change = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method);
+            var site = request.Headers["Sec-Fetch-Site"].ToString();
+            if (!IsLoopbackHost(request.Host.Host) || remote is null || !IPAddress.IsLoopback(remote)
+                || (change && (request.Headers[ActionHeader] != "1" || site is "cross-site" or "same-site")))
+            {
+                return Results.Json(new { error = "forbidden", message = refusal }, statusCode: StatusCodes.Status403Forbidden);
+            }
+            return await next(context);
+        };
 
     private static bool IsLoopbackHost(string host)
     {
