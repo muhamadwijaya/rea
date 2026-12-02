@@ -9,7 +9,7 @@
   def record(self,result):
    inst=result['instrument'];bias=result['bias'];rec=dict(symbol=inst['symbol'],name=inst['name'],tv=inst.get('tv',''),tf=result['tf'],score=bias['score'],label=bias['label'],direction=bias['direction'],time=iso(),summary=(result.get('narrative') or [None])[-1])
    self.analyses=deque([rec]+[a for a in self.analyses if (a['symbol'],a['tf'])!=(rec['symbol'],rec['tf'])],maxlen=20);self.analysis_times.append(time.time());self.publish('analysis',rec)
-@@ -275,11 +275,15 @@
+@@ -275,11 +275,19 @@
    if p=='/ui/state':
     from app import ui_state
     return ui_state.state(b.get('items') if method=='POST' else None)
@@ -17,6 +17,10 @@
 +   # JARVIS tab: the voice assistant on this phone, and JARVIS on the PC when paired
 +   from app import jarvis_phone
 +   return jarvis_phone.dispatch(self,method,p,q,b)
++  if p.startswith('/godseye/'):
++   # GOD'S EYE tab: God's Eye View installed and run on this phone itself (Node.js inside the app), no PC
++   from app import godseye_phone
++   return godseye_phone.dispatch(method,p,q,b)
    if p=='/assistant/queue':
     from app import assistant_queue
     return assistant_queue.state(b.get('state') if method=='POST' else None)
@@ -27,7 +31,7 @@
    if p=='/stats':return self.stats()
    if p=='/quotes':instruments.by_market(market);return background.quotes(market)
    if p=='/instruments':return dict(market=market,scope=q.get('scope','core'),instruments=[i.to_json() for i in instruments.by_market(market,q.get('scope','core'))])
-@@ -305,6 +309,15 @@
+@@ -305,6 +313,15 @@
    if p=='/calendar':
     from app.calendar_analysis import affected
     return dict(updated=self.calendar_at,error=self.calendar_error,events=[dict(e,affectedAssets=[i.to_json() for i in affected(e['currency'])]) for e in self.events])
@@ -43,7 +47,7 @@
    if p=='/calendar/analyze':
     if method!='POST':raise ValueError('Gunakan POST untuk analisa kalender')
     from app.calendar_analysis import analyze as calendar_analyze
-@@ -332,6 +345,16 @@
+@@ -332,6 +349,16 @@
    if p=='/ai/news/targets':
     from app.ai.news_fast import targets
     return targets(q.get('id',''))
@@ -60,7 +64,7 @@
    if p=='/news/article-retries':
     from app import article_retry
     return article_retry.acknowledge(b.get('ids') or []) if method=='POST' else dict(ready=article_retry.ready())
-@@ -361,6 +384,8 @@
+@@ -361,6 +388,8 @@
     if len(raw)>3000000:raise ValueError('Rekaman terlalu panjang.')
     return voice.transcribe(raw,q.get('lang','id'))
    if p=='/training/summary':return training.summary()
@@ -69,7 +73,7 @@
    if p in ('/training/ai/start','/training/ai/pause','/training/ai/close') and method!='POST':raise ValueError('Gunakan POST untuk mengubah training AI')
    if p=='/training/ai':return self.capital_ai.status()
    if p=='/training/ai/start':
-@@ -370,14 +395,25 @@
+@@ -370,14 +399,25 @@
    if p=='/training/ai/pause':return self.capital_ai.pause()
    if p=='/training/ai/close':return self.capital_ai.close()
    if p=='/training/asset':market_data.timeframe(tf);return training.asset(symbol,tf)

@@ -1,14 +1,18 @@
 package com.sharx.invest;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
@@ -16,6 +20,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -31,22 +36,33 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * GOD'S EYE on the phone. God's Eye View (Bilawal Sidhu, MIT; github.com/bilawalsidhu/gods-eye-view) needs Node.js,
- * which this app does not have, so it runs on the PC (the GOD'S EYE tab of SHARX desktop, shared on the local
- * network) and the phone shows that PC's God's Eye View here, full screen, in a WebView of its own: a top-level page,
- * as in a browser, because God's Eye View refuses to be framed by another page.
+ * GOD'S EYE on the phone, without a PC. God's Eye View (Bilawal Sidhu, MIT; github.com/bilawalsidhu/gods-eye-view)
+ * runs on this phone itself (app/godseye_phone.py starts its server with the Node.js the APK carries) and is shown here
+ * full screen, in a WebView of its own: a top-level page at http://127.0.0.1:4173, as in a browser, because God's Eye
+ * View refuses to be framed by another page. CHROME ↗ opens the same address in Chrome, for what Android's WebView
+ * does not offer (WebUSB, for an SDR receiver).
  *
  * <ul>
- * <li>The app page opens it through the {@code SharxGodsEye} bridge (godseye.js), with an address of the local network
- * only (home network, a private VPN such as Tailscale, link-local).</li>
- * <li>The page gets no bridge of its own; links to other sites open in the browser; its file pickers (scene files,
- * chat attachments) use the system picker; its full-screen views (Street Level) fill the screen.</li>
- * <li>Over plain HTTP on the local network, WebView, like any browser, offers no microphone, location or USB to the
- * page: GEV MIC voice, "near me" and SDR are used on the PC; CHAT (typed) works here.</li>
+ * <li>{@code SharxGodsEye} bridge of the app page (godseye.js): open, close and browser, for this phone's own server
+ * only (127.0.0.1 or localhost).</li>
+ * <li>For the engine (Chaquopy): {@link #nativeLibraryDir()}, where the APK's programs are (libnode.so, libesbuild.so;
+ * Android runs only programs that come inside the APK), and {@link #copyAsset}, npm and runtime.json from the app's
+ * assets.</li>
+ * <li>The page gets no bridge. Its microphone request (GEV MIC) is granted on this phone's own address once the app has
+ * the microphone permission (asked for when missing); location, camera and other device requests are refused; links to
+ * other sites open in the browser; file inputs use the system picker; full-screen elements (Street Level) fill the
+ * screen.</li>
+ * <li>While God's Eye View is on screen the SHARX page is paused (hidden), so JARVIS's microphone pauses and God's Eye
+ * View has the microphone to itself.</li>
  * </ul>
  * Every entry point catches its own failures: this view must never take the app down.
  */
@@ -54,6 +70,8 @@ public final class GodsEyeHooks {
     private static final String TAG = "SharxGodsEye";
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final int FILE_REQUEST = 0x4745;  // "GE", next to the app's own file chooser (0x12)
+    private static final int MIC_REQUEST = 0x4746;
+    private static final long RETRY_MS = 2000, RETRY_FOR_MS = 120000;  // a server that is still starting
     private static final int NAVY = 0xFF001B33, BAR = 0xFF04223F, TEXT = 0xFFEDF3FB, ACCENT = 0xFF99FF00,
             RED = 0xFFFF4D6A, DIM = 0xFF8FA6C3;
 
@@ -68,7 +86,8 @@ public final class GodsEyeHooks {
     private static View custom;  // a full-screen element of the page
     private static WebChromeClient.CustomViewCallback customDone;
     private static ValueCallback<Uri[]> files;
-    private static String origin;  // http://host:port of the PC's God's Eye View on screen
+    private static String origin;  // http://127.0.0.1:port of the server on screen
+    private static long openedAt;
 
     private GodsEyeHooks() {
     }
@@ -89,7 +108,7 @@ public final class GodsEyeHooks {
     /** Back key: a full-screen element leaves full screen, otherwise God's Eye View closes. True when it was open. */
     public static boolean back(Activity a) {
         try {
-            if (overlay == null || overlay.getVisibility() != View.VISIBLE) return false;
+            if (!visible()) return false;
             if (custom != null && customDone != null) {
                 customDone.onCustomViewHidden();
                 return true;
@@ -99,6 +118,26 @@ public final class GodsEyeHooks {
         } catch (Throwable t) {
             Log.w(TAG, "back", t);
             return false;
+        }
+    }
+
+    /** MainActivity.onResume: the app page resumed itself; it stays paused while God's Eye View is on screen. */
+    public static void resumed() {
+        try {
+            if (!visible()) return;
+            if (main != null) main.onPause();
+            if (view != null) view.onResume();
+        } catch (Throwable t) {
+            Log.w(TAG, "resumed", t);
+        }
+    }
+
+    /** MainActivity.onPause: God's Eye View's page pauses with the app (Chrome may show the same server meanwhile). */
+    public static void paused() {
+        try {
+            if (view != null) view.onPause();
+        } catch (Throwable t) {
+            Log.w(TAG, "paused", t);
         }
     }
 
@@ -136,6 +175,50 @@ public final class GodsEyeHooks {
         main = null;
     }
 
+    // ------------------------------------------------------------------ for the engine (Chaquopy)
+
+    private static Context context() {
+        Activity a = activity.get();
+        if (a == null) a = ReaderHooks.currentActivity();
+        return a == null ? null : a.getApplicationContext();
+    }
+
+    /** Where Android put the APK's native libraries, among them the programs libnode.so and libesbuild.so. */
+    public static String nativeLibraryDir() {
+        Context c = context();
+        return c == null ? null : c.getApplicationInfo().nativeLibraryDir;
+    }
+
+    /** Copies an asset of the APK (godseye/npm.zip, godseye/runtime.json) to a file of the app. */
+    public static boolean copyAsset(String name, String target) {
+        Context c = context();
+        if (c == null || name == null || !name.startsWith("godseye/") || name.contains("..")) return false;
+        File out = new File(target);
+        File part = new File(target + ".part");
+        try {
+            File dir = out.getParentFile();
+            if (dir != null && !dir.isDirectory() && !dir.mkdirs()) return false;
+            InputStream in = c.getAssets().open(name);
+            try {
+                OutputStream os = new FileOutputStream(part);
+                try {
+                    byte[] buffer = new byte[65536];
+                    int n;
+                    while ((n = in.read(buffer)) > 0) os.write(buffer, 0, n);
+                } finally {
+                    os.close();
+                }
+            } finally {
+                in.close();
+            }
+            return part.renameTo(out);
+        } catch (Throwable t) {
+            Log.w(TAG, "asset " + name, t);
+            part.delete();
+            return false;
+        }
+    }
+
     // ------------------------------------------------------------------ bridge of the app page
 
     public static final class Bridge {
@@ -161,40 +244,42 @@ public final class GodsEyeHooks {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void browser(final String url) {
+            UI.post(new Runnable() {
+                public void run() {
+                    String o = localOrigin(url);
+                    if (o != null) outside(Uri.parse(o + "/"));
+                }
+            });
+        }
     }
 
     // ------------------------------------------------------------------ the view
 
-    /** "http://192.168.1.5:4173/" → its origin, for an address of the local network only; otherwise null. */
+    /** "http://127.0.0.1:4173/" → its origin, for this phone's own server only; otherwise null. */
     static String localOrigin(String url) {
         try {
             if (url == null) return null;
             Uri u = Uri.parse(url.trim());
             if (!"http".equals(lower(u.getScheme()))) return null;
-            String host = u.getHost();
-            int port = u.getPort() == -1 ? 80 : u.getPort();
+            String host = lower(u.getHost());
+            int port = u.getPort();
             String path = u.getEncodedPath();
-            if (host == null || port < 1 || port > 65535 || u.getEncodedQuery() != null || u.getEncodedFragment() != null
-                    || u.getUserInfo() != null || !(path == null || path.isEmpty() || "/".equals(path))) {
+            if (!("127.0.0.1".equals(host) || "localhost".equals(host)) || port < 1 || port > 65535
+                    || u.getEncodedQuery() != null || u.getEncodedFragment() != null || u.getUserInfo() != null
+                    || !(path == null || path.isEmpty() || "/".equals(path))) {
                 return null;
             }
-            String[] parts = host.split("\\.");
-            if (parts.length != 4) return null;
-            int[] b = new int[4];
-            for (int i = 0; i < 4; i++) {
-                if (parts[i].isEmpty() || parts[i].length() > 3) return null;
-                for (int k = 0; k < parts[i].length(); k++) {
-                    if (!Character.isDigit(parts[i].charAt(k))) return null;
-                }
-                b[i] = Integer.parseInt(parts[i]);
-                if (b[i] > 255) return null;
-            }
-            boolean local = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168)
-                    || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || (b[0] == 169 && b[1] == 254);
-            return local ? "http://" + b[0] + "." + b[1] + "." + b[2] + "." + b[3] + ":" + port : null;
+            return "http://" + host + ":" + port;
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    private static boolean visible() {
+        return overlay != null && overlay.getVisibility() == View.VISIBLE;
     }
 
     private static void openView(String url) {
@@ -203,6 +288,7 @@ public final class GodsEyeHooks {
             String o = localOrigin(url);
             if (a == null || a.isFinishing() || o == null) return;
             ensureOverlay(a);
+            openedAt = SystemClock.uptimeMillis();
             if (view == null || !o.equals(origin)) {
                 if (view != null) {
                     column.removeView(view);
@@ -212,14 +298,14 @@ public final class GodsEyeHooks {
                 configure(view);
                 column.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
                 origin = o;
-                titleView.setText("GOD'S EYE VIEW · PC " + o.substring("http://".length()));
-                setStatus("Menghubungi God's Eye View di PC " + o.substring("http://".length()) + " …");
+                setStatus("Memuat God's Eye View dari server di HP ini …");
                 view.loadUrl(o + "/");
             } else {
                 view.onResume();
             }
             overlay.setVisibility(View.VISIBLE);
             overlay.bringToFront();
+            if (main != null) main.onPause();  // the SHARX page is hidden: JARVIS's microphone pauses
         } catch (Throwable t) {
             Log.w(TAG, "open", t);
         }
@@ -229,8 +315,10 @@ public final class GodsEyeHooks {
     private static void closeView() {
         if (overlay == null) return;
         if (custom != null && customDone != null) customDone.onCustomViewHidden();
+        UI.removeCallbacksAndMessages(null);
         if (view != null) view.onPause();
         overlay.setVisibility(View.GONE);
+        if (main != null) main.onResume();
     }
 
     private static void ensureOverlay(Activity a) {
@@ -261,10 +349,14 @@ public final class GodsEyeHooks {
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setPadding(pad * 2, 0, pad * 2, 0);
+        titleView.setText("GOD'S EYE VIEW · DI HP INI");
         Button reload = button(a, "⟳ MUAT ULANG", ACCENT);
         reload.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (view != null) view.reload();
+                if (view != null) {
+                    openedAt = SystemClock.uptimeMillis();
+                    view.reload();
+                }
             }
         });
         Button browser = button(a, "CHROME ↗", DIM);
@@ -316,9 +408,9 @@ public final class GodsEyeHooks {
     }
 
     private static boolean sameOrigin(Uri u) {
-        if (origin == null || u == null) return false;
-        int port = u.getPort() == -1 ? ("https".equals(lower(u.getScheme())) ? 443 : 80) : u.getPort();
-        return ("http://" + u.getHost() + ":" + port).equals(origin) && "http".equals(lower(u.getScheme()));
+        if (origin == null || u == null || !"http".equals(lower(u.getScheme()))) return false;
+        int port = u.getPort() == -1 ? 80 : u.getPort();
+        return ("http://" + lower(u.getHost()) + ":" + port).equals(origin);
     }
 
     private static void outside(Uri u) {
@@ -340,7 +432,7 @@ public final class GodsEyeHooks {
         st.setSupportZoom(false);  // the globe takes pinch and drag itself
         st.setSupportMultipleWindows(false);
         st.setJavaScriptCanOpenWindowsAutomatically(false);
-        st.setMediaPlaybackRequiresUserGesture(true);
+        st.setMediaPlaybackRequiresUserGesture(false);  // as in Chrome: its muted live streams start by themselves
         st.setAllowFileAccess(false);
         st.setAllowContentAccess(false);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -357,7 +449,7 @@ public final class GodsEyeHooks {
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap favicon) {
-                if (v == view) setStatus("Memuat God's Eye View dari PC …");
+                if (v == view) setStatus("Memuat God's Eye View dari server di HP ini …");
             }
 
             @Override
@@ -366,10 +458,19 @@ public final class GodsEyeHooks {
             }
 
             @Override
-            public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
+            public void onReceivedError(final WebView v, WebResourceRequest request, WebResourceError error) {
                 if (v != view || !request.isForMainFrame()) return;
-                setStatus("PC tidak menjawab (" + error.getDescription() + "). Pastikan God's Eye View berjalan di PC dengan BAGIKAN KE HP "
-                        + "aktif dan HP di Wi-Fi yang sama, lalu tekan ⟳ MUAT ULANG.");
+                if (SystemClock.uptimeMillis() - openedAt < RETRY_FOR_MS) {
+                    setStatus("Server God's Eye View di HP ini belum siap (" + error.getDescription() + "); mencoba lagi …");
+                    UI.postDelayed(new Runnable() {
+                        public void run() {
+                            if (v == view && visible()) v.reload();
+                        }
+                    }, RETRY_MS);
+                    return;
+                }
+                setStatus("Server God's Eye View di HP ini tidak menjawab (" + error.getDescription() + "). Tutup, cek tab "
+                        + "GOD'S EYE (JALANKAN), lalu tekan ⟳ MUAT ULANG.");
             }
         });
         w.setWebChromeClient(new WebChromeClient() {
@@ -382,7 +483,24 @@ public final class GodsEyeHooks {
 
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                request.deny();  // a page from the local network over plain HTTP gets no camera or microphone
+                Activity a = activity.get();
+                boolean mic = Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+                if (!mic || !sameOrigin(request.getOrigin()) || a == null) {
+                    request.deny();  // only the phone's own God's Eye View, and only its microphone
+                    return;
+                }
+                if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    request.deny();
+                    a.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
+                    setStatus("Izinkan mikrofon untuk SHARX, lalu tekan GEV MIC lagi.");
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String o, GeolocationPermissions.Callback callback) {
+                callback.invoke(o, false, false);  // the app has no location permission; Chrome asks for its own
             }
 
             @Override
@@ -427,7 +545,8 @@ public final class GodsEyeHooks {
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     outside(u);
                 } else {
-                    setStatus("File buatan God's Eye View (ekspor adegan) disimpan dari PC: WebView HP tidak bisa menyimpan file blob.");
+                    setStatus("File buatan God's Eye View (ekspor adegan) disimpan lewat CHROME ↗: WebView aplikasi tidak bisa "
+                            + "menyimpan file blob.");
                 }
             }
         });

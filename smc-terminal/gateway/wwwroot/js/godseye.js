@@ -1,19 +1,18 @@
 // GOD'S EYE tab: God's Eye View (Bilawal Sidhu, MIT; github.com/bilawalsidhu/gods-eye-view), the official app run
-// unmodified, so every feature is its own.
-//   desktop (the SHARX window): the gateway installs and runs it on this PC (/api/godseye/...), and the window shows it
-//     in a browser view of its own over this tab's stage (godseye:show|hide|reload messages to MainForm). It is a
-//     top-level page there, as in a browser tab: God's Eye View refuses to be framed by another page (X-Frame-Options
-//     DENY, frame-ancestors 'none'), and its embed mode (?embed=1) shows the globe without its panels.
+// unmodified, so every feature is its own. Installed, run and stopped through /api/godseye/… of the app it runs in.
+//   desktop (the SHARX window): the gateway runs it on this PC, and the window shows it in a browser view of its own
+//     over this tab's stage (godseye:show|hide|reload messages to MainForm). It is a top-level page there, as in a
+//     browser tab: God's Eye View refuses to be framed by another page (X-Frame-Options DENY, frame-ancestors 'none'),
+//     and its embed mode (?embed=1) shows the globe without its panels.
 //   browser (start-browser): the same server, opened in a browser tab of its own (BUKA GOD'S EYE VIEW).
-//   Android: God's Eye View needs Node.js, which the phone app does not have. The phone opens the PC's God's Eye View
-//     over Wi-Fi (shared from the PC's GOD'S EYE tab) in a full-screen view of its own (SharxGodsEye, GodsEyeHooks.java).
+//   Android: the phone runs it itself, without a PC (app/godseye_phone.py, with the Node.js and esbuild the APK
+//     carries), and shows it full screen through the SharxGodsEye bridge (GodsEyeHooks.java); CHROME ↗ opens the same
+//     server in Chrome, for what Android's WebView does not offer (WebUSB, for an SDR receiver).
 import { $, esc, toast } from './util.js';
 
 const SOURCE = 'https://github.com/bilawalsidhu/gods-eye-view';
 const NODE = 'https://nodejs.org/';
 const STORE_SIDE = 'sharx.godseye.side';
-const STORE_PC = 'sharx.godseye.pc';
-const PORT = 4173;
 
 let root = null;
 let mode = null;            // 'desktop' (SHARX window) | 'browser' | 'phone'
@@ -24,9 +23,11 @@ let native = null;          // the SHARX window can show God's Eye View over the
 let shown = false;          // the window's view is on
 let lastRect = '';
 let viewState = '';         // what the window's view reported: loading | loaded | failed … | crashed | offline
+let autoOpen = false;       // phone: show God's Eye View once its server answers after ▶ JALANKAN
 
 const host = window.chrome?.webview;
 const phone = () => window.SharxGodsEye;
+const onPhone = () => mode === 'phone';
 const el = (name) => root.querySelector(`[data-ge="${name}"]`);
 const active = () => root?.classList.contains('active');
 const store = {
@@ -59,9 +60,12 @@ const DISCLAIMER = `<p class="ge-warn"><b>Bukan alat keputusan investasi.</b> Me
   visualisasi eksploratif data publik dan pihak ketiga: data bisa tertunda, tidak lengkap, dimodelkan, atau salah. Jangan
   dipakai untuk keputusan investasi, navigasi penerbangan/laut, keadaan darurat, atau keperluan keselamatan.</p>`;
 
-// ------------------------------------------------------------------ layout (desktop and browser)
+// ------------------------------------------------------------------ layout
 
 function build() {
+  const where = onPhone()
+    ? `di <b>HP ini sendiri</b>, tanpa PC: Node.js yang dibutuhkannya ada di dalam aplikasi SHARX`
+    : 'di PC ini';
   root.innerHTML = `
     <div class="ge ${store.get(STORE_SIDE) === 'hidden' ? 'ge-collapsed' : ''}">
       <div class="panel ge-side">
@@ -69,7 +73,7 @@ function build() {
         <div class="ge-body">
           <p class="ge-about">Globe 3D dunia nyata dari sinyal publik — pesawat, kapal, satelit, cuaca, kamera publik, radio, citra
             satelit terbaru — dengan asisten suara/chat AI-nya. Ini aplikasi resmi
-            <a href="${SOURCE}" target="_blank" rel="noopener">God's Eye View</a> yang dijalankan apa adanya di PC ini, jadi
+            <a href="${SOURCE}" target="_blank" rel="noopener">God's Eye View</a> yang dijalankan apa adanya ${where}, jadi
             semua fiturnya sama persis dengan aslinya.</p>
           <div class="ge-actions" data-ge="actions">
             <button class="btn-primary" data-ge="install">PASANG</button>
@@ -79,7 +83,7 @@ function build() {
           </div>
           <dl class="ge-facts" data-ge="facts"></dl>
           <div class="ge-note ge-advice" data-ge="advice"></div>
-          <details class="ge-sec" data-ge="lansec"><summary>BAGIKAN KE HP (WI-FI) <span data-ge="lanchip"></span></summary>
+          ${onPhone() ? '' : `<details class="ge-sec" data-ge="lansec"><summary>BAGIKAN DI JARINGAN LOKAL <span data-ge="lanchip"></span></summary>
             <label class="ge-check"><input type="checkbox" data-ge="lan"> Bagikan God's Eye View di jaringan lokal</label>
             <div class="ge-note">⚠ Peringatan resmi God's Eye View: server yang terlihat di jaringan lokal <b>meminjamkan API key
               yang Anda simpan kepada siapa pun yang bisa menjangkaunya</b>. Ada batas per-IP untuk layanan berbayar, tetapi
@@ -87,7 +91,7 @@ function build() {
               hanya bisa dipakai dari PC ini. Aktifkan hanya di Wi-Fi rumah yang Anda percaya; Windows bisa meminta izin
               firewall untuk Node.js (pilih jaringan Private).</div>
             <div class="ge-note" data-ge="laninfo"></div>
-          </details>
+          </details>`}
           <ol class="ge-steps" data-ge="steps"></ol>
           ${DISCLAIMER}
           ${CREDIT}
@@ -101,7 +105,9 @@ function build() {
         <div class="panel-head"><button class="ge-toggle" data-ge="side" title="Tampilkan / sembunyikan pengaturan">☰</button>
           <span class="diamond">◆</span> GOD'S EYE VIEW <span class="sub" data-ge="where"></span>
           <span class="right"><button class="btn" data-ge="reload" title="Muat ulang God's Eye View">⟳ MUAT ULANG</button>
-            <a class="btn" data-ge="open" target="_blank" rel="noopener" hidden title="Buka server yang sama di browser">BROWSER ↗</a></span></div>
+            ${onPhone()
+              ? '<button class="btn" data-ge="chrome" hidden title="Buka server di HP ini lewat Chrome">CHROME ↗</button>'
+              : '<a class="btn" data-ge="open" target="_blank" rel="noopener" hidden title="Buka server yang sama di browser">BROWSER ↗</a>'}</span></div>
         <div class="ge-stage" data-ge="stage">
           <div class="ge-empty" data-ge="empty"></div>
         </div>
@@ -122,6 +128,17 @@ function build() {
     store.set(STORE_SIDE, box.classList.contains('ge-collapsed') ? 'hidden' : 'shown');
     sync();
   });
+  if (onPhone()) {
+    el('chrome').addEventListener('click', () => status?.server?.url && phone().browser(status.server.url));
+    // the stage's own buttons are drawn again on every status
+    el('stage').addEventListener('click', (e) => {
+      const url = status?.server?.url;
+      if (!url) return;
+      if (e.target.closest('[data-ge="view"]')) phone().open(url);
+      if (e.target.closest('[data-ge="chrome2"]')) phone().browser(url);
+    });
+    return;
+  }
   el('lan').addEventListener('change', async (e) => {
     const on = e.target.checked;
     if (on && !window.confirm('Bagikan God\'s Eye View ke jaringan lokal?\n\nSiapa pun di Wi-Fi ini bisa membukanya dan memakai '
@@ -148,6 +165,7 @@ async function act(path) {
   try {
     const r = await call(path, {});
     toast('GOD\'S EYE', r?.message || '');
+    if (path === 'start' && onPhone()) autoOpen = true;
   } catch (err) {
     toast('GOD\'S EYE', err.message);
   } finally {
@@ -165,6 +183,36 @@ function chip(text, cls) {
 const when = (iso) => (iso ? new Date(iso).toLocaleString('id-ID', { hour12: false }) : '–');
 const bare = (url) => (url || '').replace(/^http:\/\//, '').replace(/\/$/, '');
 
+const STEPS_PC = (s) => [
+  `<b>PASANG</b> (sekali, butuh Node.js 24 LTS): SHARX mengunduh God's Eye View resmi dari GitHub, menjalankan
+   <code>npm ci</code> (dependensi persis dari package-lock, ±500 MB) lalu pemeriksaan resminya <code>npm run doctor</code>.`,
+  `<b>JALANKAN</b>: servernya (<code>npm run dev</code>) berjalan hanya di PC ini (localhost:${s.port}) dan tampil di kanan,
+   persis seperti di browser. Pertama kali, pilih Space Missions, Environmental, atau Explore Manually.`,
+  `Tanpa key pun sudah jalan: citra satelit, pesawat, satelit, gempa, cuaca, kamera publik, radio, peluncuran. Untuk 3D
+   fotorealistis, suara <b>GEV MIC</b>/CHAT, kapal, kebakaran, lalu lintas: klik chip <b>POWER UP</b> di pojok kanan bawah God's
+   Eye View → tempel key → SAVE KEYS. Key disimpan God's Eye View sendiri di file .env foldernya, tidak dikirim ke SHARX.`,
+  `Izin mikrofon dan lokasi diminta lewat dialog izin. Untuk SDR lewat USB, atau bila tampilan terasa berat, tekan
+   <b>BROWSER ↗</b>: server yang sama terbuka di Chrome/Edge.`,
+  `<b>PERBARUI</b> mengambil versi terbaru; key, cache (.gev-cache) dan log (.gev-logs) tetap. Menutup SHARX ikut menutup God's
+   Eye View yang dijalankan dari tab ini.`,
+];
+
+const STEPS_PHONE = (s) => [
+  `<b>PASANG</b> (sekali, butuh internet): HP mengunduh God's Eye View resmi dari GitHub (±60 MB), lalu <code>npm ci</code>
+   memasang dependensinya persis dari package-lock (±200 MB diunduh, ±500 MB di penyimpanan HP) dan pemeriksaan resminya
+   dijalankan. Semuanya memakai Node.js dan esbuild yang ada di dalam aplikasi.`,
+  `<b>JALANKAN</b>: server God's Eye View (<code>npm run dev</code>) berjalan di HP ini (127.0.0.1:${s.port}) dan langsung
+   terbuka layar penuh. Pemuatan pertama bisa satu-dua menit. ✕ TUTUP atau tombol Kembali kembali ke SHARX tanpa
+   mematikan servernya; <b>BUKA</b> menampilkannya lagi.`,
+  `Tanpa key pun sudah jalan. Untuk 3D fotorealistis, suara <b>GEV MIC</b>/CHAT, kapal, kebakaran, lalu lintas: chip
+   <b>POWER UP</b> di God's Eye View → tempel key → SAVE KEYS. Key disimpan God's Eye View di penyimpanan aplikasi, tidak
+   dikirim ke SHARX. Mikrofon (GEV MIC) memakai izin mikrofon SHARX; selama God's Eye View tampil, mikrofon JARVIS dijeda.`,
+  `<b>CHROME ↗</b> membuka server yang sama di Chrome, untuk yang tidak ada di WebView aplikasi: SDR lewat USB-OTG (WebUSB),
+   izin lokasi, dan menyimpan file ekspor adegan. Biarkan SHARX tetap berjalan selama memakai Chrome.`,
+  `<b>■ HENTIKAN</b> bila tidak dipakai (globe 3D memakai baterai dan data). <b>PERBARUI</b> mengambil versi terbaru; key,
+   cache dan log tetap.`,
+];
+
 function render(s) {
   const job = s.job;
   const installing = job?.state === 'running';
@@ -174,6 +222,7 @@ function render(s) {
   const online = server.state === 'online';
   const external = online && !running;
   const node = s.node || {};
+  const noNode = node.level === 'missing' || node.level === 'error';
 
   el('install').textContent = s.installed ? 'PERBARUI' : 'PASANG';
   el('install').hidden = installing || running;
@@ -184,7 +233,7 @@ function render(s) {
   if (installing) chip(`MEMASANG · ${job.step.toUpperCase()}`, 'busy');
   else if (online) chip(external ? 'AKTIF · DI LUAR SHARX' : proc.lan ? 'AKTIF · DIBAGIKAN' : 'AKTIF', 'on');
   else if (running) chip('MEMULAI…', 'busy');
-  else if (node.level === 'missing' || node.level === 'error') chip('BUTUH NODE.JS', 'off');
+  else if (noNode) chip(onPhone() ? 'TIDAK BISA DI HP INI' : 'BUTUH NODE.JS', 'off');
   else if (s.installed) chip('SIAP', '');
   else chip('BELUM TERPASANG', 'off');
 
@@ -192,39 +241,31 @@ function render(s) {
   const rows = [
     ['God\'s Eye View', inst ? `${inst.version ? `v${inst.version} · ` : ''}${inst.commit ? `commit ${inst.commit.slice(0, 7)} · ` : ''}${when(inst.installedAt)}${inst.setupOk ? '' : ' · pemasangan belum selesai'}` : 'belum terpasang'],
     ['Node.js', node.version ? `${node.version} — ${node.summary}` : node.summary || '…'],
+    ...(onPhone() ? [['esbuild', s.runtime?.esbuild ? `${s.runtime.esbuild} (bawaan aplikasi)` : '–']] : []),
     ['Folder', s.folder],
     ['Proses', running ? `berjalan · pid ${proc.pid}${proc.lan ? ' · dibagikan di jaringan lokal' : ''}` : proc.state === 'exited' ? `berhenti (exit ${proc.exitCode ?? '?'}) · ${when(proc.exited)}` : external ? 'dijalankan di luar SHARX' : 'tidak berjalan'],
     ['Server', online ? bare(server.url) : server.state === 'other' ? (server.detail || `port ${s.port} dipakai program lain`) : 'belum aktif'],
   ];
   if (job?.state === 'failed' || job?.state === 'canceled') rows.splice(1, 0, ['Pemasangan', job.error || job.state]);
   el('facts').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
-  el('advice').innerHTML = node.level === 'missing' || node.level === 'error'
-    ? `<b>Node.js dibutuhkan.</b> Pasang <b>Node.js 24 LTS</b> dari <a href="${NODE}" target="_blank" rel="noopener">nodejs.org</a>
-       (biarkan "Add to PATH" tercentang), tutup lalu buka lagi SHARX, kemudian tekan PASANG. SHARX tidak memasang Node.js sendiri.`
-    : node.advisory ? esc(node.advisory) : '';
+  el('advice').innerHTML = onPhone()
+    ? (noNode ? `<b>God's Eye View tidak bisa berjalan di HP ini.</b> ${esc(node.advisory || node.summary || '')}` : '')
+    : noNode
+      ? `<b>Node.js dibutuhkan.</b> Pasang <b>Node.js 24 LTS</b> dari <a href="${NODE}" target="_blank" rel="noopener">nodejs.org</a>
+         (biarkan "Add to PATH" tercentang), tutup lalu buka lagi SHARX, kemudian tekan PASANG. SHARX tidak memasang Node.js sendiri.`
+      : node.advisory ? esc(node.advisory) : '';
 
-  const lanBox = el('lan');
-  if (document.activeElement !== lanBox && !lanBox.disabled) lanBox.checked = !!s.lan;
-  el('lanchip').textContent = proc.lan && online ? '· AKTIF' : s.lan ? '· DIPILIH' : '';
-  el('lanchip').className = proc.lan && online ? 'up' : '';
-  el('laninfo').innerHTML = proc.lan && online && server.lanUrl
-    ? `Alamat untuk HP: <b>${esc(bare(server.lanUrl))}</b> — isi di tab GOD'S EYE aplikasi SHARX Android (HP dan PC di Wi-Fi yang sama).`
-    : s.lan ? 'Berlaku saat God\'s Eye View dijalankan dari tab ini.' : 'Mati: God\'s Eye View hanya bisa dibuka dari PC ini (bawaan God\'s Eye View).';
+  if (!onPhone()) {
+    const lanBox = el('lan');
+    if (document.activeElement !== lanBox && !lanBox.disabled) lanBox.checked = !!s.lan;
+    el('lanchip').textContent = proc.lan && online ? '· AKTIF' : s.lan ? '· DIPILIH' : '';
+    el('lanchip').className = proc.lan && online ? 'up' : '';
+    el('laninfo').innerHTML = proc.lan && online && server.lanUrl
+      ? `Alamat di jaringan lokal: <b>${esc(bare(server.lanUrl))}</b> (perangkat lain di Wi-Fi yang sama).`
+      : s.lan ? 'Berlaku saat God\'s Eye View dijalankan dari tab ini.' : 'Mati: God\'s Eye View hanya bisa dibuka dari PC ini (bawaan God\'s Eye View).';
+  }
 
-  el('steps').innerHTML = [
-    `<b>PASANG</b> (sekali, butuh Node.js 24 LTS): SHARX mengunduh God's Eye View resmi dari GitHub, menjalankan
-     <code>npm ci</code> (dependensi persis dari package-lock, ±500 MB) lalu pemeriksaan resminya <code>npm run doctor</code>.`,
-    `<b>JALANKAN</b>: servernya (<code>npm run dev</code>) berjalan hanya di PC ini (localhost:${s.port}) dan tampil di kanan,
-     persis seperti di browser. Pertama kali, pilih Space Missions, Environmental, atau Explore Manually.`,
-    `Tanpa key pun sudah jalan: citra satelit, pesawat, satelit, gempa, cuaca, kamera publik, radio, peluncuran. Untuk 3D
-     fotorealistis, suara <b>GEV MIC</b>/CHAT, kapal, kebakaran, lalu lintas: klik chip <b>POWER UP</b> di pojok kanan bawah God's
-     Eye View → tempel key → SAVE KEYS. Key disimpan God's Eye View sendiri di file .env foldernya, tidak dikirim ke SHARX.`,
-    `Izin mikrofon dan lokasi diminta lewat dialog izin. Untuk SDR lewat USB, atau bila tampilan terasa berat, tekan
-     <b>BROWSER ↗</b>: server yang sama terbuka di Chrome/Edge.`,
-    `<b>HP Android</b>: centang BAGIKAN KE HP di atas, lalu buka tab GOD'S EYE di aplikasi SHARX Android.`,
-    `<b>PERBARUI</b> mengambil versi terbaru; key, cache (.gev-cache) dan log (.gev-logs) tetap. Menutup SHARX ikut menutup God's
-     Eye View yang dijalankan dari tab ini.`,
-  ].map((t) => `<li>${t}</li>`).join('');
+  el('steps').innerHTML = (onPhone() ? STEPS_PHONE(s) : STEPS_PC(s)).map((t) => `<li>${t}</li>`).join('');
 
   if (s.log?.length) {
     const log = el('log');
@@ -235,10 +276,19 @@ function render(s) {
   }
   seq = s.logSeq ?? seq;
 
-  const open = el('open');
-  open.hidden = !online;
-  if (online) open.href = server.url;
-  el('where').textContent = online ? `${external ? 'di PC ini, dijalankan di luar SHARX' : 'di PC ini'} · ${bare(server.url)}` : '';
+  if (onPhone()) {
+    el('chrome').hidden = !online;
+    if (online && autoOpen) {
+      autoOpen = false;
+      phone().open(server.url);
+    }
+  } else {
+    const open = el('open');
+    open.hidden = !online;
+    if (online) open.href = server.url;
+  }
+  const here = onPhone() ? 'di HP ini' : 'di PC ini';
+  el('where').textContent = online ? `${external ? `${here}, dijalankan di luar SHARX` : here} · ${bare(server.url)}` : '';
   stage(s);
   sync();
 }
@@ -249,10 +299,19 @@ function stage(s) {
   const running = s.process?.state === 'running' || s.process?.state === 'stopping';
   const online = s.server?.state === 'online';
   const node = s.node || {};
+  const noNode = node.level === 'missing' || node.level === 'error';
   if (online && mode === 'desktop' && native) {
     box.innerHTML = viewState.startsWith('failed') || viewState === 'crashed'
       ? `<b>God's Eye View tidak termuat (${esc(viewState.replace(/^failed ?/, '') || 'tampilan berhenti')}).</b><br>Tekan ⟳ MUAT ULANG.`
       : '<b>God\'s Eye View tampil di sini.</b><br><span class="dim">Tersembunyi sementara saat jendela atau menu SHARX menutupi area ini.</span>';
+    return;
+  }
+  if (online && onPhone()) {
+    box.innerHTML = `<b>God's Eye View berjalan di HP ini (${esc(bare(s.server.url))}).</b>
+      <p>Tampil layar penuh di atas SHARX sebagai halaman penuh, seperti di browser. CHROME ↗ membuka server yang sama di
+      Chrome, untuk SDR lewat USB, izin lokasi, dan menyimpan file ekspor.</p>
+      <div class="ge-actions ge-center"><button class="btn-primary ge-big" data-ge="view">BUKA GOD'S EYE VIEW</button>
+      <button class="btn ge-big" data-ge="chrome2">CHROME ↗</button></div>`;
     return;
   }
   if (online) {
@@ -265,14 +324,17 @@ function stage(s) {
   box.innerHTML = s.server?.state === 'other'
     ? `<b>${esc(s.server.detail || `Port ${s.port} dipakai program lain.`)}</b><br>Tutup program itu, lalu jalankan God's Eye View.`
     : running
-      ? '<b>God\'s Eye View sedang dimulai…</b><br>Server Vite-nya siap dalam beberapa detik; pemuatan pertama bisa sampai satu menit.'
+      ? `<b>God's Eye View sedang dimulai…</b><br>Server Vite-nya siap dalam beberapa detik; pemuatan pertama bisa sampai
+         ${onPhone() ? 'satu-dua menit di HP' : 'satu menit'}.`
       : installing
         ? `<b>Memasang God's Eye View…</b><br>Lihat log di kiri. Langkah sekarang: ${esc(s.job.step)}.`
-        : node.level === 'missing' || node.level === 'error'
-          ? `<b>Butuh Node.js 24 LTS.</b><br>Pasang dari <a href="${NODE}" target="_blank" rel="noopener">nodejs.org</a>, buka lagi SHARX, lalu tekan PASANG.`
+        : noNode
+          ? (onPhone()
+            ? `<b>God's Eye View tidak bisa berjalan di HP ini.</b><br>${esc(node.advisory || node.summary || '')}`
+            : `<b>Butuh Node.js 24 LTS.</b><br>Pasang dari <a href="${NODE}" target="_blank" rel="noopener">nodejs.org</a>, buka lagi SHARX, lalu tekan PASANG.`)
           : s.installed
             ? '<b>God\'s Eye View belum berjalan.</b><br>Tekan ▶ JALANKAN.'
-            : '<b>God\'s Eye View belum terpasang.</b><br>Tekan PASANG (sekali).';
+            : `<b>God's Eye View belum terpasang.</b><br>Tekan PASANG (sekali${onPhone() ? '; butuh internet' : ''}).`;
 }
 
 // ------------------------------------------------------------------ the SHARX window's view (desktop)
@@ -340,88 +402,12 @@ function watchSurface() {
   setInterval(() => { if (shown || active()) sync(); }, 250);
 }
 
-// ------------------------------------------------------------------ Android: the PC's God's Eye View over Wi-Fi
-
-/** "192.168.1.5", "192.168.1.5:4173" or a pasted "http://192.168.1.5:4173/" → its URL; only addresses of a home
- *  network, a private VPN (100.64.0.0/10, e.g. Tailscale) or link-local. */
-function pcUrl(text) {
-  const m = /^(?:https?:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\/?$/.exec(String(text || '').trim());
-  if (!m) return null;
-  const b = m[1].split('.').map(Number);
-  const port = m[2] ? Number(m[2]) : PORT;
-  if (b.some((x) => x > 255) || port < 1 || port > 65535) return null;
-  const ok = b[0] === 10 || (b[0] === 172 && b[1] >= 16 && b[1] <= 31) || (b[0] === 192 && b[1] === 168)
-    || (b[0] === 100 && b[1] >= 64 && b[1] <= 127) || (b[0] === 169 && b[1] === 254);
-  return ok ? `http://${m[1]}:${port}/` : null;
-}
-
-function buildPhone() {
-  root.innerHTML = `
-    <div class="ge ge-phone">
-      <div class="panel ge-side">
-        <div class="panel-head"><span class="diamond">◆</span> GOD'S EYE VIEW<span class="right"><span class="ge-chip" data-ge="chip">HP</span></span></div>
-        <div class="ge-body">
-          <p class="ge-about">Globe 3D dunia nyata dari sinyal publik — pesawat, kapal, satelit, cuaca, kamera publik, radio — memakai
-            aplikasi resmi <a href="${SOURCE}" target="_blank" rel="noopener">God's Eye View</a>. Aplikasi ini butuh Node.js, jadi
-            berjalan di PC (tab GOD'S EYE di SHARX desktop); HP membuka God's Eye View di PC itu lewat Wi-Fi, layar penuh, dengan
-            fitur yang sama.</p>
-          <form class="ge-form" data-ge="pcform" autocomplete="off">
-            <label>ALAMAT PC <input data-ge="pc" inputmode="url" placeholder="192.168.1.5:${PORT}" spellcheck="false"></label>
-            <button class="btn-primary" type="submit">BUKA</button>
-          </form>
-          <div class="ge-note" data-ge="pcinfo"></div>
-          <ol class="ge-steps">
-            <li>Di PC: SHARX → tab <b>GOD'S EYE</b> → <b>PASANG</b> (sekali, butuh Node.js 24 LTS) → centang <b>BAGIKAN KE HP</b>
-              → <b>JALANKAN</b>. Di sana tertulis <b>Alamat untuk HP</b>.</li>
-            <li>HP dan PC di Wi-Fi yang sama; isi alamat itu di atas lalu tekan <b>BUKA</b>. Tombol ✕ TUTUP (atau Kembali)
-              menutupnya lagi.</li>
-            <li>Lewat Wi-Fi, browser HP hanya mengizinkan mikrofon (GEV MIC), lokasi, dan SDR USB di alamat aman, jadi tiga fitur
-              itu dipakai dari PC; di HP gunakan <b>CHAT</b> (ketik) untuk bertanya ke AI-nya. Key diatur dari PC (POWER UP);
-              God's Eye View tidak menerima pengaturan key dari perangkat lain.</li>
-          </ol>
-          ${DISCLAIMER}
-          ${CREDIT}
-        </div>
-      </div>
-    </div>`;
-  const saved = store.get(STORE_PC);
-  if (saved) el('pc').value = saved;
-  el('pcform').addEventListener('submit', (e) => {
-    e.preventDefault();
-    openOnPhone();
-  });
-}
-
-async function openOnPhone() {
-  const url = pcUrl(el('pc').value);
-  const info = el('pcinfo');
-  if (!url) {
-    info.innerHTML = '<b>Alamat tidak valid.</b> Isi alamat jaringan lokal PC, mis. 192.168.1.5:4173 (tertulis di tab GOD\'S EYE di PC).';
-    return;
-  }
-  store.set(STORE_PC, bare(url));
-  info.textContent = `Menghubungi ${bare(url)} …`;
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 6000);
-  try {
-    await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: ctl.signal }); // reachability only (an opaque answer)
-  } catch {
-    info.innerHTML = `<b>PC ${esc(bare(url))} tidak menjawab.</b> Pastikan God's Eye View berjalan di PC dengan BAGIKAN KE HP
-      aktif, HP dan PC di Wi-Fi yang sama, dan firewall Windows mengizinkan Node.js di jaringan Private.`;
-    return;
-  } finally {
-    clearTimeout(t);
-  }
-  info.textContent = `Membuka God's Eye View di ${bare(url)} …`;
-  phone().open(url);
-}
-
 // ------------------------------------------------------------------ refresh
 
 async function refresh() {
   clearTimeout(timer);
   timer = null;
-  if (!active() || mode === 'phone') return;
+  if (!active()) return;
   let delay = 4000;
   try {
     status = await call(`status?after=${seq}`);
@@ -439,15 +425,10 @@ async function refresh() {
 export default {
   init() {
     root = $('#tab-godseye');
-    if (phone()?.available?.()) {
-      mode = 'phone';
-      buildPhone();
-      return;
-    }
-    mode = host ? 'desktop' : 'browser';
+    mode = phone()?.available?.() ? 'phone' : host ? 'desktop' : 'browser';
     build();
     el('empty').innerHTML = '<b>Memuat…</b>';
-    if (host) watchSurface();
+    if (mode === 'desktop') watchSurface();
   },
   show() {
     refresh();
