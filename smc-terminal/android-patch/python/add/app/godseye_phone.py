@@ -484,19 +484,21 @@ class Service:
             url = os.environ.get('SHARX_GODSEYE_ARCHIVE') or ARCHIVE
             self.step('download', f"Mengunduh God's Eye View dari {url} …")
             archive = self.root / 'download.zip'
-            self.download(url, archive)
-            self.check_cancel()
+            try:
+                self.download(url, archive)
+                self.check_cancel()
 
-            self.step('extract', 'Membuka arsip …')
-            prefix, names, forced = self.read_archive(archive, runtime)
-            commit, files, version = self.extract(archive, prefix, names)
-            archive.unlink(missing_ok=True)
+                self.step('extract', 'Membuka arsip …')
+                prefix, names, forced = self.read_archive(archive, runtime)
+                commit, files, version = self.extract(archive, prefix, names)
+            finally:  # ±60 MB of the app's storage: also when the archive is refused or the install is canceled
+                archive.unlink(missing_ok=True)
             self.line(f"{len(files)} file God's Eye View {version or ''}{f' (commit {commit[:7]})' if commit else ''} di {self.app}")
             base = dict(commit=commit, version=version, installedAt=_now(), nodeVersion=runtime['node'], archive=url, files=files)
             self.write_manifest(dict(base, setupOk=False))
 
-            self.step('deps', "npm ci: memasang dependensi persis sesuai package-lock.json God's Eye View (beberapa menit, "
-                              '±200 MB diunduh, ±500 MB di penyimpanan) …')
+            self.step('deps', "npm ci: memasang dependensi persis sesuai package-lock.json God's Eye View (beberapa menit; "
+                              '±100 MB diunduh, ±600 MB di penyimpanan bersama cache npm) …')
             for key, entry in forced:
                 self.line(f"  {_package(key)} {entry.get('version') or ''}: package.json-nya hanya menyebut {_systems(entry)} — "
                           f"Linux disebut, Android (Linux juga; Node.js menamainya '{runtime['os']}') tidak. npm ci memakai "
@@ -537,23 +539,31 @@ class Service:
         request = urllib.request.Request(url, headers={'User-Agent': 'SHARX-INVEST'})
         done, report = 0, 4 << 20
         part = target.with_suffix('.part')
-        with urllib.request.urlopen(request, timeout=60) as response, open(part, 'wb') as f:
-            size = response.headers.get('Content-Length')
-            if size and int(size) > MAX_ARCHIVE:
-                raise Conflict(f"Arsip God's Eye View lebih besar dari {MAX_ARCHIVE >> 20} MB; unduhan dihentikan.")
-            while True:
-                self.check_cancel()
-                chunk = response.read(1 << 16)
-                if not chunk:
-                    break
-                done += len(chunk)
-                if done > MAX_ARCHIVE:
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response, open(part, 'wb') as f:
+                size = (response.headers.get('Content-Length') or '').strip()
+                expected = int(size) if size.isdigit() else None
+                if expected is not None and expected > MAX_ARCHIVE:
                     raise Conflict(f"Arsip God's Eye View lebih besar dari {MAX_ARCHIVE >> 20} MB; unduhan dihentikan.")
-                f.write(chunk)
-                if done >= report:
-                    self.line(f'  {done / 1048576:.1f} MB')
-                    report += 4 << 20
-        os.replace(part, target)
+                while True:
+                    self.check_cancel()
+                    chunk = response.read(1 << 16)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    if done > MAX_ARCHIVE:
+                        raise Conflict(f"Arsip God's Eye View lebih besar dari {MAX_ARCHIVE >> 20} MB; unduhan dihentikan.")
+                    f.write(chunk)
+                    if done >= report:
+                        self.line(f'  {done / 1048576:.1f} MB')
+                        report += 4 << 20
+            # http.client ends a body cut short without an error when the server named its length
+            if expected is not None and done != expected:
+                raise Conflict(f"Unduhan God's Eye View terputus ({done // 1024} dari {expected // 1024} KB). Periksa koneksi "
+                               'internet lalu tekan PASANG lagi.')
+            os.replace(part, target)
+        finally:  # a broken or canceled download leaves nothing behind
+            part.unlink(missing_ok=True)
         self.line(f'Terunduh {done / 1024:.0f} KB.')
 
     def read_archive(self, archive: Path, runtime: dict) -> tuple[str, list[zipfile.ZipInfo], list[tuple[str, dict]]]:
@@ -595,45 +605,47 @@ class Service:
         if staging.exists():
             shutil.rmtree(staging)
         staging.mkdir(parents=True)
-        stage_root = staging.resolve()
-        files: list[str] = []
-        total = 0
-        with zipfile.ZipFile(archive) as z:
-            for item in names:
-                self.check_cancel()
-                if not item.filename.startswith(prefix):
-                    raise Conflict("Arsip God's Eye View berisi file di luar folder proyek.")
-                relative = item.filename[len(prefix):]
-                if not relative or relative.endswith('/'):
-                    continue
-                target = (staging / relative).resolve()
-                if '\0' in relative or relative.startswith('/') or ':' in relative or not target.is_relative_to(stage_root):
-                    raise Conflict(f"Arsip God's Eye View berisi path tidak aman: {relative}")
-                total += item.file_size
-                if total > MAX_EXTRACTED:
-                    raise Conflict("Isi arsip God's Eye View terlalu besar.")
+        try:
+            stage_root = staging.resolve()
+            files: list[str] = []
+            total = 0
+            with zipfile.ZipFile(archive) as z:
+                for item in names:
+                    self.check_cancel()
+                    if not item.filename.startswith(prefix):
+                        raise Conflict("Arsip God's Eye View berisi file di luar folder proyek.")
+                    relative = item.filename[len(prefix):]
+                    if not relative or relative.endswith('/'):
+                        continue
+                    target = (staging / relative).resolve()
+                    if '\0' in relative or relative.startswith('/') or ':' in relative or not target.is_relative_to(stage_root):
+                        raise Conflict(f"Arsip God's Eye View berisi path tidak aman: {relative}")
+                    total += item.file_size
+                    if total > MAX_EXTRACTED:
+                        raise Conflict("Isi arsip God's Eye View terlalu besar.")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(item) as src, open(target, 'wb') as dst:
+                        shutil.copyfileobj(src, dst, 1 << 16)
+                    files.append(relative)
+                comment = z.comment.decode('ascii', 'replace').strip()
+            missing = [name for name in REQUIRED if name not in files]
+            if missing:
+                raise Conflict(f"Arsip ini bukan God's Eye View ({missing[0]} tidak ada).")
+            previous = set((self.manifest() or {}).get('files') or [])
+            app_root = self.app
+            app_root.mkdir(parents=True, exist_ok=True)
+            for relative in files:
+                target = app_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(item) as src, open(target, 'wb') as dst:
-                    shutil.copyfileobj(src, dst, 1 << 16)
-                files.append(relative)
-            comment = z.comment.decode('ascii', 'replace').strip()
-        missing = [name for name in REQUIRED if name not in files]
-        if missing:
-            raise Conflict(f"Arsip ini bukan God's Eye View ({missing[0]} tidak ada).")
-        previous = set((self.manifest() or {}).get('files') or [])
-        app_root = self.app
-        app_root.mkdir(parents=True, exist_ok=True)
-        for relative in files:
-            target = app_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(staging / relative, target)
-        current = set(files)
-        for stale in sorted(previous - current):
-            path = (app_root / stale).resolve()
-            if path.is_relative_to(app_root.resolve()) and path.is_file():
-                path.unlink()
-                self.line(f"  dihapus (tidak ada lagi di God's Eye View): {stale}")
-        shutil.rmtree(staging, ignore_errors=True)
+                os.replace(staging / relative, target)
+            current = set(files)
+            for stale in sorted(previous - current):
+                path = (app_root / stale).resolve()
+                if path.is_relative_to(app_root.resolve()) and path.is_file():
+                    path.unlink()
+                    self.line(f"  dihapus (tidak ada lagi di God's Eye View): {stale}")
+        finally:  # the unpacked copy: also when the archive is refused halfway or the install is canceled
+            shutil.rmtree(staging, ignore_errors=True)
         try:
             version = json.loads((app_root / 'package.json').read_text(encoding='utf-8')).get('version')
         except (OSError, ValueError):

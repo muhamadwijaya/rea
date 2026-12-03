@@ -51,6 +51,7 @@ cp "$here/assets/reader/extract.js" "$work/raw/assets/reader/extract.js"
 #    client)
 mkdir -p "$work/add" "$work/wheels"
 cp -r "$here/python/add/." "$work/add/"
+find "$work/add" -name __pycache__ -prune -exec rm -rf {} +  # bytecode of a local Python run is not part of the APK
 # STRATEGI BARU (institutional strategy, karidasd/forex-institutional-scalper) and the strategy setting: the desktop
 # engine's own modules, unchanged
 cp "$here/../engine/app/institutional.py" "$here/../engine/app/strategy.py" "$here/../engine/app/spoken.py" \
