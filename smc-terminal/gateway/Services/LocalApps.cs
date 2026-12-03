@@ -43,29 +43,36 @@ public static class RepoArchive
         }
         var part = target + ".part";
         long done = 0;
-        await using (var source = await response.Content.ReadAsStreamAsync(timeout.Token))
-        await using (var file = File.Create(part))
+        try
         {
-            var buffer = new byte[81920];
-            var step = Math.Max(1L << 20, limits.MaxArchiveBytes / 100);
-            var report = step;
-            int read;
-            while ((read = await source.ReadAsync(buffer, timeout.Token)) > 0)
+            await using (var source = await response.Content.ReadAsStreamAsync(timeout.Token))
+            await using (var file = File.Create(part))
             {
-                done += read;
-                if (done > limits.MaxArchiveBytes)
+                var buffer = new byte[81920];
+                var step = Math.Max(1L << 20, limits.MaxArchiveBytes / 100);
+                var report = step;
+                int read;
+                while ((read = await source.ReadAsync(buffer, timeout.Token)) > 0)
                 {
-                    throw new LocalAppException(tooLarge);
-                }
-                await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
-                if (done >= report)
-                {
-                    line($"  {done / 1048576.0:0.0} MB");
-                    report += step;
+                    done += read;
+                    if (done > limits.MaxArchiveBytes)
+                    {
+                        throw new LocalAppException(tooLarge);
+                    }
+                    await file.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
+                    if (done >= report)
+                    {
+                        line($"  {done / 1048576.0:0.0} MB");
+                        report += step;
+                    }
                 }
             }
+            File.Move(part, target, overwrite: true);
         }
-        File.Move(part, target, overwrite: true);
+        finally
+        {
+            DeleteFile(part); // a broken or canceled download leaves nothing behind
+        }
         line($"Terunduh {done / 1024.0:0} KB.");
     }
 
@@ -84,6 +91,20 @@ public static class RepoArchive
             Directory.Delete(staging, recursive: true);
         }
         Directory.CreateDirectory(staging);
+        try
+        {
+            return Unpack(zipPath, staging, appDirectory, previous, required, limits, label, line, ct);
+        }
+        finally
+        {
+            DeleteDirectory(staging); // the unpacked copy: also when the archive is refused or the install is canceled
+        }
+    }
+
+    private static (string? Commit, List<string> Files) Unpack(string zipPath, string staging, string appDirectory,
+        IReadOnlyCollection<string> previous, IReadOnlyList<string> required, ArchiveLimits limits, string label,
+        Action<string?> line, CancellationToken ct)
+    {
         var stagingRoot = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
         var files = new List<string>();
         using (var archive = ZipFile.OpenRead(zipPath))
@@ -150,8 +171,38 @@ public static class RepoArchive
                 line($"  dihapus (tidak ada lagi di {label}): {stale}");
             }
         }
-        Directory.Delete(staging, recursive: true);
         return (commit, files);
+    }
+
+    /// <summary>Removes a file this code downloaded, if it is there. A file still in use (an antivirus scan) stays; the next
+    /// download writes over it.</summary>
+    public static void DeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>Removes a folder this code unpacked, if it is there. One still in use stays; the next install empties it first.</summary>
+    private static void DeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>The full path of an archive-relative path inside <paramref name="root"/>, or null when it would leave it.</summary>

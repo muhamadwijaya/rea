@@ -360,12 +360,20 @@ public sealed class GodsEyeService(GodsEyeOptions options, IHttpClientFactory ht
 
             Step("download", $"Mengunduh God's Eye View dari {options.Archive} …");
             var zip = Path.Combine(options.Root, "download.zip");
-            await RepoArchive.DownloadAsync(http.CreateClient(HttpName), options.Archive, zip, Limits, "God's Eye View", Line, ct);
+            string? commit;
+            List<string> files;
+            try
+            {
+                await RepoArchive.DownloadAsync(http.CreateClient(HttpName), options.Archive, zip, Limits, "God's Eye View", Line, ct);
 
-            Step("extract", "Membuka arsip …");
-            var (commit, files) = RepoArchive.Extract(zip, options.StagingDirectory, options.AppDirectory,
-                _manifest.Read()?.Files ?? Array.Empty<string>(), Required, Limits, "God's Eye View", Line, ct);
-            File.Delete(zip);
+                Step("extract", "Membuka arsip …");
+                (commit, files) = RepoArchive.Extract(zip, options.StagingDirectory, options.AppDirectory,
+                    _manifest.Read()?.Files ?? Array.Empty<string>(), Required, Limits, "God's Eye View", Line, ct);
+            }
+            finally
+            {
+                RepoArchive.DeleteFile(zip); // also when the archive is refused or the install is canceled
+            }
             var version = PackageVersion();
             Line($"{files.Count} file God's Eye View {version}{(commit is null ? "" : $" (commit {commit[..7]})")} di {options.AppDirectory}");
             // written before npm ci: a later install still knows which files came from the archive

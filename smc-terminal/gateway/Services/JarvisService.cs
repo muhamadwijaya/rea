@@ -155,13 +155,21 @@ public sealed class JarvisService(JarvisOptions options, IHttpClientFactory http
 
             Step("download", $"Mengunduh Mark LVII dari {options.Archive} …");
             var zip = Path.Combine(options.Root, "download.zip");
-            await RepoArchive.DownloadAsync(http.CreateClient(HttpName), options.Archive, zip, Limits, "Mark LVII", Line, ct);
+            string? commit;
+            List<string> files;
+            try
+            {
+                await RepoArchive.DownloadAsync(http.CreateClient(HttpName), options.Archive, zip, Limits, "Mark LVII", Line, ct);
 
-            Step("extract", "Membuka arsip …");
-            var (commit, files) = RepoArchive.Extract(zip, options.StagingDirectory, options.AppDirectory,
-                ReadManifest()?.Files ?? Array.Empty<string>(), new[] { "main.py", "setup.py", "requirements.txt" }, Limits,
-                "Mark LVII", Line, ct);
-            File.Delete(zip);
+                Step("extract", "Membuka arsip …");
+                (commit, files) = RepoArchive.Extract(zip, options.StagingDirectory, options.AppDirectory,
+                    ReadManifest()?.Files ?? Array.Empty<string>(), new[] { "main.py", "setup.py", "requirements.txt" }, Limits,
+                    "Mark LVII", Line, ct);
+            }
+            finally
+            {
+                RepoArchive.DeleteFile(zip); // also when the archive is refused or the install is canceled
+            }
             Line($"{files.Count} file Mark LVII{(commit is null ? "" : $" (commit {commit[..7]})")} di {options.AppDirectory}");
             // written before setup.py: a later install still knows which files came from the archive
             WriteManifest(new JarvisInstall(commit, DateTimeOffset.Now, python.Path, python.Version, options.Archive.ToString(), false, files));
