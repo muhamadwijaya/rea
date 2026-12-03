@@ -9,12 +9,13 @@
 #
 # JARVIS on the phone bundles the websockets wheel (BSD-3-Clause) from PyPI; its SHA-256 is checked.
 # GOD'S EYE on the phone runs God's Eye View with the Node.js of NODE_ANDROID (the output folder of
-# node/build-node-android.sh) and the official esbuild Android binary from npm (its npm integrity is checked).
+# node/fetch-node-android.sh: Termux's signed nodejs-lts and its libraries) and the official esbuild Android binary from
+# npm (its npm integrity is checked).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 orig="$(realpath "$1")"; ks="$(realpath "$2")"; pass="$(realpath "$3")"; out="$(realpath -m "$4")"
 : "${APKTOOL:?path of apktool jar}" "${BUILD_TOOLS:?Android build-tools dir}" "${ANDROID_JAR:?android.jar of API 35}"
-: "${NODE_ANDROID:?output folder of node/build-node-android.sh}"
+: "${NODE_ANDROID:?output folder of node/fetch-node-android.sh}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 check() { echo "$1  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2" >&2; exit 1; }; }
 
@@ -67,27 +68,37 @@ python3 "$here/repack_app.py" "$work/raw/assets/chaquopy/app.imy" "$work/patched
 cp "$work/app.imy" "$work/raw/assets/chaquopy/app.imy"
 
 # 5) GOD'S EYE on the phone. Android runs only programs that come inside the APK (W^X for apps that target Android 10
-#    and later), so God's Eye View's two programs are native libraries of arm64-v8a: Node.js (libnode.so) and esbuild
-#    (libesbuild.so, the version God's Eye View's lockfile pins; app/godseye_phone.py refuses other versions). npm and
-#    the versions are assets.
+#    and later; the manifest keeps extractNativeLibs=true), so God's Eye View's two programs are native libraries of
+#    arm64-v8a: Node.js (libnode.so, with the libraries it links as libgev_*.so) and esbuild (libesbuild.so, the version
+#    God's Eye View's lockfile pins; app/godseye_phone.py refuses other versions). npm, the versions, the names the
+#    program asks for its libraries by (runtime.json "libs"), where they came from and their licenses are assets.
 ESBUILD_VERSION=0.25.12
 ESBUILD_SHA512=6AAmLG7zwD1Z159jCKPvAxZd4y/VTO0VkprYy+3N2FtJ8+BQWFXU+OxARIwA46c5tdD9SsKGZ/1ocqBS/gAKHg==
-for f in node npm.zip LICENSE version npm-version; do
-  [ -f "$NODE_ANDROID/$f" ] || { echo "missing $NODE_ANDROID/$f: run node/build-node-android.sh first" >&2; exit 1; }
+for f in libnode.so runtime-libs.json npm.zip version npm-version provenance.json licenses/node-LICENSE.txt; do
+  [ -f "$NODE_ANDROID/$f" ] || { echo "missing $NODE_ANDROID/$f: run node/fetch-node-android.sh first" >&2; exit 1; }
 done
-mkdir -p "$work/raw/lib/arm64-v8a" "$work/raw/assets/godseye" "$work/esbuild"
-cp "$NODE_ANDROID/node" "$work/raw/lib/arm64-v8a/libnode.so"
+mkdir -p "$work/raw/lib/arm64-v8a" "$work/raw/assets/godseye/licenses" "$work/esbuild"
+cp "$NODE_ANDROID/libnode.so" "$NODE_ANDROID"/libgev_*.so "$work/raw/lib/arm64-v8a/"
 (cd "$work/esbuild" && npm pack "@esbuild/android-arm64@$ESBUILD_VERSION" "esbuild@$ESBUILD_VERSION" --silent >/dev/null)
 [ "$(openssl dgst -sha512 -binary "$work/esbuild/esbuild-android-arm64-$ESBUILD_VERSION.tgz" | base64 -w0)" = "$ESBUILD_SHA512" ] \
   || { echo "esbuild integrity mismatch" >&2; exit 1; }
 tar xzf "$work/esbuild/esbuild-android-arm64-$ESBUILD_VERSION.tgz" -C "$work/esbuild" package/bin/esbuild
 cp "$work/esbuild/package/bin/esbuild" "$work/raw/lib/arm64-v8a/libesbuild.so"
 tar xzf "$work/esbuild/esbuild-$ESBUILD_VERSION.tgz" -C "$work/esbuild" package/LICENSE.md
-cp "$work/esbuild/package/LICENSE.md" "$work/raw/assets/godseye/ESBUILD-LICENSE.md"
-cp "$NODE_ANDROID/npm.zip" "$work/raw/assets/godseye/npm.zip"
-cp "$NODE_ANDROID/LICENSE" "$work/raw/assets/godseye/NODE-LICENSE.txt"
-printf '{"node":"%s","npm":"%s","esbuild":"%s","abi":"arm64-v8a"}\n' "$(cat "$NODE_ANDROID/version")" \
-  "$(cat "$NODE_ANDROID/npm-version")" "$ESBUILD_VERSION" > "$work/raw/assets/godseye/runtime.json"
+cp "$work/esbuild/package/LICENSE.md" "$work/raw/assets/godseye/licenses/esbuild-LICENSE.md"
+cp "$NODE_ANDROID"/licenses/* "$work/raw/assets/godseye/licenses/"
+cp "$NODE_ANDROID/npm.zip" "$NODE_ANDROID/provenance.json" "$work/raw/assets/godseye/"
+python3 -I - "$NODE_ANDROID" "$ESBUILD_VERSION" "$work/raw/assets/godseye/runtime.json" <<'PY'
+import json, sys
+from pathlib import Path
+source, esbuild, target = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+libs = json.loads((source / 'runtime-libs.json').read_text())
+missing = [name for name in libs.values() if not (target.parents[2] / 'lib' / 'arm64-v8a' / name).is_file()]
+if missing:
+    sys.exit(f'libraries missing from the APK: {missing}')
+target.write_text(json.dumps({'node': (source / 'version').read_text().strip(), 'npm': (source / 'npm-version').read_text().strip(),
+                              'esbuild': esbuild, 'abi': 'arm64-v8a', 'libs': libs}, separators=(',', ':')) + '\n')
+PY
 
 # 6) ReaderHooks + JarvisHooks + GodsEyeHooks → classes2.dex
 mkdir -p "$work/classes" "$work/dex"

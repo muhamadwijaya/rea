@@ -4,17 +4,23 @@ installed and run by this app itself, unmodified, the way its README runs it: th
 screen (or Chrome does), as a top-level page: God's Eye View refuses to be framed by another page.
 
 Android runs only programs that come inside an app's APK (W^X, for apps that target Android 10 and later), so the
-APK carries the two programs God's Eye View needs as native libraries (lib/arm64-v8a): Node.js (libnode.so, built
-from the official Node.js source with the Android NDK) and esbuild (libesbuild.so, the official @esbuild/android-arm64
-binary of the version God's Eye View's lockfile pins). God's Eye View's esbuild package is pointed at it with its own
-ESBUILD_BINARY_PATH setting. npm (JavaScript) comes from the app's assets. God's Eye View itself and its npm packages
-are downloaded at install time into the app's storage (SHARX_DATA_DIR/godseye); its keys (.env, from its POWER UP
-panel), caches (.gev-cache) and logs (.gev-logs) stay there across updates.
+APK carries the two programs God's Eye View needs as native libraries (lib/arm64-v8a): Node.js (libnode.so, Termux's
+signed nodejs-lts build for Android, with the libraries it links as libgev_*.so; runtime.json names them, and the names
+the program asks for are links to them; see node/fetch-node-android.sh) and esbuild (libesbuild.so, the official
+@esbuild/android-arm64 binary of the version God's Eye View's lockfile pins). God's Eye View's esbuild package is
+pointed at it with its own ESBUILD_BINARY_PATH setting. npm (JavaScript) comes from the app's assets. God's Eye View
+itself and its npm packages are downloaded at install time into the app's storage (SHARX_DATA_DIR/godseye); its keys
+(.env, from its POWER UP panel), caches (.gev-cache) and logs (.gev-logs) stay there across updates.
 
-Two things of `npm run dev` / `npm run doctor` cannot run on Android as such: npm's `.bin` shims start with
-`#!/usr/bin/env node` and /usr/bin/env does not exist there, so the server is started as the program `npm run dev`
-starts (node node_modules/vite/bin/vite.js) and the doctor as its own script (node scripts/setup-doctor.mjs); its
-"npm on PATH" check fails on Android for the same reason and is reported as such.
+What runs differently on Android, and why:
+- npm's `.bin` shims start with `#!/usr/bin/env node` and /usr/bin/env does not exist there, so the server is started
+  as the program `npm run dev` starts (node node_modules/vite/bin/vite.js) and the doctor as its own script (node
+  scripts/setup-doctor.mjs); its "npm on PATH" check fails on Android for the same reason and is reported as such.
+- npm runs install scripts with Android's /system/bin/sh (there is no /bin/sh).
+- Node.js calls Android 'android', and a package that lists the systems it supports by name (os in package.json) and
+  names Linux but not Android stops `npm ci` (EBADPLATFORM). Such a package is installed with `npm ci --force` (npm
+  still picks the optional packages for Android itself) only when it names Linux and this processor, and is then
+  checked to carry no program for a particular system (JavaScript and WebAssembly only); otherwise the install stops.
 """
 
 from __future__ import annotations
@@ -61,6 +67,17 @@ class Conflict(EngineError):
     code = 'conflict'
 
 
+def _package(key: str) -> str:
+    """The package name of a lockfile entry (node_modules/@scope/name)."""
+    return key.rsplit('node_modules/', 1)[-1]
+
+
+def _systems(entry: dict) -> str:
+    parts = [', '.join(map(str, entry[field])) if isinstance(entry.get(field), list) else str(entry[field])
+             for field in ('os', 'cpu', 'libc') if entry.get(field)]
+    return ' / '.join(parts) or '?'
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -99,6 +116,73 @@ def _asset(name: str, target: Path) -> bool:
         return False
 
 
+def _listed(value: str, entries) -> bool:
+    """npm's checkList (npm-install-checks): none of the '!' entries, and one of the others when there are any."""
+    if isinstance(entries, str):
+        entries = [entries]
+    if not isinstance(entries, list):
+        return True
+    if entries == ['any']:
+        return True
+    negated, match = 0, False
+    for entry in map(str, entries):
+        if entry.startswith('!'):
+            negated += 1
+            if value == entry[1:]:
+                return False
+        else:
+            match = match or value == entry
+    return match or negated == len(entries)
+
+
+def platform_mismatches(lock: dict, os_name: str, cpu: str) -> list[tuple[str, dict]]:
+    """The packages `npm ci` installs as required (not optional) whose package.json leaves this system out: npm's own
+    checkPlatform, which stops `npm ci` with EBADPLATFORM (optional packages of another system it skips by itself)."""
+    found = []
+    for key, entry in (lock.get('packages') or {}).items():
+        if not key or not isinstance(entry, dict) or entry.get('optional') or entry.get('link'):
+            continue
+        os_ok = _listed(os_name, entry['os']) if entry.get('os') else True
+        cpu_ok = _listed(cpu, entry['cpu']) if entry.get('cpu') else True
+        libc_ok = not entry.get('libc') or os_name == 'linux'  # npm knows a C library only on Linux (Android: none)
+        if not (os_ok and cpu_ok and libc_ok):
+            found.append((key, entry))
+    return found
+
+
+def linux_listed(entry: dict, cpu: str) -> bool:
+    """A package that names Linux (not merely by leaving it out), this processor and no C library, and does not rule
+    Android out: on Android (a Linux system, which Node.js calls 'android') it is left out only by not being named."""
+    systems = entry.get('os')
+    systems = [systems] if isinstance(systems, str) else systems
+    return isinstance(systems, list) and 'linux' in systems and '!android' not in systems \
+        and (not entry.get('cpu') or _listed(cpu, entry['cpu'])) and not entry.get('libc')
+
+
+NATIVE_SUFFIXES = ('.node', '.so', '.dylib', '.dll', '.exe')
+NATIVE_MAGIC = (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe')
+
+
+def native_files(folder: Path) -> list[str]:
+    """Programs for a particular system in an installed package (not its own node_modules): Node addons, shared
+    libraries, executables (ELF, Mach-O) and node-gyp builds. None of them runs on Android unless built for it."""
+    found = []
+    for path in sorted(folder.rglob('*')):
+        relative = path.relative_to(folder)
+        if 'node_modules' in relative.parts or not path.is_file() or path.is_symlink():
+            continue
+        if path.suffix.lower() in NATIVE_SUFFIXES or path.name == 'binding.gyp':
+            found.append(str(relative))
+            continue
+        try:
+            with open(path, 'rb') as f:
+                if f.read(4) in NATIVE_MAGIC:
+                    found.append(str(relative))
+        except OSError:
+            found.append(str(relative))  # unreadable: not shown to be free of programs
+    return found
+
+
 def classify(version: str) -> tuple[str, str]:
     """The verdict of God's Eye View's setup doctor (scripts/setup-doctor.mjs, classifyNodeVersion)."""
     try:
@@ -130,7 +214,8 @@ class Service:
         self.proc: subprocess.Popen | None = None      # the server
         self.proc_state = dict(state='stopped', pid=None, started=None, exitCode=None, exited=None, lan=False)
         self.server: dict | None = None
-        self.runtime_cache: tuple | None = None   # (program, version, error) of the APK's Node.js
+        self.runtime_cache: tuple | None = None   # (program, (version, os, cpu), error) of the APK's Node.js
+        self.runtime_info: dict = {}               # runtime.json of the APK
         self.log_file = self.root.parent / 'logs' / 'godseye.log'
 
     # ------------------------------------------------------------------ log
@@ -162,14 +247,19 @@ class Service:
         """What the APK carries: Node.js and esbuild in its native library folder, npm and runtime.json (their versions)
         in its assets. runtime.json is read every time; Node.js is asked for its version again only when its program
         changed (an app update) or when `fresh`."""
-        out = dict(ok=False, node=None, esbuild=None, npm=None, level='missing', summary='', detail=None, nodePath=None)
+        out = dict(ok=False, node=None, esbuild=None, npm=None, level='missing', summary='', detail=None, nodePath=None,
+                   os=None, cpu=None)
         info: dict = {}
-        target = self.root / 'runtime.json'
-        if _asset('runtime.json', target):
-            try:
+        # a file of this call's own: the status and the install thread read it at the same time
+        target = self.root / f'.runtime-{threading.get_ident()}-{time.monotonic_ns()}.json'
+        try:
+            if _asset('runtime.json', target):
                 info = json.loads(target.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                info = {}
+        except (OSError, ValueError):
+            info = {}
+        finally:
+            target.unlink(missing_ok=True)
+        self.runtime_info = info
         out.update(esbuild=info.get('esbuild'), npm=info.get('npm'))
         native = _native_dir()
         node = native / 'libnode.so' if native else None
@@ -182,17 +272,20 @@ class Service:
         key = (str(node), node.stat().st_mtime_ns)
         cached = self.runtime_cache
         if fresh or cached is None or cached[0] != key:
-            version, error = '', None
-            try:
-                done = subprocess.run([str(node), '-e', 'process.stdout.write(process.versions.node)'], capture_output=True,
-                                      text=True, timeout=60, env=self.env())
-                version = done.stdout.strip() if done.returncode == 0 else ''
-                if not version:
-                    error = (done.stderr or '').strip()[:200] or f'exit {done.returncode}'
+            facts, error = ('', '', ''), None
+            try:  # the system and processor npm checks packages against: process.platform, process.arch
+                done = subprocess.run([str(node), '-e', "process.stdout.write([process.versions.node, process.platform, "
+                                       "process.arch].join(' '))"], capture_output=True, text=True, timeout=60, env=self.env())
+                words = done.stdout.split() if done.returncode == 0 else []
+                if len(words) == 3:
+                    facts = tuple(words)
+                else:
+                    error = (done.stderr or done.stdout or '').strip()[:200] or f'exit {done.returncode}'
             except (OSError, subprocess.SubprocessError) as e:
                 error = str(e)
-            cached = self.runtime_cache = (key, version, error)
-        version, error = cached[1], cached[2]
+            cached = self.runtime_cache = (key, facts, error)
+        (version, os_name, cpu), error = cached[1], cached[2]
+        out.update(os=os_name or None, cpu=cpu or None)
         if not version:
             out['summary'] = 'Node.js bawaan aplikasi tidak bisa dijalankan'
             out['detail'] = f'Node.js bawaan aplikasi tidak bisa dijalankan: {error}'
@@ -217,6 +310,26 @@ class Service:
         env['PATH'] = str(binary) + os.pathsep + env.get('PATH', '/system/bin')
         if not Path('/bin/sh').exists() and Path('/system/bin/sh').exists():
             env['npm_config_script_shell'] = '/system/bin/sh'  # npm's default /bin/sh does not exist on Android
+        # Node's own list of certificate authorities (the app has no OpenSSL certificate folder of its own)
+        env['NODE_OPTIONS'] = '--use-bundled-ca'
+        libs = self.runtime_info.get('libs') if isinstance(self.runtime_info.get('libs'), dict) else {}
+        if native and libs:
+            # the libraries Node.js needs come in the APK under lib*.so names (Android installs only those); the names the
+            # program asks for (libssl.so.3, …) are links to them, found through LD_LIBRARY_PATH
+            libdir = self.root / 'lib'
+            libdir.mkdir(parents=True, exist_ok=True)
+            for soname, apk_name in libs.items():
+                if not (re.fullmatch(r'lib[\w+.-]+\.so(\.\d+)*', soname) and re.fullmatch(r'lib[\w+-]+\.so', apk_name)):
+                    continue
+                link, target = libdir / soname, native / apk_name
+                try:
+                    if link.is_symlink() and os.readlink(link) != str(target):
+                        link.unlink()
+                    if not link.is_symlink():
+                        link.symlink_to(target)
+                except OSError as e:
+                    log.warning('library link %s: %s', soname, e)
+            env['LD_LIBRARY_PATH'] = str(libdir)
         if native:
             env['ESBUILD_BINARY_PATH'] = str(native / 'libesbuild.so')  # esbuild's own setting for a given binary
             node = native / 'libnode.so'
@@ -375,7 +488,7 @@ class Service:
             self.check_cancel()
 
             self.step('extract', 'Membuka arsip …')
-            prefix, names = self.read_archive(archive, runtime)
+            prefix, names, forced = self.read_archive(archive, runtime)
             commit, files, version = self.extract(archive, prefix, names)
             archive.unlink(missing_ok=True)
             self.line(f"{len(files)} file God's Eye View {version or ''}{f' (commit {commit[:7]})' if commit else ''} di {self.app}")
@@ -384,9 +497,22 @@ class Service:
 
             self.step('deps', "npm ci: memasang dependensi persis sesuai package-lock.json God's Eye View (beberapa menit, "
                               '±200 MB diunduh, ±500 MB di penyimpanan) …')
-            code = self.run_tool([runtime['nodePath'], str(cli), 'ci', '--no-audit', '--no-fund'])
+            for key, entry in forced:
+                self.line(f"  {_package(key)} {entry.get('version') or ''}: package.json-nya hanya menyebut {_systems(entry)} — "
+                          f"Linux disebut, Android (Linux juga; Node.js menamainya '{runtime['os']}') tidak. npm ci memakai "
+                          '--force agar paket wajib ini tetap dipasang; paket opsional tetap dipilih npm untuk HP ini.')
+            code = self.run_tool([runtime['nodePath'], str(cli), 'ci', '--no-audit', '--no-fund'] + (['--force'] if forced else []))
             if code != 0:
                 raise Conflict(f'npm ci gagal (exit {code}). Lihat log; periksa koneksi internet lalu tekan PASANG lagi.')
+            for key, entry in forced:
+                folder = self.app / key
+                programs = native_files(folder) if folder.is_dir() else ['(tidak terpasang)']
+                if programs:
+                    raise Conflict(f"{_package(key)} {entry.get('version') or ''} membawa program untuk sistem lain "
+                                   f"({programs[0]}); program itu tidak berjalan di Android, jadi God's Eye View versi ini "
+                                   'tidak bisa dijalankan di HP ini.')
+                self.line(f'  {_package(key)}: isinya JavaScript/WebAssembly saja (tanpa program untuk sistem tertentu), '
+                          'jadi berjalan di HP ini.')
 
             self.step('doctor', "Pemeriksaan resmi God's Eye View (scripts/setup-doctor.mjs, yang dijalankan npm run doctor) …")
             self.run_tool([runtime['nodePath'], 'scripts/setup-doctor.mjs'])
@@ -430,9 +556,10 @@ class Service:
         os.replace(part, target)
         self.line(f'Terunduh {done / 1024:.0f} KB.')
 
-    def read_archive(self, archive: Path, runtime: dict) -> tuple[str, list[zipfile.ZipInfo]]:
+    def read_archive(self, archive: Path, runtime: dict) -> tuple[str, list[zipfile.ZipInfo], list[tuple[str, dict]]]:
         """Checks the archive before anything of the current install is replaced: one project folder, God's Eye View,
-        and the esbuild version its lockfile pins is the one the APK carries."""
+        the esbuild version its lockfile pins is the one the APK carries, and every package npm ci must install names
+        this system or at least Linux. Returns the packages that name Linux but not Android (npm ci --force)."""
         with zipfile.ZipFile(archive) as z:
             names = z.infolist()
             if not names or len(names) > MAX_ENTRIES:
@@ -453,7 +580,15 @@ class Service:
                 raise Conflict(f"God's Eye View versi ini memakai esbuild {pinned}, sedangkan aplikasi SHARX ini membawa esbuild "
                                f"{runtime['esbuild']}. Android hanya menjalankan program yang ada di dalam APK, jadi versi ini "
                                'butuh APK SHARX yang lebih baru. Pemasangan yang ada tidak diubah.')
-        return prefix, names
+            os_name, cpu = runtime.get('os') or '', runtime.get('cpu') or ''
+            mismatched = platform_mismatches(lock, os_name, cpu)
+            blocked = [(key, entry) for key, entry in mismatched if not linux_listed(entry, cpu)]
+            if blocked:
+                key, entry = blocked[0]
+                raise Conflict(f"God's Eye View versi ini butuh paket {_package(key)} {entry.get('version') or ''}, yang menurut "
+                               f"package.json-nya hanya untuk {_systems(entry)}; paket itu tidak bisa dipasang di HP ini "
+                               f'({os_name}/{cpu}). Pemasangan yang ada tidak diubah.')
+        return prefix, names, mismatched
 
     def extract(self, archive: Path, prefix: str, names: list[zipfile.ZipInfo]) -> tuple[str | None, list[str], str | None]:
         staging = self.root / 'app.new'
