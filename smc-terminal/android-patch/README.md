@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix22 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung, GOD'S EYE)
+# SHARX INVEST Android — patch Fix10–Fix23 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung, GOD'S EYE)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.22** (Fix22; Fix21 = .21, Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.23** (Fix23; Fix22 = .22, Fix21 = .21, Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -292,22 +292,57 @@ Menggantikan Fix22, yang membuka God's Eye View dari PC lewat Wi-Fi. Rincian fit
 
 1. **God's Eye View dijalankan oleh HP sendiri** (`python/add/app/godseye_phone.py`, rute `/api/godseye/*` di
    `android_gateway.py.diff`, tab `godseye.js` yang sama dengan desktop):
-   - PASANG: arsip resmi dari GitHub (±60 MB), lalu `npm ci` dengan npm bawaan aplikasi (±200 MB diunduh, ±500 MB di
-     penyimpanan aplikasi), lalu pemeriksaan resminya `scripts/setup-doctor.mjs` (yang dijalankan `npm run doctor`).
+   - PASANG: arsip resmi dari GitHub (±60 MB), lalu `npm ci` dengan npm bawaan aplikasi (±100 MB diunduh), lalu
+     pemeriksaan resminya `scripts/setup-doctor.mjs` (yang dijalankan `npm run doctor`). Arsip, unduhan yang terputus dan
+     salinan yang belum jadi dihapus juga saat pemasangan gagal, ditolak atau dibatalkan. Unduhan yang terputus dilaporkan
+     sebagai terputus, bukan dianggap arsip yang utuh.
    - JALANKAN: servernya (`node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4173 --strictPort`, program yang
      dijalankan `npm run dev`) lalu God's Eye View terbuka layar penuh sendiri. HENTIKAN, BATALKAN, PERBARUI dan log sama
      seperti di desktop. Key (`.env` dari POWER UP), cache dan log tetap saat PERBARUI.
    - Mengapa tidak lewat `npm run dev`/`npm run doctor` persis: shim `.bin` npm memakai `#!/usr/bin/env node`, dan
      `/usr/bin/env` tidak ada di Android. Programnya sama; pemeriksaan "npm di PATH" pada doctor memang gagal di Android
      dan dicatat di log.
-2. **Program di dalam APK** (`build.sh` langkah 5, `node/build-node-android.sh`):
-   - Android (target SDK 29+) hanya menjalankan program yang ada di dalam APK, bukan dari penyimpanan aplikasi. Jadi
-     Node.js 24.23.0 (`lib/arm64-v8a/libnode.so`, dibangun dari source resmi nodejs.org dengan Android NDK r28c, API 26,
-     halaman 16 KB) dan esbuild 0.25.12 (`libesbuild.so`, biner resmi `@esbuild/android-arm64`, integritas npm dicek)
-     dibawa sebagai pustaka native. esbuild milik God's Eye View diarahkan ke sana lewat pengaturannya sendiri,
-     `ESBUILD_BINARY_PATH`. npm dan `runtime.json` ada di aset `godseye/`, bersama lisensi Node.js dan esbuild.
+2. **Program di dalam APK** (`build.sh` langkah 5, `node/fetch-node-android.sh`):
+   - Android (target SDK 29+) hanya menjalankan program yang ada di dalam APK, bukan dari penyimpanan aplikasi
+     (manifest tetap `extractNativeLibs=true`). Jadi dua program God's Eye View dibawa sebagai pustaka native
+     arm64-v8a:
+     - **Node.js 24.22.3** (`libnode.so`): Node.js tidak menerbitkan build untuk Android. Yang dipakai adalah paket
+       `nodejs-lts` Termux untuk aarch64 (dibuat untuk C library Android, bionic), tanpa diubah, bersama pustaka yang
+       ditautkannya: libc++, OpenSSL 3.6.5, c-ares, ICU 79.1, SQLite dan zlib. Pustaka itu diberi nama `libgev_*.so`,
+       karena Android hanya memasang file `lib*.so` dari APK. Nama yang diminta program (`libssl.so.3`, …) dibuat
+       sebagai tautan di penyimpanan aplikasi, ditemukan lewat `LD_LIBRARY_PATH`, dan dicatat di `runtime.json`
+       (`libs`). Sertifikat HTTPS memakai daftar bawaan Node.js (`--use-bundled-ca`).
+     - **esbuild 0.25.12** (`libesbuild.so`): biner resmi `@esbuild/android-arm64`, integritas npm dicek. esbuild
+       milik God's Eye View diarahkan ke sana lewat pengaturannya sendiri, `ESBUILD_BINARY_PATH`.
+   - `node/fetch-node-android.sh` memeriksa paket Termux seperti apt di HP:
+     - `InRelease` harus bertanda tangan sah dari kunci paket Termux (sidik jari `CC72CF8BA7DBFA0182877D045A897D96E57CF20C`,
+       file `packages/termux-keyring/termux-autobuilds.gpg` dari termux/termux-packages);
+     - daftar paket aarch64 harus cocok dengan SHA-256 di indeks bertanda tangan itu;
+     - tiap paket harus versi yang dipatok dan cocok dengan SHA-256 di daftar paket.
+   - Skrip itu juga memeriksa:
+     - semua program AArch64, memakai loader Android (`/system/bin/linker64`), dan selaras halaman 16 KB;
+     - versi Node.js didukung God's Eye View.
+   - npm 11.21.3 adalah paket resmi dari registry npm (integritas dicek).
+   - Aset `godseye/` berisi:
+     - `npm.zip` dan `runtime.json`;
+     - `provenance.json`: asal tiap paket beserta SHA-256-nya;
+     - `licenses/`: Node.js, npm, esbuild, dan tiap pustaka. Lisensi libc++ diambil dari file lisensi proyek LLVM
+       sendiri, karena paket Termux hanya menyebut namanya. Paket libicu Termux tidak membawa teks lisensi, jadi
+       dipakai teks lisensi ICU yang dikutip di lisensi Node.js.
    - Versi God's Eye View yang memakai esbuild lain ditolak sebelum pemasangan yang ada diubah (perlu APK baru).
    - Hanya HP ARM64 (arm64-v8a). Di HP x86_64 tab menjelaskan bahwa God's Eye View tidak bisa berjalan.
+   - **Yang berbeda di Android, dan alasannya** (God's Eye View sendiri tidak diubah):
+     - npm menjalankan skrip pemasangan paket dengan `/system/bin/sh` milik Android, karena `/bin/sh` tidak ada.
+     - Node.js menamai Android `android`. Satu paket wajib God's Eye View, `@meri-imperiumi/eccodes-wasm` 2.48.2
+       (decoder cuaca GRIB untuk layer angin), hanya mencantumkan darwin, linux dan win32 di `package.json`-nya, sehingga
+       `npm ci` biasa berhenti dengan EBADPLATFORM.
+     - Paket seperti itu dipasang dengan `npm ci --force` hanya jika menyebut Linux dan prosesor HP, tidak menolak
+       Android secara tegas, dan tidak meminta C library tertentu. Kode npm 11.21.3 sendiri menunjukkan `--force`
+       hanya melewati pemeriksaan sistem untuk paket wajib; paket opsional (Rollup, esbuild) tetap dipilih npm untuk
+       Android.
+     - Setelah terpasang, isinya diperiksa: harus tanpa program untuk sistem tertentu (ELF, Mach-O, `.node`, `.so`,
+       `.dll`, `binding.gyp`). eccodes-wasm berisi JavaScript dan WebAssembly saja. Paket lain dengan program native
+       untuk sistem lain membuat PASANG berhenti dengan penjelasan.
 3. **Layar penuh** (`GodsEyeHooks.java`, hook smali `openWeb`, `onBackPressed`, `onActivityResult`, `onResume`,
    `onPause`, `onDestroy`):
    - WebView tersendiri di atas aplikasi, halaman penuh `http://127.0.0.1:4173` seperti di browser (God's Eye View
@@ -320,8 +355,10 @@ Menggantikan Fix22, yang membuka God's Eye View dari PC lewat Wi-Fi. Rincian fit
    - Server yang masih dimulai dicoba lagi otomatis selama 2 menit.
 4. JARVIS di HP bisa membuka tab ini: `open_page` menerima `godseye`.
 
-**Status:** APK Fix23 belum dibangun. Build Node.js untuk Android (`node/build-node-android.sh`) masih menunggu izin
-untuk dijalankan di server build, jadi belum ada `libnode.so`. Fix22 tetap versi terpasang terakhir.
+**Ukuran:** APK bertambah ±42 MB (Fix22 187 MB → Fix23 229 MB). Setelah dipasang, Node.js dan pustakanya ±94 MB (ICU
+±39 MB di antaranya) dan esbuild ±11 MB. Setelah PASANG, God's Eye View memakai ±770 MB penyimpanan aplikasi: proyeknya
+±150 MB, paket npm ±490 MB, cache npm ±100 MB (dipakai lagi saat PERBARUI), npm dan cache Node.js ±30 MB (terukur untuk
+v0.3.0).
 
 ## Fix21: JARVIS selalu tersambung, suara tanpa putus, angka sebagai kata, STRATEGI AI
 
@@ -479,18 +516,71 @@ karidasd"):
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
-- **Fix23 diuji di server Linux ini, dengan pengganti untuk program Android** (Node.js 24.23.0 dan esbuild 0.25.12
-  versi Linux di tempat `libnode.so`/`libesbuild.so`, npm 11.21.3 dari distribusi Node.js yang sama), engine Python APK,
-  dan arsip dari klon resmi God's Eye View (commit `a9bd09a`):
-  - 22 cek lulus di UI HP: halaman tanpa PC; Node.js/esbuild bawaan tampil; PASANG selesai (±14 detik di server ini:
-    npm dari aset, `npm ci` lewat `ESBUILD_BINARY_PATH`, doctor); JALANKAN menyalakan server di 127.0.0.1:4173 dan
-    membuka God's Eye View sendiri sekali; BUKA dan CHROME ↗; God's Eye View lengkap dengan mikrofon tersedia (halaman
-    aman) dan POWER UP membuka 13 key; HENTIKAN; esbuild beda versi ditolak saat JALANKAN dan PERBARUI tanpa merusak
-    pemasangan.
-  - HP tanpa Node.js bawaan (x86_64): status, PASANG dan JALANKAN menjelaskan bahwa HP ARM64 dibutuhkan.
-  - Hook Java dan smali dikompilasi dan diterapkan ke `MainActivity` uji.
-  - **Belum diuji**: Node.js yang dibangun untuk Android (belum dibangun), APK Fix23, dan semuanya di HP sungguhan
-    (kecepatan `npm ci` dan globe 3D di HP, mikrofon WebView, CHROME ↗ ke server aplikasi).
+- **Fix23 diuji pada isi APK Fix23 sendiri, di Android ARM64 yang diemulasikan di server Linux ini** (bukan di HP
+  sungguhan):
+  - Lingkungan uji:
+    - `lib/arm64-v8a` dan `assets/` diambil dari APK yang sudah ditandatangani.
+    - Program loader `linker64`, pustaka sistem, `/system/bin/sh`, data ICU dan zona waktu diambil dari image sistem
+      resmi Android 9 ARM64.
+    - Program ARM64 dijalankan dengan proot dan qemu-aarch64.
+    - Engine Python APK berjalan di server ini dengan Python 3.13 biasa, bukan Chaquopy di HP.
+    - Arsip God's Eye View dibuat dari klon resminya (commit `a9bd09a`), karena unduhan arsip dari GitHub diblokir proxy
+      server ini (403).
+  - **23 cek lulus di UI HP**:
+    - Halaman tanpa PC; Node.js 24.22.3 dan esbuild 0.25.12 bawaan tampil.
+    - PASANG selesai dalam ±5 menit di emulasi:
+      - npm 11.21.3 dari aset;
+      - `npm ci --force` memasang 226 paket dalam 4 menit;
+      - skrip pemasangan esbuild, puppeteer dan vue-demi selesai lewat `/system/bin/sh`;
+      - eccodes-wasm lolos pemeriksaan isi;
+      - doctor: `[OK] Node 24.22.3` dan `[OK] dependencies installed`. Cek npm di PATH gagal, seperti dijelaskan di
+        atas.
+    - JALANKAN: server Vite siap dalam ±31 detik di emulasi, lalu God's Eye View terbuka sendiri, sekali.
+    - BUKA dan CHROME ↗ berfungsi.
+    - God's Eye View lengkap dari server HP itu sendiri (DATA LAYERS, UTILITIES, AUTHORING, VISUAL, CONTEXT, CHAT,
+      STORIES), tanpa error halaman. Mikrofon tersedia (halaman aman), dan POWER UP membuka 13 key.
+    - HENTIKAN berfungsi.
+    - esbuild beda versi ditolak saat JALANKAN dan PERBARUI tanpa merusak pemasangan, dan arsip yang ditolak tidak
+      tertinggal.
+  - Uji ini dijalankan tiga kali:
+    - APK pertama: lulus 22 cek. Cek arsip tertinggal belum ada, dan bug sisa unduhan ditemukan sesudahnya, lalu
+      diperbaiki.
+    - APK final: sekali gagal di `npm ci` karena menjalankan `libesbuild.so` mengembalikan `EFAULT` di emulasi. Perintah
+      yang sama berhasil 3 dari 3 kali saat diulang sendiri.
+    - APK final, diulang dari awal: lulus 23 dari 23 cek.
+    - `EFAULT` itu dinilai sebagai gangguan proot/qemu saat beban proses tinggi, bukan kesalahan program APK. Namun itu
+      tidak bisa dibuktikan tanpa HP sungguhan.
+  - Pembersihan unduhan diuji terpisah dengan server HTTP lokal:
+    - Unduhan yang terputus dilaporkan terputus.
+    - Unduhan yang terlalu besar dihentikan.
+    - Path tidak aman ditolak.
+    - Tidak ada `download.zip`, `.part` atau `app.new` yang tertinggal. Kode sebelumnya gagal di 4 dari 5 kasus itu.
+    - Di desktop, regresi JARVIS (pasang, perbarui, arsip salah, path tidak aman, HTTP 404) dan tiga kasus gagal GOD'S
+      EYE juga tidak meninggalkan file.
+  - Pemeriksaan sistem paket npm diuji dengan lockfile God's Eye View dan paket buatan:
+    - Di Android ARM64 hanya eccodes-wasm yang tidak menyebut Android.
+    - Paket yang menolak Android (`!android`), meminta C library tertentu, atau hanya untuk sistem/prosesor lain tetap
+      ditolak.
+    - Program ELF dan `.node` terdeteksi.
+  - `node/fetch-node-android.sh` dijalankan ulang dari awal: tanda tangan dan SHA-256 cocok, dan hasilnya sama byte demi
+    byte dengan yang dibawa APK.
+  - APK Fix23: 229 MB, ditandatangani kunci yang sama dengan Fix22 (sertifikat SHA-256 `e1d57617…`), jadi bisa
+    dipasang di atasnya.
+  - Disesuaikan karena emulasi (di HP sungguhan sudah begitu dengan sendirinya):
+    - pustaka diberi izin 0755; di HP, pemasang Android yang memberinya;
+    - data ICU `/system/usr/icu` disalin dari image Android; di HP, itu bagian dari sistem;
+    - DNS memakai `ANDROID_DNS_MODE=local`; di HP, DNS lewat netd;
+    - `npm_config_script_shell=/system/bin/sh` diberikan oleh tes, karena proot memperlihatkan `/bin/sh` server. Di HP
+      `/bin/sh` tidak ada, jadi aplikasi memasangnya sendiri;
+    - npm memakai jaringan server ini.
+  - Dari uji sebelumnya dengan program Linux sebagai pengganti:
+    - HP tanpa Node.js bawaan (x86_64): status, PASANG dan JALANKAN menjelaskan bahwa HP ARM64 dibutuhkan.
+    - Hook Java dan smali dikompilasi dan diterapkan ke `MainActivity` uji.
+  - **Belum diuji di HP sungguhan**:
+    - SELinux dan batas menjalankan program di perangkat nyata (Android 10–15);
+    - kecepatan `npm ci` dan globe 3D di HP (emulasi jauh lebih lambat, jadi angkanya tidak mewakili HP);
+    - mikrofon WebView (GEV MIC) dan CHROME ↗ ke server aplikasi;
+    - batas "phantom process" Android 12+: biarkan aplikasi tetap di layar selama PASANG.
 
 - **Fix21 diuji di Chromium** dengan engine Python APK dan Gemini Live tiruan (hasil di bawah apa adanya):
   - **JARVIS selalu tersambung & suara** (24 cek lulus):
@@ -587,14 +677,16 @@ karidasd"):
 ## Build
 
 ```bash
-./node/build-node-android.sh android-ndk-r28c node-out   # sekali per versi Node.js: 1–3 jam
+./node/fetch-node-android.sh termux-autobuilds.gpg node-out   # Node.js Android dari Termux, diperiksa: ±15 detik
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar NODE_ANDROID=node-out \
   ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix23.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, dan esbuild diunduh saat build), openssl,
-curl, unzip, zip dan patch. Wheel `websockets` dari PyPI dicek SHA-256. Resource
+curl, unzip, zip dan patch; untuk `fetch-node-android.sh` juga gpg/gpgv, ar, tar dan readelf. `termux-autobuilds.gpg`
+adalah file `packages/termux-keyring/termux-autobuilds.gpg` dari repositori termux/termux-packages; skrip menerima
+hanya tanda tangan dari kunci dengan sidik jari yang dipatok di dalamnya. Wheel `websockets` dari PyPI dicek SHA-256. Resource
 dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix22 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix23 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.
