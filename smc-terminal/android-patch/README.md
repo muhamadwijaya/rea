@@ -1,9 +1,9 @@
-# SHARX INVEST Android — patch Fix10–Fix23 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung, GOD'S EYE)
+# SHARX INVEST Android — patch Fix10–Fix24 (halaman baca berita, isi berita, AI tanpa macet, chart TradingView, JARVIS, strategi baru, perbandingan strategi, semua strategi repo, STRATEGI AI, JARVIS selalu tersambung, GOD'S EYE di dalam tab, GEV MIC)
 
 Patch ini dipasang di atas APK Android **SHARX-INVEST-AI-Fix9.apk** (paket `com.sharx.trader`, versi
 3.20-independent.9). Source Android-nya tidak ada di repo ini. Patch dibuat dari APK itu: kode Java baru, hook smali di
 `MainActivity`, perubahan UI web (`assets/wwwroot`) dan engine Python (Chaquopy `app.imy`). Di aplikasi, status bar
-menampilkan versi **3.20-independent.23** (Fix23; Fix22 = .22, Fix21 = .21, Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
+menampilkan versi **3.20-independent.24** (Fix24; Fix23 = .23, Fix22 = .22, Fix21 = .21, Fix20 = .20, Fix19 = .19, Fix18 = .18, Fix17 = .17, Fix16 = .16, Fix15 = .15, Fix14 = .14, Fix13 = .13, Fix12 = .12,
 Fix11 = .11, Fix10 = .10).
 
 ## Perubahan
@@ -285,6 +285,54 @@ Tab **JARVIS** menjalankan asisten suara SHARX di HP itu sendiri, tanpa PC.
    - Engine: `training.compare` di diff `app_training.py.diff`.
    - Gateway Android: `/api/training/compare`.
 
+## Fix24: God's Eye View di dalam tab dan GEV MIC
+
+Menjawab dua masalah di HP sungguhan dengan Fix23: God's Eye View tidak tampil di dalam aplikasi (terbuka layar penuh di
+atasnya), dan mikrofonnya (GEV MIC) tidak bisa diaktifkan.
+
+1. **Tampil di dalam tab GOD'S EYE**, seperti di desktop (`GodsEyeHooks.java`, `gateway/wwwroot/js/godseye.js`):
+   - WebView God's Eye View diletakkan tepat di atas area kanan tab (stage). Halaman mengirim posisi stage sebagai
+     pecahan dari area halaman yang terlihat (`SharxGodsEye.show(url, x, y, w, h)`), dan aplikasi mengalikannya dengan
+     ukuran WebView aplikasi. Jadi zoom A−/A+ (zoom `body`) dan zoom cubit ikut terhitung; posisi diperbarui saat
+     ukuran, zoom, ☰ atau keyboard berubah.
+   - Disembunyikan tanpa dimuat ulang (target, layer dan percakapan suara tetap) saat pindah tab, saat aplikasi ke latar
+     belakang, dan saat menu atau dialog SHARX menutupi stage. Toast tidak menyembunyikannya. Sentuhan di luar area itu
+     tetap sampai ke SHARX.
+   - **⛶ LAYAR PENUH** di kepala panel: God's Eye View memenuhi layar dengan bar **⤡ KEMBALI KE TAB**, **⟳ MUAT ULANG**
+     dan **CHROME ↗**. Tombol Kembali HP juga kembali ke tab.
+   - Tetap halaman penuh `http://127.0.0.1:4173` di WebView tersendiri, bukan iframe. Perlindungan God's Eye View
+     terhadap pembingkaian (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) tidak diakali, dan God's Eye View tidak
+     diubah.
+2. **GEV MIC berfungsi**:
+   - **Penyebab**: WebView Android hanya membuka mikrofon untuk aplikasi yang mendeklarasikan izin
+     `MODIFY_AUDIO_SETTINGS` (Chromium `AudioManagerAndroid.setCommunicationDevice`: tanpa izin itu perangkat
+     komunikasi tidak bisa dipilih dan aliran mikrofon tidak dibuat). APK tidak mendeklarasikannya, jadi `getUserMedia`
+     gagal dengan `NotReadableError`. Itu cocok dengan error mikrofon JARVIS sebelum mikrofon native Fix14
+     (disimpulkan dari kode Chromium, belum dibuktikan di HP).
+   - `manifest_patch.py` menambahkan `<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>` ke
+     manifest biner (salinan `<uses-permission>` terakhir; string baru ditambahkan di akhir pool, indeks lain tetap).
+     Izin ini izin normal: diberikan saat pemasangan, tanpa dialog. Perbedaan manifest hanya baris itu (`aapt2 dump
+     xmltree` sebelum/sesudah).
+   - Bila SHARX belum punya izin mikrofon, Android menanyakannya, dan permintaan GEV MIC langsung dipenuhi setelah
+     diizinkan (hook `onRequestPermissionsResult`), tanpa menekan GEV MIC lagi.
+   - **Satu perekam sekaligus**: sebelum GEV MIC merekam, JARVIS meminjamkan mikrofon native-nya (`JarvisHooks.lend`).
+     Rekaman JARVIS berhenti; engine JARVIS hanya tidak menerima audio, dan halaman JARVIS memberi tahu. JARVIS merekam
+     lagi setelah rekaman God's Eye View berakhir (dilihat dari daftar rekaman Android, `AudioRecordingCallback`,
+     dibedakan lewat sesi audio), atau 10 detik setelah izin bila God's Eye View tidak jadi merekam.
+   - GEV MIC butuh key suara di God's Eye View sendiri: OpenAI (bawaan) atau Gemini. Untuk Gemini: POWER UP → GEMINI →
+     isi `GEMINI_API_KEY` → SAVE KEYS, lalu pilih penyedia Gemini di kartu suara. Key Gemini yang sama dengan JARVIS
+     boleh dipakai; SHARX tidak menyalinnya sendiri (key JARVIS tetap di Android Keystore).
+3. **Renderer WebView berhenti** (`GodsEyeHooks.rendererGone`, dipanggil dari WebViewClient `MainActivity$1`,
+   `ReaderHooks` dan God's Eye View):
+   - Semua WebView aplikasi berbagi satu proses renderer. Bila Android menghentikannya (globe 3D bisa menghabiskan
+     memori HP), Android menutup seluruh aplikasi kecuali setiap WebView menyatakan sudah menanganinya.
+   - Sekarang aplikasi tetap terbuka: activity dibuat ulang sekali, sehingga halaman SHARX dimuat ulang. Engine dan
+     server tetap berjalan. God's Eye View tidak dimuat lagi sendiri (bisa menghentikan renderer lagi): stage
+     menjelaskannya dan menunggu ⟳ MUAT ULANG.
+4. Hook smali baru: `onRequestPermissionsResult` (izin mikrofon) dan `onRenderProcessGone` di `MainActivity$1`.
+
+**Ukuran:** APK 229 MB, sama dengan Fix23 (+12 KB).
+
 ## Fix23: GOD'S EYE berjalan sendiri di HP (tanpa PC)
 
 Menggantikan Fix22, yang membuka God's Eye View dari PC lewat Wi-Fi. Rincian fitur ada di README utama, bagian
@@ -343,8 +391,8 @@ Menggantikan Fix22, yang membuka God's Eye View dari PC lewat Wi-Fi. Rincian fit
      - Setelah terpasang, isinya diperiksa: harus tanpa program untuk sistem tertentu (ELF, Mach-O, `.node`, `.so`,
        `.dll`, `binding.gyp`). eccodes-wasm berisi JavaScript dan WebAssembly saja. Paket lain dengan program native
        untuk sistem lain membuat PASANG berhenti dengan penjelasan.
-3. **Layar penuh** (`GodsEyeHooks.java`, hook smali `openWeb`, `onBackPressed`, `onActivityResult`, `onResume`,
-   `onPause`, `onDestroy`):
+3. **Layar penuh** (diganti di Fix24: tampil di dalam tab; `GodsEyeHooks.java`, hook smali `openWeb`, `onBackPressed`,
+   `onActivityResult`, `onResume`, `onPause`, `onDestroy`):
    - WebView tersendiri di atas aplikasi, halaman penuh `http://127.0.0.1:4173` seperti di browser (God's Eye View
      menolak tampil di dalam halaman lain). Alamat lain tidak dibuka.
    - Alamat HP sendiri adalah halaman aman, jadi mikrofon GEV MIC diizinkan (dengan izin mikrofon SHARX, diminta bila
@@ -516,6 +564,31 @@ karidasd"):
   - **Belum diuji di HP:** jeda mikrofon saat aplikasi benar-benar ke latar belakang (di tes, latar belakang
     disimulasikan di halaman), dan izin mikrofon yang diminta saat JARVIS menyala pertama kali.
 
+- **Fix24 diuji di Chromium dan pada APK hasil build, bukan di HP sungguhan** (emulator Android tidak bisa dijalankan
+  di server ini: tidak ada KVM):
+  - **36 cek lulus di halaman HP**: halaman dari isi APK pada engine Python APK di Android ARM64 yang diemulasikan,
+    `SharxGodsEye` diganti perekam panggilan, dan status server dibuat "online".
+    - Penempatan diperiksa dengan piksel layar: stage dicat magenta, dan area pecahan × ukuran layar (cara
+      `GodsEyeHooks.layout` menghitungnya) harus magenta tepat sampai tepinya. Lulus pada zoom 100%, A− 90%, A+ 120%,
+      ☰ (pengaturan disembunyikan dan ditampilkan lagi), serta zoom cubit 1,5× dan 2,5× yang digeser (posisi negatif
+      dan lebih besar dari layar). Di emulasi Chromium (Pixel 7 lanskap) halaman HP ditata selebar 1600 px dan
+      diperkecil ke layar (skala 0,54); itu juga terhitung.
+    - Server belum jalan: tidak ada tampilan. Setelah online: tampil sekali, tanpa panggilan berulang saat stage diam.
+    - Dialog di atas stage: disembunyikan, lalu tampil lagi; toast tidak menyembunyikannya. Pindah tab: disembunyikan
+      sekali dan tampil lagi saat kembali. Aplikasi di latar belakang (disimulasikan di halaman): disembunyikan.
+    - ⛶ LAYAR PENUH → `full(true)`; CHROME ↗ → alamat server. Gagal muat dan renderer berhenti tampil di stage;
+      ⟳ MUAT ULANG memuat ulang lalu menampilkannya lagi di tempat yang sama. Server berhenti: disembunyikan.
+    - `sharx-mic-lent` tanpa percakapan JARVIS tidak memunculkan pemberitahuan. Tidak ada error halaman.
+  - **15 cek lulus untuk protokol jendela desktop** dengan `godseye.js` yang sama (host WebView2 tiruan).
+  - APK: `aapt2 dump permissions` memuat `MODIFY_AUDIO_SETTINGS`; `dexdump` memuat hook baru (`permissionResult`,
+    `rendererGone`, `onRenderProcessGone` di `MainActivity$1`, `ReaderHooks` dan God's Eye View); `godseye.js`,
+    `godseye.css` dan `jarvis-phone.js` di APK sama dengan repo; tanda tangan sama dengan Fix23 (`e1d57617…`), jadi
+    bisa dipasang di atasnya.
+  - **Belum diuji di HP sungguhan**: letak WebView native di atas stage (dihitung dari ukuran WebView aplikasi), GEV
+    MIC dengan izin baru, peminjaman mikrofon JARVIS dan pengembaliannya (`AudioRecordingCallback`), activity yang
+    dibuat ulang setelah renderer berhenti, layar penuh dan tombol Kembali. Zoom A−/A+ diuji di Chromium baru; WebView
+    Android yang sangat lama (sebelum Chrome 128) menghitung posisi elemen di dalam zoom `body` secara berbeda.
+
 - **Fix23 diuji pada isi APK Fix23 sendiri, di Android ARM64 yang diemulasikan di server Linux ini** (bukan di HP
   sungguhan):
   - Lingkungan uji:
@@ -679,14 +752,14 @@ karidasd"):
 ```bash
 ./node/fetch-node-android.sh termux-autobuilds.gpg node-out   # Node.js Android dari Termux, diperiksa: ±15 detik
 APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar NODE_ANDROID=node-out \
-  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix23.apk
+  ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix24.apk
 ```
 
 Perlu Java 17+, python3 (dengan pip), npm (Readability.js 0.5.0, Apache-2.0, dan esbuild diunduh saat build), openssl,
 curl, unzip, zip dan patch; untuk `fetch-node-android.sh` juga gpg/gpgv, ar, tar dan readelf. `termux-autobuilds.gpg`
 adalah file `packages/termux-keyring/termux-autobuilds.gpg` dari repositori termux/termux-packages; skrip menerima
 hanya tanda tangan dari kunci dengan sidik jari yang dipatok di dalamnya. Wheel `websockets` dari PyPI dicek SHA-256. Resource
-dan manifest APK tidak diubah (apktool `-r`). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
+APK tidak diubah (apktool `-r`); manifest hanya ditambah izin `MODIFY_AUDIO_SETTINGS` (`manifest_patch.py`, Fix24). APK hasil ditandatangani kunci baru. Kunci asli Fix9 tidak tersedia,
 jadi **Fix9 harus di-uninstall dulu** (API key AI perlu dimasukkan lagi). Fix11 dan Fix12 memakai kunci yang sama dengan
-Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix23 juga). Simpan keystore itu di tempat aman
+Fix10, jadi bisa dipasang di atas Fix10/Fix11 tanpa uninstall (Fix13 sampai Fix24 juga). Simpan keystore itu di tempat aman
 dan pakai lagi untuk versi berikutnya. Keystore dan APK tidak disimpan di repo ini.

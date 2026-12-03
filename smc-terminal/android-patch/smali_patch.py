@@ -3,15 +3,20 @@
 - external(Uri): links leaving the app open the in-app reader / the app chart instead of another app;
 - openWeb(): installs the SharxReader and SharxGodsEye bridges once the app WebView is the content view (before its
   first page loads);
-- onBackPressed(): the back key closes God's Eye View (shown full screen); inside the reader it goes back a
-  page or closes the reader;
+- onBackPressed(): the back key ends God's Eye View's full screen (or a full-screen element of it); inside the reader
+  it goes back a page or closes the reader;
 - onActivityResult(): the system file picker answers God's Eye View's own file inputs;
-- onResume() / onPause(): the app page stays paused while God's Eye View is on screen; its page pauses with the app;
-- onDestroy(): releases the reader, fetcher and God's Eye View WebViews.
+- onRequestPermissionsResult(): the microphone permission asked for GEV MIC is answered, and God's Eye View's waiting
+  microphone request granted or refused;
+- onResume() / onPause(): God's Eye View's page resumes and pauses with the app;
+- onDestroy(): releases the reader, fetcher and God's Eye View WebViews;
+- MainActivity$1 (the app WebView's client) gets onRenderProcessGone: all of the app's WebViews share one renderer, and
+  Android ends the app when it dies (God's Eye View's 3D globe can use up the memory) unless every client handles it.
 
 Usage: python3 smali_patch.py path/to/smali/com/sharx/invest/MainActivity.smali
 """
 import sys
+from pathlib import Path
 
 path = sys.argv[1]
 s = open(path, encoding="utf-8").read()
@@ -97,5 +102,26 @@ s = s.replace(anchor, anchor + """
 
     :sharx_godseye_no_result
 """)
+anchor = "    invoke-super {p0, p1, p2, p3}, Landroid/app/Activity;->onRequestPermissionsResult(I[Ljava/lang/String;[I)V\n"
+assert s.count(anchor) == 1, "onRequestPermissionsResult not found"
+s = s.replace(anchor, anchor + """
+    invoke-static {p1, p3}, Lcom/sharx/invest/GodsEyeHooks;->permissionResult(I[I)V
+""")
 open(path, "w", encoding="utf-8").write(s)
+
+client = Path(path).with_name("MainActivity$1.smali")
+c = client.read_text(encoding="utf-8")
+assert ".super Landroid/webkit/WebViewClient;" in c and "onRenderProcessGone" not in c, "MainActivity$1 is not the app's WebViewClient"
+client.write_text(c.rstrip("\n") + """
+
+.method public onRenderProcessGone(Landroid/webkit/WebView;Landroid/webkit/RenderProcessGoneDetail;)Z
+    .locals 1
+
+    invoke-static {p1, p2}, Lcom/sharx/invest/GodsEyeHooks;->rendererGone(Landroid/webkit/WebView;Landroid/webkit/RenderProcessGoneDetail;)Z
+
+    move-result v0
+
+    return v0
+.end method
+""", encoding="utf-8")
 print("MainActivity hooked")

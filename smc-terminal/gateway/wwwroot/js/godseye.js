@@ -6,7 +6,8 @@
 //     and its embed mode (?embed=1) shows the globe without its panels.
 //   browser (start-browser): the same server, opened in a browser tab of its own (BUKA GOD'S EYE VIEW).
 //   Android: the phone runs it itself, without a PC (app/godseye_phone.py, with the Node.js and esbuild the APK
-//     carries), and shows it full screen through the SharxGodsEye bridge (GodsEyeHooks.java); CHROME ↗ opens the same
+//     carries), and the app shows it the same way over this tab's stage, in a WebView of its own (SharxGodsEye bridge,
+//     GodsEyeHooks.java: show|hide|reload|full|state); ⛶ LAYAR PENUH fills the screen with it, CHROME ↗ opens the same
 //     server in Chrome, for what Android's WebView does not offer (WebUSB, for an SDR receiver).
 import { $, esc, toast } from './util.js';
 
@@ -20,14 +21,15 @@ let status = null;
 let seq = 0;                // last log line received
 let timer = null;
 let native = null;          // the SHARX window can show God's Eye View over the stage: null (asking) | true | false
-let shown = false;          // the window's view is on
+let shown = false;          // the window's (or the phone app's) view is on
 let lastRect = '';
-let viewState = '';         // what the window's view reported: loading | loaded | failed … | crashed | offline
-let autoOpen = false;       // phone: show God's Eye View once its server answers after ▶ JALANKAN
+let viewState = '';         // what the view reported: loading | loaded | failed … | crashed | offline
 
 const host = window.chrome?.webview;
 const phone = () => window.SharxGodsEye;
 const onPhone = () => mode === 'phone';
+/** The view over the stage: the SHARX window's (desktop) or the phone app's. */
+const surface = () => onPhone() || (mode === 'desktop' && native);
 const el = (name) => root.querySelector(`[data-ge="${name}"]`);
 const active = () => root?.classList.contains('active');
 const store = {
@@ -106,7 +108,8 @@ function build() {
           <span class="diamond">◆</span> GOD'S EYE VIEW <span class="sub" data-ge="where"></span>
           <span class="right"><button class="btn" data-ge="reload" title="Muat ulang God's Eye View">⟳ MUAT ULANG</button>
             ${onPhone()
-              ? '<button class="btn" data-ge="chrome" hidden title="Buka server di HP ini lewat Chrome">CHROME ↗</button>'
+              ? `<button class="btn" data-ge="full" hidden title="Tampilkan God's Eye View selayar penuh">⛶ LAYAR PENUH</button>
+                 <button class="btn" data-ge="chrome" hidden title="Buka server di HP ini lewat Chrome">CHROME ↗</button>`
               : '<a class="btn" data-ge="open" target="_blank" rel="noopener" hidden title="Buka server yang sama di browser">BROWSER ↗</a>'}</span></div>
         <div class="ge-stage" data-ge="stage">
           <div class="ge-empty" data-ge="empty"></div>
@@ -119,7 +122,10 @@ function build() {
   el('stop').addEventListener('click', () => act('stop'));
   el('cancel').addEventListener('click', () => act('cancel'));
   el('reload').addEventListener('click', () => {
-    if (mode === 'desktop' && native && shown) host.postMessage('godseye:reload');
+    if (onPhone()) {
+      phone().reload();
+      lastRect = ''; // shown again where it is, also after the app's view had stopped (crashed)
+    } else if (mode === 'desktop' && native && shown) host.postMessage('godseye:reload');
     refresh();
   });
   el('side').addEventListener('click', () => {
@@ -130,13 +136,7 @@ function build() {
   });
   if (onPhone()) {
     el('chrome').addEventListener('click', () => status?.server?.url && phone().browser(status.server.url));
-    // the stage's own buttons are drawn again on every status
-    el('stage').addEventListener('click', (e) => {
-      const url = status?.server?.url;
-      if (!url) return;
-      if (e.target.closest('[data-ge="view"]')) phone().open(url);
-      if (e.target.closest('[data-ge="chrome2"]')) phone().browser(url);
-    });
+    el('full').addEventListener('click', () => { sync(); if (shown) phone().full(true); });
     return;
   }
   el('lan').addEventListener('change', async (e) => {
@@ -165,7 +165,6 @@ async function act(path) {
   try {
     const r = await call(path, {});
     toast('GOD\'S EYE', r?.message || '');
-    if (path === 'start' && onPhone()) autoOpen = true;
   } catch (err) {
     toast('GOD\'S EYE', err.message);
   } finally {
@@ -198,15 +197,18 @@ const STEPS_PC = (s) => [
 ];
 
 const STEPS_PHONE = (s) => [
-  `<b>PASANG</b> (sekali, butuh internet): HP mengunduh God's Eye View resmi dari GitHub (±60 MB), lalu <code>npm ci</code>
-   memasang dependensinya persis dari package-lock (±200 MB diunduh, ±500 MB di penyimpanan HP) dan pemeriksaan resminya
+  `<b>PASANG</b> (sekali, butuh internet): HP mengunduh God's Eye View resmi dari GitHub, lalu <code>npm ci</code> memasang
+   dependensinya persis dari package-lock (±160 MB diunduh, ±770 MB di penyimpanan HP) dan pemeriksaan resminya
    dijalankan. Semuanya memakai Node.js dan esbuild yang ada di dalam aplikasi.`,
-  `<b>JALANKAN</b>: server God's Eye View (<code>npm run dev</code>) berjalan di HP ini (127.0.0.1:${s.port}) dan langsung
-   terbuka layar penuh. Pemuatan pertama bisa satu-dua menit. ✕ TUTUP atau tombol Kembali kembali ke SHARX tanpa
-   mematikan servernya; <b>BUKA</b> menampilkannya lagi.`,
-  `Tanpa key pun sudah jalan. Untuk 3D fotorealistis, suara <b>GEV MIC</b>/CHAT, kapal, kebakaran, lalu lintas: chip
-   <b>POWER UP</b> di God's Eye View → tempel key → SAVE KEYS. Key disimpan God's Eye View di penyimpanan aplikasi, tidak
-   dikirim ke SHARX. Mikrofon (GEV MIC) memakai izin mikrofon SHARX; selama God's Eye View tampil, mikrofon JARVIS dijeda.`,
+  `<b>JALANKAN</b>: server God's Eye View (<code>npm run dev</code>) berjalan di HP ini (127.0.0.1:${s.port}) dan tampil
+   di kanan, di dalam SHARX, persis seperti di browser. Pemuatan pertama bisa satu-dua menit. <b>⛶ LAYAR PENUH</b>
+   memenuhi layar; tombol Kembali atau ⤡ KEMBALI KE TAB mengembalikannya ke sini. Berpindah tab hanya menyembunyikannya.`,
+  `Tanpa key pun sudah jalan. Untuk 3D fotorealistis, suara/CHAT, kapal, kebakaran, lalu lintas: chip <b>POWER UP</b> di
+   God's Eye View → tempel key → SAVE KEYS. Key disimpan God's Eye View di penyimpanan aplikasi, tidak dikirim ke SHARX.`,
+  `Suara <b>GEV MIC</b> butuh key <b>OpenAI</b> atau <b>Gemini</b> (key Gemini yang sama dengan JARVIS juga bisa): POWER UP →
+   GEMINI → tempel key → SAVE KEYS, lalu pilih penyedia <b>Gemini</b> di kartu suara God's Eye View. Tanpa key, GEV MIC
+   menampilkan "Needs OPENAI_API_KEY". Mikrofon memakai izin mikrofon SHARX; selama GEV MIC merekam, mikrofon JARVIS
+   dipinjamkan dan JARVIS mendengar lagi setelah GEV MIC dimatikan.`,
   `<b>CHROME ↗</b> membuka server yang sama di Chrome, untuk yang tidak ada di WebView aplikasi: SDR lewat USB-OTG (WebUSB),
    izin lokasi, dan menyimpan file ekspor adegan. Biarkan SHARX tetap berjalan selama memakai Chrome.`,
   `<b>■ HENTIKAN</b> bila tidak dipakai (globe 3D memakai baterai dan data). <b>PERBARUI</b> mengambil versi terbaru; key,
@@ -278,10 +280,7 @@ function render(s) {
 
   if (onPhone()) {
     el('chrome').hidden = !online;
-    if (online && autoOpen) {
-      autoOpen = false;
-      phone().open(server.url);
-    }
+    el('full').hidden = !online;
   } else {
     const open = el('open');
     open.hidden = !online;
@@ -300,18 +299,14 @@ function stage(s) {
   const online = s.server?.state === 'online';
   const node = s.node || {};
   const noNode = node.level === 'missing' || node.level === 'error';
-  if (online && mode === 'desktop' && native) {
-    box.innerHTML = viewState.startsWith('failed') || viewState === 'crashed'
-      ? `<b>God's Eye View tidak termuat (${esc(viewState.replace(/^failed ?/, '') || 'tampilan berhenti')}).</b><br>Tekan ⟳ MUAT ULANG.`
-      : '<b>God\'s Eye View tampil di sini.</b><br><span class="dim">Tersembunyi sementara saat jendela atau menu SHARX menutupi area ini.</span>';
-    return;
-  }
-  if (online && onPhone()) {
-    box.innerHTML = `<b>God's Eye View berjalan di HP ini (${esc(bare(s.server.url))}).</b>
-      <p>Tampil layar penuh di atas SHARX sebagai halaman penuh, seperti di browser. CHROME ↗ membuka server yang sama di
-      Chrome, untuk SDR lewat USB, izin lokasi, dan menyimpan file ekspor.</p>
-      <div class="ge-actions ge-center"><button class="btn-primary ge-big" data-ge="view">BUKA GOD'S EYE VIEW</button>
-      <button class="btn ge-big" data-ge="chrome2">CHROME ↗</button></div>`;
+  if (online && surface()) {
+    box.innerHTML = onPhone() && viewState === 'crashed'
+      ? `<b>Android menghentikan tampilan God's Eye View</b> (memori tampilan web HP habis), jadi SHARX memuat ulang
+         halamannya. Servernya tetap berjalan.<br>Tekan ⟳ MUAT ULANG untuk menampilkannya lagi, atau CHROME ↗.`
+      : viewState.startsWith('failed') || viewState === 'crashed'
+        ? `<b>God's Eye View tidak termuat (${esc(viewState.replace(/^failed ?/, '') || 'tampilan berhenti')}).</b><br>Tekan ⟳ MUAT ULANG.`
+        : `<b>God's Eye View tampil di sini.</b><br><span class="dim">Tersembunyi sementara saat ${onPhone() ? '' : 'jendela atau '}menu
+           SHARX menutupi area ini.</span>`;
     return;
   }
   if (online) {
@@ -337,7 +332,7 @@ function stage(s) {
             : `<b>God's Eye View belum terpasang.</b><br>Tekan PASANG (sekali${onPhone() ? '; butuh internet' : ''}).`;
 }
 
-// ------------------------------------------------------------------ the SHARX window's view (desktop)
+// ------------------------------------------------------------------ the view over the stage (desktop window, phone app)
 
 /** Whether something of SHARX (a menu, a dialog, the news assistant card) lies over the stage. Passing notices
  *  (toasts) stay behind the view. */
@@ -353,17 +348,40 @@ function covered(stageEl, r) {
   return false;
 }
 
-/** Shows the window's view over the stage, in device pixels of this page, or hides it. */
+/** Shows the view over the stage, or hides it. Desktop: in device pixels of this page. Phone: as fractions of the
+ *  page's visible area (pinch zoom and the app's A−/A+ zoom included), which the app turns into its own pixels. */
 function sync() {
-  if (mode !== 'desktop' || !native) return;
+  if (!surface()) return;
+  if (onPhone()) {
+    const now = phone().state?.() || '';
+    if (now !== viewState) {
+      viewState = now;
+      if (status) stage(status);
+    }
+  }
   const st = el('stage');
   const r = st.getBoundingClientRect();
   const want = status?.server?.state === 'online' && active() && document.visibilityState === 'visible'
     && r.width >= 80 && r.height >= 80 && !covered(st, r);
   if (!want) {
-    if (shown) host.postMessage('godseye:hide');
+    if (shown) {
+      if (onPhone()) phone().hide();
+      else host.postMessage('godseye:hide');
+    }
     shown = false;
     lastRect = '';
+    return;
+  }
+  if (onPhone()) {
+    const vv = window.visualViewport;
+    const vw = vv?.width || window.innerWidth;
+    const vh = vv?.height || window.innerHeight;
+    const f = [(r.left - (vv?.offsetLeft || 0)) / vw, (r.top - (vv?.offsetTop || 0)) / vh, r.width / vw, r.height / vh]
+      .map((v) => Math.round(v * 1e5) / 1e5);
+    const rect = f.join(' ');
+    if (!shown || rect !== lastRect) phone().show(status.server.url, ...f);
+    shown = true;
+    lastRect = rect;
     return;
   }
   const d = window.devicePixelRatio || 1;
@@ -371,6 +389,21 @@ function sync() {
   if (!shown || rect !== lastRect) host.postMessage(`godseye:show ${rect}`);
   shown = true;
   lastRect = rect;
+}
+
+/** The view follows the stage: tab changes, layout, window size and zoom, and SHARX menus or dialogs over it. */
+function watchStage() {
+  new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['class'] });
+  window.addEventListener('resize', sync);
+  window.addEventListener('hashchange', () => setTimeout(sync, 0));
+  document.addEventListener('visibilitychange', sync);
+  new ResizeObserver(sync).observe(el('stage'));
+  if (onPhone()) {
+    window.visualViewport?.addEventListener('resize', sync);
+    window.visualViewport?.addEventListener('scroll', sync);
+    document.addEventListener('scroll', sync, { capture: true, passive: true });
+  }
+  setInterval(() => { if (shown || active()) sync(); }, 250);
 }
 
 function watchSurface() {
@@ -393,13 +426,7 @@ function watchSurface() {
       if (status) render(status);
     }
   }, 2000);
-  // the view follows the stage: tab changes, layout, window size and zoom, and SHARX menus or dialogs over it
-  new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['class'] });
-  window.addEventListener('resize', sync);
-  window.addEventListener('hashchange', () => setTimeout(sync, 0));
-  document.addEventListener('visibilitychange', sync);
-  new ResizeObserver(sync).observe(el('stage'));
-  setInterval(() => { if (shown || active()) sync(); }, 250);
+  watchStage();
 }
 
 // ------------------------------------------------------------------ refresh
@@ -429,6 +456,7 @@ export default {
     build();
     el('empty').innerHTML = '<b>Memuat…</b>';
     if (mode === 'desktop') watchSurface();
+    else if (onPhone()) watchStage();
   },
   show() {
     refresh();

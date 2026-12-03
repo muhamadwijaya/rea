@@ -1,5 +1,5 @@
-/* GOD'S EYE tab (js/godseye.js): settings on the left, God's Eye View on the right (shown by the SHARX window over the
-   stage, or opened in a browser tab). Android: the same page; God's Eye View, run on the phone, opens full screen. */
+/* GOD'S EYE tab (js/godseye.js): settings on the left, God's Eye View on the right (shown over the stage by the SHARX
+   window, or on Android by the app, which runs it on the phone itself; in a browser, opened in a tab of its own). */
 #tab-godseye.active { display: flex; }
 .ge { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: var(--gap); }
 .ge.ge-collapsed { grid-template-columns: minmax(0, 1fr); }

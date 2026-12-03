@@ -32,12 +32,15 @@ import java.util.concurrent.TimeUnit;
 /**
  * Phone side of JARVIS on the phone (app/jarvis_phone.py calls these through Chaquopy).
  * <ul>
- *   <li>Microphone: recorded here with AudioRecord (16 kHz mono 16-bit PCM, 100 ms chunks) and pulled by the engine,
- *       because the WebView's getUserMedia fails on some phones (NotReadableError).</li>
+ *   <li>Microphone: recorded here with AudioRecord (16 kHz mono 16-bit PCM, 100 ms chunks) and pulled by the engine.
+ *       (The app page's getUserMedia failed with NotReadableError: Android's WebView opens the microphone only for an
+ *       app that declares MODIFY_AUDIO_SETTINGS, which the APK did not before Fix24.) While God's Eye View's GEV MIC
+ *       records, JARVIS lends it the microphone (see {@link #lend}).</li>
  *   <li>Phone actions: every method returns a small JSON object for the assistant. Calls, messages and e-mail open
  *       prefilled in their own apps and the user presses send; apps open through launcher intents.</li>
  * </ul>
  * Nothing here needs a permission the app does not already declare (RECORD_AUDIO is requested at run time).
+ * (Fix24 also declares MODIFY_AUDIO_SETTINGS, for the WebView: see manifest_patch.py.)
  */
 public final class JarvisHooks {
     private JarvisHooks() {
@@ -255,6 +258,11 @@ public final class JarvisHooks {
     private static volatile boolean micRunning;
     private static volatile float micLevel;
     private static volatile String micError;
+    // God's Eye View's GEV MIC borrows the microphone (GodsEyeHooks.lendMic): one recorder at a time, so JARVIS's
+    // recording stops meanwhile and starts again afterwards. The engine does not notice: it just gets no audio between.
+    private static boolean wanted, wantedEcho;  // the engine's recording (micStart until micStop)
+    private static boolean lent;
+    private static int session;  // audio session of JARVIS's last recording
 
     /** Starts recording; echo cancelling source when JARVIS may be interrupted by voice on the speaker. */
     public static synchronized String micStart(boolean echoCancel) {
@@ -275,6 +283,22 @@ public final class JarvisHooks {
         if (micRunning) {
             return result("result", "ok");
         }
+        if (lent) {  // God's Eye View records now; JARVIS starts recording when it gives the microphone back
+            wanted = true;
+            wantedEcho = echoCancel;
+            return result("result", "ok", "source", "lent");
+        }
+        String[] opened = open(echoCancel);
+        if (opened[0] != null) {
+            return result("result", "failed", "detail", opened[0]);
+        }
+        wanted = true;
+        wantedEcho = echoCancel;
+        return result("result", "ok", "source", opened[1]);
+    }
+
+    /** Opens and starts the recorder: {null, source} or {failure, null}. */
+    private static String[] open(boolean echoCancel) {
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         int size = Math.max(min, CHUNK * 4);
         int[] sources = echoCancel
@@ -297,7 +321,7 @@ public final class JarvisHooks {
             }
         }
         if (r == null) {
-            return result("result", "failed", "detail", "Mikrofon tidak bisa dibuka di HP ini.");
+            return new String[]{"Mikrofon tidak bisa dibuka di HP ini.", null};
         }
         if (echoCancel && AcousticEchoCanceler.isAvailable()) {
             AcousticEchoCanceler aec = AcousticEchoCanceler.create(r.getAudioSessionId());
@@ -315,13 +339,14 @@ public final class JarvisHooks {
             r.startRecording();
         } catch (IllegalStateException e) {
             r.release();
-            return result("result", "failed", "detail", "Mikrofon tidak bisa mulai merekam.");
+            return new String[]{"Mikrofon tidak bisa mulai merekam.", null};
         }
         if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
             r.release();
-            return result("result", "failed", "detail", "Mikrofon sedang dipakai aplikasi lain.");
+            return new String[]{"Mikrofon sedang dipakai aplikasi lain.", null};
         }
         recorder = r;
+        session = r.getAudioSessionId();
         micRunning = true;
         micError = null;
         MIC.clear();
@@ -355,7 +380,30 @@ public final class JarvisHooks {
             }
         }, "jarvis-mic");
         micThread.start();
-        return result("result", "ok", "source", used);
+        return new String[]{null, used};
+    }
+
+    /** GodsEyeHooks: lends the microphone to God's Eye View (JARVIS's recording stops now) or takes it back (and
+     *  records again if the engine still wants it). */
+    static synchronized void lend(boolean on) {
+        if (on == lent) {
+            return;
+        }
+        lent = on;
+        if (on) {
+            close();
+        } else if (wanted && !micRunning) {
+            String failure = open(wantedEcho)[0];
+            if (failure != null) {
+                wanted = false;
+                micError = "Mikrofon tidak bisa dipakai lagi setelah GEV MIC: " + failure;
+            }
+        }
+    }
+
+    /** Audio session of JARVIS's last recording, so GodsEyeHooks can tell God's Eye View's own recordings apart. */
+    static synchronized int recordingSession() {
+        return session;
     }
 
     /** The next chunk of 16 kHz PCM, or null when none came within timeoutMs. */
@@ -378,6 +426,12 @@ public final class JarvisHooks {
     }
 
     public static synchronized String micStop() {
+        wanted = false;
+        close();
+        return result("result", "ok");
+    }
+
+    private static void close() {
         micRunning = false;
         Thread t = micThread;
         micThread = null;
@@ -400,6 +454,5 @@ public final class JarvisHooks {
         }
         MIC.clear();
         micLevel = 0f;
-        return result("result", "ok");
     }
 }

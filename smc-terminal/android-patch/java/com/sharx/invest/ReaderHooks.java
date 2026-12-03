@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebChromeClient;
@@ -736,6 +737,11 @@ public final class ReaderHooks {
                     if (fallback != null) view.loadUrl(fallback);
                 }
                 return true;  // an article never launches another app
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return GodsEyeHooks.rendererGone(view, detail);  // one renderer for all of the app's WebViews
             }
 
             @Override

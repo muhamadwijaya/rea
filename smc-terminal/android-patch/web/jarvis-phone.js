@@ -484,6 +484,14 @@ const session = {
     }
   },
 
+  /** God's Eye View's GEV MIC took the phone's microphone, or gave it back (GodsEyeHooks lends it JARVIS's: one
+   *  recorder at a time). The engine meanwhile just receives no audio. */
+  micLent(lent) {
+    if (!this.active || !this.micOn) return;
+    toast('JARVIS', lent ? 'Mikrofon dipakai GEV MIC (God\'s Eye View). JARVIS mendengar lagi setelah GEV MIC dimatikan.'
+      : 'GEV MIC selesai: JARVIS mendengar lagi.');
+  },
+
   /** Tapping the orb: JARVIS and the news assistant stop talking, so the user can speak. */
   interrupt() {
     try { window.SMC?.voice?.speaker?.stop(); } catch { /* not loaded */ }
@@ -1428,6 +1436,7 @@ export function mountPhone(element, first) {
   root.addEventListener('input', () => { lastKey = performance.now(); });
   followScreen();
   document.addEventListener('visibilitychange', () => session.background(document.hidden));
+  window.addEventListener('sharx-mic-lent', (e) => session.micLent(!!e.detail));
   build();
   render();
   session.setState(status?.settings?.configured ? 'idle' : 'nokey');

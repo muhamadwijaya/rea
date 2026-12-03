@@ -70,7 +70,7 @@ watchlist) yang bergulir di dalam panelnya sendiri.
 | **Kalender** | Kalender ekonomi minggu ini + countdown event high-impact + kalender TradingView |
 | **Metodologi** | Tab CARA KERJA 7 LANGKAH · STRUKTUR · OB/FVG/LIKUIDITAS · SKOR · ARAH & BERITA · DATA & ARSITEKTUR |
 | **JARVIS** | Asisten AI suara di PC (Mark LVII): pasang & jalankan di PC ini, panel kendalinya tampil di tab, dan PC ↔ HP saling kontrol ↓ [JARVIS](#jarvis-mark-lvii) |
-| **God's Eye** | God's Eye View resmi (globe 3D dunia nyata: pesawat, kapal, satelit, cuaca, kamera publik, radio, AI suara/chat): dipasang & dijalankan apa adanya di PC ini, tampil penuh di jendela SHARX; HP Android menjalankannya sendiri tanpa PC (Fix23) ↓ [GOD'S EYE](#gods-eye-view-v3231) |
+| **God's Eye** | God's Eye View resmi (globe 3D dunia nyata: pesawat, kapal, satelit, cuaca, kamera publik, radio, AI suara/chat): dipasang & dijalankan apa adanya di PC ini, tampil penuh di jendela SHARX; HP Android menjalankannya sendiri tanpa PC, tampil di dalam tab (Fix24) ↓ [GOD'S EYE](#gods-eye-view-v3232) |
 
 **Aset**: 57 aset inti (`config/watchlist.json`, dipindai SMC 1H/4H/1D) + **universe ±2.100 aset**
 (`config/universe.json`): seluruh S&P 500 + saham AS populer & ETF, seluruh saham BEI yang tersedia di Yahoo
@@ -493,7 +493,7 @@ Pilihan ketiga di ⚙ PENGATURAN, untuk semua aset dan timeframe (`engine/app/ai
   Alnilam, Gacrux, dll.), gaya bicara pelayan AI yang tenang, presisi dan sedikit humor kering (memanggil "Tuan"), dan
   efek suara halus (kejernihan + gema ruang). Bukan tiruan suara aktor. Mengganti suara langsung menyambung ulang sesi.
 
-## GOD'S EYE VIEW (v3.23.1)
+## GOD'S EYE VIEW (v3.23.2)
 
 Tab **GOD'S EYE** menjalankan [**God's Eye View**](https://github.com/bilawalsidhu/gods-eye-view) (© 2026 Bilawal Sidhu,
 lisensi MIT): globe 3D dunia nyata dari sinyal publik (pesawat, kapal, satelit, cuaca, kamera publik, radio, citra
@@ -542,17 +542,28 @@ investasi**, navigasi, atau keadaan darurat.
 6. God's Eye View yang dijalankan dari tab ikut ditutup saat SHARX ditutup (job object yang sama dengan engine).
    God's Eye View yang sudah berjalan di luar SHARX di port 4173 terdeteksi dan tetap tampil.
 
-**HP Android (Fix23, tanpa PC)**: HP menjalankan God's Eye View sendiri, dengan langkah yang sama: arsip resmi,
-`npm ci`, pemeriksaan resminya, lalu servernya di `127.0.0.1:4173`, tampil layar penuh di atas SHARX. Android hanya
-menjalankan program yang ada di dalam APK, jadi APK membawa **Node.js 24.22.3** (paket `nodejs-lts` Termux untuk
-Android; tanda tangan dan SHA-256-nya dicek seperti apt) dan **esbuild 0.25.12** (biner Android resmi). Halaman di
-alamat HP sendiri adalah halaman aman, jadi mikrofon (GEV MIC) dan POWER UP bekerja di HP. Tombol **CHROME ↗** membuka
-server yang sama di Chrome untuk yang tidak ada di WebView aplikasi (SDR lewat USB, izin lokasi, simpan file ekspor).
-JARVIS di HP bisa membuka tab ini ("buka God's Eye"). Hanya untuk HP ARM64. PASANG mengunduh ±160 MB dan memakai ±770 MB
-penyimpanan aplikasi. Sudah diuji pada isi APK Fix23 di Android 9 ARM64 yang diemulasikan, belum di HP sungguhan.
-Rincian, hasil uji dan batasannya ada di
-[android-patch/README.md](android-patch/README.md#fix23-gods-eye-berjalan-sendiri-di-hp-tanpa-pc). Cara Fix22 (membuka
-God's Eye View dari PC lewat Wi-Fi) sudah diganti cara ini.
+**HP Android (Fix24, tanpa PC)**: HP menjalankan God's Eye View sendiri, dengan langkah yang sama: arsip resmi,
+`npm ci`, pemeriksaan resminya, lalu servernya di `127.0.0.1:4173`. Android hanya menjalankan program yang ada di dalam
+APK, jadi APK membawa **Node.js 24.22.3** (paket `nodejs-lts` Termux untuk Android; tanda tangan dan SHA-256-nya dicek
+seperti apt) dan **esbuild 0.25.12** (biner Android resmi).
+- **Tampil di dalam tab**, seperti di desktop: aplikasi meletakkan WebView God's Eye View tepat di atas area kanan tab
+  (halaman penuh `127.0.0.1:4173`, bukan iframe; perlindungan pembingkaiannya tidak diakali). Ia mengikuti zoom A−/A+,
+  zoom cubit dan ☰, dan disembunyikan tanpa dimuat ulang saat pindah tab, saat aplikasi ke latar belakang, atau saat menu
+  SHARX menutupinya. **⛶ LAYAR PENUH** memenuhi layar (**⤡ KEMBALI KE TAB** atau tombol Kembali untuk kembali).
+- **GEV MIC**: sebelum Fix24 mikrofon WebView gagal (NotReadableError), karena WebView Android hanya membuka mikrofon
+  untuk aplikasi yang mendeklarasikan izin `MODIFY_AUDIO_SETTINGS`; Fix24 menambahkannya. GEV MIC butuh key suara di
+  God's Eye View sendiri: OpenAI (bawaan) atau Gemini (POWER UP → GEMINI → SAVE KEYS, lalu pilih Gemini di kartu suara;
+  key Gemini yang sama dengan JARVIS boleh dipakai, SHARX tidak menyalinnya sendiri). Selama GEV MIC merekam, mikrofon
+  JARVIS dipinjamkan (satu perekam sekaligus) dan JARVIS mendengar lagi setelahnya.
+- Bila Android menghentikan proses tampilan web (globe 3D bisa menghabiskan memori HP), SHARX tidak ikut tertutup:
+  halamannya dimuat ulang dan God's Eye View menunggu ⟳ MUAT ULANG.
+- **CHROME ↗** membuka server yang sama di Chrome untuk yang tidak ada di WebView aplikasi (SDR lewat USB, izin lokasi,
+  simpan file ekspor). JARVIS di HP bisa membuka tab ini ("buka God's Eye"). Hanya untuk HP ARM64. PASANG mengunduh
+  ±160 MB dan memakai ±770 MB penyimpanan aplikasi.
+- Diuji di Android 9 ARM64 yang diemulasikan (Fix23) dan di Chromium (penempatan tampilan Fix24), **belum di HP
+  sungguhan**. Rincian, hasil uji dan batasannya ada di
+  [android-patch/README.md](android-patch/README.md#fix24-gods-eye-view-di-dalam-tab-dan-gev-mic). Cara Fix22 (membuka
+  God's Eye View dari PC lewat Wi-Fi) dan layar penuh Fix23 sudah diganti cara ini.
 
 **Diuji di server Linux ini** (bukan Windows):
 - God's Eye View asli (commit `a9bd09a`, v0.3.0) dipasang dari tab memakai Node.js 24.23.0. Arsipnya dibuat dengan
@@ -566,8 +577,10 @@ God's Eye View dari PC lewat Wi-Fi) sudah diganti cara ini.
   jalankan, perbarui (file usang dihapus), arsip salah, path berbahaya, HTTP 404, dan permintaan dari situs lain ditolak.
   v3.23.1: setelah arsip salah, path berbahaya dan HTTP 404, folder JARVIS dan GOD'S EYE tidak menyimpan `download.zip`
   atau salinan sementara lagi (sebelumnya tertinggal).
+- v3.23.2: protokol tampilan jendela diuji ulang setelah kodenya dipakai bersama HP (15 cek: hello/ok, posisi dalam
+  piksel perangkat, dialog, toast, ☰, pindah tab, MUAT ULANG, laporan gagal muat, jendela lama tanpa jawaban).
 - Kode jendela desktop (WebView2 kedua) dan `GodsEyeHooks.java` hanya dikompilasi; belum dijalankan di Windows / HP
-  sungguhan. Uji GOD'S EYE di HP: lihat android-patch/README.md (Fix23).
+  sungguhan. Uji GOD'S EYE di HP: lihat android-patch/README.md (Fix23, Fix24).
 
 ## Virtual trading & upgrade SMC otomatis (AI Training)
 

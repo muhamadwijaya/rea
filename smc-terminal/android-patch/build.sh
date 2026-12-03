@@ -2,7 +2,7 @@
 # Rebuilds the patched SHARX INVEST Android APK from the original APK (SHARX-INVEST-AI-Fix9.apk).
 #
 #   APKTOOL=apktool_2.10.0.jar BUILD_TOOLS=build-tools/36 ANDROID_JAR=android-35/android.jar NODE_ANDROID=node-out \
-#     ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix23.apk
+#     ./build.sh SHARX-INVEST-AI-Fix9.apk release.jks store-pass.txt SHARX-INVEST-AI-Fix24.apk
 #
 # Needs Java 17+, python3 (with pip), npm, openssl, unzip, zip and patch. The keystore signs the result: keep it
 # private and reuse it for later versions, otherwise Android asks to uninstall the app before installing an update.
@@ -19,9 +19,12 @@ orig="$(realpath "$1")"; ks="$(realpath "$2")"; pass="$(realpath "$3")"; out="$(
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 check() { echo "$1  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2" >&2; exit 1; }; }
 
-# 1) decode code and assets; resources stay as they are
+# 1) decode code and assets; resources stay as they are. The compiled manifest gains MODIFY_AUDIO_SETTINGS (a normal
+#    permission): without it Android's WebView never opens the microphone (getUserMedia → NotReadableError), and God's
+#    Eye View's GEV MIC records in a WebView.
 java -jar "$APKTOOL" d -r -f "$orig" -o "$work/raw"
 python3 "$here/smali_patch.py" "$work/raw/smali/com/sharx/invest/MainActivity.smali"
+python3 "$here/manifest_patch.py" "$work/raw/AndroidManifest.xml" android.permission.MODIFY_AUDIO_SETTINGS
 
 # 2) web UI: in-app reader, TradingView symbol route, reader flow of the voice assistant, JARVIS tab (jarvis.js and
 #    jarvis.css shared with the desktop app, like strategy.js: the strategy setting and the new strategy's plan, and strategy-compare.js: old vs new strategy in AI TRAINING; JARVIS on the phone: jarvis-phone.js/.css, jarvis-worklet.js, and
@@ -33,7 +36,7 @@ cp "$here/../gateway/wwwroot/js/strategy.js" "$work/raw/assets/wwwroot/js/strate
 cp "$here/../gateway/wwwroot/js/strategy-compare.js" "$work/raw/assets/wwwroot/js/strategy-compare.js"  # AI TRAINING › PERBANDINGAN STRATEGI
 cp "$here/../gateway/wwwroot/js/ai-strategy.js" "$work/raw/assets/wwwroot/js/ai-strategy.js"  # AI TRAINING › STRATEGI AI
 cp "$here/../gateway/wwwroot/css/jarvis.css" "$work/raw/assets/wwwroot/css/jarvis.css"
-# GOD'S EYE tab (shared with the desktop app): God's Eye View run on the phone itself, shown full screen by GodsEyeHooks
+# GOD'S EYE tab (shared with the desktop app): God's Eye View run on the phone itself, shown over the tab by GodsEyeHooks
 cp "$here/../gateway/wwwroot/js/godseye.js" "$work/raw/assets/wwwroot/js/godseye.js"
 cp "$here/../gateway/wwwroot/css/godseye.css" "$work/raw/assets/wwwroot/css/godseye.css"
 cp "$here/web/jarvis-phone.js" "$here/web/jarvis-worklet.js" "$here/web/jarvis-plan.js" "$work/raw/assets/wwwroot/js/"
