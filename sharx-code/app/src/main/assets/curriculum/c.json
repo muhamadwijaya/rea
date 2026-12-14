@@ -1,0 +1,149 @@
+{
+ "language": "c",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello C",
+   "level": "Dasar",
+   "summary": "#include, main, dan printf.",
+   "explanation": "Program C dimulai dari `int main(void)`. `return 0;` menandakan program selesai dengan sukses.\n- `#include <stdio.h>` memuat fungsi input/output\n- `printf` mencetak dengan format: `%d` (int), `%f` (desimal), `%s` (teks), `%c` (karakter), `\\n` baris baru\n- C harus **dikompilasi** dulu: `gcc main.c -o main && ./main`",
+   "code": "#include <stdio.h>\n\nint main(void) {\n    printf(\"Halo, Dunia!\\n\");\n    printf(\"Belajar C di SHARX CODE\\n\");\n    printf(\"%d x %d = %d\\n\", 6, 7, 6 * 7);\n    printf(\"Pi kira-kira %.2f\\n\", 3.14159);\n    return 0;\n}",
+   "output": "Halo, Dunia!\nBelajar C di SHARX CODE\n6 x 7 = 42\nPi kira-kira 3.14",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu dan umurmu memakai printf dengan %s dan %d."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "int, float, double, char, const, sizeof.",
+   "explanation": "Di C, tipe variabel **wajib** ditulis:\n- `int` bilangan bulat, `long`, `float`/`double` desimal, `char` satu karakter\n- `bool` dari `<stdbool.h>` (atau bawaan di C23)\n- `const` untuk konstanta, `#define` untuk makro\n- `sizeof(tipe)` ukuran memori dalam byte\n- Variabel lokal tanpa nilai awal berisi \"sampah\" — selalu inisialisasi!",
+   "code": "#include <stdio.h>\n#include <stdbool.h>\n\n#define APP \"SHARX\"\n\nint main(void) {\n    const double PAJAK = 0.11;\n    int umur = 20;\n    double tinggi = 170.5;\n    char inisial = 'W';\n    bool aktif = true;\n\n    umur++;\n    printf(\"%s | umur %d, tinggi %.1f, inisial %c, aktif %d\\n\", APP, umur, tinggi, inisial, aktif);\n    printf(\"Pajak %.0f%%\\n\", PAJAK * 100);\n    printf(\"Ukuran: int=%zu, double=%zu, char=%zu byte\\n\", sizeof(int), sizeof(double), sizeof(char));\n    printf(\"Casting: %d dan %.2f\\n\", (int) 9.99, (double) 7 / 2);\n    return 0;\n}",
+   "output": "SHARX | umur 21, tinggi 170.5, inisial W, aktif 1\nPajak 11%\nUkuran: int=4, double=8, char=1 byte\nCasting: 9 dan 3.50",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel panjang dan lebar (double), hitung luas, cetak dengan 2 desimal."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, increment, logika, bitwise.",
+   "explanation": "- Aritmatika `+ - * / %` (int / int = bulat)\n- `++` / `--` (prefix `++i` vs postfix `i++`) — jangan memakai `i++` dan `i` di satu ekspresi yang sama (perilakunya tidak terdefinisi)\n- Perbandingan `== != > <`, logika `&& || !` (hasil 1 = benar, 0 = salah)\n- Ternary `kondisi ? a : b`\n- **Bitwise** `& | ^ ~ << >>` — sering dipakai di embedded",
+   "code": "#include <stdio.h>\n\nint main(void) {\n    int a = 17, b = 5;\n    printf(\"a / b = %d\\n\", a / b);\n    printf(\"a %% b = %d\\n\", a % b);\n    printf(\"(double)a / b = %.2f\\n\", (double) a / b);\n\n    int i = 5;\n    int lama = i++;\n    printf(\"i++ memberi %d, lalu i = %d\\n\", lama, i);\n    int baru = ++i;\n    printf(\"++i memberi %d\\n\", baru);\n\n    printf(\"a > b && b > 0 = %d\\n\", a > b && b > 0);\n    printf(\"Status: %s\\n\", a >= 10 ? \"besar\" : \"kecil\");\n\n    unsigned int flag = 0x5;\n    printf(\"bitwise: %u %u %u\\n\", flag & 0x1, flag | 0x2, flag << 1);\n    return 0;\n}",
+   "output": "a / b = 3\na % b = 2\n(double)a / b = 3.40\ni++ memberi 5, lalu i = 6\n++i memberi 7\na > b && b > 0 = 1\nStatus: besar\nbitwise: 1 7 10",
+   "html": "",
+   "preview": "",
+   "exercise": "Tukar nilai dua variabel a dan b memakai variabel bantu."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if-else dan switch.",
+   "explanation": "- `if (kondisi) { } else if { } else { }`\n- `switch (nilai) { case 1: ... break; default: ... }` — jangan lupa `break` (kalau tidak, eksekusi \"jatuh\" ke case berikutnya)\n- Di C, nilai `0` = salah, selain 0 = benar",
+   "code": "#include <stdio.h>\n\nint main(void) {\n    int nilai = 86;\n    char predikat;\n    if (nilai >= 90) {\n        predikat = 'A';\n    } else if (nilai >= 80) {\n        predikat = 'B';\n    } else {\n        predikat = 'C';\n    }\n    printf(\"Nilai %d -> %c\\n\", nilai, predikat);\n\n    int menu = 2;\n    switch (menu) {\n        case 1:\n            printf(\"Mulai belajar\\n\");\n            break;\n        case 2:\n            printf(\"Lihat progres\\n\");\n            break;\n        default:\n            printf(\"Menu tidak ada\\n\");\n    }\n\n    int tahun = 2024;\n    if ((tahun % 4 == 0 && tahun % 100 != 0) || tahun % 400 == 0)\n        printf(\"%d tahun kabisat\\n\", tahun);\n    return 0;\n}",
+   "output": "Nilai 86 -> B\nLihat progres\n2024 tahun kabisat",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat program menentukan tahun kabisat untuk tahun 2024, 2025, dan 2100."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, while, do-while, nested loop.",
+   "explanation": "- `for (int i = 0; i < n; i++)`\n- `while (kondisi)` dan `do { } while (kondisi);`\n- `break` keluar loop, `continue` lanjut ke putaran berikutnya\n- Loop bersarang untuk pola & tabel",
+   "code": "#include <stdio.h>\n\nint main(void) {\n    for (int i = 1; i <= 3; i++) {\n        printf(\"Putaran %d\\n\", i);\n    }\n\n    int n = 1;\n    while (n < 100) n *= 3;\n    printf(\"n = %d\\n\", n);\n\n    int x = 10;\n    do {\n        printf(\"%d \", x);\n        x -= 4;\n    } while (x > 0);\n    printf(\"\\n\");\n\n    for (int baris = 1; baris <= 4; baris++) {\n        for (int k = 0; k < baris; k++) printf(\"*\");\n        printf(\"\\n\");\n    }\n    return 0;\n}",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\nn = 243\n10 6 2\n*\n**\n***\n****",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak tabel perkalian 1-5 berukuran 5x5."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi & Rekursi",
+   "level": "Menengah",
+   "summary": "Deklarasi, prototipe, pass by value, rekursi.",
+   "explanation": "- Bentuk: `tipe_kembali nama(parameter) { ... }`\n- **Prototipe** dideklarasikan sebelum `main` jika fungsi ditulis di bawah\n- C memakai **pass by value**: fungsi menerima salinan nilai (untuk mengubah aslinya pakai pointer — materi berikutnya)\n- `static` pada variabel lokal menyimpan nilai antar panggilan\n- **Rekursi**: fungsi memanggil dirinya sendiri",
+   "code": "#include <stdio.h>\n\nint tambah(int a, int b);\nlong faktorial(int n);\n\nvoid coba_ubah(int x) {\n    x = 100;\n}\n\nint hitung_panggilan(void) {\n    static int jumlah = 0;\n    return ++jumlah;\n}\n\nint main(void) {\n    printf(\"%d\\n\", tambah(3, 4));\n    printf(\"10! = %ld\\n\", faktorial(10));\n\n    int nilai = 5;\n    coba_ubah(nilai);\n    printf(\"Nilai tetap: %d (pass by value)\\n\", nilai);\n\n    hitung_panggilan();\n    hitung_panggilan();\n    printf(\"Dipanggil %d kali\\n\", hitung_panggilan());\n    return 0;\n}\n\nint tambah(int a, int b) {\n    return a + b;\n}\n\nlong faktorial(int n) {\n    return n <= 1 ? 1 : n * faktorial(n - 1);\n}",
+   "output": "7\n10! = 3628800\nNilai tetap: 5 (pass by value)\nDipanggil 3 kali",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi int pangkat(int basis, int eksponen) secara rekursif."
+  },
+  {
+   "id": "array",
+   "title": "Array & String",
+   "level": "Menengah",
+   "summary": "Array, string sebagai char array, string.h.",
+   "explanation": "- Array: `int nilai[5] = {80, 90, 70, 85, 95};` — indeks mulai 0, ukuran tetap\n- Panjang array: `sizeof(arr) / sizeof(arr[0])`\n- String = array `char` yang diakhiri karakter `'\\0'`\n- `<string.h>`: `strlen`, `strcpy`, `strcat`, `strcmp`, `strchr`\n- `<ctype.h>`: `toupper`, `isdigit`",
+   "code": "#include <stdio.h>\n#include <string.h>\n#include <ctype.h>\n\nint main(void) {\n    int nilai[] = {80, 95, 67, 88, 72};\n    int n = sizeof(nilai) / sizeof(nilai[0]);\n    int total = 0, maks = nilai[0];\n    for (int i = 0; i < n; i++) {\n        total += nilai[i];\n        if (nilai[i] > maks) maks = nilai[i];\n    }\n    printf(\"Jumlah data %d, rata-rata %.1f, maks %d\\n\", n, (double) total / n, maks);\n\n    char nama[30] = \"sharx\";\n    strcat(nama, \" code\");\n    printf(\"%s (panjang %zu)\\n\", nama, strlen(nama));\n    for (int i = 0; nama[i] != '\\0'; i++) nama[i] = toupper(nama[i]);\n    printf(\"%s\\n\", nama);\n    printf(\"strcmp: %d\\n\", strcmp(\"abc\", \"abc\"));\n\n    int matriks[2][3] = {{1, 2, 3}, {4, 5, 6}};\n    printf(\"matriks[1][2] = %d\\n\", matriks[1][2]);\n    return 0;\n}",
+   "output": "Jumlah data 5, rata-rata 80.4, maks 95\nsharx code (panjang 10)\nSHARX CODE\nstrcmp: 0\nmatriks[1][2] = 6",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi yang membalik string tanpa memakai library."
+  },
+  {
+   "id": "pointer",
+   "title": "Pointer",
+   "level": "Menengah",
+   "summary": "Alamat memori, dereference, pointer ke array.",
+   "explanation": "**Pointer** menyimpan **alamat memori** sebuah variabel — konsep terpenting di C.\n- `&x` mengambil alamat x\n- `int *p = &x;` p menunjuk ke x\n- `*p` mengakses nilai di alamat itu (*dereference*)\n- Pointer membuat fungsi bisa mengubah variabel asli (*pass by reference*)\n- Nama array adalah pointer ke elemen pertama; `p + 1` = elemen berikutnya",
+   "code": "#include <stdio.h>\n\nvoid tukar(int *a, int *b) {\n    int tmp = *a;\n    *a = *b;\n    *b = tmp;\n}\n\nvoid gandakan(int *arr, int n) {\n    for (int i = 0; i < n; i++) arr[i] *= 2;\n}\n\nint main(void) {\n    int x = 10;\n    int *p = &x;\n    *p = 25;\n    printf(\"x = %d, *p = %d, p menunjuk x? %s\\n\", x, *p, p == &x ? \"ya\" : \"tidak\");\n\n    int a = 1, b = 2;\n    tukar(&a, &b);\n    printf(\"Setelah tukar: a=%d b=%d\\n\", a, b);\n\n    int data[] = {1, 2, 3, 4};\n    gandakan(data, 4);\n    int *q = data;\n    printf(\"Aritmetika pointer: %d %d %d\\n\", *q, *(q + 1), q[3]);\n    return 0;\n}",
+   "output": "x = 25, *p = 25, p menunjuk x? ya\nSetelah tukar: a=2 b=1\nAritmetika pointer: 2 4 8",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi void tukar(int *a, int *b) yang menukar dua nilai."
+  },
+  {
+   "id": "struct",
+   "title": "Struct, Enum & typedef",
+   "level": "Menengah",
+   "summary": "Tipe data kustom di C.",
+   "explanation": "- `struct` mengelompokkan beberapa data\n- `typedef` memberi nama alias tipe agar ringkas\n- Akses anggota: `s.nama`; lewat pointer: `p->nama`\n- `enum` untuk konstanta bernama\n- Struct bisa dikirim ke fungsi lewat pointer agar efisien",
+   "code": "#include <stdio.h>\n#include <string.h>\n\ntypedef enum { AKTIF, NONAKTIF } Status;\n\ntypedef struct {\n    char nama[20];\n    int nilai;\n    Status status;\n} Siswa;\n\nvoid naikkan(Siswa *s, int bonus) {\n    s->nilai += bonus;\n}\n\nint main(void) {\n    Siswa kelas[] = {\n        {\"Andi\", 85, AKTIF},\n        {\"Budi\", 72, NONAKTIF},\n        {\"Cici\", 90, AKTIF},\n    };\n    int n = sizeof(kelas) / sizeof(kelas[0]);\n\n    naikkan(&kelas[1], 5);\n    for (int i = 0; i < n; i++) {\n        printf(\"%-5s %3d %s\\n\", kelas[i].nama, kelas[i].nilai,\n               kelas[i].status == AKTIF ? \"aktif\" : \"nonaktif\");\n    }\n\n    Siswa salinan = kelas[0];\n    strcpy(salinan.nama, \"Andi2\");\n    printf(\"Asli tetap: %s\\n\", kelas[0].nama);\n    return 0;\n}",
+   "output": "Andi   85 aktif\nBudi   77 nonaktif\nCici   90 aktif\nAsli tetap: Andi",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat struct Buku {judul, penulis, tahun} dan array 3 buku lalu cetak yang terbit setelah 2010."
+  },
+  {
+   "id": "memori",
+   "title": "Memori Dinamis & Error Handling",
+   "level": "Lanjut",
+   "summary": "malloc, free, dan pengecekan error.",
+   "explanation": "- `malloc(ukuran)` meminta memori di *heap*, `calloc` (diisi nol), `realloc` (ubah ukuran)\n- **Wajib** `free()` setelah selesai — jika lupa terjadi *memory leak*\n- Selalu cek hasil `malloc` tidak `NULL`\n- C tidak punya exception: error ditandai lewat **nilai kembali** (mis. -1 atau `NULL`) dan `errno`",
+   "code": "#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <string.h>\n\nint bagi(int a, int b, int *hasil) {\n    if (b == 0) return -1;\n    *hasil = a / b;\n    return 0;\n}\n\nint main(void) {\n    int n = 5;\n    int *data = malloc(n * sizeof(int));\n    if (data == NULL) {\n        fprintf(stderr, \"Memori habis\\n\");\n        return 1;\n    }\n    for (int i = 0; i < n; i++) data[i] = (i + 1) * (i + 1);\n\n    data = realloc(data, (n + 2) * sizeof(int));\n    data[5] = 36;\n    data[6] = 49;\n    for (int i = 0; i < n + 2; i++) printf(\"%d \", data[i]);\n    printf(\"\\n\");\n    free(data);\n\n    int hasil;\n    if (bagi(10, 0, &hasil) != 0) printf(\"Error: pembagian dengan nol\\n\");\n    if (bagi(10, 3, &hasil) == 0) printf(\"10 / 3 = %d\\n\", hasil);\n\n    FILE *f = fopen(\"/tidak/ada.txt\", \"r\");\n    if (f == NULL) printf(\"Gagal buka file: %s\\n\", strerror(errno));\n    return 0;\n}",
+   "output": "1 4 9 16 25 36 49\nError: pembagian dengan nol\n10 / 3 = 3\nGagal buka file: No such file or directory",
+   "html": "",
+   "preview": "",
+   "exercise": "Alokasikan array int sebanyak n secara dinamis, isi kuadrat 1..n, cetak, lalu free."
+  },
+  {
+   "id": "file",
+   "title": "File I/O & Header",
+   "level": "Lanjut",
+   "summary": "Membaca/menulis file dan memisah kode.",
+   "explanation": "- `fopen(nama, mode)` — mode `\"w\"` tulis, `\"r\"` baca, `\"a\"` tambah\n- `fprintf` / `fputs` menulis, `fgets` / `fscanf` membaca\n- `fclose` wajib dipanggil\n- Proyek besar dipisah menjadi file **header** `.h` (deklarasi) dan `.c` (implementasi), lalu di-*link* bersama",
+   "code": "#include <stdio.h>\n#include <string.h>\n\nint main(void) {\n    const char *path = \"/tmp/sharx_nilai.txt\";\n    FILE *f = fopen(path, \"w\");\n    if (!f) return 1;\n    fprintf(f, \"Andi 85\\nBudi 72\\nCici 90\\n\");\n    fclose(f);\n\n    f = fopen(path, \"r\");\n    if (!f) return 1;\n    char nama[20];\n    int nilai, jumlah = 0, total = 0;\n    while (fscanf(f, \"%19s %d\", nama, &nilai) == 2) {\n        printf(\"Baca: %-5s -> %d\\n\", nama, nilai);\n        total += nilai;\n        jumlah++;\n    }\n    fclose(f);\n    remove(path);\n    printf(\"%d siswa, rata-rata %.2f\\n\", jumlah, (double) total / jumlah);\n    return 0;\n}",
+   "output": "Baca: Andi  -> 85\nBaca: Budi  -> 72\nBaca: Cici  -> 90\n3 siswa, rata-rata 82.33",
+   "html": "",
+   "preview": "",
+   "exercise": "Tulis 3 baris nama ke file, lalu baca kembali dan hitung jumlah barisnya."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Sistem Antrian (Linked List)",
+   "level": "Proyek",
+   "summary": "Struct, pointer, malloc, dan fungsi dalam struktur data nyata.",
+   "explanation": "Proyek akhir C: **sistem antrian (queue)** memakai *linked list*:\n1. `struct Node` berisi data dan pointer ke node berikutnya\n2. `enqueue` menambah di belakang, `dequeue` mengambil dari depan\n3. Alokasi dinamis dengan `malloc` dan pembersihan dengan `free`\n4. Pengecekan error untuk antrian kosong\n\nStruktur data seperti ini dipakai di sistem operasi (antrian proses) dan server (antrian request).",
+   "code": "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\ntypedef struct Node {\n    int nomor;\n    char nama[20];\n    struct Node *next;\n} Node;\n\ntypedef struct {\n    Node *depan, *belakang;\n    int nomor_terakhir;\n} Antrian;\n\nint enqueue(Antrian *q, const char *nama) {\n    Node *baru = malloc(sizeof(Node));\n    if (!baru) return -1;\n    baru->nomor = ++q->nomor_terakhir;\n    strncpy(baru->nama, nama, sizeof(baru->nama) - 1);\n    baru->nama[sizeof(baru->nama) - 1] = '\\0';\n    baru->next = NULL;\n    if (q->belakang) q->belakang->next = baru;\n    else q->depan = baru;\n    q->belakang = baru;\n    return baru->nomor;\n}\n\nint dequeue(Antrian *q, Node *keluar) {\n    if (!q->depan) return -1;\n    Node *lama = q->depan;\n    *keluar = *lama;\n    q->depan = lama->next;\n    if (!q->depan) q->belakang = NULL;\n    free(lama);\n    return 0;\n}\n\nvoid tampil(const Antrian *q) {\n    printf(\"Antrian: \");\n    for (Node *n = q->depan; n; n = n->next) printf(\"[A%03d %s] \", n->nomor, n->nama);\n    printf(\"\\n\");\n}\n\nint main(void) {\n    Antrian q = {NULL, NULL, 0};\n    const char *datang[] = {\"Andi\", \"Budi\", \"Cici\"};\n    for (int i = 0; i < 3; i++) printf(\"%s dapat nomor A%03d\\n\", datang[i], enqueue(&q, datang[i]));\n    tampil(&q);\n\n    Node dilayani;\n    for (int i = 0; i < 4; i++) {\n        if (dequeue(&q, &dilayani) == 0) printf(\"Memanggil A%03d: %s\\n\", dilayani.nomor, dilayani.nama);\n        else printf(\"Antrian kosong\\n\");\n    }\n    enqueue(&q, \"Dewi\");\n    tampil(&q);\n    while (dequeue(&q, &dilayani) == 0) {}\n    return 0;\n}",
+   "output": "Andi dapat nomor A001\nBudi dapat nomor A002\nCici dapat nomor A003\nAntrian: [A001 Andi] [A002 Budi] [A003 Cici]\nMemanggil A001: Andi\nMemanggil A002: Budi\nMemanggil A003: Cici\nAntrian kosong\nAntrian: [A004 Dewi]",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan fungsi yang menghitung panjang antrian dan fitur antrian prioritas."
+  }
+ ]
+}

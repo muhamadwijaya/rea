@@ -1,0 +1,351 @@
+id: sql
+name: SQL
+group: BACKEND
+tag: Database • Data • Query
+icon: SQL
+color: #FFD37A
+version: SQL:2023 (SQLite)
+runner: CONSOLE
+ext: sql
+description: Bahasa untuk mengelola dan menanyakan data di database relasional. Wajib untuk backend developer, data analyst, dan data engineer. Contoh di sini memakai dialek SQLite.
+library: SQLite | Database file tunggal (Android/iOS) | sqlite.org
+library: PostgreSQL | Database open-source paling canggih | sudo apt install postgresql
+library: MySQL / MariaDB | Database populer untuk web | sudo apt install mariadb-server
+library: Prisma / Drizzle | ORM untuk TypeScript | npm i prisma
+library: SQLAlchemy | ORM untuk Python | pip install sqlalchemy
+library: Room | Lapisan SQLite di Android | androidx.room:room-runtime
+
+=== lesson select
+title: Tabel & SELECT
+level: Dasar
+summary: CREATE TABLE, INSERT, dan SELECT pertama.
+exercise: Buat tabel buku (id, judul, penulis, tahun), isi 3 data, lalu tampilkan judul dan tahun saja.
+--- explanation
+Database relasional menyimpan data dalam **tabel** (baris & kolom).
+- `CREATE TABLE` membuat tabel dengan kolom dan tipenya (`INTEGER`, `TEXT`, `REAL`)
+- `PRIMARY KEY` = penanda unik setiap baris
+- `INSERT INTO ... VALUES` menambah data
+- `SELECT kolom FROM tabel` membaca data; `*` = semua kolom
+- `AS` memberi nama alias kolom
+
+Setiap perintah diakhiri `;`. Kata kunci SQL tidak peka huruf besar/kecil, tapi biasanya ditulis kapital.
+--- code
+CREATE TABLE siswa (
+    id INTEGER PRIMARY KEY,
+    nama TEXT NOT NULL,
+    kota TEXT,
+    nilai INTEGER
+);
+
+INSERT INTO siswa (nama, kota, nilai) VALUES
+    ('Andi', 'Jakarta', 85),
+    ('Budi', 'Bandung', 72),
+    ('Cici', 'Jakarta', 90),
+    ('Dewi', 'Surabaya', 78);
+
+SELECT * FROM siswa;
+
+SELECT nama AS siswa, nilai FROM siswa;
+
+=== lesson where
+title: WHERE, ORDER BY & LIMIT
+level: Dasar
+summary: Menyaring, mengurutkan, dan membatasi hasil.
+exercise: Tampilkan 2 produk termahal yang stoknya lebih dari 0.
+--- explanation
+- `WHERE` menyaring baris: `= != > < >= <=`, `AND`, `OR`, `NOT`
+- `BETWEEN a AND b`, `IN (...)`, `LIKE 'A%'` (% = sembarang teks), `IS NULL`
+- `ORDER BY kolom ASC|DESC` mengurutkan
+- `LIMIT n OFFSET m` membatasi jumlah hasil (berguna untuk *pagination*)
+- `DISTINCT` menghapus duplikat
+--- code
+CREATE TABLE produk (id INTEGER PRIMARY KEY, nama TEXT, kategori TEXT, harga INTEGER, stok INTEGER);
+INSERT INTO produk (nama, kategori, harga, stok) VALUES
+    ('Laptop', 'Elektronik', 8500000, 5),
+    ('Mouse', 'Elektronik', 150000, 0),
+    ('Buku SQL', 'Buku', 95000, 12),
+    ('Keyboard', 'Elektronik', 450000, 7),
+    ('Novel', 'Buku', 80000, 3);
+
+SELECT nama, harga FROM produk
+WHERE kategori = 'Elektronik' AND stok > 0
+ORDER BY harga DESC;
+
+SELECT nama FROM produk WHERE nama LIKE '%o%' AND harga BETWEEN 50000 AND 500000;
+
+SELECT DISTINCT kategori FROM produk ORDER BY kategori;
+
+SELECT nama, harga FROM produk ORDER BY harga LIMIT 2;
+
+=== lesson agregat
+title: Fungsi & Agregasi
+level: Dasar
+summary: COUNT, SUM, AVG, MIN, MAX, dan fungsi skalar.
+exercise: Hitung jumlah transaksi dan total pendapatan dari tabel penjualan.
+--- explanation
+**Fungsi agregat** meringkas banyak baris menjadi satu nilai:
+- `COUNT(*)`, `SUM()`, `AVG()`, `MIN()`, `MAX()`
+
+**Fungsi skalar** bekerja per baris:
+- Teks: `UPPER`, `LOWER`, `LENGTH`, `SUBSTR`, `||` (gabung teks)
+- Angka: `ROUND`, `ABS`
+- `CASE WHEN ... THEN ... ELSE ... END` untuk logika kondisi
+- `COALESCE(a, b)` mengganti NULL
+--- code
+CREATE TABLE siswa (nama TEXT, nilai INTEGER, email TEXT);
+INSERT INTO siswa VALUES
+    ('Andi', 85, 'andi@mail.id'),
+    ('Budi', 72, NULL),
+    ('Cici', 90, 'cici@mail.id'),
+    ('Dewi', 64, NULL);
+
+SELECT COUNT(*) AS jumlah, ROUND(AVG(nilai), 1) AS rata, MAX(nilai) AS tertinggi, MIN(nilai) AS terendah
+FROM siswa;
+
+SELECT UPPER(nama) || ' (' || LENGTH(nama) || ')' AS label,
+       CASE WHEN nilai >= 75 THEN 'Lulus' ELSE 'Remedial' END AS status,
+       COALESCE(email, '-') AS email
+FROM siswa;
+
+=== lesson group
+title: GROUP BY & HAVING
+level: Menengah
+summary: Mengelompokkan data dan menyaring kelompok.
+exercise: Kelompokkan penjualan per bulan, tampilkan hanya bulan dengan total di atas 1.000.000.
+--- explanation
+- `GROUP BY kolom` mengelompokkan baris yang nilainya sama, lalu fungsi agregat dihitung **per kelompok**
+- `HAVING` menyaring **setelah** pengelompokan (WHERE menyaring sebelum)
+- Urutan eksekusi: `FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`
+--- code
+CREATE TABLE penjualan (id INTEGER PRIMARY KEY, kota TEXT, produk TEXT, jumlah INTEGER, harga INTEGER);
+INSERT INTO penjualan (kota, produk, jumlah, harga) VALUES
+    ('Jakarta', 'Kopi', 10, 25000),
+    ('Jakarta', 'Teh', 4, 15000),
+    ('Bandung', 'Kopi', 6, 25000),
+    ('Jakarta', 'Kopi', 3, 25000),
+    ('Surabaya', 'Teh', 8, 15000),
+    ('Bandung', 'Roti', 12, 10000);
+
+SELECT kota, COUNT(*) AS transaksi, SUM(jumlah * harga) AS omzet
+FROM penjualan
+GROUP BY kota
+ORDER BY omzet DESC;
+
+SELECT produk, SUM(jumlah) AS terjual
+FROM penjualan
+GROUP BY produk
+HAVING SUM(jumlah) >= 12
+ORDER BY terjual DESC, produk;
+
+=== lesson join
+title: Relasi & JOIN
+level: Menengah
+summary: Foreign key, INNER JOIN, LEFT JOIN.
+exercise: Tampilkan semua penulis beserta jumlah bukunya, termasuk penulis yang belum punya buku.
+--- explanation
+Data dipecah ke beberapa tabel agar tidak berulang (*normalisasi*), lalu dihubungkan dengan **foreign key**.
+- `INNER JOIN` — hanya baris yang cocok di kedua tabel
+- `LEFT JOIN` — semua baris tabel kiri, kanan diisi NULL jika tidak cocok
+- Alias tabel (`s`, `k`) membuat query lebih ringkas
+--- code
+CREATE TABLE kelas (id INTEGER PRIMARY KEY, nama TEXT);
+CREATE TABLE siswa (
+    id INTEGER PRIMARY KEY,
+    nama TEXT,
+    kelas_id INTEGER REFERENCES kelas(id)
+);
+INSERT INTO kelas VALUES (1, 'Web Dasar'), (2, 'Backend Go'), (3, 'Data Science');
+INSERT INTO siswa (nama, kelas_id) VALUES ('Andi', 1), ('Budi', 2), ('Cici', 1), ('Dewi', NULL);
+
+SELECT s.nama AS siswa, k.nama AS kelas
+FROM siswa s
+INNER JOIN kelas k ON k.id = s.kelas_id
+ORDER BY s.nama;
+
+SELECT k.nama AS kelas, COUNT(s.id) AS jumlah_siswa
+FROM kelas k
+LEFT JOIN siswa s ON s.kelas_id = k.id
+GROUP BY k.id
+ORDER BY k.id;
+
+=== lesson ubah
+title: UPDATE, DELETE & Constraint
+level: Menengah
+summary: Mengubah data dengan aman.
+exercise: Naikkan harga semua produk kategori Buku sebesar 10%, lalu hapus produk yang stoknya 0.
+--- explanation
+- `UPDATE tabel SET kolom = nilai WHERE ...` — **selalu** pakai WHERE, kalau tidak semua baris berubah!
+- `DELETE FROM tabel WHERE ...`
+- **Constraint** menjaga kualitas data: `NOT NULL`, `UNIQUE`, `CHECK (...)`, `DEFAULT`
+- `RETURNING` menampilkan baris yang terpengaruh (SQLite & PostgreSQL)
+--- code
+CREATE TABLE akun (
+    id INTEGER PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    saldo INTEGER DEFAULT 0 CHECK (saldo >= 0),
+    aktif INTEGER DEFAULT 1
+);
+INSERT INTO akun (username, saldo) VALUES ('andi', 50000), ('budi', 20000), ('cici', 0);
+
+UPDATE akun SET saldo = saldo + 10000 WHERE username = 'budi';
+UPDATE akun SET aktif = 0 WHERE saldo = 0;
+DELETE FROM akun WHERE aktif = 0 RETURNING username AS dihapus;
+
+SELECT * FROM akun;
+
+=== lesson subquery
+title: Subquery & CTE
+level: Lanjut
+summary: Query di dalam query dan WITH.
+exercise: Pakai CTE untuk mencari produk yang harganya di atas rata-rata kategorinya.
+--- explanation
+- **Subquery**: `SELECT ... WHERE nilai > (SELECT AVG(nilai) FROM ...)`
+- `IN (SELECT ...)` dan `EXISTS (SELECT ...)`
+- **CTE** (`WITH nama AS (...)`) membuat query panjang mudah dibaca seperti variabel sementara
+- `WITH RECURSIVE` untuk data bertingkat (struktur organisasi, kategori)
+--- code
+CREATE TABLE karyawan (id INTEGER PRIMARY KEY, nama TEXT, divisi TEXT, gaji INTEGER, atasan_id INTEGER);
+INSERT INTO karyawan VALUES
+    (1, 'Rina', 'Direksi', 30000000, NULL),
+    (2, 'Andi', 'IT', 15000000, 1),
+    (3, 'Budi', 'IT', 9000000, 2),
+    (4, 'Cici', 'Marketing', 12000000, 1),
+    (5, 'Dewi', 'Marketing', 7000000, 4);
+
+SELECT nama, gaji FROM karyawan
+WHERE gaji > (SELECT AVG(gaji) FROM karyawan)
+ORDER BY gaji DESC;
+
+WITH rata_divisi AS (
+    SELECT divisi, AVG(gaji) AS rata FROM karyawan GROUP BY divisi
+)
+SELECT k.nama, k.divisi, k.gaji
+FROM karyawan k JOIN rata_divisi r ON r.divisi = k.divisi
+WHERE k.gaji >= r.rata AND k.divisi != 'Direksi';
+
+WITH RECURSIVE hierarki(id, nama, level) AS (
+    SELECT id, nama, 0 FROM karyawan WHERE atasan_id IS NULL
+    UNION ALL
+    SELECT k.id, k.nama, h.level + 1 FROM karyawan k JOIN hierarki h ON k.atasan_id = h.id
+)
+SELECT substr('------', 1, level * 2) || nama AS struktur FROM hierarki ORDER BY id;
+
+=== lesson window
+title: Window Function
+level: Lanjut
+summary: RANK, ROW_NUMBER, SUM OVER, LAG.
+exercise: Beri peringkat siswa per kelas berdasarkan nilai memakai RANK() OVER (PARTITION BY ...).
+--- explanation
+**Window function** menghitung nilai dari sekelompok baris **tanpa** menggabungkannya (berbeda dengan GROUP BY):
+- `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()` — peringkat
+- `SUM(x) OVER (ORDER BY ...)` — total berjalan (running total)
+- `PARTITION BY` — reset per kelompok
+- `LAG()` / `LEAD()` — nilai baris sebelumnya/berikutnya
+
+Sangat sering dipakai di analisis data dan laporan.
+--- code
+CREATE TABLE omzet (bulan TEXT, cabang TEXT, total INTEGER);
+INSERT INTO omzet VALUES
+    ('2026-01', 'Jakarta', 120), ('2026-02', 'Jakarta', 150), ('2026-03', 'Jakarta', 140),
+    ('2026-01', 'Bandung', 80), ('2026-02', 'Bandung', 95), ('2026-03', 'Bandung', 130);
+
+SELECT cabang, bulan, total,
+       SUM(total) OVER (PARTITION BY cabang ORDER BY bulan) AS kumulatif,
+       total - LAG(total) OVER (PARTITION BY cabang ORDER BY bulan) AS selisih
+FROM omzet
+ORDER BY cabang, bulan;
+
+SELECT bulan, cabang, total,
+       RANK() OVER (PARTITION BY bulan ORDER BY total DESC) AS peringkat
+FROM omzet
+WHERE bulan = '2026-03';
+
+=== lesson index
+title: Index, View & Transaksi
+level: Lanjut
+summary: Performa dan keamanan data.
+exercise: Buat view laporan_siswa yang berisi nama dan status lulus, lalu query view tersebut.
+--- explanation
+- **INDEX** mempercepat pencarian di kolom yang sering dipakai di WHERE/JOIN (seperti daftar isi buku)
+- **VIEW** = query yang disimpan dan bisa dipakai seperti tabel
+- **Transaksi** `BEGIN ... COMMIT` / `ROLLBACK` — semua perintah berhasil bersama atau batal bersama (prinsip **ACID**). Contoh: transfer uang harus mengurangi dan menambah saldo sekaligus.
+- `EXPLAIN QUERY PLAN` melihat apakah index dipakai
+--- code
+CREATE TABLE rekening (id INTEGER PRIMARY KEY, nama TEXT, saldo INTEGER CHECK (saldo >= 0));
+INSERT INTO rekening VALUES (1, 'Andi', 100000), (2, 'Budi', 50000);
+CREATE INDEX idx_rekening_nama ON rekening(nama);
+
+BEGIN;
+UPDATE rekening SET saldo = saldo - 30000 WHERE id = 1;
+UPDATE rekening SET saldo = saldo + 30000 WHERE id = 2;
+COMMIT;
+
+BEGIN;
+UPDATE rekening SET saldo = saldo + 999999 WHERE id = 2;
+ROLLBACK;
+
+CREATE VIEW ringkasan AS
+SELECT nama, saldo, CASE WHEN saldo >= 75000 THEN 'Gold' ELSE 'Silver' END AS tier
+FROM rekening;
+
+SELECT * FROM ringkasan;
+
+EXPLAIN QUERY PLAN SELECT * FROM rekening WHERE nama = 'Andi';
+
+=== lesson proyek
+title: Proyek Akhir: Database Toko Online
+level: Proyek
+summary: Desain skema relasional dan laporan penjualan.
+exercise: Tambahkan tabel ulasan (produk_id, rating) dan buat laporan rata-rata rating per produk.
+--- explanation
+Proyek akhir SQL: **database toko online** lengkap:
+1. Skema relasional: `pelanggan`, `produk`, `pesanan`, `detail_pesanan`
+2. Foreign key menghubungkan semua tabel
+3. Laporan: omzet per pelanggan, produk terlaris, dan pelanggan teratas dengan CTE + window function
+
+Skema seperti ini dipakai hampir di semua aplikasi e-commerce.
+--- code
+CREATE TABLE pelanggan (id INTEGER PRIMARY KEY, nama TEXT NOT NULL, kota TEXT);
+CREATE TABLE produk (id INTEGER PRIMARY KEY, nama TEXT NOT NULL, harga INTEGER NOT NULL);
+CREATE TABLE pesanan (
+    id INTEGER PRIMARY KEY,
+    pelanggan_id INTEGER NOT NULL REFERENCES pelanggan(id),
+    tanggal TEXT NOT NULL
+);
+CREATE TABLE detail_pesanan (
+    pesanan_id INTEGER REFERENCES pesanan(id),
+    produk_id INTEGER REFERENCES produk(id),
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    PRIMARY KEY (pesanan_id, produk_id)
+);
+
+INSERT INTO pelanggan VALUES (1, 'Andi', 'Jakarta'), (2, 'Budi', 'Bandung'), (3, 'Cici', 'Jakarta');
+INSERT INTO produk VALUES (1, 'Kaos SHARX', 120000), (2, 'Topi Navy', 85000), (3, 'Stiker Pack', 25000);
+INSERT INTO pesanan VALUES (1, 1, '2026-11-01'), (2, 2, '2026-11-03'), (3, 1, '2026-11-10'), (4, 3, '2026-11-12');
+INSERT INTO detail_pesanan VALUES (1, 1, 2), (1, 3, 4), (2, 2, 1), (3, 3, 10), (4, 1, 1), (4, 2, 2);
+
+-- Laporan 1: omzet per pelanggan
+SELECT pl.nama, COUNT(DISTINCT ps.id) AS pesanan, SUM(d.qty * pr.harga) AS total_belanja
+FROM pelanggan pl
+JOIN pesanan ps ON ps.pelanggan_id = pl.id
+JOIN detail_pesanan d ON d.pesanan_id = ps.id
+JOIN produk pr ON pr.id = d.produk_id
+GROUP BY pl.id
+ORDER BY total_belanja DESC;
+
+-- Laporan 2: produk terlaris dan peringkatnya
+WITH terjual AS (
+    SELECT pr.nama, SUM(d.qty) AS unit, SUM(d.qty * pr.harga) AS omzet
+    FROM produk pr JOIN detail_pesanan d ON d.produk_id = pr.id
+    GROUP BY pr.id
+)
+SELECT RANK() OVER (ORDER BY omzet DESC) AS peringkat, nama, unit, omzet
+FROM terjual;
+
+-- Laporan 3: omzet per kota
+SELECT pl.kota, SUM(d.qty * pr.harga) AS omzet
+FROM pelanggan pl
+JOIN pesanan ps ON ps.pelanggan_id = pl.id
+JOIN detail_pesanan d ON d.pesanan_id = ps.id
+JOIN produk pr ON pr.id = d.produk_id
+GROUP BY pl.kota;

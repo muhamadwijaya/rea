@@ -1,0 +1,393 @@
+id: perl
+name: Perl
+group: BACKEND
+tag: Olah Teks • Sysadmin • Bioinformatika
+icon: Pl
+color: #B7A8FF
+version: Perl 5.38
+runner: CONSOLE
+ext: pl
+description: Bahasa legendaris untuk mengolah teks dengan regex. Masih dipakai di administrasi sistem, bioinformatika, sistem lama perbankan/telekomunikasi, dan tool build.
+library: CPAN | Gudang 200.000+ modul Perl | cpan install Modul::Nama
+library: Mojolicious | Framework web real-time modern | cpanm Mojolicious
+library: DBI | Akses database | cpanm DBI
+library: Moose / Moo | Sistem OOP modern | cpanm Moo
+library: Test::More | Unit testing (bawaan) | use Test::More;
+library: BioPerl | Bioinformatika | cpanm BioPerl
+
+=== lesson hello
+title: Hello Perl
+level: Dasar
+summary: print, say, strict, dan warnings.
+exercise: Cetak namamu dan hasil 2**10 memakai say.
+--- explanation
+- Selalu awali script dengan `use strict;` dan `use warnings;` agar error mudah ditemukan
+- `print` mencetak (tambahkan `\n`), `say` (dari `use feature 'say'`) otomatis baris baru
+- `printf` untuk format
+- Setiap pernyataan diakhiri `;`, komentar memakai `#`
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+print "Halo, Dunia!\n";
+say "Belajar Perl di SHARX CODE";
+say "6 x 7 = ", 6 * 7;
+printf "%s lahir tahun %d\n", "Perl", 1987;
+say "ha" x 3;
+
+=== lesson variabel
+title: Skalar, Array & Hash
+level: Dasar
+summary: Sigil $, @, %.
+exercise: Buat hash nilai dengan 3 siswa lalu cetak nilai salah satu siswa.
+--- explanation
+Perl memakai **sigil** sebagai penanda jenis variabel:
+- `$skalar` — satu nilai (angka atau teks)
+- `@array` — daftar berurutan, akses elemen `$array[0]`
+- `%hash` — pasangan kunci-nilai, akses `$hash{kunci}`
+- `my` mendeklarasikan variabel lokal
+- Teks dalam kutip ganda memproses variabel (*interpolasi*), kutip tunggal tidak
+- `.` menggabungkan teks, `scalar(@arr)` jumlah elemen
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+my $nama = "Wijaya";
+my $umur = 20;
+my @bahasa = ("Perl", "Python", "Go");
+my %ibukota = (Indonesia => "Jakarta", Jepang => "Tokyo");
+
+$umur++;
+say "Halo $nama, umur $umur";
+say 'Kutip tunggal: $nama';
+say "Bahasa pertama: $bahasa[0], terakhir: $bahasa[-1]";
+say "Jumlah bahasa: " . scalar(@bahasa);
+say "Semua: @bahasa";
+say "Ibukota Jepang: $ibukota{Jepang}";
+$ibukota{Korea} = "Seoul";
+say "Negara: ", join(", ", sort keys %ibukota);
+say "Angka dari teks: ", "10" + 5;
+
+=== lesson kontrol
+title: Percabangan & Perulangan
+level: Dasar
+summary: if, unless, for, foreach, while, modifier.
+exercise: Cetak bilangan 1-15, ganti kelipatan 3 dengan "Fizz" dan kelipatan 5 dengan "Buzz".
+--- explanation
+- `if (...) { } elsif (...) { } else { }` dan kebalikannya `unless`
+- Perbandingan angka: `== != < >`; teks: `eq ne lt gt`
+- `foreach my $x (@daftar) { }`, `for (my $i = 0; $i < 5; $i++)`, `while`
+- **Modifier** satu baris: `say "ok" if $x > 0;`
+- `last` (break) dan `next` (continue)
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+my $nilai = 82;
+if ($nilai >= 90) {
+    say "A";
+} elsif ($nilai >= 80) {
+    say "B";
+} else {
+    say "C";
+}
+
+my $kota = "Bandung";
+say "Bukan ibukota" unless $kota eq "Jakarta";
+
+foreach my $bahasa (qw(Perl Python Ruby)) {
+    say "Belajar $bahasa";
+}
+
+for my $i (1 .. 10) {
+    next if $i % 2;
+    last if $i > 6;
+    print "$i ";
+}
+print "\n";
+
+my $n = 1;
+$n *= 3 while $n < 100;
+say "n = $n";
+
+=== lesson regex
+title: Regex: Senjata Utama Perl
+level: Menengah
+summary: Mencocokkan, menangkap, dan mengganti teks.
+exercise: Ambil semua angka dari teks "pesanan 12 kopi dan 3 roti" lalu jumlahkan.
+--- explanation
+Perl adalah bahasa dengan dukungan **regex** terbaik — banyak bahasa lain meniru gayanya.
+- Cocokkan: `$teks =~ /pola/`
+- Tangkap: `( )` → hasil di `$1`, `$2`, ...; atau tangkapan bernama `(?<nama>...)`
+- Ganti: `$teks =~ s/lama/baru/g` (g = semua)
+- Flag: `i` abaikan besar/kecil, `g` global, `x` pola boleh berspasi
+- `\d` angka, `\w` huruf/angka, `\s` spasi, `+` satu atau lebih, `^ $` awal/akhir
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+my $email = 'andi.wijaya@sharx.id';
+if ($email =~ /^([\w.]+)@(\w+)\.(\w+)$/) {
+    say "User: $1, domain: $2, TLD: $3";
+}
+
+my $log = "2026-12-14 ERROR [db] koneksi timeout";
+if ($log =~ /^(?<tgl>\S+) (?<level>\w+) \[(?<modul>\w+)\]/) {
+    say "Tanggal $+{tgl}, level $+{level}, modul $+{modul}";
+}
+
+my $teks = "Belajar perl itu seru, perl sangat kuat";
+(my $baru = $teks) =~ s/perl/Perl/g;
+say $baru;
+my $jumlah = () = $teks =~ /perl/gi;
+say "Kata 'perl' muncul $jumlah kali";
+
+my @angka = ("pesanan 12 kopi dan 3 roti" =~ /(\d+)/g);
+say "Angka: @angka";
+say "Valid" if "08123456789" =~ /^08\d{8,11}$/;
+
+=== lesson fungsi
+title: Subroutine & Referensi
+level: Menengah
+summary: sub, @_, referensi, dan struktur bersarang.
+exercise: Buat sub rata_rata yang menerima referensi array dan mengembalikan rata-ratanya.
+--- explanation
+- Fungsi disebut **subroutine**: `sub nama { ... }`
+- Argumen masuk lewat `@_`: `my ($x, $y) = @_;`
+- **Referensi** untuk struktur bersarang: `\@array`, `\%hash`, `[ ... ]` (array anonim), `{ ... }` (hash anonim)
+- Akses lewat referensi: `$ref->[0]`, `$ref->{kunci}`, seluruhnya `@$ref`, `%$ref`
+- Fungsi anonim: `my $f = sub { ... };`
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+sub tambah {
+    my ($x, $y) = @_;
+    return $x + $y;
+}
+
+sub statistik {
+    my ($data) = @_;
+    my $total = 0;
+    $total += $_ for @$data;
+    my @urut = sort { $a <=> $b } @$data;
+    return ($total / @$data, $urut[0], $urut[-1]);
+}
+
+say "3 + 4 = ", tambah(3, 4);
+my ($rata, $min, $max) = statistik([80, 95, 67, 88]);
+say "Rata $rata, min $min, max $max";
+
+my %siswa = (
+    andi => { kelas => "A", nilai => [85, 90] },
+    budi => { kelas => "B", nilai => [72, 68] },
+);
+for my $nama (sort keys %siswa) {
+    my $s = $siswa{$nama};
+    say "$nama kelas $s->{kelas}, nilai pertama $s->{nilai}[0]";
+}
+
+my $kali = sub { $_[0] * $_[1] };
+say "Fungsi anonim: ", $kali->(6, 7);
+
+=== lesson list
+title: map, grep & sort
+level: Menengah
+summary: Mengolah daftar dengan gaya fungsional.
+exercise: Dari daftar nama, ambil yang panjangnya lebih dari 4 huruf lalu ubah ke huruf kapital.
+--- explanation
+- `map { ekspresi } @list` mengubah setiap elemen (`$_` = elemen saat ini)
+- `grep { kondisi } @list` menyaring
+- `sort { $a <=> $b }` urut angka (`$a` dan `$b` adalah variabel khusus sort — jangan dipakai sebagai nama variabel `my`), `sort { $a cmp $b }` urut teks, tukar `$a`/`$b` untuk menurun
+- `reverse`, `join`, `split`
+- `List::Util` (bawaan): `sum`, `max`, `first`, `uniq`
+--- code
+use strict;
+use warnings;
+use feature 'say';
+use List::Util qw(sum max first uniq);
+
+my @angka = (5, 3, 8, 1, 9, 3, 5);
+my @kuadrat = map { $_ * $_ } @angka;
+my @genap = grep { $_ % 2 == 0 } @angka;
+say "Kuadrat: @kuadrat";
+say "Genap: @genap";
+say "Urut naik: ", join(" ", sort { $a <=> $b } @angka);
+say "Urut turun: ", join(" ", sort { $b <=> $a } uniq @angka);
+say "Jumlah ", sum(@angka), ", maks ", max(@angka);
+say "Pertama > 6: ", first { $_ > 6 } @angka;
+
+my @kata = split /,\s*/, "perl, python, go, ruby";
+say join " | ", map { ucfirst } @kata;
+
+my %nilai = (andi => 85, budi => 72, cici => 90);
+for my $n (sort { $nilai{$b} <=> $nilai{$a} } keys %nilai) {
+    printf "%-5s %d\n", $n, $nilai{$n};
+}
+
+=== lesson file
+title: File & Error Handling
+level: Lanjut
+summary: open, baca/tulis file, die, eval.
+exercise: Tulis 3 baris ke file, baca kembali, dan cetak dengan nomor baris.
+--- explanation
+- `open(my $fh, '<', $path) or die "Gagal: $!";` — mode `<` baca, `>` tulis, `>>` tambah
+- Baca baris: `while (my $baris = <$fh>) { chomp $baris; ... }`
+- `close($fh)`
+- `die "pesan"` melempar error, `eval { ... }` menangkap, pesan error di `$@`
+- `$!` berisi pesan error sistem
+- Modul modern `Try::Tiny` atau fitur `try/catch` (Perl 5.34+)
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+my $path = "/tmp/sharx_perl.txt";
+open(my $out, '>', $path) or die "Tidak bisa menulis: $!";
+print $out "andi,85\nbudi,72\ncici,90\n";
+close($out);
+
+open(my $in, '<', $path) or die "Tidak bisa membaca: $!";
+my $total = 0;
+while (my $baris = <$in>) {
+    chomp $baris;
+    my ($nama, $nilai) = split /,/, $baris;
+    printf "%d. %s = %d\n", $., ucfirst $nama, $nilai;
+    $total += $nilai;
+}
+close($in);
+unlink $path;
+say "Total: $total";
+
+sub bagi {
+    my ($x, $y) = @_;
+    die "pembagian dengan nol\n" if $y == 0;
+    return $x / $y;
+}
+
+for my $pembagi (2, 0) {
+    my $hasil = eval { bagi(10, $pembagi) };
+    if ($@) {
+        print "Error ditangkap: $@";
+    } else {
+        say "Hasil: $hasil";
+    }
+}
+open(my $x, '<', '/tidak/ada.txt') or say "Gagal membuka: $!";
+
+=== lesson oop
+title: OOP dengan Perl
+level: Lanjut
+summary: package, bless, method, dan pewarisan.
+exercise: Buat package Buku dengan atribut judul dan method info().
+--- explanation
+OOP klasik Perl:
+- `package Nama;` mendefinisikan kelas
+- Konstruktor `new` membuat hash lalu `bless` ke kelasnya
+- Method menerima objek sebagai argumen pertama (`my $self = shift;`)
+- Pewarisan: `use parent -norequire, 'Induk';`
+- Panggil: `Kelas->new(...)`, `$obj->method()`
+
+Di proyek nyata sering memakai **Moo** atau fitur `class` baru (Perl 5.38).
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+package Akun {
+    sub new {
+        my ($class, %args) = @_;
+        my $self = { pemilik => $args{pemilik}, saldo => $args{saldo} // 0 };
+        return bless $self, $class;
+    }
+    sub setor {
+        my ($self, $jumlah) = @_;
+        $self->{saldo} += $jumlah;
+        return $self;
+    }
+    sub info {
+        my $self = shift;
+        return sprintf "%s: Rp%d", $self->{pemilik}, $self->{saldo};
+    }
+}
+
+package Tabungan {
+    use parent -norequire, 'Akun';
+    sub tambah_bunga {
+        my ($self, $persen) = @_;
+        $self->{saldo} += $self->{saldo} * $persen / 100;
+        return $self;
+    }
+    sub info {
+        my $self = shift;
+        return "[Tabungan] " . $self->SUPER::info();
+    }
+}
+
+package main;
+
+my $akun = Akun->new(pemilik => "Andi", saldo => 100000);
+$akun->setor(50000);
+say $akun->info;
+
+my $t = Tabungan->new(pemilik => "Budi", saldo => 200000);
+$t->setor(100000)->tambah_bunga(5);
+say $t->info;
+say "Budi adalah Akun? ", ($t->isa('Akun') ? "ya" : "tidak");
+
+=== lesson proyek
+title: Proyek Akhir: Parser Log & Laporan CSV
+level: Proyek
+summary: Regex, hash bersarang, sort, dan format laporan.
+exercise: Tambahkan deteksi IP yang gagal login lebih dari 2 kali sebagai "mencurigakan".
+--- explanation
+Proyek akhir Perl: **pengolah log aplikasi** — tugas klasik yang membuat Perl terkenal:
+1. Membaca log (di sini dari blok `__DATA__` di akhir file)
+2. Mem-*parse* setiap baris dengan regex bernama
+3. Mengumpulkan statistik di hash bersarang
+4. Mencetak laporan rapi dan mengekspor CSV
+--- code
+use strict;
+use warnings;
+use feature 'say';
+
+my (%per_level, %per_user, @error);
+while (my $baris = <DATA>) {
+    chomp $baris;
+    next unless $baris =~ /^(?<jam>\d\d:\d\d) (?<level>INFO|WARN|ERROR) user=(?<user>\w+) (?<pesan>.+)$/;
+    my %log = %+;
+    $per_level{$log{level}}++;
+    $per_user{$log{user}}{total}++;
+    $per_user{$log{user}}{error}++ if $log{level} eq 'ERROR';
+    push @error, "$log{jam} $log{user}: $log{pesan}" if $log{level} eq 'ERROR';
+}
+
+say "=== Ringkasan Level ===";
+printf "%-5s %s %d\n", $_, '#' x $per_level{$_}, $per_level{$_} for sort keys %per_level;
+
+say "\n=== Aktivitas Pengguna ===";
+for my $u (sort { $per_user{$b}{total} <=> $per_user{$a}{total} || $a cmp $b } keys %per_user) {
+    printf "%-5s total %d, error %d\n", $u, $per_user{$u}{total}, $per_user{$u}{error} // 0;
+}
+
+say "\n=== Daftar Error ===";
+say " - $_" for @error;
+
+say "\n=== Ekspor CSV ===";
+say "user,total,error";
+say join ",", $_, $per_user{$_}{total}, $per_user{$_}{error} // 0 for sort keys %per_user;
+
+__DATA__
+08:01 INFO user=andi login berhasil
+08:03 WARN user=budi password hampir kedaluwarsa
+08:05 ERROR user=budi gagal membayar: saldo kurang
+08:10 INFO user=cici membuka materi Perl
+08:12 ERROR user=andi timeout ke database
+08:15 INFO user=andi menyelesaikan kuis
+baris rusak tanpa format
+08:20 INFO user=budi logout

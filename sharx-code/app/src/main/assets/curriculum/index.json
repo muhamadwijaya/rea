@@ -1,0 +1,1041 @@
+{
+ "version": 1,
+ "generated": "2026-12-14",
+ "languages": [
+  {
+   "id": "html",
+   "name": "HTML",
+   "group": "UI",
+   "tag": "Web • Struktur Halaman",
+   "icon": "</>",
+   "color": "#FF9B6B",
+   "version": "HTML5 (Living Standard)",
+   "runner": "HTML",
+   "ext": "html",
+   "description": "Bahasa markup untuk menyusun struktur halaman web. Semua website dimulai dari HTML — hasilnya langsung terlihat di panel Visual.",
+   "libraries": [
+    {
+     "name": "Bootstrap",
+     "description": "Framework CSS + komponen siap pakai",
+     "install": "<link href=\"bootstrap.min.css\">"
+    },
+    {
+     "name": "Tailwind CSS",
+     "description": "Utility-first CSS untuk styling cepat",
+     "install": "npm install tailwindcss"
+    },
+    {
+     "name": "Alpine.js",
+     "description": "Interaktivitas ringan langsung di HTML",
+     "install": "<script src=\"alpine.min.js\">"
+    },
+    {
+     "name": "htmx",
+     "description": "AJAX lewat atribut HTML tanpa banyak JavaScript",
+     "install": "<script src=\"htmx.min.js\">"
+    },
+    {
+     "name": "Emmet",
+     "description": "Singkatan cepat untuk menulis HTML",
+     "install": "(bawaan VS Code)"
+    },
+    {
+     "name": "Vite",
+     "description": "Dev server & bundler modern",
+     "install": "npm create vite@latest"
+    }
+   ],
+   "lessonCount": 10
+  },
+  {
+   "id": "css",
+   "name": "CSS",
+   "group": "UI",
+   "tag": "Web • Styling & Layout",
+   "icon": "CSS",
+   "color": "#6BB8FF",
+   "version": "CSS 2026 (Baseline)",
+   "runner": "CSS",
+   "ext": "css",
+   "description": "Bahasa untuk mengatur tampilan web: warna, huruf, tata letak, animasi, dan desain responsif. Ubah CSS dan lihat perubahannya langsung di Visual.",
+   "libraries": [
+    {
+     "name": "Tailwind CSS",
+     "description": "Utility class untuk styling super cepat",
+     "install": "npm install tailwindcss"
+    },
+    {
+     "name": "Bootstrap",
+     "description": "Komponen & grid responsif siap pakai",
+     "install": "npm install bootstrap"
+    },
+    {
+     "name": "Sass",
+     "description": "CSS dengan variabel, nesting, dan mixin",
+     "install": "npm install sass"
+    },
+    {
+     "name": "PostCSS",
+     "description": "Transformasi CSS (autoprefixer, dll.)",
+     "install": "npm install postcss"
+    },
+    {
+     "name": "Animate.css",
+     "description": "Kumpulan animasi siap pakai",
+     "install": "npm install animate.css"
+    },
+    {
+     "name": "Open Props",
+     "description": "Variabel desain CSS siap pakai",
+     "install": "npm install open-props"
+    }
+   ],
+   "lessonCount": 9
+  },
+  {
+   "id": "javascript",
+   "name": "JavaScript",
+   "group": "UI",
+   "tag": "Web • Interaktif • Fullstack",
+   "icon": "JS",
+   "color": "#FFE066",
+   "version": "ES2025",
+   "runner": "JAVASCRIPT",
+   "ext": "js",
+   "description": "Bahasa pemrograman web yang membuat halaman interaktif. Kode dijalankan langsung di perangkat — output console dan tampilan DOM terlihat di Visual.",
+   "libraries": [
+    {
+     "name": "React",
+     "description": "Library UI berbasis komponen",
+     "install": "npm install react react-dom"
+    },
+    {
+     "name": "Vue",
+     "description": "Framework UI progresif",
+     "install": "npm create vue@latest"
+    },
+    {
+     "name": "Svelte",
+     "description": "Compiler UI tanpa virtual DOM",
+     "install": "npx sv create"
+    },
+    {
+     "name": "Next.js",
+     "description": "Framework React fullstack",
+     "install": "npx create-next-app@latest"
+    },
+    {
+     "name": "Express",
+     "description": "Framework backend Node.js minimalis",
+     "install": "npm install express"
+    },
+    {
+     "name": "Axios",
+     "description": "HTTP client berbasis Promise",
+     "install": "npm install axios"
+    }
+   ],
+   "lessonCount": 13
+  },
+  {
+   "id": "typescript",
+   "name": "TypeScript",
+   "group": "UI",
+   "tag": "Web • JavaScript + Tipe",
+   "icon": "TS",
+   "color": "#5B9BFF",
+   "version": "TypeScript 5+",
+   "runner": "CONSOLE",
+   "ext": "ts",
+   "description": "JavaScript dengan sistem tipe statis. Dipakai di React, Angular, Vue, dan Node.js untuk kode yang lebih aman dan mudah dirawat.",
+   "libraries": [
+    {
+     "name": "React + TS",
+     "description": "UI berbasis komponen dengan tipe",
+     "install": "npm create vite@latest -- --template react-ts"
+    },
+    {
+     "name": "Angular",
+     "description": "Framework frontend lengkap berbasis TS",
+     "install": "npm install -g @angular/cli"
+    },
+    {
+     "name": "Zod",
+     "description": "Validasi skema + inferensi tipe",
+     "install": "npm install zod"
+    },
+    {
+     "name": "tRPC",
+     "description": "API end-to-end type-safe",
+     "install": "npm install @trpc/server @trpc/client"
+    },
+    {
+     "name": "Prisma",
+     "description": "ORM database dengan tipe otomatis",
+     "install": "npm install prisma"
+    },
+    {
+     "name": "NestJS",
+     "description": "Framework backend Node.js berbasis TS",
+     "install": "npm i -g @nestjs/cli"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "dart",
+   "name": "Dart & Flutter",
+   "group": "UI",
+   "tag": "Mobile • Web • Desktop (Flutter)",
+   "icon": "Dt",
+   "color": "#4FC3F7",
+   "version": "Dart 3.14 • Flutter",
+   "runner": "CONSOLE",
+   "ext": "dart",
+   "description": "Dart adalah bahasa untuk Flutter — framework UI Google untuk membuat aplikasi Android, iOS, web, dan desktop dari satu kode. Materi Flutter dilengkapi pratinjau UI di Visual.",
+   "libraries": [
+    {
+     "name": "Flutter",
+     "description": "SDK UI lintas platform",
+     "install": "flutter create nama_app"
+    },
+    {
+     "name": "Riverpod",
+     "description": "State management modern & aman",
+     "install": "flutter pub add flutter_riverpod"
+    },
+    {
+     "name": "go_router",
+     "description": "Navigasi deklaratif",
+     "install": "flutter pub add go_router"
+    },
+    {
+     "name": "Dio",
+     "description": "HTTP client lengkap",
+     "install": "flutter pub add dio"
+    },
+    {
+     "name": "Hive / Isar",
+     "description": "Database lokal cepat",
+     "install": "flutter pub add hive"
+    },
+    {
+     "name": "Firebase",
+     "description": "Auth, database, notifikasi",
+     "install": "flutter pub add firebase_core"
+    }
+   ],
+   "lessonCount": 13
+  },
+  {
+   "id": "kotlin",
+   "name": "Kotlin",
+   "group": "UI",
+   "tag": "Android • Jetpack Compose • Multiplatform",
+   "icon": "Kt",
+   "color": "#B98CFF",
+   "version": "2.2",
+   "runner": "CONSOLE",
+   "ext": "kt",
+   "description": "Bahasa resmi Android modern (aplikasi SHARX CODE ini pun dibuat dengan Kotlin + Jetpack Compose). Juga dipakai untuk backend (Ktor, Spring) dan multiplatform.",
+   "libraries": [
+    {
+     "name": "Jetpack Compose",
+     "description": "Toolkit UI deklaratif Android",
+     "install": "implementation(platform(\"androidx.compose:compose-bom\"))"
+    },
+    {
+     "name": "Kotlin Coroutines",
+     "description": "Pemrograman async ringan",
+     "install": "implementation(\"org.jetbrains.kotlinx:kotlinx-coroutines-android\")"
+    },
+    {
+     "name": "Ktor",
+     "description": "Framework server & HTTP client",
+     "install": "implementation(\"io.ktor:ktor-server-core\")"
+    },
+    {
+     "name": "Room",
+     "description": "Database SQLite untuk Android",
+     "install": "implementation(\"androidx.room:room-runtime\")"
+    },
+    {
+     "name": "Retrofit",
+     "description": "HTTP client REST",
+     "install": "implementation(\"com.squareup.retrofit2:retrofit\")"
+    },
+    {
+     "name": "Koin / Hilt",
+     "description": "Dependency injection",
+     "install": "implementation(\"io.insert-koin:koin-android\")"
+    }
+   ],
+   "lessonCount": 13
+  },
+  {
+   "id": "swift",
+   "name": "Swift",
+   "group": "UI",
+   "tag": "iOS • macOS • SwiftUI",
+   "icon": "Sw",
+   "color": "#FF8C5A",
+   "version": "6.0+",
+   "runner": "CONSOLE",
+   "ext": "swift",
+   "description": "Bahasa Apple untuk aplikasi iPhone, iPad, Mac, dan Apple Watch. SwiftUI membuat UI deklaratif seperti Compose & Flutter. Materi SwiftUI dilengkapi pratinjau UI.",
+   "libraries": [
+    {
+     "name": "SwiftUI",
+     "description": "Framework UI deklaratif Apple",
+     "install": "import SwiftUI"
+    },
+    {
+     "name": "Swift Package Manager",
+     "description": "Manajer dependensi resmi",
+     "install": "swift package init"
+    },
+    {
+     "name": "Alamofire",
+     "description": "HTTP networking populer",
+     "install": ".package(url: \"https://github.com/Alamofire/Alamofire\")"
+    },
+    {
+     "name": "SwiftData",
+     "description": "Persistensi data modern",
+     "install": "import SwiftData"
+    },
+    {
+     "name": "Combine",
+     "description": "Reactive programming",
+     "install": "import Combine"
+    },
+    {
+     "name": "Vapor",
+     "description": "Framework backend Swift",
+     "install": "brew install vapor"
+    }
+   ],
+   "lessonCount": 13
+  },
+  {
+   "id": "python",
+   "name": "Python",
+   "group": "BACKEND",
+   "tag": "Backend • Data Science • AI",
+   "icon": "Py",
+   "color": "#FFD966",
+   "version": "3.13+",
+   "runner": "CONSOLE",
+   "ext": "py",
+   "description": "Bahasa paling populer untuk pemula, backend web, otomasi, data science, dan AI. Sintaks bersih dan mudah dibaca.",
+   "libraries": [
+    {
+     "name": "FastAPI",
+     "description": "Framework REST API modern & cepat",
+     "install": "pip install fastapi uvicorn"
+    },
+    {
+     "name": "Django",
+     "description": "Framework web lengkap (admin, ORM)",
+     "install": "pip install django"
+    },
+    {
+     "name": "Flask",
+     "description": "Framework web mikro",
+     "install": "pip install flask"
+    },
+    {
+     "name": "pandas",
+     "description": "Analisis & olah data tabel",
+     "install": "pip install pandas"
+    },
+    {
+     "name": "NumPy",
+     "description": "Komputasi numerik & array",
+     "install": "pip install numpy"
+    },
+    {
+     "name": "Requests",
+     "description": "HTTP client paling mudah",
+     "install": "pip install requests"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "java",
+   "name": "Java",
+   "group": "BACKEND",
+   "tag": "Backend Enterprise • Android • Spring",
+   "icon": "Jv",
+   "color": "#FF8A65",
+   "version": "21+ LTS",
+   "runner": "CONSOLE",
+   "ext": "java",
+   "description": "Bahasa berorientasi objek yang dipakai bank, e-commerce, dan sistem besar. Spring Boot menjadikannya raja backend enterprise.",
+   "libraries": [
+    {
+     "name": "Spring Boot",
+     "description": "Framework backend paling populer di Java",
+     "install": "start.spring.io"
+    },
+    {
+     "name": "Hibernate / JPA",
+     "description": "ORM untuk database relasional",
+     "install": "implementation(\"org.hibernate.orm:hibernate-core\")"
+    },
+    {
+     "name": "Lombok",
+     "description": "Kurangi kode boilerplate",
+     "install": "implementation(\"org.projectlombok:lombok\")"
+    },
+    {
+     "name": "JUnit 5",
+     "description": "Framework unit testing",
+     "install": "testImplementation(\"org.junit.jupiter:junit-jupiter\")"
+    },
+    {
+     "name": "Jackson",
+     "description": "Olah JSON",
+     "install": "implementation(\"com.fasterxml.jackson.core:jackson-databind\")"
+    },
+    {
+     "name": "Quarkus",
+     "description": "Framework cloud-native super cepat",
+     "install": "quarkus create app"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "go",
+   "name": "Go",
+   "group": "BACKEND",
+   "tag": "Backend • Cloud • Microservices",
+   "icon": "Go",
+   "color": "#6FD6E8",
+   "version": "1.24+",
+   "runner": "CONSOLE",
+   "ext": "go",
+   "description": "Bahasa buatan Google yang sederhana, cepat, dan hebat untuk server, API, dan cloud (Docker & Kubernetes ditulis dengan Go). Konkurensi dengan goroutine sangat mudah.",
+   "libraries": [
+    {
+     "name": "Gin",
+     "description": "Framework HTTP cepat & populer",
+     "install": "go get github.com/gin-gonic/gin"
+    },
+    {
+     "name": "Echo",
+     "description": "Framework web minimalis",
+     "install": "go get github.com/labstack/echo/v4"
+    },
+    {
+     "name": "GORM",
+     "description": "ORM untuk database",
+     "install": "go get gorm.io/gorm"
+    },
+    {
+     "name": "Fiber",
+     "description": "Framework web ala Express",
+     "install": "go get github.com/gofiber/fiber/v2"
+    },
+    {
+     "name": "sqlc",
+     "description": "Generate kode Go type-safe dari SQL",
+     "install": "go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest"
+    },
+    {
+     "name": "Cobra",
+     "description": "Membuat aplikasi CLI",
+     "install": "go get github.com/spf13/cobra"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "php",
+   "name": "PHP",
+   "group": "BACKEND",
+   "tag": "Backend Web • Laravel • WordPress",
+   "icon": "PHP",
+   "color": "#A3A8FF",
+   "version": "8.3+",
+   "runner": "CONSOLE",
+   "ext": "php",
+   "description": "Bahasa server-side yang menjalankan sebagian besar website dunia (WordPress, Laravel). Mudah di-deploy dan sangat populer di Indonesia.",
+   "libraries": [
+    {
+     "name": "Laravel",
+     "description": "Framework PHP paling populer",
+     "install": "composer create-project laravel/laravel app"
+    },
+    {
+     "name": "Symfony",
+     "description": "Framework & komponen enterprise",
+     "install": "composer create-project symfony/skeleton app"
+    },
+    {
+     "name": "Composer",
+     "description": "Manajer dependensi PHP",
+     "install": "getcomposer.org"
+    },
+    {
+     "name": "PHPUnit",
+     "description": "Unit testing",
+     "install": "composer require --dev phpunit/phpunit"
+    },
+    {
+     "name": "Guzzle",
+     "description": "HTTP client",
+     "install": "composer require guzzlehttp/guzzle"
+    },
+    {
+     "name": "Livewire",
+     "description": "UI interaktif tanpa banyak JS",
+     "install": "composer require livewire/livewire"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "ruby",
+   "name": "Ruby",
+   "group": "BACKEND",
+   "tag": "Backend Web • Ruby on Rails",
+   "icon": "Rb",
+   "color": "#FF7A85",
+   "version": "3.3",
+   "runner": "CONSOLE",
+   "ext": "rb",
+   "description": "Bahasa yang dirancang untuk kebahagiaan programmer. Ruby on Rails membuat startup (GitHub, Shopify) bisa membangun produk dengan sangat cepat.",
+   "libraries": [
+    {
+     "name": "Ruby on Rails",
+     "description": "Framework web fullstack",
+     "install": "gem install rails"
+    },
+    {
+     "name": "Sinatra",
+     "description": "Framework web mini",
+     "install": "gem install sinatra"
+    },
+    {
+     "name": "RSpec",
+     "description": "Testing dengan gaya BDD",
+     "install": "gem install rspec"
+    },
+    {
+     "name": "Sidekiq",
+     "description": "Background job",
+     "install": "gem install sidekiq"
+    },
+    {
+     "name": "Devise",
+     "description": "Autentikasi Rails",
+     "install": "bundle add devise"
+    },
+    {
+     "name": "Hotwire",
+     "description": "UI interaktif tanpa banyak JS",
+     "install": "bundle add turbo-rails"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "csharp",
+   "name": "C#",
+   "group": "BACKEND",
+   "tag": "Backend .NET • Game Unity • Desktop",
+   "icon": "C#",
+   "color": "#C58BFF",
+   "version": "C# 12 (.NET 8+)",
+   "runner": "CONSOLE",
+   "ext": "cs",
+   "description": "Bahasa modern dari Microsoft untuk backend ASP.NET Core, game Unity, aplikasi desktop, dan cloud Azure. Bertipe kuat dan sangat produktif.",
+   "libraries": [
+    {
+     "name": "ASP.NET Core",
+     "description": "Framework web & API berperforma tinggi",
+     "install": "dotnet new webapi"
+    },
+    {
+     "name": "Entity Framework Core",
+     "description": "ORM database",
+     "install": "dotnet add package Microsoft.EntityFrameworkCore"
+    },
+    {
+     "name": "Unity",
+     "description": "Engine game paling populer",
+     "install": "unity.com"
+    },
+    {
+     "name": "MAUI",
+     "description": "Aplikasi mobile & desktop lintas platform",
+     "install": "dotnet new maui"
+    },
+    {
+     "name": "xUnit",
+     "description": "Unit testing",
+     "install": "dotnet add package xunit"
+    },
+    {
+     "name": "Serilog",
+     "description": "Logging terstruktur",
+     "install": "dotnet add package Serilog"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "rust",
+   "name": "Rust",
+   "group": "BACKEND",
+   "tag": "Sistem • Backend Cepat • WebAssembly",
+   "icon": "Rs",
+   "color": "#FFA07A",
+   "version": "1.97 (edition 2024)",
+   "runner": "CONSOLE",
+   "ext": "rs",
+   "description": "Bahasa sistem yang secepat C/C++ namun aman memori tanpa garbage collector. Populer untuk backend berperforma tinggi, CLI, blockchain, dan WebAssembly.",
+   "libraries": [
+    {
+     "name": "Tokio",
+     "description": "Runtime async untuk server",
+     "install": "cargo add tokio --features full"
+    },
+    {
+     "name": "Axum",
+     "description": "Framework web modern di atas Tokio",
+     "install": "cargo add axum"
+    },
+    {
+     "name": "Serde",
+     "description": "Serialisasi JSON & lainnya",
+     "install": "cargo add serde --features derive"
+    },
+    {
+     "name": "SQLx",
+     "description": "Database async dengan query tervalidasi",
+     "install": "cargo add sqlx"
+    },
+    {
+     "name": "Clap",
+     "description": "Parser argumen CLI",
+     "install": "cargo add clap --features derive"
+    },
+    {
+     "name": "Leptos / Yew",
+     "description": "Frontend web dengan WebAssembly",
+     "install": "cargo add leptos"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "c",
+   "name": "C",
+   "group": "BACKEND",
+   "tag": "Sistem • Embedded • Fondasi",
+   "icon": "C",
+   "color": "#8FB8FF",
+   "version": "C17",
+   "runner": "CONSOLE",
+   "ext": "c",
+   "description": "Bahasa \"ibu\" dari banyak bahasa modern. Dipakai untuk sistem operasi (Linux), embedded/IoT, dan database. Memahami C = memahami cara kerja komputer.",
+   "libraries": [
+    {
+     "name": "GCC / Clang",
+     "description": "Compiler C",
+     "install": "sudo apt install build-essential"
+    },
+    {
+     "name": "Make / CMake",
+     "description": "Otomasi build",
+     "install": "sudo apt install cmake"
+    },
+    {
+     "name": "SQLite",
+     "description": "Database tertanam yang ditulis dengan C",
+     "install": "#include <sqlite3.h>"
+    },
+    {
+     "name": "libcurl",
+     "description": "HTTP client",
+     "install": "sudo apt install libcurl4-openssl-dev"
+    },
+    {
+     "name": "Unity (test)",
+     "description": "Unit testing untuk C",
+     "install": "github.com/ThrowTheSwitch/Unity"
+    },
+    {
+     "name": "Arduino / ESP-IDF",
+     "description": "Pemrograman mikrokontroler",
+     "install": "arduino.cc"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "cpp",
+   "name": "C++",
+   "group": "BACKEND",
+   "tag": "Sistem • Game Engine • Performa Tinggi",
+   "icon": "C++",
+   "color": "#7FA8FF",
+   "version": "C++20",
+   "runner": "CONSOLE",
+   "ext": "cpp",
+   "description": "Pengembangan dari C dengan OOP dan template. Dipakai untuk game engine (Unreal), browser, trading berkecepatan tinggi, dan aplikasi yang butuh performa maksimal.",
+   "libraries": [
+    {
+     "name": "STL",
+     "description": "Standard Template Library (bawaan)",
+     "install": "#include <vector>"
+    },
+    {
+     "name": "Boost",
+     "description": "Kumpulan library serbaguna",
+     "install": "sudo apt install libboost-all-dev"
+    },
+    {
+     "name": "Qt",
+     "description": "Framework GUI lintas platform",
+     "install": "qt.io"
+    },
+    {
+     "name": "Unreal Engine",
+     "description": "Game engine AAA",
+     "install": "unrealengine.com"
+    },
+    {
+     "name": "fmt",
+     "description": "Format teks modern & cepat",
+     "install": "vcpkg install fmt"
+    },
+    {
+     "name": "Google Test",
+     "description": "Unit testing",
+     "install": "vcpkg install gtest"
+    }
+   ],
+   "lessonCount": 12
+  },
+  {
+   "id": "sql",
+   "name": "SQL",
+   "group": "BACKEND",
+   "tag": "Database • Data • Query",
+   "icon": "SQL",
+   "color": "#FFD37A",
+   "version": "SQL:2023 (SQLite)",
+   "runner": "CONSOLE",
+   "ext": "sql",
+   "description": "Bahasa untuk mengelola dan menanyakan data di database relasional. Wajib untuk backend developer, data analyst, dan data engineer. Contoh di sini memakai dialek SQLite.",
+   "libraries": [
+    {
+     "name": "SQLite",
+     "description": "Database file tunggal (Android/iOS)",
+     "install": "sqlite.org"
+    },
+    {
+     "name": "PostgreSQL",
+     "description": "Database open-source paling canggih",
+     "install": "sudo apt install postgresql"
+    },
+    {
+     "name": "MySQL / MariaDB",
+     "description": "Database populer untuk web",
+     "install": "sudo apt install mariadb-server"
+    },
+    {
+     "name": "Prisma / Drizzle",
+     "description": "ORM untuk TypeScript",
+     "install": "npm i prisma"
+    },
+    {
+     "name": "SQLAlchemy",
+     "description": "ORM untuk Python",
+     "install": "pip install sqlalchemy"
+    },
+    {
+     "name": "Room",
+     "description": "Lapisan SQLite di Android",
+     "install": "androidx.room:room-runtime"
+    }
+   ],
+   "lessonCount": 10
+  },
+  {
+   "id": "bash",
+   "name": "Bash",
+   "group": "BACKEND",
+   "tag": "Shell • DevOps • Otomasi",
+   "icon": "$_",
+   "color": "#A8E6A1",
+   "version": "Bash 5.2",
+   "runner": "CONSOLE",
+   "ext": "sh",
+   "description": "Bahasa shell di Linux & macOS. Dipakai untuk otomasi server, deployment, CI/CD, dan mengolah file teks dengan cepat. Wajib untuk DevOps dan backend engineer.",
+   "libraries": [
+    {
+     "name": "coreutils",
+     "description": "ls, cp, sort, wc, cut, dll.",
+     "install": "bawaan Linux"
+    },
+    {
+     "name": "grep / sed / awk",
+     "description": "Mengolah teks",
+     "install": "bawaan Linux"
+    },
+    {
+     "name": "jq",
+     "description": "Mengolah JSON di terminal",
+     "install": "sudo apt install jq"
+    },
+    {
+     "name": "curl",
+     "description": "Request HTTP",
+     "install": "sudo apt install curl"
+    },
+    {
+     "name": "ShellCheck",
+     "description": "Linter untuk script shell",
+     "install": "sudo apt install shellcheck"
+    },
+    {
+     "name": "bats-core",
+     "description": "Unit testing untuk Bash",
+     "install": "npm i -g bats"
+    }
+   ],
+   "lessonCount": 10
+  },
+  {
+   "id": "r",
+   "name": "R",
+   "group": "BACKEND",
+   "tag": "Statistik • Data Science • Riset",
+   "icon": "R",
+   "color": "#8EC5FF",
+   "version": "R 4.3+",
+   "runner": "CONSOLE",
+   "ext": "R",
+   "description": "Bahasa khusus statistik dan analisis data. Populer di riset, akademik, bioinformatika, dan analisis bisnis. Unggul dalam olah data tabel dan visualisasi.",
+   "libraries": [
+    {
+     "name": "tidyverse",
+     "description": "Paket lengkap olah data (dplyr, ggplot2, tidyr)",
+     "install": "install.packages(\"tidyverse\")"
+    },
+    {
+     "name": "ggplot2",
+     "description": "Visualisasi data grammar of graphics",
+     "install": "install.packages(\"ggplot2\")"
+    },
+    {
+     "name": "data.table",
+     "description": "Olah data besar super cepat",
+     "install": "install.packages(\"data.table\")"
+    },
+    {
+     "name": "Shiny",
+     "description": "Membuat web app interaktif dari R",
+     "install": "install.packages(\"shiny\")"
+    },
+    {
+     "name": "R Markdown / Quarto",
+     "description": "Laporan dinamis",
+     "install": "install.packages(\"rmarkdown\")"
+    },
+    {
+     "name": "caret / tidymodels",
+     "description": "Machine learning",
+     "install": "install.packages(\"tidymodels\")"
+    }
+   ],
+   "lessonCount": 10
+  },
+  {
+   "id": "lua",
+   "name": "Lua",
+   "group": "BACKEND",
+   "tag": "Game Scripting • Embedded • Roblox",
+   "icon": "Lua",
+   "color": "#9FB4FF",
+   "version": "Lua 5.4",
+   "runner": "CONSOLE",
+   "ext": "lua",
+   "description": "Bahasa skrip yang sangat ringan dan cepat. Dipakai untuk scripting game (Roblox/Luau, LÖVE, Defold), konfigurasi (Neovim), dan plugin server (Nginx/OpenResty, Redis).",
+   "libraries": [
+    {
+     "name": "LÖVE (Love2D)",
+     "description": "Framework game 2D",
+     "install": "love2d.org"
+    },
+    {
+     "name": "LuaRocks",
+     "description": "Package manager Lua",
+     "install": "sudo apt install luarocks"
+    },
+    {
+     "name": "OpenResty",
+     "description": "Nginx + Lua untuk web server cepat",
+     "install": "openresty.org"
+    },
+    {
+     "name": "Penlight",
+     "description": "Utilitas umum (tabel, string, path)",
+     "install": "luarocks install penlight"
+    },
+    {
+     "name": "busted",
+     "description": "Unit testing",
+     "install": "luarocks install busted"
+    },
+    {
+     "name": "Roblox Studio (Luau)",
+     "description": "Membuat game Roblox",
+     "install": "create.roblox.com"
+    }
+   ],
+   "lessonCount": 9
+  },
+  {
+   "id": "perl",
+   "name": "Perl",
+   "group": "BACKEND",
+   "tag": "Olah Teks • Sysadmin • Bioinformatika",
+   "icon": "Pl",
+   "color": "#B7A8FF",
+   "version": "Perl 5.38",
+   "runner": "CONSOLE",
+   "ext": "pl",
+   "description": "Bahasa legendaris untuk mengolah teks dengan regex. Masih dipakai di administrasi sistem, bioinformatika, sistem lama perbankan/telekomunikasi, dan tool build.",
+   "libraries": [
+    {
+     "name": "CPAN",
+     "description": "Gudang 200.000+ modul Perl",
+     "install": "cpan install Modul::Nama"
+    },
+    {
+     "name": "Mojolicious",
+     "description": "Framework web real-time modern",
+     "install": "cpanm Mojolicious"
+    },
+    {
+     "name": "DBI",
+     "description": "Akses database",
+     "install": "cpanm DBI"
+    },
+    {
+     "name": "Moose / Moo",
+     "description": "Sistem OOP modern",
+     "install": "cpanm Moo"
+    },
+    {
+     "name": "Test::More",
+     "description": "Unit testing (bawaan)",
+     "install": "use Test::More;"
+    },
+    {
+     "name": "BioPerl",
+     "description": "Bioinformatika",
+     "install": "cpanm BioPerl"
+    }
+   ],
+   "lessonCount": 9
+  },
+  {
+   "id": "scala",
+   "name": "Scala",
+   "group": "BACKEND",
+   "tag": "Big Data • Fungsional • JVM",
+   "icon": "Sc",
+   "color": "#FF9B9B",
+   "version": "Scala 3.3 LTS",
+   "runner": "CONSOLE",
+   "ext": "scala",
+   "description": "Bahasa JVM yang menggabungkan OOP dan pemrograman fungsional. Terkenal di dunia big data (Apache Spark, Kafka) dan sistem backend berskala besar.",
+   "libraries": [
+    {
+     "name": "Apache Spark",
+     "description": "Pemrosesan big data terdistribusi",
+     "install": "\"org.apache.spark\" %% \"spark-sql\""
+    },
+    {
+     "name": "Akka / Pekko",
+     "description": "Sistem konkuren berbasis actor",
+     "install": "\"org.apache.pekko\" %% \"pekko-actor\""
+    },
+    {
+     "name": "Cats Effect / ZIO",
+     "description": "Pemrograman fungsional & efek",
+     "install": "\"dev.zio\" %% \"zio\""
+    },
+    {
+     "name": "Play Framework",
+     "description": "Framework web",
+     "install": "playframework.com"
+    },
+    {
+     "name": "sbt / scala-cli",
+     "description": "Build tool",
+     "install": "brew install sbt"
+    },
+    {
+     "name": "ScalaTest / MUnit",
+     "description": "Unit testing",
+     "install": "\"org.scalameta\" %% \"munit\""
+    }
+   ],
+   "lessonCount": 9
+  },
+  {
+   "id": "elixir",
+   "name": "Elixir",
+   "group": "BACKEND",
+   "tag": "Real-time • Konkurensi • Fungsional",
+   "icon": "Ex",
+   "color": "#C9A8FF",
+   "version": "Elixir 1.14+",
+   "runner": "CONSOLE",
+   "ext": "exs",
+   "description": "Bahasa fungsional di atas mesin Erlang (BEAM) yang tahan banting dan sangat konkuren. Dipakai untuk aplikasi real-time: chat (Discord), IoT, dan web dengan Phoenix.",
+   "libraries": [
+    {
+     "name": "Phoenix",
+     "description": "Framework web real-time (LiveView)",
+     "install": "mix archive.install hex phx_new"
+    },
+    {
+     "name": "Ecto",
+     "description": "Database & query builder",
+     "install": "{:ecto_sql, \"~> 3.12\"}"
+    },
+    {
+     "name": "Oban",
+     "description": "Background job",
+     "install": "{:oban, \"~> 2.18\"}"
+    },
+    {
+     "name": "Nx / Livebook",
+     "description": "Komputasi numerik & notebook",
+     "install": "livebook.dev"
+    },
+    {
+     "name": "Nerves",
+     "description": "Elixir untuk perangkat IoT",
+     "install": "nerves-project.org"
+    },
+    {
+     "name": "ExUnit",
+     "description": "Unit testing (bawaan)",
+     "install": "mix test"
+    }
+   ],
+   "lessonCount": 9
+  }
+ ]
+}

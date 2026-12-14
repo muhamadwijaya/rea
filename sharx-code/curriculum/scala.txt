@@ -1,0 +1,348 @@
+id: scala
+name: Scala
+group: BACKEND
+tag: Big Data • Fungsional • JVM
+icon: Sc
+color: #FF9B9B
+version: Scala 3.3 LTS
+runner: CONSOLE
+ext: scala
+description: Bahasa JVM yang menggabungkan OOP dan pemrograman fungsional. Terkenal di dunia big data (Apache Spark, Kafka) dan sistem backend berskala besar.
+library: Apache Spark | Pemrosesan big data terdistribusi | "org.apache.spark" %% "spark-sql"
+library: Akka / Pekko | Sistem konkuren berbasis actor | "org.apache.pekko" %% "pekko-actor"
+library: Cats Effect / ZIO | Pemrograman fungsional & efek | "dev.zio" %% "zio"
+library: Play Framework | Framework web | playframework.com
+library: sbt / scala-cli | Build tool | brew install sbt
+library: ScalaTest / MUnit | Unit testing | "org.scalameta" %% "munit"
+
+=== lesson hello
+title: Hello Scala
+level: Dasar
+summary: @main, println, dan string interpolation.
+exercise: Cetak namamu dan hasil 2 pangkat 10 memakai interpolasi s"...".
+--- explanation
+Scala 3 berjalan di JVM (seperti Java) dengan sintaks yang ringkas.
+- Program dimulai dari fungsi bertanda `@main`
+- `println` mencetak
+- **Interpolasi**: `s"Halo $nama"`, `s"${1 + 1}"`, format `f"$pi%.2f"`
+- Scala 3 boleh memakai **indentasi** sebagai pengganti kurung kurawal
+--- code
+@main def main(): Unit =
+  println("Halo, Dunia!")
+  println("Belajar Scala di SHARX CODE")
+  val bahasa = "Scala"
+  println(s"$bahasa berjalan di JVM")
+  println(s"6 x 7 = ${6 * 7}")
+  val pi = math.Pi
+  println(f"Pi = $pi%.3f")
+
+=== lesson variabel
+title: val, var & Tipe
+level: Dasar
+summary: Immutable val, var, inferensi tipe.
+exercise: Buat val harga dan var stok, kurangi stok, lalu cetak total nilai barang.
+--- explanation
+- `val` — nilai **tidak bisa diubah** (immutable), pilihan utama di Scala
+- `var` — bisa diubah
+- Tipe otomatis ditebak, atau ditulis: `val umur: Int = 20`
+- Tipe dasar: `Int`, `Long`, `Double`, `Boolean`, `Char`, `String`
+- Semua adalah **ekspresi**: `if` pun menghasilkan nilai
+--- code
+@main def main(): Unit =
+  val nama = "Wijaya"
+  val umur: Int = 20
+  var skor = 10
+  skor += 5
+  val tinggi = 170.5
+  val aktif = true
+
+  println(s"$nama, $umur tahun, skor $skor, tinggi $tinggi, aktif $aktif")
+  println(s"Tipe: ${nama.getClass.getSimpleName}, ${tinggi.getClass.getSimpleName}")
+  val status = if umur >= 17 then "dewasa" else "remaja"
+  println(s"Status: $status")
+  println(s"Konversi: ${"42".toInt + 8}, ${9.99.toInt}, ${7.toDouble / 2}")
+  println(s"Teks: ${nama.toUpperCase}, panjang ${nama.length}")
+
+=== lesson kontrol
+title: Percabangan, Match & Loop
+level: Dasar
+summary: if-then-else, match, for, while.
+exercise: Gunakan match untuk mengubah angka 1-3 menjadi nama medali emas/perak/perunggu.
+--- explanation
+- `if kondisi then a else b` (ekspresi)
+- **Pattern matching** `match` — jauh lebih kuat dari switch:
+  - mencocokkan nilai, tipe, rentang dengan *guard* (`case n if n > 0`)
+- `for i <- 1 to 5 do ...` dan `for ... yield` (menghasilkan koleksi baru)
+- `while kondisi do ...`
+--- code
+@main def main(): Unit =
+  val nilai = 82
+  val huruf =
+    if nilai >= 90 then "A"
+    else if nilai >= 80 then "B"
+    else "C"
+  println(s"Nilai $nilai -> $huruf")
+
+  def jenis(x: Any): String = x match
+    case 0 => "nol"
+    case n: Int if n < 0 => "bilangan negatif"
+    case n: Int => s"bilangan positif $n"
+    case s: String => s"teks '$s'"
+    case _ => "lainnya"
+
+  List(0, -3, 7, "hai", 2.5).foreach(x => println(jenis(x)))
+
+  for i <- 1 to 3 do println(s"Putaran $i")
+  val kuadrat = for i <- 1 to 5 if i % 2 == 1 yield i * i
+  println(kuadrat)
+
+  var n = 1
+  while n < 100 do n *= 3
+  println(s"n = $n")
+
+=== lesson fungsi
+title: Fungsi & Higher-Order Function
+level: Menengah
+summary: def, parameter default, lambda, fungsi sebagai nilai.
+exercise: Buat fungsi terapkanDuaKali(f: Int => Int, x: Int) dan uji dengan lambda.
+--- explanation
+- `def nama(a: Int, b: Int = 1): Int = a + b`
+- **Lambda**: `(x: Int) => x * 2` atau singkatan `_ * 2`
+- **Higher-order function**: fungsi yang menerima/mengembalikan fungsi
+- **Currying**: `def kali(a: Int)(b: Int) = a * b`
+- Rekursi dengan `@tailrec` dioptimasi agar tidak stack overflow
+--- code
+import scala.annotation.tailrec
+
+def luas(p: Double, l: Double = 1.0): Double = p * l
+def sapa(nama: String = "Teman"): String = s"Halo, $nama!"
+def terapkan(f: Int => Int, x: Int): Int = f(x)
+def kali(a: Int)(b: Int): Int = a * b
+
+@tailrec
+def faktorial(n: Int, acc: BigInt = 1): BigInt =
+  if n <= 1 then acc else faktorial(n - 1, acc * n)
+
+@main def main(): Unit =
+  println(luas(3, 4))
+  println(luas(5))
+  println(s"${sapa()} ${sapa("Bima")}")
+  println(terapkan(x => x * x, 9))
+  println(terapkan(_ + 100, 1))
+  val kaliTiga = kali(3)
+  println(kaliTiga(7))
+  println(s"25! = ${faktorial(25)}")
+  val tambahPajak: Double => Double = h => h * 1.11
+  println(f"${tambahPajak(100000)}%.0f")
+
+=== lesson koleksi
+title: Koleksi Immutable
+level: Menengah
+summary: List, Map, Set, map/filter/fold.
+exercise: Dari List nilai, hitung rata-rata nilai yang lulus (>= 75) memakai filter dan sum.
+--- explanation
+Koleksi Scala secara bawaan **immutable** — operasi menghasilkan koleksi baru:
+- `List(1, 2, 3)`, `Vector`, `Set`, `Map("a" -> 1)`
+- `map`, `filter`, `foldLeft`, `reduce`, `sum`, `max`
+- `groupBy`, `sortBy`, `partition`, `zip`, `take`, `distinct`
+- `Option` (`Some`/`None`) menggantikan null — `map.get(k)` mengembalikan Option
+--- code
+@main def main(): Unit =
+  val nilai = List(80, 95, 67, 88, 72)
+  println(nilai.map(_ + 5))
+  println(nilai.filter(_ >= 75))
+  println(s"Jumlah ${nilai.sum}, maks ${nilai.max}, rata ${nilai.sum.toDouble / nilai.size}")
+  println(nilai.foldLeft(0)(_ + _))
+  val (lulus, remedial) = nilai.partition(_ >= 75)
+  println(s"Lulus $lulus, remedial $remedial")
+  println(nilai.sorted.reverse.take(3))
+
+  val ibukota = Map("Indonesia" -> "Jakarta", "Jepang" -> "Tokyo")
+  println(ibukota("Jepang"))
+  println(ibukota.get("Korea").getOrElse("tidak diketahui"))
+  val tambah = ibukota + ("Korea" -> "Seoul")
+  println(tambah.keys.toList.sorted.mkString(", "))
+
+  val kata = List("scala", "spark", "java", "kotlin", "sbt")
+  println(kata.groupBy(_.head).toList.sortBy(_._1).map((k, v) => s"$k: ${v.mkString("/")}").mkString(" | "))
+  println(kata.zip(1 to 3).toMap)
+
+=== lesson oop
+title: Class, Case Class & Trait
+level: Menengah
+summary: OOP ala Scala dan data immutable.
+exercise: Buat case class Produk(nama, harga) dan urutkan List produk berdasarkan harga.
+--- explanation
+- `class` biasa dengan konstruktor di baris deklarasi
+- **case class** — kelas data: otomatis `equals`, `toString`, `copy`, dan bisa di-*pattern match*
+- **trait** — seperti interface, boleh berisi implementasi
+- **object** — singleton (pengganti static)
+- **enum** (Scala 3) untuk tipe pilihan
+--- code
+trait Bersuara:
+  def suara: String
+  def bicara(): String = s"${this.getClass.getSimpleName} berkata $suara"
+
+case class Kucing(nama: String) extends Bersuara:
+  def suara = "meong"
+
+case class Hiu(nama: String) extends Bersuara:
+  def suara = "blub"
+
+case class Titik(x: Int, y: Int):
+  def +(o: Titik): Titik = Titik(x + o.x, y + o.y)
+
+enum Level:
+  case Dasar, Menengah, Lanjut
+
+object Konfigurasi:
+  val versi = "1.0"
+
+@main def main(): Unit =
+  List(Kucing("Tom"), Hiu("Sharx")).foreach(h => println(h.bicara()))
+  val a = Titik(1, 2)
+  val b = a.copy(y = 10)
+  println(s"$a + $b = ${a + b}")
+  println(s"Sama? ${Titik(1, 2) == a}")
+  Hiu("Sharx") match
+    case Hiu(n) => println(s"Hiu bernama $n")
+  println(Level.values.mkString(", "))
+  println(s"Versi ${Konfigurasi.versi}, level ke-2: ${Level.fromOrdinal(1)}")
+
+=== lesson error
+title: Option, Either & Try
+level: Lanjut
+summary: Error handling fungsional tanpa null.
+exercise: Buat fungsi parseUmur(s: String): Either[String, Int] yang menolak angka negatif.
+--- explanation
+Scala menghindari `null` dan exception tak terduga:
+- `Option[A]` — ada (`Some`) atau tidak ada (`None`)
+- `Either[E, A]` — `Left(error)` atau `Right(hasil)`
+- `Try` — membungkus kode yang bisa melempar exception menjadi `Success`/`Failure`
+- Semuanya bisa dirangkai dengan `map`, `flatMap`, dan **for-comprehension**
+--- code
+import scala.util.{Try, Success, Failure}
+
+def cariUser(id: Int): Option[String] =
+  Map(1 -> "andi", 2 -> "budi").get(id)
+
+def tarik(saldo: Int, jumlah: Int): Either[String, Int] =
+  if jumlah <= 0 then Left("jumlah tidak valid")
+  else if jumlah > saldo then Left(s"saldo kurang ${jumlah - saldo}")
+  else Right(saldo - jumlah)
+
+@main def main(): Unit =
+  println(cariUser(1).map(_.toUpperCase).getOrElse("tamu"))
+  println(cariUser(9).map(_.toUpperCase).getOrElse("tamu"))
+
+  List(30000, 90000, -1).foreach { j =>
+    tarik(50000, j) match
+      case Right(sisa) => println(s"Sisa: $sisa")
+      case Left(err) => println(s"Gagal: $err")
+  }
+
+  val dua = for
+    s1 <- tarik(100000, 20000)
+    s2 <- tarik(s1, 50000)
+  yield s2
+  println(s"Dua penarikan: $dua")
+
+  List("42", "abc").foreach { t =>
+    Try(t.toInt) match
+      case Success(n) => println(s"Angka: $n")
+      case Failure(e) => println(s"Gagal parse: ${e.getClass.getSimpleName}")
+  }
+
+=== lesson lanjutan
+title: Generic, Extension & Future
+level: Lanjut
+summary: Tipe generik, extension method, given, konkurensi.
+exercise: Buat extension method isPalindrom untuk String.
+--- explanation
+- **Generic**: `def pertama[A](xs: List[A]): Option[A]`
+- **Extension method** (Scala 3): menambah method ke tipe yang sudah ada
+- **given / using**: nilai kontekstual (dependency injection ala Scala)
+- **Future**: menjalankan tugas secara asinkron di thread lain
+- Di industri, Spark & Akka/Pekko memakai konsep-konsep ini untuk pemrosesan data besar
+--- code
+import scala.concurrent.{Await, Future}
+import scala.concurrent.duration.*
+import scala.concurrent.ExecutionContext.Implicits.global
+
+def pertama[A](xs: List[A]): Option[A] = xs.headOption
+
+extension (s: String)
+  def kapitalKata: String = s.split(" ").map(_.capitalize).mkString(" ")
+  def jumlahVokal: Int = s.count("aiueoAIUEO".contains(_))
+
+case class Mata(uang: String)
+def format(n: Long)(using m: Mata): String = s"${m.uang} $n"
+
+@main def main(): Unit =
+  println(pertama(List(3, 2, 1)))
+  println(pertama(List.empty[String]))
+  println("belajar scala di sharx".kapitalKata)
+  println("functional programming".jumlahVokal)
+
+  given Mata = Mata("Rp")
+  println(format(150000))
+
+  val tugas = (1 to 4).map(i => Future { (1 to i * 1000).sum.toLong })
+  val semua = Await.result(Future.sequence(tugas), 5.seconds)
+  println(s"Hasil paralel: ${semua.mkString(", ")}")
+
+=== lesson proyek
+title: Proyek Akhir: Analisis Data Penjualan
+level: Proyek
+summary: Case class, koleksi, groupBy, dan fold seperti Spark.
+exercise: Tambahkan laporan produk dengan pertumbuhan penjualan terbesar dari bulan 1 ke bulan 2.
+--- explanation
+Proyek akhir Scala: **pipeline analisis data penjualan** dengan gaya yang sama seperti **Apache Spark** (map → filter → groupBy → agregasi):
+1. Data sebagai `case class Transaksi`
+2. Parsing data CSV mentah dengan `Option` untuk baris rusak
+3. Agregasi omzet per kota dan per produk
+4. Laporan peringkat dengan format rapi
+
+Kode ini hampir sama jika data berisi jutaan baris di cluster Spark!
+--- code
+case class Transaksi(bulan: Int, kota: String, produk: String, qty: Int, harga: Long):
+  def total: Long = qty * harga
+
+val csv = """bulan,kota,produk,qty,harga
+1,Jakarta,Kopi,10,25000
+1,Bandung,Teh,4,15000
+1,Jakarta,Roti,8,10000
+2,Jakarta,Kopi,14,25000
+2,Surabaya,Teh,9,15000
+baris,rusak
+2,Bandung,Kopi,6,25000
+2,Bandung,Roti,12,10000"""
+
+def parse(baris: String): Option[Transaksi] =
+  baris.split(",") match
+    case Array(b, k, p, q, h) => b.toIntOption.map(Transaksi(_, k, p, q.toInt, h.toLong))
+    case _ => None
+
+def rupiah(n: Long): String = "Rp" + f"$n%,d".replace(',', '.')
+
+@main def main(): Unit =
+  val baris = csv.linesIterator.drop(1).toList
+  val data = baris.flatMap(parse)
+  println(s"Baris dibaca: ${baris.size}, valid: ${data.size}, rusak: ${baris.size - data.size}")
+  println(s"Total omzet: ${rupiah(data.map(_.total).sum)}")
+
+  println("\n== Omzet per Kota ==")
+  data.groupMapReduce(_.kota)(_.total)(_ + _).toList.sortBy(-_._2).zipWithIndex.foreach {
+    case ((kota, omzet), i) => println(f"${i + 1}. $kota%-9s ${rupiah(omzet)}")
+  }
+
+  println("\n== Produk Terlaris (unit) ==")
+  data.groupMapReduce(_.produk)(_.qty)(_ + _).toList.sortBy((p, q) => (-q, p)).foreach {
+    (produk, qty) => println(f"$produk%-5s ${"#" * (qty / 2)} $qty")
+  }
+
+  println("\n== Omzet per Bulan ==")
+  val perBulan = data.groupMapReduce(_.bulan)(_.total)(_ + _)
+  perBulan.toList.sorted.foreach((b, t) => println(s"Bulan $b: ${rupiah(t)}"))
+  val naik = (perBulan(2) - perBulan(1)) * 100.0 / perBulan(1)
+  println(f"Pertumbuhan: $naik%.1f%%")

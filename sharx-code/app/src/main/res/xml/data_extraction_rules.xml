@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: progres ikut dicadangkan/dipindahkan, API key Gemini tidak. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="sharx_settings.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="sharx_settings.xml" />
+    </device-transfer>
+</data-extraction-rules>

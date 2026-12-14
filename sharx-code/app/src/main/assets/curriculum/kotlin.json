@@ -1,0 +1,161 @@
+{
+ "language": "kotlin",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Kotlin",
+   "level": "Dasar",
+   "summary": "Fungsi main dan println.",
+   "explanation": "Program Kotlin dimulai dari `fun main()`. `println()` mencetak teks lalu pindah baris, `print()` tanpa pindah baris.\n\nKotlin tidak memerlukan titik koma, ringkas, dan aman dari `null`. Itulah kenapa Google menjadikannya bahasa utama Android.",
+   "code": "fun main() {\n    println(\"Halo, Kotlin!\")\n    print(\"Belajar \")\n    print(\"Android \")\n    println(\"dengan Compose 🚀\")\n    println(\"5 x 4 = ${5 * 4}\")\n}",
+   "output": "Halo, Kotlin!\nBelajar Android dengan Compose 🚀\n5 x 4 = 20",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak tiga baris: nama, umur, dan cita-cita kamu sebagai developer."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel, Tipe & Null Safety",
+   "level": "Dasar",
+   "summary": "val, var, tipe data, dan tipe nullable.",
+   "explanation": "- `val` — tidak bisa diubah (utamakan ini), `var` — bisa diubah\n- Tipe: `Int`, `Long`, `Double`, `Boolean`, `Char`, `String`\n- Tipe ditebak otomatis (*type inference*)\n- **Null safety**: `String?` boleh null. Gunakan `?.` (akses aman), `?:` (Elvis/cadangan), dan hindari `!!`",
+   "code": "fun main() {\n    val nama = \"Wijaya\"\n    var umur: Int = 20\n    val tinggi = 172.5\n    val aktif = true\n    var email: String? = null\n\n    umur += 1\n    println(\"$nama, $umur tahun, tinggi $tinggi, aktif=$aktif\")\n    println(\"Email: ${email ?: \"belum diisi\"}\")\n    println(\"Panjang email: ${email?.length}\")\n\n    email = \"wijaya@sharx.dev\"\n    println(\"Panjang email sekarang: ${email.length}\")\n    println(tinggi::class.simpleName)\n}",
+   "output": "Wijaya, 21 tahun, tinggi 172.5, aktif=true\nEmail: belum diisi\nPanjang email: null\nPanjang email sekarang: 16\nDouble",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat var saldo: Int = 50000, tambahkan 25000, dan cetak hasilnya."
+  },
+  {
+   "id": "operator",
+   "title": "Operator & Range",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan, logika, dan range.",
+   "explanation": "- Aritmatika: `+ - * / %` (Int / Int = bilangan bulat!)\n- Perbandingan `== != > <` (`==` membandingkan isi, `===` referensi)\n- Logika `&& || !`\n- **Range**: `1..5`, `1 until 5`, `5 downTo 1`, `step 2`, dan operator `in`",
+   "code": "fun main() {\n    val a = 17\n    val b = 5\n    println(\"a / b = ${a / b}\")\n    println(\"a.toDouble() / b = ${a.toDouble() / b}\")\n    println(\"a % b = ${a % b}\")\n    println(\"a > b && b > 0 = ${a > b && b > 0}\")\n\n    val nilai = 82\n    println(\"82 in 80..100 = ${nilai in 80..100}\")\n    println((1..10 step 3).toList())\n    println((5 downTo 1).joinToString(\" \"))\n\n    val s1 = \"kotlin\"\n    val s2 = \"kot\" + \"lin\"\n    println(\"s1 == s2: ${s1 == s2}\")\n}",
+   "output": "a / b = 3\na.toDouble() / b = 3.4\na % b = 2\na > b && b > 0 = true\n82 in 80..100 = true\n[1, 4, 7, 10]\n5 4 3 2 1\ns1 == s2: true",
+   "html": "",
+   "preview": "",
+   "exercise": "Cek apakah angka 42 berada di range 1..50 dan apakah habis dibagi 7."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan: if & when",
+   "level": "Dasar",
+   "summary": "Keputusan sebagai ekspresi.",
+   "explanation": "Di Kotlin, `if` dan `when` adalah **ekspresi** — bisa langsung menghasilkan nilai:\n```kotlin\nval status = if (nilai >= 75) \"Lulus\" else \"Remedial\"\n```\n`when` adalah `switch` super: bisa mencocokkan nilai, range (`in`), tipe (`is`), atau kondisi bebas.",
+   "code": "fun predikat(nilai: Int) = when {\n    nilai >= 90 -> \"A\"\n    nilai >= 80 -> \"B\"\n    nilai >= 70 -> \"C\"\n    else -> \"D\"\n}\n\nfun jenis(x: Any): String = when (x) {\n    is Int -> \"Bilangan bulat $x\"\n    is String -> \"Teks sepanjang ${x.length}\"\n    in listOf(true, false) -> \"Boolean\"\n    else -> \"Tipe lain\"\n}\n\nfun main() {\n    val suhu = 33\n    val saran = if (suhu > 30) \"Panas, minum air\" else \"Cuaca nyaman\"\n    println(saran)\n    println(\"88 -> ${predikat(88)}\")\n    println(jenis(7))\n    println(jenis(\"Compose\"))\n    println(jenis(false))\n}",
+   "output": "Panas, minum air\n88 -> B\nBilangan bulat 7\nTeks sepanjang 7\nBoolean",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai when untuk mengubah kode HTTP (200, 404, 500) menjadi pesan bahasa Indonesia."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for dengan range, while, dan repeat.",
+   "explanation": "- `for (i in 1..5)` — range\n- `for ((index, item) in list.withIndex())` — indeks + nilai\n- `while`, `do-while`, dan `repeat(n) { }`\n- `break` dan `continue` (bisa dengan label `@luar`)",
+   "code": "fun main() {\n    for (i in 1..3) println(\"Putaran $i\")\n\n    val bahasa = listOf(\"Kotlin\", \"Java\", \"Dart\")\n    for ((i, b) in bahasa.withIndex()) {\n        println(\"$i. $b\")\n    }\n\n    var n = 1\n    while (n < 50) n *= 2\n    println(\"n = $n\")\n\n    repeat(3) { print(\"🦈 \") }\n    println()\n\n    for (i in 1..10) {\n        if (i % 2 == 0) continue\n        if (i > 7) break\n        print(\"$i \")\n    }\n    println()\n}",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\n0. Kotlin\n1. Java\n2. Dart\nn = 64\n🦈 🦈 🦈\n1 3 5 7",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak tabel perkalian 7 dari 1 sampai 10."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi, Lambda & Extension",
+   "level": "Menengah",
+   "summary": "Fungsi ringkas, parameter bernama, dan extension function.",
+   "explanation": "- Fungsi ekspresi: `fun kali(a: Int, b: Int) = a * b`\n- Parameter default & bernama: `sapa(nama = \"Andi\", salam = \"Hai\")`\n- **Lambda**: `{ x: Int -> x * 2 }` — fungsi tanpa nama\n- **Higher-order function**: fungsi yang menerima fungsi (`list.map { it * 2 }`)\n- **Extension function**: menambah fungsi ke class yang sudah ada: `fun String.teriak() = uppercase() + \"!\"`",
+   "code": "fun kali(a: Int, b: Int) = a * b\n\nfun sapa(nama: String, salam: String = \"Halo\") = \"$salam, $nama!\"\n\nfun String.teriak() = uppercase() + \"!!!\"\n\nfun hitung(a: Int, b: Int, operasi: (Int, Int) -> Int): Int = operasi(a, b)\n\nfun main() {\n    println(kali(6, 7))\n    println(sapa(\"Rina\"))\n    println(sapa(salam = \"Selamat pagi\", nama = \"Rina\"))\n    println(\"compose keren\".teriak())\n\n    val kuadrat = { x: Int -> x * x }\n    println(kuadrat(9))\n    println(hitung(10, 3) { x, y -> x - y })\n    println(listOf(1, 2, 3).map { it * 10 })\n}",
+   "output": "42\nHalo, Rina!\nSelamat pagi, Rina!\nCOMPOSE KEREN!!!\n81\n7\n[10, 20, 30]",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat extension fun Int.isGenap(): Boolean lalu uji untuk angka 1-5."
+  },
+  {
+   "id": "koleksi",
+   "title": "Koleksi: List, Set, Map",
+   "level": "Menengah",
+   "summary": "Koleksi read-only & mutable serta operasinya.",
+   "explanation": "- `listOf` / `setOf` / `mapOf` — read-only\n- `mutableListOf` dll. — bisa diubah\n- Operasi fungsional: `filter`, `map`, `sum`, `average`, `sortedBy`, `groupBy`, `first`, `any`, `count`\n- `to` membuat pasangan untuk Map: `\"kopi\" to 12`",
+   "code": "data class Siswa(val nama: String, val nilai: Int, val kelompok: String)\n\nfun main() {\n    val nilai = mutableListOf(80, 95, 67, 88)\n    nilai.add(72)\n    println(\"Lulus: ${nilai.filter { it >= 75 }}\")\n    println(\"Rata-rata: ${nilai.average()}\")\n\n    val stok = mutableMapOf(\"kopi\" to 12, \"teh\" to 0)\n    stok[\"susu\"] = 5\n    stok.forEach { (k, v) -> println(\"$k: ${if (v > 0) v else \"habis\"}\") }\n\n    val siswa = listOf(\n        Siswa(\"Andi\", 90, \"UI\"),\n        Siswa(\"Budi\", 75, \"Backend\"),\n        Siswa(\"Cici\", 85, \"UI\"),\n    )\n    println(siswa.sortedByDescending { it.nilai }.map { it.nama })\n    println(siswa.groupBy({ it.kelompok }, { it.nama }))\n    println(setOf(\"a\", \"b\", \"a\"))\n}",
+   "output": "Lulus: [80, 95, 88]\nRata-rata: 80.4\nkopi: 12\nteh: habis\nsusu: 5\n[Andi, Cici, Budi]\n{UI=[Andi, Cici], Backend=[Budi]}\n[a, b]",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari list harga, hitung total harga yang lebih dari 20000 memakai filter dan sum."
+  },
+  {
+   "id": "string",
+   "title": "String & Template",
+   "level": "Menengah",
+   "summary": "Manipulasi teks di Kotlin.",
+   "explanation": "Fungsi String yang sering dipakai: `length`, `uppercase()`, `trim()`, `split()`, `replace()`, `contains()`, `substring()`, `padStart()`, `reversed()`, `count { }`.\n\n**Raw string** `\"\"\"...\"\"\"` cocok untuk teks multi-baris; `trimIndent()` merapikan indentasi. `buildString { }` menyusun teks secara efisien.",
+   "code": "fun main() {\n    val kalimat = \"  Kotlin membuat Android lebih menyenangkan  \"\n    val rapi = kalimat.trim()\n    println(rapi.length)\n    println(rapi.uppercase())\n    println(rapi.split(\" \").reversed().joinToString(\" \"))\n    println(rapi.replace(\"Android\", \"Compose\"))\n    println(rapi.count { it == 'a' })\n    println(\"7\".padStart(3, '0'))\n\n    val struk = \"\"\"\n        |== STRUK ==\n        |Kopi  x2\n        |Total 30000\n    \"\"\".trimMargin()\n    println(struk)\n\n    val bintang = buildString {\n        for (i in 1..3) appendLine(\"*\".repeat(i))\n    }\n    print(bintang)\n}",
+   "output": "41\nKOTLIN MEMBUAT ANDROID LEBIH MENYENANGKAN\nmenyenangkan lebih Android membuat Kotlin\nKotlin membuat Compose lebih menyenangkan\n3\n007\n== STRUK ==\nKopi  x2\nTotal 30000\n*\n**\n***",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung berapa kali huruf \"a\" muncul di kalimat \"belajar kotlin bersama sharx\" memakai count."
+  },
+  {
+   "id": "oop",
+   "title": "Class, Data Class, Object & Sealed",
+   "level": "Menengah",
+   "summary": "OOP gaya Kotlin.",
+   "explanation": "- `class` dengan **primary constructor**: `class Akun(val nama: String)`\n- `open` agar bisa diwarisi (default class bersifat final)\n- `data class` otomatis punya `toString`, `equals`, `copy`\n- `object` = singleton, `companion object` = anggota statis\n- `sealed class/interface` = jenis terbatas, cocok untuk state UI (Loading/Success/Error)",
+   "code": "open class Hewan(val nama: String) {\n    open fun suara() = \"...\"\n}\n\nclass Hiu(nama: String) : Hewan(nama) {\n    override fun suara() = \"blub 🦈\"\n}\n\ndata class Produk(val nama: String, val harga: Int)\n\nobject Konfigurasi {\n    const val VERSI = \"1.0\"\n}\n\nsealed interface UiState {\n    data object Loading : UiState\n    data class Sukses(val data: List<String>) : UiState\n    data class Gagal(val pesan: String) : UiState\n}\n\nfun render(state: UiState) = when (state) {\n    UiState.Loading -> \"Memuat...\"\n    is UiState.Sukses -> \"Tampilkan ${state.data.size} item\"\n    is UiState.Gagal -> \"Error: ${state.pesan}\"\n}\n\nfun main() {\n    println(\"${Hiu(\"Sharx\").nama}: ${Hiu(\"Sharx\").suara()}\")\n    val p = Produk(\"Kopi\", 15000)\n    println(p)\n    println(p.copy(harga = 12000))\n    println(p == Produk(\"Kopi\", 15000))\n    println(\"Versi ${Konfigurasi.VERSI}\")\n    listOf(UiState.Loading, UiState.Sukses(listOf(\"a\", \"b\")), UiState.Gagal(\"offline\"))\n        .forEach { println(render(it)) }\n}",
+   "output": "Sharx: blub 🦈\nProduk(nama=Kopi, harga=15000)\nProduk(nama=Kopi, harga=12000)\ntrue\nVersi 1.0\nMemuat...\nTampilkan 2 item\nError: offline",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat data class Produk(nama, harga) lalu buat salinan dengan harga baru memakai copy()."
+  },
+  {
+   "id": "error",
+   "title": "Error Handling & Result",
+   "level": "Lanjut",
+   "summary": "try sebagai ekspresi, require, dan runCatching.",
+   "explanation": "- `try` juga ekspresi: `val n = try { s.toInt() } catch (e: NumberFormatException) { 0 }`\n- `require(kondisi) { \"pesan\" }` melempar `IllegalArgumentException`\n- `check()` untuk memvalidasi state\n- `runCatching { }` menghasilkan `Result<T>` → `getOrElse`, `onSuccess`, `onFailure`\n- `toIntOrNull()` alternatif aman tanpa exception",
+   "code": "class SaldoKurangException(pesan: String) : Exception(pesan)\n\nfun tarik(saldo: Int, jumlah: Int): Int {\n    require(jumlah > 0) { \"Jumlah harus positif\" }\n    if (jumlah > saldo) throw SaldoKurangException(\"Saldo tidak cukup\")\n    return saldo - jumlah\n}\n\nfun main() {\n    val angka = try { \"12a\".toInt() } catch (e: NumberFormatException) { -1 }\n    println(\"Parse: $angka\")\n    println(\"toIntOrNull: ${\"99\".toIntOrNull()} dan ${\"x\".toIntOrNull()}\")\n\n    for (jumlah in listOf(30000, 90000, -5)) {\n        runCatching { tarik(50000, jumlah) }\n            .onSuccess { println(\"Sisa saldo: $it\") }\n            .onFailure { println(\"${it::class.simpleName}: ${it.message}\") }\n    }\n}",
+   "output": "Parse: -1\ntoIntOrNull: 99 dan null\nSisa saldo: 20000\nSaldoKurangException: Saldo tidak cukup\nIllegalArgumentException: Jumlah harus positif",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi parseUmur(teks: String): Result<Int> memakai runCatching dan toInt()."
+  },
+  {
+   "id": "scope",
+   "title": "Scope Function & Generics",
+   "level": "Lanjut",
+   "summary": "let, apply, also, run, with, dan tipe generic.",
+   "explanation": "**Scope function** membuat kode ringkas:\n- `let` — kerjakan sesuatu dengan objek (sering dengan `?.let` untuk nullable)\n- `apply` — konfigurasi objek, mengembalikan objek itu sendiri\n- `also` — efek samping (mis. logging)\n- `run` / `with` — hitung hasil memakai objek\n\n**Generics** `<T>` membuat fungsi/class bisa dipakai banyak tipe dengan aman.",
+   "code": "class Profil {\n    var nama = \"\"\n    var kota = \"\"\n    override fun toString() = \"Profil($nama, $kota)\"\n}\n\nclass Kotak<T>(val isi: T) {\n    fun <R> ubah(f: (T) -> R): Kotak<R> = Kotak(f(isi))\n}\n\nfun <T : Comparable<T>> terbesar(daftar: List<T>): T? = daftar.maxOrNull()\n\nfun main() {\n    val p = Profil().apply {\n        nama = \"Nadia\"\n        kota = \"Medan\"\n    }.also { println(\"Dibuat: $it\") }\n\n    val email: String? = \"nadia@sharx.dev\"\n    email?.let { println(\"Kirim ke ${it.uppercase()}\") }\n\n    val ringkas = with(p) { \"$nama dari $kota\" }\n    println(ringkas)\n\n    println(Kotak(21).ubah { it * 2 }.ubah { \"Hasil: $it\" }.isi)\n    println(terbesar(listOf(3, 9, 4)))\n    println(terbesar(listOf(\"apel\", \"zaitun\", \"mangga\")))\n}",
+   "output": "Dibuat: Profil(Nadia, Medan)\nKirim ke NADIA@SHARX.DEV\nNadia dari Medan\nHasil: 42\n9\nzaitun",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai apply untuk mengisi objek Profil, lalu let untuk mencetaknya jika tidak null."
+  },
+  {
+   "id": "compose",
+   "title": "Jetpack Compose: UI Deklaratif",
+   "level": "Lanjut",
+   "summary": "Membuat UI Android dengan fungsi @Composable.",
+   "explanation": "**Jetpack Compose** adalah cara modern membuat UI Android. UI ditulis sebagai fungsi `@Composable`:\n- `Column` / `Row` / `Box` — tata letak\n- `Text`, `Button`, `Image`, `Card` — komponen\n- `Modifier` — ukuran, padding, warna, klik\n- `remember { mutableStateOf(0) }` — state; saat berubah, UI otomatis digambar ulang\n\nKode ini butuh proyek Android, jadi hasilnya tampil sebagai **Pratinjau UI** di tab Visual. Aplikasi SHARX CODE sendiri dibuat dengan Compose!",
+   "code": "import androidx.compose.foundation.layout.*\nimport androidx.compose.material3.*\nimport androidx.compose.runtime.*\nimport androidx.compose.ui.Alignment\nimport androidx.compose.ui.Modifier\nimport androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp\n\nval Navy = Color(0xFF0B1D3A)\nval Kuning = Color(0xFFFFE58F)\n\n@Composable\nfun KartuSelamatDatang(nama: String) {\n    var suka by remember { mutableStateOf(0) }\n    Card(\n        colors = CardDefaults.cardColors(containerColor = Navy),\n        modifier = Modifier.padding(16.dp).fillMaxWidth()\n    ) {\n        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {\n            Text(\"Halo, $nama 👋\", color = Kuning, fontSize = 24.sp)\n            Text(\"Selamat belajar Compose\", color = Color.White)\n            Spacer(Modifier.height(12.dp))\n            Button(\n                onClick = { suka++ },\n                colors = ButtonDefaults.buttonColors(containerColor = Kuning, contentColor = Navy)\n            ) { Text(\"❤ Suka ($suka)\") }\n        }\n    }\n}",
+   "output": "(Kode Jetpack Compose — lihat Pratinjau UI di tab Visual. Tombol pratinjau bisa diketuk.)",
+   "html": "",
+   "preview": "<div style=\"font-family:Roboto,sans-serif;background:#ECEFF4;min-height:100vh;display:flex;justify-content:center;padding:12px;box-sizing:border-box\">\n <div style=\"width:300px;height:500px;background:#FBF8FF;border-radius:28px;border:8px solid #0B1D3A;overflow:hidden;padding-top:16px;box-sizing:border-box\">\n  <div style=\"margin:16px;background:#0B1D3A;border-radius:12px;padding:20px;text-align:center\">\n   <div style=\"color:#FFE58F;font-size:24px\">Halo, Wijaya 👋</div>\n   <div style=\"color:#fff;margin-top:4px\">Selamat belajar Compose</div>\n   <button onclick=\"this.dataset.n=(+this.dataset.n||0)+1;this.textContent='❤ Suka ('+this.dataset.n+')'\" style=\"margin-top:12px;background:#FFE58F;color:#0B1D3A;border:0;border-radius:20px;padding:10px 22px;font-weight:500\">❤ Suka (0)</button>\n  </div>\n </div>\n</div>",
+   "exercise": "Tambahkan Text kedua dan Button bertuliskan \"Mulai Belajar\" di bawah judul."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Aplikasi Kasir (Logika + UI)",
+   "level": "Proyek",
+   "summary": "Data class, koleksi, sealed class, dan format Rupiah.",
+   "explanation": "Proyek akhir Kotlin: **logika aplikasi kasir** yang siap dipasang ke UI Compose.\n1. `data class Produk` & `Item`\n2. Class `Kasir` dengan `MutableMap` keranjang\n3. `sealed interface Pembayaran` (Tunai / QRIS)\n4. Extension function format Rupiah\n5. `runCatching` untuk validasi pembayaran\n\nLapisan logika seperti ini dipisah dari UI (pola **ViewModel** di Android) — persis struktur *backend* & *ui* aplikasi SHARX CODE.",
+   "code": "data class Produk(val kode: String, val nama: String, val harga: Int)\n\nsealed interface Pembayaran {\n    data class Tunai(val uang: Int) : Pembayaran\n    data object Qris : Pembayaran\n}\n\nfun Int.rupiah(): String = \"Rp\" + toString().reversed().chunked(3).joinToString(\".\").reversed()\n\nclass Kasir {\n    private val keranjang = linkedMapOf<Produk, Int>()\n\n    fun tambah(p: Produk, qty: Int = 1) {\n        keranjang[p] = (keranjang[p] ?: 0) + qty\n    }\n\n    val total get() = keranjang.entries.sumOf { (p, q) -> p.harga * q }\n\n    fun bayar(cara: Pembayaran): String = when (cara) {\n        is Pembayaran.Tunai -> {\n            require(cara.uang >= total) { \"Uang kurang ${(total - cara.uang).rupiah()}\" }\n            \"Tunai ${cara.uang.rupiah()}, kembali ${(cara.uang - total).rupiah()}\"\n        }\n        Pembayaran.Qris -> \"Dibayar via QRIS ✔\"\n    }\n\n    fun struk() = buildString {\n        appendLine(\"===== KASIR SHARX =====\")\n        keranjang.forEach { (p, q) -> appendLine(\"${p.nama.padEnd(12)} x$q ${(p.harga * q).rupiah()}\") }\n        appendLine(\"TOTAL: ${total.rupiah()}\")\n    }\n}\n\nfun main() {\n    val kasir = Kasir()\n    kasir.tambah(Produk(\"K01\", \"Kopi Susu\", 18000), 2)\n    kasir.tambah(Produk(\"R01\", \"Roti Bakar\", 15000))\n    kasir.tambah(Produk(\"K01\", \"Kopi Susu\", 18000))\n    print(kasir.struk())\n    for (cara in listOf(Pembayaran.Tunai(50000), Pembayaran.Tunai(100000), Pembayaran.Qris)) {\n        println(runCatching { kasir.bayar(cara) }.getOrElse { \"Gagal: ${it.message}\" })\n    }\n}",
+   "output": "===== KASIR SHARX =====\nKopi Susu    x3 Rp54.000\nRoti Bakar   x1 Rp15.000\nTOTAL: Rp69.000\nGagal: Uang kurang Rp19.000\nTunai Rp100.000, kembali Rp31.000\nDibayar via QRIS ✔",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan fitur diskon member 5% jika total belanja di atas Rp100.000."
+  }
+ ]
+}
