@@ -11,6 +11,7 @@ import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshFormatException
 import com.filatune.k2.backend.slicer.MeshReader
+import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
@@ -42,7 +43,7 @@ class SlicerTest {
     }
 
     private fun slice(mesh: Mesh, settings: SliceSettings): SliceResult =
-        Slicer(settings).slice(mesh.placed(100.0, 0, 150.0, 150.0), out).also { r ->
+        Slicer(settings).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out).also { r ->
             System.getenv("SLICER_DUMP")?.let { dir -> r.gcode.copyTo(File(dir, r.fileName), overwrite = true) }
         }
 
@@ -184,7 +185,7 @@ class SlicerTest {
     @Test
     fun oversizedModelIsRejected() {
         try {
-            Slicer(SliceSettings(profile())).slice(SampleModels.cube().placed(1600.0, 0, 150.0, 150.0), out)
+            Slicer(SliceSettings(profile())).slice(SampleModels.cube().placed(1600.0, Orientation.NONE, 150.0, 150.0), out)
             fail("harus ditolak")
         } catch (e: SliceException) {
             assertTrue(e.message!!.contains("melebihi"))

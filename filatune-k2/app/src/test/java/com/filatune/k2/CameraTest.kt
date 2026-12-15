@@ -21,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -31,6 +33,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -250,6 +253,100 @@ class CameraTest {
         assertTrue(mj.endpoint is CameraEndpoint.Mjpeg)
         cam.stop()
         assertEquals(CameraState.Off, cam.state)
+        scope.cancel()
+    }
+
+    /** Penyebab force close 1.3.0: isi respons dibaca di thread pemanggil (thread utama). */
+    @Test
+    fun probeAndSignalingReadResponsesOffTheCallingThread() = runBlocking {
+        val readers = java.util.Collections.synchronizedList(ArrayList<String>())
+        val watched = client.newBuilder().eventListener(object : EventListener() {
+            override fun responseBodyEnd(call: Call, byteCount: Long) {
+                readers += Thread.currentThread().name
+            }
+        }).build()
+        webcams = """{"result":{"webcams":[{"name":"nozzle","enabled":true,"service":"mjpegstreamer","stream_url":"/webcam/?action=stream","snapshot_url":"/webcam/?action=snapshot"}]}}"""
+        val caller = Thread.currentThread().name
+        val r = CameraProbe(watched, "127.0.0.1", webrtcPort = server.port, mjpegPort = server.port, moonrakerPort = server.port, frontendPorts = listOf(server.port))
+            .probe(CameraMode.AUTO)
+        assertTrue(r.endpoints.any { it is CameraEndpoint.Mjpeg && it.label.contains("nozzle") })
+        CrealityWebRtcSignaling.exchange(watched, server.url("/call/webrtc_local").toString(), "v=0\r\n")
+        assertTrue("respons harus terbaca", readers.size >= 2)
+        assertTrue("dibaca di $readers, pemanggil $caller", readers.none { it == caller })
+    }
+
+    private fun controller(): Pair<CameraController, CoroutineScope> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val prefs = PrinterPrefs(RuntimeEnvironment.getApplication())
+        val cam = CameraController(scope, prefs, client) { c, h ->
+            CameraProbe(c, h, webrtcPort = server.port, mjpegPort = server.port, moonrakerPort = server.port, frontendPorts = listOf(server.port))
+        }
+        return cam to scope
+    }
+
+    private fun CameraController.await(pred: (CameraState) -> Boolean): CameraState {
+        val end = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < end) {
+            Snapshot.sendApplyNotifications()
+            if (pred(state)) return state
+            Thread.sleep(20)
+        }
+        fail("status kamera tidak berubah: $state")
+        error("unreachable")
+    }
+
+    @Test
+    fun playingStreamIsReconnectedBeforeFallingBack() {
+        val (cam, scope) = controller()
+        cam.start("127.0.0.1")
+        var live = cam.await { it is CameraState.Live } as CameraState.Live
+        val endpoint = live.endpoint
+        repeat(CameraController.MAX_RECONNECTS) { n ->
+            cam.streamFailed(live.session, "video terputus", wasPlaying = true)
+            assertTrue(cam.detail!!.contains("${n + 1}/${CameraController.MAX_RECONNECTS}"))
+            val prev = live.session
+            live = cam.await { it is CameraState.Live && it.session != prev } as CameraState.Live
+            assertEquals("sumber yang sama disambung ulang", endpoint, live.endpoint)
+        }
+        cam.streamFailed(live.session, "video terputus", wasPlaying = true)
+        val next = cam.state
+        assertTrue("setelah batas, pindah ke kandidat berikutnya: $next", next !is CameraState.Live || next.endpoint != endpoint)
+        cam.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun cameraStartsWhenPrinterConnectsUnlessTurnedOff() {
+        val (cam, scope) = controller()
+        cam.chooseAutoStart(false)
+        cam.onPrinterConnected("127.0.0.1")
+        assertEquals(CameraState.Off, cam.state)
+
+        cam.chooseAutoStart(true)
+        cam.onPrinterConnected("127.0.0.1")
+        cam.await { it is CameraState.Live }
+
+        cam.stop() // pengguna mematikan kamera: sambungan ulang printer tidak menyalakannya lagi
+        cam.onPrinterConnected("127.0.0.1")
+        assertEquals(CameraState.Off, cam.state)
+
+        cam.onPrinterDisconnected() // putus lalu sambung lagi: nyala otomatis berlaku lagi
+        cam.onPrinterConnected("127.0.0.1")
+        cam.await { it is CameraState.Live }
+        cam.stop()
+
+        val prefs = PrinterPrefs(RuntimeEnvironment.getApplication())
+        assertTrue(prefs.cameraAuto)
+        assertNull(cam.compat)
+        cam.compatDetected()
+        assertEquals(true, cam.compat)
+        assertEquals(true, prefs.cameraCompat)
+        cam.chooseCompat(false)
+        cam.compatDetected() // pilihan pengguna "mati" tidak ditimpa deteksi
+        assertEquals(false, cam.compat)
+        cam.chooseCompat(null)
+        assertNull(PrinterPrefs(RuntimeEnvironment.getApplication()).cameraCompat)
+        assertFalse(cam.fullscreen)
         scope.cancel()
     }
 }

@@ -7,27 +7,47 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  video, canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+  /* Video digambar ulang ke canvas di atasnya: beberapa WebView menampilkan <video> WebRTC sebagai hitam. */
+  canvas { z-index: 1; }
+  #s { position: absolute; z-index: 2; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center;
+       color: #9fb3c8; font: 13px sans-serif; padding: 0 12px; }
 </style>
 </head>
 <body>
 <video id="v" autoplay playsinline muted></video>
+<canvas id="c" width="16" height="9"></canvas>
+<div id="s">Menyambung ke kamera…</div>
 <script>
 'use strict';
 (function () {
   var video = document.getElementById('v');
+  var canvas = document.getElementById('c');
+  var label = document.getElementById('s');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var tiny = document.createElement('canvas');
+  tiny.width = 32; tiny.height = 18;
+  var tctx = tiny.getContext('2d', { willReadFrequently: true });
+  var small = document.createElement('canvas');
+  var sctx = small.getContext('2d', { alpha: false });
   var bridge = window.Android;
   var pc = null;
   var playing = false;
   var finished = false;
+  var drawn = false;
+  var compat = false;
+  var lastDraw = 0, lastLuma = 0, lastSend = 0;
 
   function report(s) {
     try { bridge.state(String(s)); } catch (e) { /* jembatan belum siap */ }
   }
 
+  function show(text) { label.textContent = text; label.style.display = text ? 'block' : 'none'; }
+
   function fail(msg) {
     if (finished) return;
     finished = true;
+    show('Video gagal: ' + msg);
     report('failed:' + msg);
     try { if (pc) pc.close(); } catch (e) { /* abaikan */ }
   }
@@ -40,6 +60,35 @@
         if (conn.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
       });
     });
+  }
+
+  // Salin frame video ke canvas (~30 fps), ukur kecerahan tiap detik, dan pada mode kompatibilitas
+  // kirim JPEG kecil ke aplikasi untuk ditampilkan langsung oleh aplikasi.
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (!playing || finished || video.readyState < 2 || !video.videoWidth) return;
+    if (now - lastDraw < 30) return;
+    lastDraw = now;
+    var w = video.videoWidth, h = video.videoHeight;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    try { ctx.drawImage(video, 0, 0, w, h); } catch (e) { return; }
+    if (!drawn) { drawn = true; show(''); }
+    if (now - lastLuma > 1000) {
+      lastLuma = now;
+      tctx.drawImage(canvas, 0, 0, 32, 18);
+      var d = tctx.getImageData(0, 0, 32, 18).data;
+      var sum = 0;
+      for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      report('luma:' + Math.round(sum / (d.length / 4)));
+    }
+    if (compat && now - lastSend > 120) {
+      lastSend = now;
+      var sw = Math.min(960, w), sh = Math.round(h * sw / w);
+      if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
+      sctx.drawImage(canvas, 0, 0, sw, sh);
+      var url = small.toDataURL('image/jpeg', 0.72);
+      try { bridge.frame(url.substring(url.indexOf(',') + 1)); } catch (e) { /* abaikan */ }
+    }
   }
 
   async function start() {
@@ -63,11 +112,13 @@
     video.addEventListener('playing', function () {
       if (playing) return;
       playing = true;
+      show('Menerima video…');
       report('playing:' + video.videoWidth + 'x' + video.videoHeight);
     });
     var offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await iceComplete(pc, 3000);
+    show('Menunggu jawaban printer…');
     report('offer');
     bridge.offer(pc.localDescription.sdp);
     setTimeout(function () { if (!playing) fail('tidak ada video dalam 15 detik'); }, 15000);
@@ -75,11 +126,14 @@
 
   window.onAnswer = function (sdp) {
     if (!pc || finished) return;
+    show('Menunggu video…');
     pc.setRemoteDescription({ type: 'answer', sdp: sdp }).catch(function (e) { fail('jawaban ditolak: ' + e); });
   };
   window.onSignalError = function (msg) { fail(String(msg)); };
+  window.setCompat = function (on) { compat = !!on; };
   window.addEventListener('pagehide', function () { try { if (pc) pc.close(); } catch (e) { /* abaikan */ } });
 
+  requestAnimationFrame(loop);
   start().catch(function (e) { fail(String(e)); });
 })();
 </script>

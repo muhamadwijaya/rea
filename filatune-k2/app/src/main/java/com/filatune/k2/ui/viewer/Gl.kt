@@ -23,6 +23,7 @@ interface Gl {
     fun useProgram(program: Int)
     fun uniformLocation(program: Int, name: String): Int
     fun uniformMatrix4(location: Int, m: FloatArray)
+    fun uniformMatrix3(location: Int, m: FloatArray)
     fun uniform1f(location: Int, x: Float)
     fun uniform2f(location: Int, x: Float, y: Float)
     fun uniform3f(location: Int, x: Float, y: Float, z: Float)

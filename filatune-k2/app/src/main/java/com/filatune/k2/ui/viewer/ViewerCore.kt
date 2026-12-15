@@ -10,9 +10,8 @@ import kotlin.math.tan
 class ViewerFrame(
     val camera: OrbitCamera,
     val mesh: MeshGeometry? = null,
-    /** Skala pengguna (1 = 100 %). */
-    val meshScale: Float = 1f,
-    val meshRotationDeg: Float = 0f,
+    /** Putar, skala & letak mesh di plat (sama dengan yang dipotong slicer). */
+    val placement: MeshPlacement = MeshPlacement.DEFAULT,
     val meshFits: Boolean = true,
     val showOverhang: Boolean = true,
     val paths: ToolpathGeometry? = null,
@@ -74,13 +73,13 @@ attribute vec3 a_pos;
 attribute vec3 a_nrm;
 uniform mat4 u_mvp;
 uniform mat4 u_model;
-uniform vec2 u_rot;
+uniform mat3 u_nrm;
 varying vec3 v_n;
 varying vec3 v_w;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_w = w.xyz;
-    v_n = vec3(u_rot.x * a_nrm.x - u_rot.y * a_nrm.y, u_rot.y * a_nrm.x + u_rot.x * a_nrm.y, a_nrm.z);
+    v_n = u_nrm * a_nrm;
     gl_Position = u_mvp * vec4(a_pos, 1.0);
 }
 """
@@ -279,8 +278,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.useProgram(p.id)
         gl.uniformMatrix4(p.u("u_mvp"), mvp)
         gl.uniformMatrix4(p.u("u_model"), model)
-        val a = Math.toRadians(frame.meshRotationDeg.toDouble())
-        gl.uniform2f(p.u("u_rot"), kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
+        gl.uniformMatrix3(p.u("u_nrm"), frame.placement.normal)
         val c = if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig
         gl.uniform3f(p.u("u_color"), c.r, c.g, c.b)
         val oh = ViewerColors.overhang
@@ -429,10 +427,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         /** Di atas jumlah vertex ini, saat interaksi hanya siluet + layer aktif yang digambar. */
         const val LOD_VERTICES = 2_500_000
 
-        /** Matriks model mesh: dequant → skala → putar Z → tengah plat. */
-        fun modelMatrix(frame: ViewerFrame, g: MeshGeometry): FloatArray {
-            val place = Mat4.translation(com.filatune.k2.backend.model.K2Pro.BUILD_X / 2f, com.filatune.k2.backend.model.K2Pro.BUILD_Y / 2f, 0f)
-            return Mat4.mul(Mat4.mul(Mat4.mul(place, Mat4.rotationZ(frame.meshRotationDeg)), Mat4.scaling(frame.meshScale)), g.dequant)
-        }
+        /** Matriks model mesh: dequant → penempatan (putar, skala, letak di plat). */
+        fun modelMatrix(frame: ViewerFrame, g: MeshGeometry): FloatArray = Mat4.mul(frame.placement.transform, g.dequant)
     }
 }

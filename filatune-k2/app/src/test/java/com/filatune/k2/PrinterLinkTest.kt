@@ -184,6 +184,12 @@ class PrinterLinkTest {
             ctl,
         )
 
+        // Lampu ruang cetak: perintah lightSw dan status dari printer.
+        link.setLight(true)
+        assertEquals("""{"method":"set","params":{"lightSw":1}}""", wsIn.poll(5, TimeUnit.SECONDS))
+        printerSocket!!.send("""{"lightSw":1}""")
+        withTimeout(5_000) { link.status.first { it.light == true } }
+
         // Detak jantung printer dijawab "ok".
         printerSocket!!.send("""{"ModeCode":"heart_beat","msg":"2026-12-15 10:00:00"}""")
         assertEquals("ok", wsIn.poll(5, TimeUnit.SECONDS))

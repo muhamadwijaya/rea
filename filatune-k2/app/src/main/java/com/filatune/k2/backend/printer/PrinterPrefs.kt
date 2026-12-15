@@ -24,4 +24,14 @@ class PrinterPrefs(context: Context) {
     var cameraMode: String?
         get() = sp.getString("cameraMode", null)
         set(value) = sp.edit().putString("cameraMode", value).apply()
+
+    /** Kamera menyala sendiri saat printer tersambung. */
+    var cameraAuto: Boolean
+        get() = sp.getBoolean("cameraAuto", true)
+        set(value) = sp.edit().putBoolean("cameraAuto", value).apply()
+
+    /** Mode kompatibilitas video WebRTC: null = otomatis (dideteksi), true = selalu, false = tidak. */
+    var cameraCompat: Boolean?
+        get() = if (sp.contains("cameraCompat")) sp.getBoolean("cameraCompat", false) else null
+        set(value) = sp.edit().apply { if (value == null) remove("cameraCompat") else putBoolean("cameraCompat", value) }.apply()
 }

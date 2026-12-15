@@ -61,8 +61,7 @@ class SoftwareRenderer {
         val mvp = Mat4.mul(vp, model)
         val buf = g.data.duplicate().order(ByteOrder.nativeOrder())
         val tris = g.shownTriangles
-        val a = Math.toRadians(frame.meshRotationDeg.toDouble())
-        val ca = kotlin.math.cos(a).toFloat(); val sa = kotlin.math.sin(a).toFloat()
+        val nm = frame.placement.normal
         val base = if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig
         val sx = FloatArray(3); val sy = FloatArray(3); val sz = FloatArray(3)
         val w = FloatArray(4)
@@ -83,8 +82,11 @@ class SoftwareRenderer {
             }
             if (ok) {
                 val o = t * 3 * Geometry.MESH_STRIDE + 8
-                val nx0 = buf.get(o) / 127f; val ny0 = buf.get(o + 1) / 127f; val nz = buf.get(o + 2) / 127f
-                val nx = ca * nx0 - sa * ny0; val ny = sa * nx0 + ca * ny0
+                val nx0 = buf.get(o) / 127f; val ny0 = buf.get(o + 1) / 127f; val nz0 = buf.get(o + 2) / 127f
+                // nm kolom-mayor: n = M · n0
+                val nx = nm[0] * nx0 + nm[3] * ny0 + nm[6] * nz0
+                val ny = nm[1] * nx0 + nm[4] * ny0 + nm[7] * nz0
+                val nz = nm[2] * nx0 + nm[5] * ny0 + nm[8] * nz0
                 Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, frame.showOverhang, shade)
                 val c = if (shade[2] > 0f) ViewerColors.overhang else base
                 val color = rgb(c.r * shade[0] + shade[1], c.g * shade[0] + shade[1], c.b * shade[0] + shade[1])

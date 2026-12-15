@@ -75,7 +75,10 @@ class CameraProbe(
     private fun url(port: Int, path: String) = "http://${hostPart()}:$port$path"
     private fun hostPart() = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
 
-    suspend fun probe(mode: CameraMode): CameraProbeResult = coroutineScope {
+    /** Semua akses jaringan di thread IO: membaca body di thread utama membuat Android menutup aplikasi. */
+    suspend fun probe(mode: CameraMode): CameraProbeResult = withContext(Dispatchers.IO) { probeAll(mode) }
+
+    private suspend fun probeAll(mode: CameraMode): CameraProbeResult = coroutineScope {
         val notes = ArrayList<String>()
         val rtc = if (mode != CameraMode.MJPEG) async { probeWebRtc() } else null
         val mjpeg = if (mode != CameraMode.WEBRTC) async { probeMjpeg() } else null
@@ -94,7 +97,9 @@ class CameraProbe(
             quick.newCall(Request.Builder().url(url(webrtcPort, "/")).get().build()).await().close()
             CameraEndpoint.WebRtc(signal) to null
         } catch (e: IOException) {
-            null to "WebRTC port $webrtcPort tertutup (${reason(e)}). Beberapa firmware K2 mematikan video di port ini."
+            null to "WebRTC port $webrtcPort tertutup (${reason(e)}). Pastikan printer menyala dan alamat IP benar; beberapa firmware K2 mematikan video di port ini."
+        } catch (e: RuntimeException) {
+            null to "WebRTC port $webrtcPort: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
@@ -114,6 +119,8 @@ class CameraProbe(
                 r.body?.string().orEmpty()
             }
         } catch (_: IOException) {
+            return emptyList<CameraEndpoint.Mjpeg>() to null
+        } catch (_: RuntimeException) {
             return emptyList<CameraEndpoint.Mjpeg>() to null
         }
         val cams = parseMoonrakerWebcams(body)
@@ -147,7 +154,7 @@ class CameraProbe(
         }
     } catch (_: IOException) {
         null
-    } catch (_: IllegalArgumentException) {
+    } catch (_: RuntimeException) {
         null
     }
 
@@ -212,7 +219,7 @@ object CrealityWebRtcSignaling {
         return sdp
     }
 
-    suspend fun exchange(client: OkHttpClient, signalUrl: String, offerSdp: String): String {
+    suspend fun exchange(client: OkHttpClient, signalUrl: String, offerSdp: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(signalUrl)
             // Sebagai byte agar OkHttp tidak menambah "; charset=utf-8" (klien go2rtc mengirim tepat "plain/text").
@@ -226,7 +233,7 @@ object CrealityWebRtcSignaling {
         } catch (e: IOException) {
             throw CameraException("Tidak bisa menghubungi kamera di $signalUrl (${CameraProbe.reason(e)}).", e)
         }
-        return decodeAnswer(body)
+        decodeAnswer(body)
     }
 }
 

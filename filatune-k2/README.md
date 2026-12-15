@@ -5,7 +5,10 @@ semua keluarga filamen, empat ukuran nozzle, dan tujuh opsi hasil cetak, lengkap
 yang bisa langsung dimasukkan ke Creality Print. Versi 1.2 menambahkan **slicer di ponsel** yang
 memakai profil tersebut, serta **sambungan LAN** untuk mengirim G-code dan memulai cetak di K2 Pro.
 Versi 1.3 menambahkan **viewer 3D GPU** (putar 360°, zoom, geser), **pemetaan slot CFS** dengan
-cadangan spool holder, dan **kamera printer**. Profil, panduan, dan slicer bekerja offline; jaringan
+cadangan spool holder, dan **kamera printer**. Versi 1.3.1 menambahkan **putar model X/Y/Z**
+(rebahkan otomatis, balik 180°), **suhu yang bisa diatur sendiri** di atas preset filamen, kartu pilihan
+sumber filamen, serta perbaikan kamera (tidak lagi force close, mode kompatibilitas bila video hitam,
+nyala otomatis saat printer tersambung). Profil, panduan, dan slicer bekerja offline; jaringan
 hanya dipakai untuk printer di LAN.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
@@ -18,13 +21,14 @@ hanya dipakai untuk printer di LAN.
 | Filamen | 68 entri: 37 baris tabel resmi Creality, 24 filamen tambahan (rekomendasi umum), 7 material di luar kemampuan K2 Pro beserta alasannya |
 | Nozzle | 0.2 / 0.4 / 0.6 / 0.8 mm, dengan blokir otomatis untuk kombinasi berisiko (mis. CF di 0.2 mm) |
 | Opsi hasil | Detail Ultra, Kualitas Tinggi, Standar, Cepat/Draft, Kuat/Fungsional, Permukaan Halus, Mode Vas |
+| Suhu kustom | Nozzle, nozzle layer awal, bed, bed layer awal, dan chamber bisa diubah (±1/±5 °C) di atas preset; tersimpan per filamen dan dipakai di lembar setting, slicer, G-code, dan cetak LAN. Preset tetap terlihat, dengan peringatan bila di luar rentang anjuran material. Bila hanya suhu utama diubah, suhu layer awal ikut bergeser dengan selisih preset |
 | Setting lengkap | Pohon setting Creality Print: tab Process **Quality / Strength / Speed / Support / Multifilament / Others** dan profil **Filament** (± 330 baris per profil). Nama setting dan nilai dalam bahasa Inggris persis seperti di slicer; penjelasan dalam bahasa Indonesia. Bisa dicari lintas tab |
 | Animasi | Setiap setting bisa diketuk untuk membuka animasi fungsinya (layer, seam & scarf, urutan dinding, Classic vs Arachne, kecepatan, akselerasi, jerk, suhu, kipas, retraksi, flow, pressure advance, MVS, overhang, bridge, support, raft, brim/skirt, prime tower, fuzzy skin, vase, dll.) |
 | Galeri infill | 20 pola infill Creality Print (Grid, Gyroid, Cubic, Adaptive Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Triangles, Tri-hexagon, Rectilinear, Aligned Rectilinear, Line, Cross Hatch, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral, Monotonic, Monotonic line) dengan animasi dan kepadatan yang bisa digeser |
-| Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala & rotasi, slicing di latar belakang (bisa dibatalkan), simpan G-code |
+| Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala, putar X/Y/Z (±15°/±90°), **Rebahkan otomatis** (sisi datar terluas ke plat), **Balik 180°**; model selalu diturunkan sampai menempel di plat. Slicing di latar belakang (bisa dibatalkan), simpan G-code |
 | Viewer 3D | OpenGL ES 2.0: model dan jalur cetak diunggah sekali ke GPU, hanya digambar ulang saat disentuh. 1 jari = putar 360°, 2 jari = geser + cubit zoom, ketuk dua kali = reset, putar otomatis, preset Iso/Depan/Samping/Atas/Bawah/Plat, layar penuh, tandai overhang > 45°, layer bisa digeser, fitur bisa disembunyikan. Model > 400 ribu segitiga disederhanakan (vertex clustering). Tanpa GPU: renderer perangkat lunak |
-| CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. **Otomatis**: slot cocok bila CFS terdeteksi, spool holder bila tidak. Bisa juga pilih spool holder atau slot tertentu. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
-| Kamera | WebRTC bawaan K2 (port 8000), stream MJPEG (port 8080), atau webcam Moonraker. Pencarian otomatis dengan cadangan berurutan, layar penuh, info resolusi/fps, berhenti saat aplikasi di latar |
+| CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. Kartu pilihan **Otomatis** (slot cocok bila CFS terdeteksi, spool holder bila tidak), **Spool holder**, atau slot tertentu (bisa dipilih walau printer belum tersambung). Keterangan diagnosis (printer tidak menjawab / `cfsConnect = 0` / tidak ada unit aktif) dan data mentah `boxsInfo`. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
+| Kamera | WebRTC bawaan K2 (port 8000), stream MJPEG (port 8080), atau webcam Moonraker. Nyala otomatis saat printer tersambung, pencarian dengan cadangan berurutan, sambung ulang otomatis, mode kompatibilitas (frame digambar aplikasi) bila video WebRTC tampil hitam, petunjuk & sakelar lampu bila gambar gelap, layar penuh, info resolusi/fps, berhenti saat aplikasi di latar |
 | Kirim ke printer | Mode **Creality bawaan** (unggah HTTP port 80 + WebSocket 9999, sama seperti slicer PC) atau **Moonraker/Fluidd** (4408/7125, printer yang di-root). Deteksi otomatis, unggah & cetak dengan konfirmasi, status suhu/progres/layer, jeda/lanjut/hentikan |
 | Panduan | Alur kalibrasi, troubleshooting, suhu chamber, CFS & spool, nozzle, layer pertama, filamen macet, TPU, CF/GF, multi-warna, glosarium, keamanan, tabel pengeringan |
 
@@ -81,7 +85,11 @@ membaca CFS.
 aplikasi mengirimnya sebagai base64 JSON ke `POST http://IP:8000/call/webrtc_local` (`Content-Type: plain/text`)
 dan meneruskan jawabannya, sama seperti go2rtc `creality://`. Beberapa firmware K2 dilaporkan menutup
 video di port 8000; aplikasi lalu mencoba MJPEG `http://IP:8080/?action=stream` dan webcam yang terdaftar
-di Moonraker (`/server/webcams/list`).
+di Moonraker (`/server/webcams/list`). Semua akses jaringan kamera berjalan di thread latar; renderer
+WebView yang mati ditangani sendiri agar aplikasi tidak ikut ditutup. Halaman WebRTC menyalin video ke
+canvas dan melaporkan kecerahan; bila video berisi gambar tetapi layar tetap hitam (dicek dengan
+PixelCopy), mode kompatibilitas aktif sendiri dan frame JPEG ditampilkan langsung oleh aplikasi.
+Lampu: `{"method":"set","params":{"lightSw":0|1}}`.
 
 ## Struktur
 
@@ -89,14 +97,15 @@ di Moonraker (`/server/webcams/list`).
 app/src/main/java/com/filatune/k2/
 ├── backend/            # Kelompok backend (tanpa Android UI)
 │   ├── model/          # K2Pro (batas mesin), Filament, ResultOption, ProfileValues, InfillPattern, Visual
-│   ├── data/           # FilamentCatalog, MaterialTraits, Guides, sumber
+│   ├── data/           # FilamentCatalog, MaterialTraits, Guides, TempPrefs (suhu kustom), sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
-│   ├── slicer/         # MeshReader, Contours, Fill, Slicer, GcodeWriter (mesh → G-code K2 Pro)
+│   ├── slicer/         # MeshReader, Orientation (putar X/Y/Z, rebahkan), Contours, Fill, Slicer, GcodeWriter
 │   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
 │       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
-    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU), ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── settings/       # UserTemps & TemperaturePanel (suhu kustom per filamen)
     ├── slicer/         # SlicerViewModel, tampilan layer 2D
     ├── printer/        # PrinterViewModel, panel koneksi LAN, panel CFS, kamera (CameraController, CameraPanel)
     ├── theme/  components/  screens/  navigation/
@@ -124,7 +133,10 @@ batas koordinat plat, feedrate ≤ 600 mm/s, keseimbangan retraksi, volume ekstr
 support, overhang, semua pola infill, serta pembacaan STL/OBJ/3MF.
 `CfsTest` memeriksa pembacaan `boxsInfo`, pemilihan slot otomatis, dan JSON mulai cetak; `CameraTest`
 memeriksa format sinyal WebRTC, pembacaan MJPEG (dengan/tanpa Content-Length, frame terpotong), pencarian
-kamera, dan urutan cadangan. Semua memakai printer/kamera simulasi, bukan perangkat asli.
+kamera, urutan cadangan, sambung ulang, nyala otomatis, dan bahwa respons dibaca di luar thread pemanggil.
+`OrientationTest` memeriksa putar X/Y/Z, balik, rebahkan otomatis, arah normal, dan bahwa viewer menempatkan
+model persis sama dengan mesh yang di-slice. `TemperatureOverrideTest` memeriksa suhu kustom sampai ke
+G-code. Semua memakai printer/kamera simulasi, bukan perangkat asli.
 
 ## Sumber
 

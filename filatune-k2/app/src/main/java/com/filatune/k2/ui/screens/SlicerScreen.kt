@@ -65,6 +65,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +80,7 @@ import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.nozzleLabel
 import com.filatune.k2.backend.printer.FilamentSource
 import com.filatune.k2.backend.printer.PrintState
+import com.filatune.k2.backend.slicer.Axis
 import com.filatune.k2.backend.slicer.BrimMode
 import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.SampleModels
@@ -104,6 +107,7 @@ import com.filatune.k2.ui.viewer.FullscreenViewer
 import com.filatune.k2.ui.viewer.Viewer3D
 import com.filatune.k2.ui.viewer.ViewerFrame
 import com.filatune.k2.ui.viewer.ViewerPlaceholder
+import com.filatune.k2.ui.settings.TemperatureEditor
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.Cyan
@@ -256,12 +260,12 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
         val hx = (size.first / 2).toFloat(); val hy = (size.second / 2).toFloat()
         viewer.frame(m, cx - hx, cy - hy, 0f, cx + hx, cy + hy, size.third.toFloat())
     }
+    val placement = vm.placement()
     val frame = {
         ViewerFrame(
             camera = viewer.camera,
             mesh = g,
-            meshScale = (vm.scalePercent / 100).toFloat(),
-            meshRotationDeg = vm.rotation.toFloat(),
+            placement = placement,
             meshFits = fits,
             showOverhang = vm.showOverhang,
             interacting = viewer.interacting,
@@ -296,14 +300,7 @@ private fun ModelControls(vm: SlicerViewModel, maxScale: Double, fits: Boolean) 
         if (!fits) {
             Text("Terlalu besar untuk plat ${K2Pro.BUILD_X}×${K2Pro.BUILD_Y}×${K2Pro.BUILD_Z} mm. Maksimum ±${maxScale.toInt()}%.", color = Coral, fontSize = 12.sp)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Putar", color = TextMid, modifier = Modifier.width(56.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 90, 180, 270).forEach { r ->
-                    FilterChip(selected = vm.rotation == r, onClick = { vm.rotation = r }, label = { Text("$r°") }, colors = chipColors(Cyan))
-                }
-            }
-        }
+        OrientationControls(vm)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(featureOverhang))
             Text(" Tandai overhang > 45° (butuh support)", color = TextHigh, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -314,6 +311,63 @@ private fun ModelControls(vm: SlicerViewModel, maxScale: Double, fits: Boolean) 
             )
         }
     }
+}
+
+/** Putar X/Y (merebahkan / menegakkan), Z (memutar di plat), rebahkan otomatis & balik. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrientationControls(vm: SlicerViewModel) {
+    Spacer(Modifier.height(4.dp))
+    Text("Orientasi model", color = TextMid, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = vm::layFlat, enabled = !vm.orienting, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            if (vm.orienting) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Cyan)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text("Rebahkan otomatis", fontSize = 13.sp)
+        }
+        OutlinedButton(onClick = vm::flip, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("Balik 180°", fontSize = 13.sp) }
+        TextButton(onClick = vm::resetOrientation, enabled = !vm.orientation.isNone, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Reset", fontSize = 13.sp) }
+    }
+    AxisRow(vm, Axis.X, "Putar X", Coral)
+    AxisRow(vm, Axis.Y, "Putar Y", Mint)
+    AxisRow(vm, Axis.Z, "Putar Z", Cyan)
+    Text(
+        "X & Y merebahkan / menegakkan model, Z memutar di atas plat. Model selalu diturunkan sampai menempel ke plat. " +
+            "\"Rebahkan otomatis\" menaruh sisi datar terluas di plat (cetak lebih stabil, support lebih sedikit).",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
+}
+
+@Composable
+private fun AxisRow(vm: SlicerViewModel, axis: Axis, label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = TextHigh, fontSize = 13.sp, modifier = Modifier.width(56.dp))
+        Text(angleLabel(vm.orientation.angle(axis)), color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(56.dp))
+        Spacer(Modifier.weight(1f))
+        listOf(-90.0, -15.0, 15.0, 90.0).forEach { d ->
+            val text = (if (d > 0) "+" else "−") + "${kotlin.math.abs(d).toInt()}"
+            Box(
+                Modifier
+                    .padding(start = 4.dp)
+                    .size(width = 44.dp, height = 32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(color.copy(alpha = 0.14f))
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.rotate(axis, d) }
+                    .semantics { contentDescription = "$label $text°" },
+                contentAlignment = Alignment.Center,
+            ) { Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+private fun angleLabel(deg: Double): String {
+    val r = Math.round(deg * 10) / 10.0
+    return (if (r == r.toLong().toDouble()) r.toLong().toString() else "%.1f".format(java.util.Locale.US, r)) + "°"
 }
 
 private val featureOverhang = Color(0xFFFB923C)
@@ -369,7 +423,21 @@ private fun ProfilePanel(vm: SlicerViewModel, profile: ProfileResult, onPickFila
                 Text(profile.reason, color = Coral, style = MaterialTheme.typography.bodySmall)
                 Text(profile.alternative, color = Amber, style = MaterialTheme.typography.bodySmall)
             }
-            is ProfileResult.Ready -> ProfileSummary(profile.values)
+            is ProfileResult.Ready -> {
+                ProfileSummary(profile.values)
+                var editTemps by remember { mutableStateOf(false) }
+                TextButton(onClick = { editTemps = !editTemps }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                    Text(
+                        if (editTemps) "Tutup pengaturan suhu" else if (profile.values.customTemps) "Atur suhu (kustom aktif)…" else "Atur suhu sendiri…",
+                        color = Coral,
+                    )
+                }
+                if (editTemps) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Graphite800).padding(10.dp)) {
+                        TemperatureEditor(profile.values)
+                    }
+                }
+            }
         }
     }
 }
@@ -380,7 +448,10 @@ private fun ProfileSummary(v: ProfileValues) {
     KeyValue("Layer", "${fmt(v.layerHeight)} mm (layer awal ${fmt(v.firstLayerHeight)} mm)")
     KeyValue("Dinding", if (v.spiralVase) "1 (spiral vase)" else "${v.walls} · atas ${v.topLayers} / bawah ${v.bottomLayers} layer")
     KeyValue("Infill", if (v.spiralVase) "— (mode vas)" else "${v.infillPercent}% ${v.infillPattern?.label ?: ""}")
-    KeyValue("Suhu", "Nozzle ${v.nozzleTemp} °C (awal ${v.nozzleTempFirstLayer}) · bed ${v.bedTemp} °C · chamber ${v.chamberTemp} °C")
+    KeyValue(
+        if (v.customTemps) "Suhu (kustom)" else "Suhu",
+        "Nozzle ${v.nozzleTemp} °C (awal ${v.nozzleTempFirstLayer}) · bed ${v.bedTemp} °C (awal ${v.bedTempFirstLayer}) · chamber ${v.chamberTemp} °C",
+    )
     KeyValue("Kecepatan", "Dinding luar ${v.speeds.outerWall} · infill ${v.speeds.sparseInfill} · layer awal ${v.speeds.firstLayer} mm/s")
     KeyValue("Aliran", "MVS ${fmt(v.maxVolumetricSpeed)} mm³/s · flow ${fmt(v.flowRatio)} · PA ${fmt(v.pressureAdvance)}")
     KeyValue("Kipas", "${v.fanMin}–${v.fanMax}% · aux ${v.auxFan}% · retraksi ${fmt(v.retractLength)} mm")

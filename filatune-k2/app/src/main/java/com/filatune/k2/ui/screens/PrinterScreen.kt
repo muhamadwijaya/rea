@@ -52,7 +52,7 @@ fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: F
             Text("Sambungan LAN untuk mengirim & memantau cetakan, plus spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
         item { PrinterLanPanel(printer) }
-        item { CameraPanel(printer.camera, printer.host) }
+        item { CameraPanel(printer) }
         item { FilamentSourcePanel(printer, filament) }
         item { PrinterSafetyNote() }
         items(K2Pro.specs.groupBy { it.group }.toList()) { (group, specs) ->

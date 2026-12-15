@@ -26,8 +26,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -78,6 +80,16 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Kamera printer (WebRTC bawaan K2 atau MJPEG), memakai alamat [host] yang sama. */
     val camera = CameraController(viewModelScope, prefs, PrinterLinks.client)
+
+    init {
+        // Printer tersambung → kamera langsung dinyalakan (bisa dimatikan di panel kamera).
+        viewModelScope.launch {
+            status.map { it.connected }.distinctUntilChanged().collect { connected ->
+                val l = linkFlow.value
+                if (connected && l != null) camera.onPrinterConnected(l.host)
+            }
+        }
+    }
 
     fun chooseSource(s: FilamentSource) {
         source = s
@@ -156,6 +168,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         linkFlow.value?.close()
         linkFlow.value = null
         transfer = Transfer.Idle
+        camera.onPrinterDisconnected()
     }
 
     fun chooseProtocol(p: PrinterProtocol?) {
@@ -239,6 +252,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     fun pause() = control { pause() }
     fun resume() = control { resume() }
     fun stop() = control { stop() }
+    fun setLight(on: Boolean) = control { setLight(on) }
 
     override fun onCleared() {
         camera.stop()

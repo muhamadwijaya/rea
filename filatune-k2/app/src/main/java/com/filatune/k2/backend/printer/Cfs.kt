@@ -37,10 +37,22 @@ data class CfsSlot(
         }
 }
 
-/** Isi CFS yang dibaca dari printer. [boxCount] = 0 berarti printer menjawab tetapi tidak ada CFS aktif. */
-data class CfsInfo(val boxCount: Int, val slots: List<CfsSlot>, val external: CfsSlot?) {
+/**
+ * Isi CFS yang dibaca dari printer. [boxCount] = 0 berarti printer menjawab tetapi tidak ada CFS aktif.
+ * [raw] = objek `boxsInfo` apa adanya (untuk diagnosis), null bila printer hanya melaporkan `cfsConnect = 0`.
+ */
+data class CfsInfo(
+    val boxCount: Int,
+    val slots: List<CfsSlot>,
+    val external: CfsSlot?,
+    val raw: String? = null,
+    /** Jumlah kotak yang dilaporkan printer (termasuk spool holder & unit tidak aktif). */
+    val reportedBoxes: Int = 0,
+) {
     val detected get() = boxCount > 0
     val loaded get() = slots.filter { it.loaded }
+    /** Printer hanya melaporkan cfsConnect = 0, tanpa daftar kotak. */
+    val disconnectedFlag get() = raw == null && boxCount == 0
 
     fun slot(box: Int, slot: Int) = slots.firstOrNull { it.box == box && it.slot == slot }
 
@@ -53,7 +65,8 @@ data class CfsInfo(val boxCount: Int, val slots: List<CfsSlot>, val external: Cf
          * Unit CFS = type 0 dengan state 1; type 1 = spool holder luar. Warna "#dRRGGBB" → "#RRGGBB".
          */
         fun parse(root: JSONObject): CfsInfo? {
-            val boxes = root.optJSONObject("boxsInfo")?.optJSONArray("materialBoxs") ?: return null
+            val info = root.optJSONObject("boxsInfo") ?: return null
+            val boxes = info.optJSONArray("materialBoxs") ?: return null
             val slots = ArrayList<CfsSlot>()
             var external: CfsSlot? = null
             var count = 0
@@ -82,8 +95,11 @@ data class CfsInfo(val boxCount: Int, val slots: List<CfsSlot>, val external: Cf
                 for (idx in 0..3) if (slots.none { it.box == box && it.slot == idx }) slots += CfsSlot(box, idx, false, null, "", "", "", null, null)
             }
             slots.sortWith(compareBy({ it.box }, { it.slot }))
-            return CfsInfo(count, slots, external)
+            return CfsInfo(count, slots, external, raw = info.toString().take(RAW_LIMIT), reportedBoxes = ordered.size)
         }
+
+        /** Batas teks mentah yang disimpan (cukup untuk 4 CFS + spool holder). */
+        private const val RAW_LIMIT = 8_000
 
         private fun slotOf(box: Int, idx: Int, m: JSONObject, threeState: Boolean): CfsSlot {
             val state = m.optInt("state", 0)

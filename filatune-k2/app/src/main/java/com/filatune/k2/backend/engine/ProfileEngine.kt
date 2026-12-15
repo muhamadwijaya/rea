@@ -22,6 +22,8 @@ import com.filatune.k2.backend.model.Severity
 import com.filatune.k2.backend.model.Speeds
 import com.filatune.k2.backend.model.SupportSettings
 import com.filatune.k2.backend.model.SupportStatus
+import com.filatune.k2.backend.model.TempOverride
+import com.filatune.k2.backend.model.TempSet
 import com.filatune.k2.backend.model.WallGenerator
 import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.backend.model.nozzleLabel
@@ -100,7 +102,8 @@ object ProfileEngine {
         },
     )
 
-    fun compute(filament: Filament, nozzle: Double, option: ResultOption): ProfileResult {
+    /** [temps] = suhu pilihan pengguna di atas preset (lihat [TempOverride]); kosong = preset. */
+    fun compute(filament: Filament, nozzle: Double, option: ResultOption, temps: TempOverride = TempOverride.NONE): ProfileResult {
         val t = filament.traits
         val base = filament.base
         if (!filament.printable || base == null) {
@@ -154,6 +157,8 @@ object ProfileEngine {
             (t.category == FilamentCategory.STYRENIC || t.category == FilamentCategory.PC)
         val chamberTemp = (if (chamberBoost) max(base.chamberTemp, t.chamberRange.last) else base.chamberTemp)
             .coerceAtMost(K2Pro.MAX_CHAMBER_TEMP)
+        val presetTemps = TempSet(nozzleTemp, nozzleTempFirst, bedTemp, bedTemp, chamberTemp)
+        val used = temps.apply(presetTemps)
 
         // Geometri
         val layer = option.layerByNozzle.getValue(nozzle)
@@ -294,11 +299,11 @@ object ProfileEngine {
             filament = filament,
             nozzle = nozzle,
             option = option,
-            nozzleTemp = nozzleTemp,
-            nozzleTempFirstLayer = nozzleTempFirst,
-            bedTemp = bedTemp,
-            bedTempFirstLayer = bedTemp,
-            chamberTemp = chamberTemp,
+            nozzleTemp = used.nozzle,
+            nozzleTempFirstLayer = used.nozzleFirst,
+            bedTemp = used.bed,
+            bedTempFirstLayer = used.bedFirst,
+            chamberTemp = used.chamber,
             layerHeight = layer,
             firstLayerHeight = firstLayer,
             widths = widths,
@@ -348,6 +353,7 @@ object ProfileEngine {
             support = support,
             infillFlow = infillFlow,
             limitedFeatures = limited.distinct(),
+            presetTemps = presetTemps,
         )
         return ProfileResult.Ready(values, advise(values))
     }
@@ -391,6 +397,53 @@ object ProfileEngine {
         return total / 60.0
     }
 
+    /** Saran untuk suhu yang diubah pengguna: dibandingkan dengan preset dan rentang anjuran material. */
+    private fun customTempAdvice(v: ProfileValues): List<Advice> {
+        val t = v.filament.traits
+        val p = v.presetTemps
+        val out = mutableListOf<Advice>()
+        out += Advice(
+            Severity.INFO,
+            "Suhu kustom aktif: nozzle ${v.nozzleTemp} (awal ${v.nozzleTempFirstLayer}) / bed ${v.bedTemp} (awal ${v.bedTempFirstLayer}) / chamber ${v.chamberTemp} °C. " +
+                "Preset: ${p.nozzle} (${p.nozzleFirst}) / ${p.bed} (${p.bedFirst}) / ${p.chamber} °C.",
+        )
+        fun range(r: IntRange) = "${r.first}–${r.last} °C"
+        val n = minOf(v.nozzleTemp, v.nozzleTempFirstLayer)
+        val nMax = maxOf(v.nozzleTemp, v.nozzleTempFirstLayer)
+        val nozzleChanged = v.nozzleTemp != p.nozzle || v.nozzleTempFirstLayer != p.nozzleFirst
+        val bedChanged = v.bedTemp != p.bed || v.bedTempFirstLayer != p.bedFirst
+        if (!nozzleChanged) {
+            // Hanya suhu yang diubah pengguna yang dinilai.
+        } else if (n < t.nozzleRange.first) {
+            out += Advice(Severity.CAUTION, "Nozzle $n °C di bawah rentang anjuran ${t.polymer} (${range(t.nozzleRange)}): risiko kurang ekstrusi, ikatan layer lemah, nozzle tersumbat. Turunkan kecepatan bila tetap dipakai.")
+        } else if (nMax > t.nozzleRange.last) {
+            out += Advice(Severity.CAUTION, "Nozzle $nMax °C di atas rentang anjuran ${t.polymer} (${range(t.nozzleRange)}): risiko stringing, gelembung, warna berubah, dan material terdegradasi.")
+        } else if (v.nozzleTemp <= p.nozzle - 10) {
+            out += Advice(Severity.INFO, "Nozzle ${p.nozzle - v.nozzleTemp} °C lebih dingin dari preset: kecepatan & MVS tidak diubah. Bila dinding kasar/kurang isi, turunkan kecepatan.")
+        }
+        val b = minOf(v.bedTemp, v.bedTempFirstLayer)
+        val bMax = maxOf(v.bedTemp, v.bedTempFirstLayer)
+        if (!bedChanged) {
+            // tidak diubah
+        } else if (b < t.bedRange.first) {
+            out += Advice(Severity.CAUTION, "Bed $b °C di bawah anjuran (${range(t.bedRange)}): layer awal bisa lepas / melengkung.")
+        } else if (bMax > t.bedRange.last) {
+            out += Advice(Severity.CAUTION, "Bed $bMax °C di atas anjuran (${range(t.bedRange)}): kaki gajah (elephant foot) & bagian bawah melunak.")
+        }
+        if (v.chamberTemp == p.chamber) {
+            // tidak diubah
+        } else if (v.chamberTemp > t.chamberRange.last) {
+            out += Advice(
+                if (t.cooling == Cooling.HIGH) Severity.DANGER else Severity.CAUTION,
+                "Chamber ${v.chamberTemp} °C di atas anjuran ${t.polymer} (${range(t.chamberRange)})" +
+                    (if (t.cooling == Cooling.HIGH) ": material suhu rendah bisa melunak di ekstruder (heat creep) dan menyumbat." else "."),
+            )
+        } else if (v.chamberTemp < t.chamberRange.first) {
+            out += Advice(Severity.CAUTION, "Chamber ${v.chamberTemp} °C di bawah anjuran (${range(t.chamberRange)}): risiko warping & retak antar-layer.")
+        }
+        return out
+    }
+
     private fun advise(v: ProfileValues): List<com.filatune.k2.backend.model.Advice> {
         val f = v.filament
         val t = f.traits
@@ -416,6 +469,7 @@ object ProfileEngine {
         if (t.flexible) {
             add(Severity.CAUTION, "Matikan \"Auto PA Calibration\" dan \"Flow Ratio Calibration\" di Print Settings; umpankan TPU langsung ke ekstruder (tanpa PTFE).")
         }
+        if (v.customTemps) customTempAdvice(v).forEach(out::add)
         if (v.nozzleTemp >= K2Pro.MAX_NOZZLE_TEMP) {
             add(Severity.CAUTION, "Suhu nozzle berada di batas maksimum hotend K2 Pro (300 °C): tidak ada ruang untuk menaikkan suhu lagi.")
         }

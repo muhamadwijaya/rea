@@ -1,14 +1,25 @@
 package com.filatune.k2.ui.printer
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
+import android.view.PixelCopy
+import android.view.View
+import android.view.Window
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,10 +47,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -51,11 +65,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,17 +102,31 @@ import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 import java.io.IOException
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import org.json.JSONObject
+
+/** Panel kamera di tab Printer: memakai alamat printer dan kontrol lampu dari [vm]. */
+@Composable
+fun CameraPanel(vm: PrinterViewModel) {
+    val status by vm.status.collectAsState()
+    CameraPanel(
+        cam = vm.camera,
+        host = vm.link?.host ?: vm.host,
+        light = status.light.takeIf { status.connected },
+        onLight = { vm.setLight(it) },
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CameraPanel(cam: CameraController, host: String) {
+fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onLight: ((Boolean) -> Unit)? = null) {
     val state = cam.state
     Panel(accent = Cyan) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,17 +141,19 @@ fun CameraPanel(cam: CameraController, host: String) {
             }
         }
         Spacer(Modifier.height(8.dp))
+        // WebView tidak dipotong sudut membulat: pada sebagian HP isi WebView yang dipotong tampil hitam.
+        val webRtc = state is CameraState.Live && state.endpoint is CameraEndpoint.WebRtc
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .then(if (webRtc) Modifier else Modifier.clip(RoundedCornerShape(12.dp)))
                 .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 state is CameraState.Live && cam.fullscreen -> Text("Ditampilkan di layar penuh", color = TextMid, fontSize = 13.sp)
-                else -> CameraSurface(cam, Modifier.fillMaxSize())
+                else -> CameraSurface(cam, Modifier.fillMaxSize(), detectCompat = true)
             }
             if (state is CameraState.Live) {
                 Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(36.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f))) {
@@ -134,7 +169,22 @@ fun CameraPanel(cam: CameraController, host: String) {
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        val dark = state is CameraState.Live && (cam.luma ?: 255) < DARK_LUMA
+        if (dark) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Gambar dari kamera sangat gelap (kecerahan ${cam.luma}/255). Lampu ruang printer kemungkinan mati.",
+                color = Amber,
+                fontSize = 12.sp,
+            )
+            if (onLight != null && light == false) {
+                OutlinedButton(onClick = { onLight(true) }, modifier = Modifier.fillMaxWidth()) { Text("Nyalakan lampu printer") }
+            }
+        }
+        if (light != null && onLight != null) {
+            SwitchRow("Lampu printer", if (light) "Menyala" else "Mati", light) { onLight(it) }
+        }
+        Spacer(Modifier.height(6.dp))
         Text("Sumber video", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cyan.copy(alpha = 0.22f), selectedLabelColor = Cyan, labelColor = TextHigh)
@@ -153,6 +203,16 @@ fun CameraPanel(cam: CameraController, host: String) {
         } else {
             OutlinedButton(onClick = { cam.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Matikan kamera") }
         }
+        SwitchRow("Nyala otomatis", "Kamera langsung menyala saat printer tersambung", cam.autoStart) { cam.chooseAutoStart(it) }
+        SwitchRow(
+            "Mode kompatibilitas video",
+            when (cam.compat) {
+                null -> "Otomatis: aktif sendiri bila video WebRTC tampil hitam"
+                true -> "Aktif: gambar digambar langsung oleh aplikasi (sedikit lebih berat)"
+                false -> "Mati"
+            },
+            cam.compat == true,
+        ) { cam.chooseCompat(if (it) true else null) }
         Spacer(Modifier.height(4.dp))
         Text(
             "Video hanya mengalir di jaringan lokal (tanpa server luar). Kamera K2 memakai WebRTC di port 8000; " +
@@ -164,7 +224,7 @@ fun CameraPanel(cam: CameraController, host: String) {
     if (cam.fullscreen && state is CameraState.Live) {
         Dialog(onDismissRequest = { cam.fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
-                CameraSurface(cam, Modifier.fillMaxSize())
+                CameraSurface(cam, Modifier.fillMaxSize(), detectCompat = false)
                 IconButton(
                     onClick = { cam.fullscreen = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)),
@@ -180,9 +240,26 @@ fun CameraPanel(cam: CameraController, host: String) {
     }
 }
 
+private const val DARK_LUMA = 18
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = TextLow, fontSize = 11.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Cyan, checkedTrackColor = Cyan.copy(alpha = 0.4f)),
+        )
+    }
+}
+
 /** Isi kotak video sesuai status; stream hanya berjalan saat aplikasi terlihat. */
 @Composable
-private fun CameraSurface(cam: CameraController, modifier: Modifier) {
+private fun CameraSurface(cam: CameraController, modifier: Modifier, detectCompat: Boolean) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = lifecycle.isAtLeast(Lifecycle.State.STARTED)
     Box(modifier.testTag("camera-surface"), contentAlignment = Alignment.Center) {
@@ -205,8 +282,8 @@ private fun CameraSurface(cam: CameraController, modifier: Modifier) {
             } else key(s.session) {
                 // Sesi baru = tampilan baru (WebView/stream lama dilepas).
                 when (val e = s.endpoint) {
-                    is CameraEndpoint.WebRtc -> WebRtcView(e, cam.client, Modifier.fillMaxSize(), onDetail = { cam.detail = it }) { cam.streamFailed(s.session, it) }
-                    is CameraEndpoint.Mjpeg -> MjpegView(e, cam.client, Modifier.fillMaxSize(), onDetail = { cam.detail = it }) { cam.streamFailed(s.session, it) }
+                    is CameraEndpoint.WebRtc -> WebRtcView(e, cam, s.session, detectCompat, Modifier.fillMaxSize())
+                    is CameraEndpoint.Mjpeg -> MjpegView(e, cam, s.session, Modifier.fillMaxSize())
                 }
             }
         }
@@ -215,69 +292,201 @@ private fun CameraSurface(cam: CameraController, modifier: Modifier) {
 
 // ---------------------------------------------------------------- WebRTC
 
+/** Status satu WebView kamera; diakses dari thread utama dan thread JavaBridge. */
+private class WebRtcHolder {
+    @Volatile var view: WebView? = null
+    @Volatile var destroyed = false
+    @Volatile var playing = false
+    var bounds: android.graphics.Rect? = null
+    var checked = false
+
+    fun js(code: String) {
+        val v = view ?: return
+        if (destroyed) return
+        v.post { if (!destroyed) v.evaluateJavascript(code, null) }
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebRtcView(endpoint: CameraEndpoint.WebRtc, client: OkHttpClient, modifier: Modifier, onDetail: (String?) -> Unit, onFailed: (String) -> Unit) {
+private fun WebRtcView(endpoint: CameraEndpoint.WebRtc, cam: CameraController, session: Int, detectCompat: Boolean, modifier: Modifier) {
     val scope = rememberCoroutineScope()
-    val failed by rememberUpdatedState(onFailed)
-    val detail by rememberUpdatedState(onDetail)
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            WebView(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                settings.javaScriptEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.allowFileAccess = false // aset aplikasi (file:///android_asset) tetap bisa dibuka
-                settings.allowContentAccess = false
-                settings.setGeolocationEnabled(false)
-                webViewClient = object : WebViewClient() {
+    val holder = remember { WebRtcHolder() }
+    var compatFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val hostView = LocalView.current
+    val compatOn = cam.compat == true
+    val compatNow by rememberUpdatedState(compatOn)
+
+    fun fail(reason: String) = scope.launch { cam.streamFailed(session, reason, wasPlaying = holder.playing) }
+
+    LaunchedEffect(compatOn) {
+        holder.js("window.setCompat && window.setCompat(${compatOn})")
+        if (!compatOn) compatFrame = null
+    }
+
+    Box(modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { c ->
+                val b = c.boundsInWindow()
+                holder.bounds = android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+            },
+            factory = { ctx ->
+                val web = try {
+                    WebView(ctx)
+                } catch (e: Exception) {
+                    // WebView sistem tidak ada / sedang diperbarui: jangan sampai aplikasi tertutup.
+                    Handler(Looper.getMainLooper()).post { fail("WebView sistem tidak tersedia (${e.javaClass.simpleName}). Perbarui Android System WebView.") }
+                    return@AndroidView FrameLayout(ctx)
+                }
+                holder.view = web
+                web.setBackgroundColor(android.graphics.Color.BLACK)
+                web.settings.javaScriptEnabled = true
+                web.settings.mediaPlaybackRequiresUserGesture = false
+                web.settings.allowFileAccess = false // aset aplikasi (file:///android_asset) tetap bisa dibuka
+                web.settings.allowContentAccess = false
+                web.settings.setGeolocationEnabled(false)
+                web.webViewClient = object : WebViewClient() {
                     // Halaman lokal tidak boleh berpindah ke alamat lain.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        holder.js("window.setCompat && window.setCompat(${compatNow})")
+                    }
+
+                    // Renderer WebView mati (crash/memori): tangani sendiri agar aplikasi tidak ikut ditutup sistem.
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        holder.destroyed = true
+                        fail(if (detail.didCrash()) "renderer WebView crash" else "renderer WebView dihentikan sistem (memori)")
+                        return true
+                    }
                 }
-                webChromeClient = WebChromeClient()
-                val view = this
-                addJavascriptInterface(
+                web.webChromeClient = WebChromeClient()
+                web.addJavascriptInterface(
                     WebRtcBridge(
                         onOffer = { sdp ->
                             scope.launch {
                                 try {
-                                    val answer = CrealityWebRtcSignaling.exchange(client, endpoint.signalUrl, sdp)
-                                    view.evaluateJavascript("window.onAnswer(${JSONObject.quote(answer)})", null)
+                                    val answer = CrealityWebRtcSignaling.exchange(cam.client, endpoint.signalUrl, sdp)
+                                    holder.js("window.onAnswer(${JSONObject.quote(answer)})")
                                 } catch (e: CameraException) {
-                                    view.evaluateJavascript("window.onSignalError(${JSONObject.quote(e.message ?: "gagal")})", null)
+                                    holder.js("window.onSignalError(${JSONObject.quote(e.message ?: "gagal")})")
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    holder.js("window.onSignalError(${JSONObject.quote(e.message ?: e.javaClass.simpleName)})")
                                 }
                             }
                         },
                         onState = { s ->
                             scope.launch {
                                 when {
-                                    s.startsWith("playing:") -> detail(s.removePrefix("playing:").replace('x', '×'))
-                                    s.startsWith("failed:") -> failed(s.removePrefix("failed:"))
+                                    s.startsWith("playing:") -> {
+                                        holder.playing = true
+                                        cam.detail = s.removePrefix("playing:").replace('x', '×')
+                                    }
+                                    s.startsWith("luma:") -> {
+                                        val l = s.removePrefix("luma:").toIntOrNull() ?: return@launch
+                                        cam.luma = l
+                                        if (detectCompat && l >= CONTENT_LUMA) checkBlank(holder, hostView, cam)
+                                    }
+                                    s.startsWith("failed:") -> fail(s.removePrefix("failed:"))
                                 }
                             }
+                        },
+                        onFrame = { b64 ->
+                            // Dipanggil di thread JavaBridge: dekode di sini, bukan di thread utama.
+                            val bytes = try { Base64.decode(b64, Base64.DEFAULT) } catch (_: IllegalArgumentException) { null }
+                            val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            if (bmp != null && compatNow) compatFrame = bmp.asImageBitmap()
                         },
                     ),
                     "Android",
                 )
-                loadUrl("file:///android_asset/camera/webrtc.html")
+                web.loadUrl("file:///android_asset/camera/webrtc.html")
+                web
+            },
+            onRelease = { v ->
+                val w = v as? WebView ?: return@AndroidView
+                holder.view = null
+                val gone = holder.destroyed
+                holder.destroyed = true
+                runCatching {
+                    w.removeJavascriptInterface("Android")
+                    if (!gone) w.loadUrl("about:blank")
+                    w.destroy()
+                }
+            },
+        )
+        val f = compatFrame
+        if (compatOn && f != null) {
+            Image(f, contentDescription = "Video kamera printer", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().background(Color.Black))
+        }
+    }
+}
+
+/** Frame video berisi gambar: cek apakah layar benar-benar menampilkannya; bila hitam, pakai mode kompatibilitas. */
+private suspend fun checkBlank(holder: WebRtcHolder, hostView: View, cam: CameraController) {
+    if (holder.checked || cam.compat != null) return
+    holder.checked = true
+    delay(1_500)
+    val rect = holder.bounds ?: return
+    val window = hostView.context.findWindow() ?: return
+    if (rect.width() < 8 || rect.height() < 8 || holder.destroyed) return
+    val mean = pixelMean(window, rect) ?: return
+    if (mean < BLANK_LUMA) {
+        cam.compatDetected()
+    }
+}
+
+private const val CONTENT_LUMA = 25
+private const val BLANK_LUMA = 6
+
+private fun Context.findWindow(): Window? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c.window
+        c = c.baseContext
+    }
+    return null
+}
+
+/** Kecerahan rata-rata area jendela (PixelCopy), atau null bila tidak bisa dibaca. */
+private suspend fun pixelMean(window: Window, rect: android.graphics.Rect): Int? = suspendCancellableCoroutine { cont ->
+    val bmp = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888)
+    try {
+        PixelCopy.request(window, rect, bmp, { result ->
+            if (result != PixelCopy.SUCCESS) {
+                if (cont.isActive) cont.resume(null)
+                return@request
             }
-        },
-        onRelease = { w ->
-            w.removeJavascriptInterface("Android")
-            w.loadUrl("about:blank")
-            w.destroy()
-        },
-    )
+            var sum = 0L
+            val px = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            for (p in px) {
+                val r = (p shr 16) and 0xFF; val g = (p shr 8) and 0xFF; val b = p and 0xFF
+                sum += (299 * r + 587 * g + 114 * b) / 1000
+            }
+            if (cont.isActive) cont.resume((sum / px.size).toInt())
+        }, Handler(Looper.getMainLooper()))
+    } catch (e: IllegalArgumentException) {
+        if (cont.isActive) cont.resume(null)
+    }
 }
 
 /** Jembatan JS → Kotlin untuk halaman aset `camera/webrtc.html` (dipanggil di thread JavaBridge). */
-private class WebRtcBridge(private val onOffer: (String) -> Unit, private val onState: (String) -> Unit) {
+private class WebRtcBridge(
+    private val onOffer: (String) -> Unit,
+    private val onState: (String) -> Unit,
+    private val onFrame: (String) -> Unit,
+) {
     @JavascriptInterface
     fun offer(sdp: String) = onOffer(sdp)
 
     @JavascriptInterface
     fun state(s: String) = onState(s)
+
+    @JavascriptInterface
+    fun frame(jpegBase64: String) = onFrame(jpegBase64)
 }
 
 // ---------------------------------------------------------------- MJPEG
@@ -285,15 +494,15 @@ private class WebRtcBridge(private val onOffer: (String) -> Unit, private val on
 private class Frame(val bitmap: Bitmap, val seq: Long)
 
 @Composable
-private fun MjpegView(endpoint: CameraEndpoint.Mjpeg, client: OkHttpClient, modifier: Modifier, onDetail: (String?) -> Unit, onFailed: (String) -> Unit) {
+private fun MjpegView(endpoint: CameraEndpoint.Mjpeg, cam: CameraController, session: Int, modifier: Modifier) {
     var frame by remember(endpoint) { mutableStateOf<Frame?>(null) }
-    val failed by rememberUpdatedState(onFailed)
-    val detail by rememberUpdatedState(onDetail)
     LaunchedEffect(endpoint) {
+        var shown = false
         val error = withContext(Dispatchers.IO) {
             try {
-                openMjpeg(client, endpoint.streamUrl).use { r ->
-                    val reader = MjpegReader(r.body!!.byteStream(), r.header("Content-Type"))
+                openMjpeg(cam.client, endpoint.streamUrl).use { r ->
+                    val body = r.body ?: return@withContext "Stream tanpa isi."
+                    val reader = MjpegReader(body.byteStream(), r.header("Content-Type"))
                     // Tiga bitmap bergantian: yang sedang digambar tidak ditimpa decoder.
                     val pool = arrayOfNulls<Bitmap>(3)
                     var seq = 0L
@@ -311,11 +520,12 @@ private fun MjpegView(endpoint: CameraEndpoint.Mjpeg, client: OkHttpClient, modi
                         bad = 0
                         pool[slot] = bmp
                         frame = Frame(bmp, ++seq)
+                        shown = true
                         windowFrames++
                         val now = SystemClock.elapsedRealtime()
                         if (now - windowStart >= 1000) {
                             val fps = windowFrames * 1000.0 / (now - windowStart)
-                            detail("${bmp.width}×${bmp.height} · ${"%.0f".format(java.util.Locale.US, fps)} fps")
+                            cam.detail = "${bmp.width}×${bmp.height} · ${"%.0f".format(java.util.Locale.US, fps)} fps"
                             windowStart = now
                             windowFrames = 0
                         }
@@ -328,9 +538,13 @@ private fun MjpegView(endpoint: CameraEndpoint.Mjpeg, client: OkHttpClient, modi
                 e.message
             } catch (e: IOException) {
                 "Stream terputus (${e.message ?: e.javaClass.simpleName})."
+            } catch (e: OutOfMemoryError) {
+                "Memori tidak cukup untuk frame kamera."
+            } catch (e: RuntimeException) {
+                "Stream gagal (${e.message ?: e.javaClass.simpleName})."
             }
         }
-        if (error != null) failed(error)
+        if (error != null) cam.streamFailed(session, error, wasPlaying = shown)
     }
     DisposableEffect(endpoint) { onDispose { frame = null } }
     val f = frame

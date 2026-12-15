@@ -53,14 +53,6 @@ object Mat4 {
 
     fun translation(x: Float, y: Float, z: Float) = identity().also { it[12] = x; it[13] = y; it[14] = z }
 
-    fun scaling(s: Float) = identity().also { it[0] = s; it[5] = s; it[10] = s }
-
-    fun rotationZ(deg: Float): FloatArray {
-        val a = deg * PI / 180
-        val c = cos(a).toFloat(); val s = sin(a).toFloat()
-        return identity().also { it[0] = c; it[1] = s; it[4] = -s; it[5] = c }
-    }
-
     /** Transformasi titik (x,y,z,1); hasil (x,y,z,w) ditulis ke [out]. */
     fun transform(m: FloatArray, x: Float, y: Float, z: Float, out: FloatArray) {
         out[0] = m[0] * x + m[4] * y + m[8] * z + m[12]

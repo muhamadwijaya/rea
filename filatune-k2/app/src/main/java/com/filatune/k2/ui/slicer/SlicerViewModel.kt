@@ -18,19 +18,25 @@ import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.model.TempOverride
+import com.filatune.k2.backend.slicer.Axis
+import com.filatune.k2.backend.slicer.Bounds
 import com.filatune.k2.backend.slicer.BrimMode
 import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshFormatException
 import com.filatune.k2.backend.slicer.MeshReader
+import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.SupportMode
+import com.filatune.k2.ui.settings.UserTemps
 import com.filatune.k2.ui.viewer.Geometry
 import com.filatune.k2.ui.viewer.MeshGeometry
+import com.filatune.k2.ui.viewer.MeshPlacement
 import com.filatune.k2.ui.viewer.ToolpathGeometry
 import com.filatune.k2.ui.viewer.ViewerController
 import java.io.File
@@ -63,10 +69,15 @@ data class SliceKey(
     val infill: InfillPattern?,
     val infillPercent: Int?,
     val scale: Double,
-    val rotation: Int,
+    val orientation: Orientation,
+    val temps: TempOverride,
 )
 
 class SlicerViewModel(app: Application) : AndroidViewModel(app) {
+    init {
+        UserTemps.attach(app)
+    }
+
     var filamentId by mutableStateOf("hyper-pla")
     var nozzle by mutableDoubleStateOf(K2Pro.DEFAULT_NOZZLE)
     var option by mutableStateOf(ResultOption.STANDARD)
@@ -76,7 +87,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var infillOverride by mutableStateOf<InfillPattern?>(null)
     var infillPercent by mutableStateOf<Int?>(null)
     var scalePercent by mutableDoubleStateOf(100.0)
-    var rotation by mutableIntStateOf(0)
+    /** Orientasi model (putar X/Y/Z); slicer dan viewer memakai nilai yang sama. */
+    var orientation by mutableStateOf(Orientation.NONE)
+        private set
+    var orienting by mutableStateOf(false)
+        private set
 
     /** Kamera viewer model & jalur; disimpan di sini agar sudut pandang bertahan saat layar digulir. */
     val modelView = ViewerController()
@@ -98,10 +113,12 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     private var sliceJob: Job? = null
 
     val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
-    val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option)
+    /** Suhu kustom pengguna untuk filamen terpilih (kosong = preset). */
+    val temps: TempOverride get() = UserTemps.of(filamentId)
+    val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option, temps)
 
     val key: SliceKey
-        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, scalePercent, rotation)
+        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, scalePercent, orientation, temps)
 
     /** Dipanggil dari layar detail filamen: "Slice dengan profil ini". */
     fun useProfile(id: String, nozzle: Double, option: ResultOption) {
@@ -116,7 +133,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         model = LoadedModel(mesh, "Contoh: ${s.label}", Geometry.mesh(mesh))
         modelError = null
         scalePercent = 100.0
-        rotation = 0
+        orientation = Orientation.NONE
     }
 
     fun loadFile(uri: Uri) {
@@ -153,7 +170,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 model = loaded
                 scalePercent = 100.0
-                rotation = 0
+                orientation = Orientation.NONE
                 job = SliceJob.Idle
             } catch (e: MeshFormatException) {
                 modelError = e.message
@@ -169,20 +186,61 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun rotate(axis: Axis, deg: Double) {
+        orientation = orientation.rotated(axis, deg)
+    }
+
+    /** Balik model (atas jadi bawah). */
+    fun flip() {
+        orientation = orientation.flipped()
+    }
+
+    fun resetOrientation() {
+        orientation = Orientation.NONE
+    }
+
+    /** Rebahkan sisi datar terluas ke plat (dihitung di thread latar; model besar butuh sesaat). */
+    fun layFlat() {
+        val m = model ?: return
+        if (orienting) return
+        orienting = true
+        val keepZ = orientation.z
+        viewModelScope.launch {
+            try {
+                val o = withContext(Dispatchers.Default) { Orientation.layFlat(m.mesh, keepZ) }
+                if (model === m) orientation = o
+            } finally {
+                orienting = false
+            }
+        }
+    }
+
+    private var boundsCache: Triple<Mesh, Orientation, Bounds>? = null
+
+    /** Kotak pembatas model setelah diputar (belum diskalakan); disimpan agar tidak dihitung tiap frame. */
+    fun orientedBounds(): Bounds? {
+        val m = model ?: return null
+        val o = orientation
+        boundsCache?.let { (mesh, oo, b) -> if (mesh === m.mesh && oo == o) return b }
+        return m.mesh.orientedBounds(o).also { boundsCache = Triple(m.mesh, o, it) }
+    }
+
     /** Ukuran model setelah skala & rotasi (mm). */
     fun placedSize(): Triple<Double, Double, Double>? {
-        val m = model ?: return null
-        val b = m.mesh.bounds
+        val b = orientedBounds() ?: return null
         val s = scalePercent / 100
-        val r = Math.toRadians(rotation.toDouble())
-        val c = kotlin.math.abs(kotlin.math.cos(r)); val sn = kotlin.math.abs(kotlin.math.sin(r))
-        return Triple((b.sizeX * c + b.sizeY * sn) * s, (b.sizeX * sn + b.sizeY * c) * s, b.sizeZ * s)
+        return Triple(b.sizeX * s, b.sizeY * s, b.sizeZ * s)
+    }
+
+    /** Penempatan untuk viewer 3D, sama persis dengan mesh yang dipotong. */
+    fun placement(): MeshPlacement {
+        val m = model ?: return MeshPlacement.DEFAULT
+        return MeshPlacement.of(m.mesh.bounds, orientedBounds(), orientation, scalePercent / 100)
     }
 
     /** Skala terbesar (persen) yang masih muat di plat K2 Pro. */
     fun maxScale(): Double {
-        val m = model ?: return 100.0
-        val b = m.mesh.bounds
+        val b = orientedBounds() ?: return 100.0
         val limit = listOf(
             (K2Pro.BUILD_X - 4) / b.sizeX.coerceAtLeast(1e-6),
             (K2Pro.BUILD_Y - 4) / b.sizeY.coerceAtLeast(1e-6),
@@ -205,7 +263,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         )
         val k = key
         val scale = scalePercent
-        val rot = rotation
+        val rot = orientation
         sliceJob?.cancel()
         job = SliceJob.Running(0f, "Menyiapkan model…")
         sliceJob = viewModelScope.launch(Dispatchers.Default) {

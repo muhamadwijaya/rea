@@ -41,21 +41,40 @@ class Mesh(val name: String, val tris: FloatArray) {
         if (tris.isEmpty()) Bounds(0.0, 0.0, 0.0, 0.0, 0.0, 0.0) else Bounds(minX, minY, minZ, maxX, maxY, maxZ)
     }
 
+    /** Kotak pembatas setelah diputar [o] (belum diskalakan/digeser). */
+    fun orientedBounds(o: Orientation): Bounds {
+        if (o.isNone) return bounds
+        val m = o.matrix
+        var minX = Double.MAX_VALUE; var minY = Double.MAX_VALUE; var minZ = Double.MAX_VALUE
+        var maxX = -Double.MAX_VALUE; var maxY = -Double.MAX_VALUE; var maxZ = -Double.MAX_VALUE
+        var i = 0
+        while (i < tris.size) {
+            val x = tris[i].toDouble(); val y = tris[i + 1].toDouble(); val z = tris[i + 2].toDouble()
+            val rx = m[0] * x + m[1] * y + m[2] * z
+            val ry = m[3] * x + m[4] * y + m[5] * z
+            val rz = m[6] * x + m[7] * y + m[8] * z
+            minX = min(minX, rx); maxX = max(maxX, rx)
+            minY = min(minY, ry); maxY = max(maxY, ry)
+            minZ = min(minZ, rz); maxZ = max(maxZ, rz)
+            i += 3
+        }
+        return if (tris.isEmpty()) Bounds(0.0, 0.0, 0.0, 0.0, 0.0, 0.0) else Bounds(minX, minY, minZ, maxX, maxY, maxZ)
+    }
+
     /**
-     * Skala (persen), putar di sumbu Z (derajat), letakkan di atas plat (Z min = 0)
-     * dan pusatkan di [centerX], [centerY].
+     * Putar [o], skala (persen), letakkan di atas plat (Z min = 0) dan pusatkan di [centerX], [centerY].
+     * Putaran murni tidak membalik arah segitiga, jadi normal luar tetap benar.
      */
-    fun placed(scalePercent: Double, rotateZDeg: Int, centerX: Double, centerY: Double): Mesh {
+    fun placed(scalePercent: Double, o: Orientation, centerX: Double, centerY: Double): Mesh {
         val s = scalePercent / 100.0
-        val a = rotateZDeg * PI / 180.0
-        val c = cos(a); val sn = sin(a)
+        val m = o.matrix
         val out = FloatArray(tris.size)
         var i = 0
         while (i < tris.size) {
-            val x = tris[i] * s; val y = tris[i + 1] * s
-            out[i] = (x * c - y * sn).toFloat()
-            out[i + 1] = (x * sn + y * c).toFloat()
-            out[i + 2] = (tris[i + 2] * s).toFloat()
+            val x = tris[i].toDouble(); val y = tris[i + 1].toDouble(); val z = tris[i + 2].toDouble()
+            out[i] = ((m[0] * x + m[1] * y + m[2] * z) * s).toFloat()
+            out[i + 1] = ((m[3] * x + m[4] * y + m[5] * z) * s).toFloat()
+            out[i + 2] = ((m[6] * x + m[7] * y + m[8] * z) * s).toFloat()
             i += 3
         }
         val b = Mesh(name, out).bounds

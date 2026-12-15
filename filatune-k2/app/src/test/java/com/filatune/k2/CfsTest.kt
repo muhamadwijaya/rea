@@ -69,6 +69,20 @@ class CfsTest {
         assertEquals("Spool holder", ext.label)
         assertEquals("#112233", ext.color)
         assertEquals(listOf("1B", "1C", "2A", "2C"), i.loaded.map { it.label })
+        // Diagnosis: data mentah & jumlah kotak yang dilaporkan disimpan.
+        assertEquals(4, i.reportedBoxes)
+        assertTrue(i.raw!!.contains("materialBoxs"))
+        assertFalse(i.disconnectedFlag)
+    }
+
+    @Test
+    fun distinguishesNoCfsReplies() {
+        assertTrue(CfsInfo.NONE.disconnectedFlag)
+        val onlyHolder = info("""{"boxsInfo":{"materialBoxs":[{"id":0,"state":1,"type":1,"materials":[]}]}}""")
+        assertFalse(onlyHolder.detected)
+        assertFalse(onlyHolder.disconnectedFlag)
+        assertEquals(1, onlyHolder.reportedBoxes)
+        assertFalse(onlyHolder.external!!.loaded)
     }
 
     @Test

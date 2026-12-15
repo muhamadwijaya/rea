@@ -94,6 +94,8 @@ import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 import com.filatune.k2.ui.theme.Violet
 import com.filatune.k2.ui.theme.categoryColor
+import com.filatune.k2.ui.settings.TemperaturePanel
+import com.filatune.k2.ui.settings.UserTemps
 
 @Composable
 fun FilamentDetailScreen(
@@ -106,7 +108,8 @@ fun FilamentDetailScreen(
     val filament = FilamentCatalog.byId(id) ?: return
     var nozzle by rememberSaveable { mutableStateOf(K2Pro.DEFAULT_NOZZLE) }
     var option by rememberSaveable { mutableStateOf(ResultOption.STANDARD) }
-    val result = remember(filament, nozzle, option) { ProfileEngine.compute(filament, nozzle, option) }
+    val temps = UserTemps.of(id)
+    val result = remember(filament, nozzle, option, temps) { ProfileEngine.compute(filament, nozzle, option, temps) }
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -145,6 +148,7 @@ fun FilamentDetailScreen(
                     is ProfileResult.Blocked -> item { BlockedPanel(r) }
                     is ProfileResult.Ready -> {
                         item { SummaryPanel(r) }
+                        item { TemperaturePanel(r.values) }
                         item {
                             Button(
                                 onClick = { onSlice(filament.id, nozzle, option) },
@@ -438,7 +442,7 @@ private fun CompareTable(filament: Filament, nozzle: Double, selected: ResultOpt
         val header = listOf("Opsi", "Layer", "°C", "Luar", "Dind.", "Infill", "Waktu")
         CompareRow(header, TextLow, bold = true)
         ResultOption.entries.forEach { o ->
-            val cells = when (val r = ProfileEngine.compute(filament, nozzle, o)) {
+            val cells = when (val r = ProfileEngine.compute(filament, nozzle, o, UserTemps.of(filament.id))) {
                 is ProfileResult.Blocked -> listOf(o.label, "—", "—", "—", "—", "—", "—")
                 is ProfileResult.Ready -> r.values.let { v ->
                     listOf(

@@ -30,6 +30,7 @@ object AndroidGl : Gl {
     override fun useProgram(program: Int) = GLES20.glUseProgram(program)
     override fun uniformLocation(program: Int, name: String) = GLES20.glGetUniformLocation(program, name)
     override fun uniformMatrix4(location: Int, m: FloatArray) = GLES20.glUniformMatrix4fv(location, 1, false, m, 0)
+    override fun uniformMatrix3(location: Int, m: FloatArray) = GLES20.glUniformMatrix3fv(location, 1, false, m, 0)
     override fun uniform1f(location: Int, x: Float) = GLES20.glUniform1f(location, x)
     override fun uniform2f(location: Int, x: Float, y: Float) = GLES20.glUniform2f(location, x, y)
     override fun uniform3f(location: Int, x: Float, y: Float, z: Float) = GLES20.glUniform3f(location, x, y, z)

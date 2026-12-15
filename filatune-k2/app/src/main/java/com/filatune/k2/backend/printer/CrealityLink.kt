@@ -223,6 +223,7 @@ class CrealityLink(
             remainingSec = num("printLeftTime")?.toLong(),
             model = (merged["model"] as? String) ?: (merged["modelVersion"] as? String),
             message = if (errCode != 0) "Kode error printer: $errCode" else null,
+            light = num("lightSw")?.let { it.toInt() != 0 },
         )
     }
 
@@ -285,6 +286,9 @@ class CrealityLink(
     override suspend fun pause() = set("pause", 1)
     override suspend fun resume() = set("pause", 0)
     override suspend fun stop() = set("stop", 1)
+
+    /** `lightSw` seperti klien Creality untuk seri K1/K2. */
+    override suspend fun setLight(on: Boolean) = set("lightSw", if (on) 1 else 0)
 
     override fun close() {
         closed = true

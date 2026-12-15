@@ -173,6 +173,53 @@ data class SupportSettings(
 /** Kipas buang chamber di profil filamen (Activate air filtration / During print / Complete print). */
 data class ExhaustFan(val airFiltration: Boolean, val duringPrint: Int, val completePrint: Int)
 
+/** Suhu satu profil (°C). */
+data class TempSet(val nozzle: Int, val nozzleFirst: Int, val bed: Int, val bedFirst: Int, val chamber: Int)
+
+/**
+ * Suhu pilihan pengguna di atas preset filamen; null = ikut preset.
+ * Bila hanya suhu utama diubah, suhu layer awal ikut bergeser dengan selisih yang sama seperti preset.
+ */
+data class TempOverride(
+    val nozzle: Int? = null,
+    val nozzleFirst: Int? = null,
+    val bed: Int? = null,
+    val bedFirst: Int? = null,
+    val chamber: Int? = null,
+) {
+    val isEmpty get() = nozzle == null && nozzleFirst == null && bed == null && bedFirst == null && chamber == null
+
+    fun apply(preset: TempSet): TempSet {
+        val n = nozzle ?: preset.nozzle
+        val b = bed ?: preset.bed
+        return TempSet(
+            nozzle = n,
+            nozzleFirst = (nozzleFirst ?: (n + preset.nozzleFirst - preset.nozzle)).coerceIn(NOZZLE_RANGE),
+            bed = b,
+            bedFirst = (bedFirst ?: (b + preset.bedFirst - preset.bed)).coerceIn(BED_RANGE),
+            chamber = chamber ?: preset.chamber,
+        )
+    }
+
+    /** "nozzle,nozzleFirst,bed,bedFirst,chamber" dengan kolom kosong untuk null. */
+    fun encode(): String = listOf(nozzle, nozzleFirst, bed, bedFirst, chamber).joinToString(",") { it?.toString().orEmpty() }
+
+    companion object {
+        val NONE = TempOverride()
+        val NOZZLE_RANGE = 150..K2Pro.MAX_NOZZLE_TEMP
+        val BED_RANGE = 0..K2Pro.MAX_BED_TEMP
+        val CHAMBER_RANGE = 0..K2Pro.MAX_CHAMBER_TEMP
+
+        /** Nilai rusak/di luar batas mesin diabaikan (ikut preset), bukan dipotong diam-diam. */
+        fun decode(s: String?): TempOverride {
+            val c = s?.split(',') ?: return NONE
+            if (c.size != 5) return NONE
+            fun at(i: Int, r: IntRange) = c[i].trim().toIntOrNull()?.takeIf { it in r }
+            return TempOverride(at(0, NOZZLE_RANGE), at(1, NOZZLE_RANGE), at(2, BED_RANGE), at(3, BED_RANGE), at(4, CHAMBER_RANGE))
+        }
+    }
+}
+
 /** Lembar parameter hasil perhitungan untuk satu filamen × nozzle × opsi hasil. */
 data class ProfileValues(
     val filament: Filament,
@@ -234,7 +281,12 @@ data class ProfileValues(
     val infillFlow: Double,
     /** Fitur yang kecepatannya diturunkan oleh batas MVS atau batas material. */
     val limitedFeatures: List<String>,
-)
+    /** Suhu preset (sebelum diubah pengguna). */
+    val presetTemps: TempSet,
+) {
+    val temps get() = TempSet(nozzleTemp, nozzleTempFirstLayer, bedTemp, bedTempFirstLayer, chamberTemp)
+    val customTemps get() = temps != presetTemps
+}
 
 enum class Severity { INFO, CAUTION, DANGER }
 

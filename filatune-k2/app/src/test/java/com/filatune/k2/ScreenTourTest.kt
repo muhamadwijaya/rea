@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.filatune.k2.backend.data.FilamentCatalog
@@ -45,6 +48,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -52,6 +56,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +105,11 @@ class ScreenTourTest {
             nodes.isNotEmpty() && nodes.all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
         }
         Thread.sleep(200)
+        rule.waitForIdle()
+    }
+
+    private fun tap(description: String) {
+        rule.onNodeWithContentDescription(description).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitForIdle()
     }
 
@@ -224,14 +234,23 @@ class ScreenTourTest {
         waitFor("Hyper PETG")
         rule.onNodeWithText("Hyper PETG").performClick()
         waitFor("Pilih hasil cetak")
+        // Suhu bisa diatur sendiri di atas preset: nozzle +5 °C, bed −5 °C.
+        scrollTo("Suhu (bisa diatur sendiri)")
+        tap("Nozzle +5 °C")
+        tap("Bed −5 °C")
+        waitFor("Kustom")
+        waitFor("Kembalikan semua suhu ke preset")
+        scrollTo("Kembalikan semua suhu ke preset")
+        shot("21b-suhu-kustom")
         scrollTo("Slice model dengan profil ini")
         rule.onNodeWithText("Slice model dengan profil ini").performClick()
         waitFor("Slicer K2 Pro")
+        waitFor("Suhu (kustom)")
         shot("22-slicer")
 
         rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
         waitFor("kubus-20mm")
-        scrollTo("Putar")
+        scrollTo("Putar Z")
         waitViewers()
         shot("23-slicer-model")
         // Gestur: geser satu jari memutar kamera 360°, preset "Atas" mengganti sudut pandang.
@@ -244,6 +263,16 @@ class ScreenTourTest {
         waitViewers()
         shot("23c-slicer-model-bawah")
         rule.onNodeWithText("Iso").performClick()
+        waitViewers()
+        // Rebahkan / balik: putar X 90° lalu Y −15°, nilai sudut tampil dan model tetap menempel di plat.
+        // Klik lewat aksi semantik: tombol bisa berada di bawah bilah navigasi pada layar uji.
+        tap("Putar X +90°")
+        tap("Putar Y −15°")
+        waitFor("90°")
+        waitFor("-15°")
+        waitViewers()
+        shot("23d-slicer-putar-xy")
+        rule.onNodeWithText("Reset").performClick()
         waitViewers()
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
@@ -367,7 +396,7 @@ class ScreenTourTest {
         rule.runOnUiThread {
             rule.activity.setContent {
                 FilaTuneTheme {
-                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
                         Panel(accent = Violet) {
                             FilamentSourceContent(
                                 connected = true, moonraker = false, info = info, refreshing = false,
@@ -375,20 +404,38 @@ class ScreenTourTest {
                                 filament = petg, onChoose = {}, onRefresh = {},
                             )
                         }
+                    }
+                }
+            }
+        }
+        waitFor("Otomatis: slot CFS 1B", substring = true)
+        waitFor("Spool holder")
+        shot("32-cfs-slot-otomatis")
+
+        // Printer belum tersambung: pilihan tetap bisa diketuk (spool holder / slot manual).
+        var chosen by mutableStateOf<FilamentSource>(FilamentSource.SpoolHolder)
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                FilaTuneTheme {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
                         Panel(accent = Violet) {
                             FilamentSourceContent(
-                                connected = true, moonraker = false, info = null, refreshing = false,
-                                source = FilamentSource.Auto, plan = FilamentRouting.plan(FilamentSource.Auto, null, abs),
-                                filament = abs, onChoose = {}, onRefresh = {},
+                                connected = false, moonraker = false, info = null, refreshing = false,
+                                source = chosen, plan = FilamentRouting.plan(chosen, null, abs),
+                                filament = abs, onChoose = { chosen = it }, onRefresh = {},
                             )
                         }
                     }
                 }
             }
         }
-        waitFor("Otomatis: slot CFS 1B", substring = true)
-        waitFor("CFS tidak terdeteksi → memakai spool holder.", substring = true)
-        shot("32-cfs-slot-otomatis")
+        waitFor("Spool holder (dipilih manual).", substring = true)
+        rule.onNodeWithContentDescription("Slot 1C, isi belum terbaca", substring = true).performClick()
+        waitFor("Slot CFS 1C (dipilih manual).", substring = true)
+        assertEquals(FilamentSource.Slot(1, 2), chosen)
+        rule.onNodeWithText("Spool holder").performClick()
+        waitFor("Spool holder (dipilih manual).", substring = true)
+        shot("34-sumber-filamen-pilihan")
     }
 
     @Test

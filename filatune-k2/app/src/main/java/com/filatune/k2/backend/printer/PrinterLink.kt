@@ -52,6 +52,8 @@ data class PrinterStatus(
     val remainingSec: Long? = null,
     val model: String? = null,
     val message: String? = null,
+    /** Lampu ruang cetak (null = printer tidak melaporkan). */
+    val light: Boolean? = null,
 ) {
     val connected: Boolean get() = state != PrintState.OFFLINE && state != PrintState.CONNECTING
     val active: Boolean get() = state == PrintState.PRINTING || state == PrintState.PAUSED || state == PrintState.STARTING
@@ -84,6 +86,11 @@ interface PrinterLink : Closeable {
     suspend fun pause()
     suspend fun resume()
     suspend fun stop()
+
+    /** Lampu ruang cetak; default: tidak didukung. */
+    suspend fun setLight(on: Boolean) {
+        throw PrinterException("Mode ini tidak bisa mengatur lampu printer.")
+    }
 }
 
 object PrinterLinks {
