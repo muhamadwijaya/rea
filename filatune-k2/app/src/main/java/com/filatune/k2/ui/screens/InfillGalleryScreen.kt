@@ -37,7 +37,7 @@ import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.Cyan
+import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -70,14 +70,14 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Panel(accent = Cyan) {
+                Panel(accent = SharxGreen) {
                     Text("Sparse infill density: $percent%", color = TextHigh, style = MaterialTheme.typography.titleSmall)
                     Slider(
                         value = density,
                         onValueChange = { density = it },
                         valueRange = 5f..100f,
                         steps = 18,
-                        colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
+                        colors = SliderDefaults.colors(thumbColor = SharxGreen, activeTrackColor = SharxGreen),
                         modifier = Modifier.semantics { contentDescription = "Kepadatan infill" },
                     )
                     Text(
@@ -95,7 +95,7 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
                             selected = i == filterIndex,
                             onClick = { filterIndex = i },
                             label = { Text("${f.label} (${InfillPattern.entries.count(f.keep)})") },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cyan.copy(alpha = 0.2f), selectedLabelColor = Cyan),
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.2f), selectedLabelColor = SharxGreen),
                         )
                     }
                 }
@@ -104,7 +104,7 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
                 val shown = if (p.sparse) percent else 100
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.label, color = Cyan, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(p.label, color = SharxGreen, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         if (p.sparse) Pill("Sparse", Mint)
                         if (p.surface) {
                             Spacer(Modifier.padding(start = 6.dp))

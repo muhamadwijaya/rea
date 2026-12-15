@@ -69,8 +69,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.ui.components.FullscreenIcon
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite950
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy950
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextMid
 import kotlin.math.exp
@@ -247,7 +247,7 @@ fun Viewer3D(
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Graphite950)
+            .background(Navy950)
             .onSizeChanged { if (it.height > 0) controller.updateAspect(it.width.toFloat() / it.height) }
             .semantics { contentDescription = description },
     ) {
@@ -318,7 +318,7 @@ private fun SoftwareLayer(frame: androidx.compose.runtime.State<() -> ViewerFram
     ) {
         val img = image
         if (img == null) {
-            CircularProgressIndicator(color = Cyan)
+            CircularProgressIndicator(color = SharxGreen)
         } else {
             Image(img, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         }
@@ -450,12 +450,12 @@ private fun ToolButton(onClick: () -> Unit, label: String, active: Boolean = fal
             .padding(2.dp)
             .size(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Cyan.copy(alpha = 0.35f) else Color(0xAA161D26))
+            .background(if (active) SharxGreen.copy(alpha = 0.35f) else Color(0xAA161D26))
             .clickable(onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (active) Cyan else TextHigh) { icon() }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (active) SharxGreen else TextHigh) { icon() }
     }
 }
 
@@ -488,7 +488,7 @@ fun FullscreenViewer(
         onDismissRequest = { controller.fullscreen = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(Modifier.fillMaxSize().background(Graphite950).safeDrawingPadding()) {
+        Column(Modifier.fillMaxSize().background(Navy950).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = TextHigh, modifier = Modifier.weight(1f).padding(start = 8.dp), fontSize = 16.sp)
                 IconButton(onClick = { controller.fullscreen = false }) {
@@ -505,7 +505,7 @@ fun FullscreenViewer(
 @Composable
 fun ViewerPlaceholder(modifier: Modifier, onClose: () -> Unit) {
     Box(
-        modifier.clip(RoundedCornerShape(12.dp)).background(Graphite950).clickable(onClick = onClose),
+        modifier.clip(RoundedCornerShape(12.dp)).background(Navy950).clickable(onClick = onClose),
         contentAlignment = Alignment.Center,
     ) {
         Text("Sedang dibuka di layar penuh", color = TextMid, fontSize = 12.sp)

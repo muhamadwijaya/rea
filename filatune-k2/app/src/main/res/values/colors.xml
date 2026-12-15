@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="graphite_950">#FF0B0F14</color>
-    <color name="graphite_800">#FF1C2531</color>
-    <color name="cyan">#FF22D3EE</color>
-    <color name="amber">#FFFBBF24</color>
+    <!-- SHARX 3D Printing: latar navy dan hijau dari logo. -->
+    <color name="sharx_navy">#FF04101F</color>
+    <color name="sharx_green">#FF98F92A</color>
 </resources>

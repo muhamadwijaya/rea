@@ -86,8 +86,8 @@ import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.components.StatTile
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -153,7 +153,6 @@ fun FilamentDetailScreen(
                             Button(
                                 onClick = { onSlice(filament.id, nozzle, option) },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color(0xFF2A1D00)),
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
@@ -293,7 +292,7 @@ private fun OverviewPanel(f: Filament) {
                 },
                 filled = f.status != SupportStatus.SUPPORTED,
             )
-            Pill(f.cfs.label, Cyan)
+            Pill(f.cfs.label, SharxGreen)
             if (f.traits.abrasive != Abrasive.NONE) Pill(f.traits.abrasive.label, if (f.traits.abrasive == Abrasive.HIGH) Coral else Amber)
             if (f.traits.flexible) Pill("Fleksibel", Violet)
         }
@@ -333,11 +332,11 @@ private fun MaterialPanel(f: Filament) {
     val t = f.traits
     val d = t.drying
     Panel {
-        Text("Profil material", color = Cyan, style = MaterialTheme.typography.titleSmall)
+        Text("Profil material", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         Rating("Kekuatan", t.strength, Mint)
         Rating("Tahan panas", t.heatResistance, Coral)
-        Rating("Kemudahan cetak", t.easeOfPrint, Cyan)
+        Rating("Kemudahan cetak", t.easeOfPrint, SharxGreen)
         Spacer(Modifier.height(6.dp))
         KeyValue("Ketahanan", t.heatNote)
         KeyValue("Kegunaan", t.uses)
@@ -365,7 +364,7 @@ private fun ConfiguratorPanel(
     onNozzle: (Double) -> Unit,
     onOption: (ResultOption) -> Unit,
 ) {
-    Panel(accent = Cyan) {
+    Panel(accent = SharxGreen) {
         Text("Pilih nozzle (mm)", color = TextHigh, style = MaterialTheme.typography.titleSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             K2Pro.nozzles.forEach { n ->
@@ -376,8 +375,8 @@ private fun ConfiguratorPanel(
                     label = { Text(nozzleLabel(n) + if (ok) "" else " ✕", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
                     modifier = Modifier.weight(1f),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Cyan.copy(alpha = 0.22f),
-                        selectedLabelColor = Cyan,
+                        selectedContainerColor = SharxGreen.copy(alpha = 0.22f),
+                        selectedLabelColor = SharxGreen,
                         labelColor = if (ok) TextHigh else TextLow,
                     ),
                 )
@@ -422,12 +421,12 @@ private fun SummaryPanel(r: ProfileResult.Ready) {
             StatTile("${v.chamberTemp}°", "chamber °C", Violet, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(fmt(v.layerHeight), "layer mm", Cyan, Modifier.weight(1f))
+            StatTile(fmt(v.layerHeight), "layer mm", SharxGreen, Modifier.weight(1f))
             StatTile("${v.speeds.outerWall}", "dinding luar mm/s", Mint, Modifier.weight(1f))
             StatTile(fmt(v.maxVolumetricSpeed), "MVS mm³/s", Amber, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(if (v.spiralVase) "Vas" else "${v.walls} / ${v.infillPercent}%", "dinding / infill", Cyan, Modifier.weight(1f))
+            StatTile(if (v.spiralVase) "Vas" else "${v.walls} / ${v.infillPercent}%", "dinding / infill", SharxGreen, Modifier.weight(1f))
             StatTile(fmt(v.pressureAdvance), "pressure adv.", Mint, Modifier.weight(1f))
             StatTile("${fmt(v.retractLength)}", "retraksi mm", Coral, Modifier.weight(1f))
         }
@@ -437,7 +436,7 @@ private fun SummaryPanel(r: ProfileResult.Ready) {
 @Composable
 private fun CompareTable(filament: Filament, nozzle: Double, selected: ResultOption) {
     Panel {
-        Text("Bandingkan semua opsi · nozzle ${nozzleLabel(nozzle)} mm", color = Cyan, style = MaterialTheme.typography.titleSmall)
+        Text("Bandingkan semua opsi · nozzle ${nozzleLabel(nozzle)} mm", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         val header = listOf("Opsi", "Layer", "°C", "Luar", "Dind.", "Infill", "Waktu")
         CompareRow(header, TextLow, bold = true)
@@ -469,7 +468,7 @@ private fun CompareRow(cells: List<String>, color: androidx.compose.ui.graphics.
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(if (highlight) Amber.copy(alpha = 0.10f) else Graphite700.copy(alpha = 0f))
+            .background(if (highlight) Amber.copy(alpha = 0.10f) else Navy700.copy(alpha = 0f))
             .padding(vertical = 6.dp, horizontal = 4.dp),
     ) {
         cells.forEachIndexed { i, c ->
@@ -500,8 +499,8 @@ private fun SettingTabs(sheet: List<SheetTab>, selected: Int, onSelect: (Int) ->
                 onClick = { onSelect(i) },
                 label = { Text("${t.title} · ${t.rowCount}") },
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = Cyan.copy(alpha = 0.2f),
-                    selectedLabelColor = Cyan,
+                    selectedContainerColor = SharxGreen.copy(alpha = 0.2f),
+                    selectedLabelColor = SharxGreen,
                 ),
             )
         }
@@ -520,7 +519,7 @@ private fun SettingGroupPanel(
 ) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(title, color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Text("${rows.size}", color = TextLow, fontSize = 11.sp)
         }
         if (note.isNotEmpty()) Text(note, color = TextMid, fontSize = 11.sp, lineHeight = 14.sp)
@@ -534,7 +533,7 @@ private fun SettingGroupPanel(
                 onToggle = { onToggle(key) },
                 extra = if (row.visual is Visual.Infill) {
                     {
-                        TextButton(onClick = onInfillGallery) { Text("Buka galeri semua pola infill →", color = Cyan) }
+                        TextButton(onClick = onInfillGallery) { Text("Buka galeri semua pola infill →", color = SharxGreen) }
                     }
                 } else null,
             )

@@ -14,6 +14,7 @@ import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.LineString
 import org.locationtech.jts.geom.Polygon
+import org.locationtech.jts.geom.prep.PreparedGeometryFactory
 import org.locationtech.jts.operation.buffer.BufferOp
 import org.locationtech.jts.operation.buffer.BufferParameters
 import org.locationtech.jts.operation.overlayng.OverlayNG
@@ -321,6 +322,32 @@ internal object Fill {
             for (r in geo.rings(g)) out.add(r + doubleArrayOf(r[0], r[1]))
             g = geo.offset(g, -spacing)
         }
+        return out
+    }
+
+    /**
+     * Zig-zag: sambungkan garis berurutan bila ujung satu dan awal berikutnya berjarak ≤ [maxGap]
+     * dan sambungannya tetap di dalam [region] (jalur jadi menerus, retraksi berkurang).
+     */
+    fun connect(geo: Geo, region: Geometry, lines: List<DoubleArray>, maxGap: Double): List<DoubleArray> {
+        if (lines.size < 2) return lines
+        val inside = PreparedGeometryFactory.prepare(geo.offset(region, 0.05))
+        val out = ArrayList<DoubleArray>()
+        var cur = DoubleList(lines[0].size * 4)
+        lines[0].forEach { cur.add(it) }
+        for (k in 1 until lines.size) {
+            val l = lines[k]
+            val ex = cur[cur.size - 2]; val ey = cur[cur.size - 1]
+            val bridge = geo.gf.createLineString(arrayOf(Coordinate(ex, ey), Coordinate(l[0], l[1])))
+            if (hypot(l[0] - ex, l[1] - ey) <= maxGap && inside.covers(bridge)) {
+                l.forEach { cur.add(it) }
+            } else {
+                out += cur.toArray()
+                cur = DoubleList(l.size * 4)
+                l.forEach { cur.add(it) }
+            }
+        }
+        out += cur.toArray()
         return out
     }
 

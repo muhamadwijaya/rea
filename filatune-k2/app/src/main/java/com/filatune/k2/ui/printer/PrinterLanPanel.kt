@@ -44,14 +44,15 @@ import com.filatune.k2.backend.printer.PrinterProtocol
 import com.filatune.k2.backend.printer.PrinterStatus
 import com.filatune.k2.ui.components.KeyValue
 import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.components.StopButton
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.WifiIcon
 import com.filatune.k2.ui.screens.durationText
 import com.filatune.k2.ui.screens.stateColor
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
@@ -60,11 +61,11 @@ import com.filatune.k2.ui.theme.TextMid
 @Composable
 fun PrinterLanPanel(vm: PrinterViewModel) {
     val status by vm.status.collectAsState()
-    Panel(accent = Cyan) {
+    Panel(accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(WifiIcon, contentDescription = null, tint = Cyan, modifier = Modifier.size(20.dp))
+            Icon(WifiIcon, contentDescription = null, tint = SharxGreen, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Koneksi LAN", color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("Koneksi LAN", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Pill(status.state.label, stateColor(status.state))
         }
         Spacer(Modifier.height(8.dp))
@@ -83,7 +84,7 @@ fun PrinterLanPanel(vm: PrinterViewModel) {
         Spacer(Modifier.height(6.dp))
         Text("Mode", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cyan.copy(alpha = 0.22f), selectedLabelColor = Cyan, labelColor = TextHigh)
+            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
             FilterChip(selected = vm.protocolChoice == null, onClick = { vm.chooseProtocol(null) }, label = { Text("Otomatis") }, colors = colors)
             PrinterProtocol.entries.forEach { p ->
                 FilterChip(selected = vm.protocolChoice == p, onClick = { vm.chooseProtocol(p) }, label = { Text(p.label) }, colors = colors)
@@ -92,7 +93,7 @@ fun PrinterLanPanel(vm: PrinterViewModel) {
         Text(vm.protocolChoice?.detail ?: "Mencoba mode Creality bawaan dulu, lalu Moonraker.", color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
         if (status.connected) {
-            OutlinedButton(onClick = { vm.disconnect() }, modifier = Modifier.fillMaxWidth()) { Text("Putuskan") }
+            StopButton("Putuskan", onClick = { vm.disconnect() }, modifier = Modifier.fillMaxWidth())
         } else {
             Button(onClick = { vm.connect() }, enabled = !vm.connecting && vm.host.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 if (vm.connecting) {
@@ -130,7 +131,7 @@ private fun StatusBlock(s: PrinterStatus, vm: PrinterViewModel) {
         if (s.active || s.state == PrintState.FINISHED) {
             val p = (s.progress ?: 0) / 100f
             Spacer(Modifier.height(4.dp))
-            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = stateColor(s.state), trackColor = Graphite700)
+            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = stateColor(s.state), trackColor = Navy700)
             Spacer(Modifier.height(4.dp))
             val parts = buildList {
                 s.progress?.let { add("$it%") }
@@ -148,11 +149,7 @@ private fun StatusBlock(s: PrinterStatus, vm: PrinterViewModel) {
                 } else {
                     OutlinedButton(onClick = { vm.pause() }, modifier = Modifier.weight(1f)) { Text("Jeda") }
                 }
-                Button(
-                    onClick = { confirmStop = true },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Color(0xFF2A0505)),
-                ) { Text("Hentikan") }
+                StopButton("Hentikan", onClick = { confirmStop = true }, modifier = Modifier.weight(1f))
             }
             Text("Perintah dikirim tanpa balasan langsung; status di atas akan berubah bila printer menjalankannya.", color = TextLow, fontSize = 11.sp)
         }
@@ -162,10 +159,8 @@ private fun StatusBlock(s: PrinterStatus, vm: PrinterViewModel) {
             onDismissRequest = { confirmStop = false },
             title = { Text("Hentikan cetak?") },
             text = { Text("Cetakan ${s.fileName ?: ""} akan dibatalkan dan tidak bisa dilanjutkan.") },
-            confirmButton = {
-                TextButton(onClick = { vm.stop(); confirmStop = false }) { Text("Hentikan", color = Coral, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Batal") } },
+            confirmButton = { StopButton("Hentikan", onClick = { vm.stop(); confirmStop = false }) },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Lanjut cetak") } },
         )
     }
 }

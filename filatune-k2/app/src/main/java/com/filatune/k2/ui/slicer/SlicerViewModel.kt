@@ -2,12 +2,15 @@ package com.filatune.k2.ui.slicer
 
 import android.app.Application
 import android.net.Uri
+import android.os.Process
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.filatune.k2.BuildConfig
@@ -32,7 +35,10 @@ import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
-import com.filatune.k2.backend.slicer.SupportMode
+import com.filatune.k2.backend.slicer.LayerOutline
+import com.filatune.k2.backend.slicer.SliceProgress
+import com.filatune.k2.backend.slicer.SliceStage
+import com.filatune.k2.backend.slicer.SupportOptions
 import com.filatune.k2.ui.settings.UserTemps
 import com.filatune.k2.ui.viewer.Geometry
 import com.filatune.k2.ui.viewer.MeshGeometry
@@ -40,9 +46,11 @@ import com.filatune.k2.ui.viewer.MeshPlacement
 import com.filatune.k2.ui.viewer.ToolpathGeometry
 import com.filatune.k2.ui.viewer.ViewerController
 import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,9 +60,33 @@ class LoadedModel(val mesh: Mesh, val source: String, val geometry: MeshGeometry
 
 sealed interface SliceJob {
     data object Idle : SliceJob
-    data class Running(val progress: Float, val stage: String) : SliceJob
+    /** [progress] berubah terus selama slicing; objek job sendiri tetap, jadi layar tidak ikut digambar ulang. */
+    class Running(val progress: SliceProgressState) : SliceJob
     data class Done(val result: SliceResult, val key: SliceKey, val paths: ToolpathGeometry) : SliceJob
     data class Failed(val message: String) : SliceJob
+}
+
+/**
+ * Progres slicing yang sedang berjalan. Hanya kartu progres yang membaca nilai ini, sehingga pembaruan
+ * 20×/detik tidak membuat seluruh layar slicer (termasuk viewer 3D) ikut menyusun ulang.
+ */
+class SliceProgressState(val startedAtMs: Long) {
+    var fraction by mutableFloatStateOf(0f)
+    var stage by mutableStateOf(SliceStage.PREPARE)
+    var layer by mutableIntStateOf(0)
+    var layers by mutableIntStateOf(0)
+    /** Layer sampel yang sudah dipotong, untuk animasi model yang sedang "dibangun". */
+    var outlines by mutableStateOf<List<LayerOutline>>(emptyList())
+
+    val text: String get() = SliceProgress(fraction, stage, layer, layers).text
+
+    internal fun update(p: SliceProgress) {
+        fraction = p.fraction
+        stage = p.stage
+        layer = p.layer
+        layers = p.layers
+        p.outline?.let { outlines = outlines + it }
+    }
 }
 
 /** Semua masukan yang memengaruhi G-code; dipakai untuk menandai hasil yang sudah usang. */
@@ -63,8 +95,7 @@ data class SliceKey(
     val filamentId: String,
     val nozzle: Double,
     val option: ResultOption,
-    val support: SupportMode,
-    val supportOnPlate: Boolean,
+    val support: SupportOptions,
     val brim: BrimMode,
     val infill: InfillPattern?,
     val infillPercent: Int?,
@@ -81,8 +112,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var filamentId by mutableStateOf("hyper-pla")
     var nozzle by mutableDoubleStateOf(K2Pro.DEFAULT_NOZZLE)
     var option by mutableStateOf(ResultOption.STANDARD)
-    var support by mutableStateOf(SupportMode.OFF)
-    var supportOnPlate by mutableStateOf(true)
+    /** Semua pilihan support & raft (tipe, gaya, sudut, pola, jarak, antarmuka, cabang tree, raft). */
+    var support by mutableStateOf(SupportOptions())
     var brim by mutableStateOf(BrimMode.AUTO)
     var infillOverride by mutableStateOf<InfillPattern?>(null)
     var infillPercent by mutableStateOf<Int?>(null)
@@ -112,13 +143,33 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var sliceJob: Job? = null
 
+    /**
+     * Thread slicing khusus berprioritas latar: saat CPU rebutan, thread UI & render 3D didahulukan
+     * sehingga layar tetap mulus selama slicing.
+     */
+    private val slicerDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            r.run()
+        }, "filatune-slicer").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    /** Hanya untuk uji: dipanggil di thread slicing setelah tiap pembaruan progres (boleh menahan sejenak). */
+    @androidx.annotation.VisibleForTesting
+    internal var progressProbe: ((SliceProgress) -> Unit)? = null
+
+    override fun onCleared() {
+        sliceJob?.cancel()
+        slicerDispatcher.close()
+    }
+
     val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
     /** Suhu kustom pengguna untuk filamen terpilih (kosong = preset). */
     val temps: TempOverride get() = UserTemps.of(filamentId)
     val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option, temps)
 
     val key: SliceKey
-        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, scalePercent, orientation, temps)
+        get() = SliceKey(model, filamentId, nozzle, option, support, brim, infillOverride, infillPercent, scalePercent, orientation, temps)
 
     /** Dipanggil dari layar detail filamen: "Slice dengan profil ini". */
     fun useProfile(id: String, nozzle: Double, option: ResultOption) {
@@ -255,7 +306,6 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val settings = SliceSettings(
             profile = ready.values,
             support = support,
-            supportOnPlateOnly = supportOnPlate,
             brim = brim,
             infillOverride = infillOverride,
             infillPercentOverride = infillPercent,
@@ -265,8 +315,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val scale = scalePercent
         val rot = orientation
         sliceJob?.cancel()
-        job = SliceJob.Running(0f, "Menyiapkan model…")
-        sliceJob = viewModelScope.launch(Dispatchers.Default) {
+        val state = SliceProgressState(System.currentTimeMillis())
+        job = SliceJob.Running(state)
+        sliceJob = viewModelScope.launch(slicerDispatcher) {
             try {
                 val placed = m.mesh.placed(scale, rot, K2Pro.BUILD_X / 2.0, K2Pro.BUILD_Y / 2.0)
                 val dir = File(getApplication<Application>().cacheDir, "gcode").apply {
@@ -277,16 +328,18 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 val result = Slicer(settings).slice(
                     placed,
                     dir,
-                    progress = { p, stage ->
+                    progress = { p ->
+                        // Maks ~20 pembaruan/detik; kontur sampel selalu diteruskan untuk animasi.
                         val now = System.nanoTime()
-                        if (now - lastReport > 50_000_000L || p >= 1f) {
+                        if (p.outline != null || now - lastReport > 50_000_000L || p.fraction >= 1f) {
                             lastReport = now
-                            job = SliceJob.Running(p, stage)
+                            Snapshot.withMutableSnapshot { state.update(p) }
+                            progressProbe?.invoke(p)
                         }
                     },
                     cancelled = { !isActive },
                 )
-                job = SliceJob.Running(1f, "Menyiapkan pratinjau 3D…")
+                Snapshot.withMutableSnapshot { state.update(SliceProgress(1f, SliceStage.PREVIEW)) }
                 val paths = Geometry.toolpaths(result)
                 withContext(Dispatchers.Main) {
                     previewLayer = (result.preview.size - 1).coerceAtLeast(0)

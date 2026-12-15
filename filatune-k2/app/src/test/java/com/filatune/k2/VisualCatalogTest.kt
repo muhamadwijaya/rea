@@ -26,7 +26,7 @@ import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.Visual
-import com.filatune.k2.ui.theme.Graphite950
+import com.filatune.k2.ui.theme.Navy950
 import com.filatune.k2.ui.visual.VisualPainter
 import java.io.File
 import org.junit.Rule
@@ -91,7 +91,7 @@ class VisualCatalogTest {
                             Text(label, color = Color.White, fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(0.1f, 0.42f, 0.8f).forEach { t ->
-                                    Canvas(Modifier.size(336.dp, 170.dp).background(Graphite950)) {
+                                    Canvas(Modifier.size(336.dp, 170.dp).background(Navy950)) {
                                         with(painter) { draw(v, t) }
                                     }
                                 }

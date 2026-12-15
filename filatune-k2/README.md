@@ -8,8 +8,11 @@ Versi 1.3 menambahkan **viewer 3D GPU** (putar 360°, zoom, geser), **pemetaan s
 cadangan spool holder, dan **kamera printer**. Versi 1.3.1 menambahkan **putar model X/Y/Z**
 (rebahkan otomatis, balik 180°), **suhu yang bisa diatur sendiri** di atas preset filamen, kartu pilihan
 sumber filamen, serta perbaikan kamera (tidak lagi force close, mode kompatibilitas bila video hitam,
-nyala otomatis saat printer tersambung). Profil, panduan, dan slicer bekerja offline; jaringan
-hanya dipakai untuk printer di LAN.
+nyala otomatis saat printer tersambung). Versi 1.4.0 memakai **logo & warna SHARX 3D Printing**
+(latar navy, tombol hijau, tombol batal/stop merah menyala, ikon peluncur baru), menambahkan
+**pilihan support lengkap** (Normal/Tree, gaya, sudut, pola, jarak, antarmuka, cabang tree, raft), dan
+**animasi progres slicing** yang menggambar model layer demi layer tanpa membuat layar tersendat.
+Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
 > menunjukkan kompatibilitas.
@@ -63,9 +66,22 @@ Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
 - G-code Klipper untuk K2 Pro: header `HEADER_BLOCK`, `START_PRINT EXTRUDER_TEMP=… BED_TEMP=… CHAMBER_TEMP=…`,
   garis purge seperti profil mesin K2 Pro, `;TYPE:` per fitur, `SET_PRINT_STATS_INFO`, dan `END_PRINT`.
   G-code selalu memakai alat `T0` seperti profil resmi; slot CFS fisik dipilih saat mulai cetak.
-- Support normal otomatis (ambang 30°, jarak Z atas, lapisan antarmuka, opsi hanya dari plat), brim otomatis, skirt.
+- Support otomatis dengan pilihan ala Creality Print:
+  - **Type**: Tanpa support, Normal (auto), Tree (auto). **Style**: Grid, Snug, Tree Slim, Tree Strong, Tree Hybrid.
+  - **Threshold angle** 10–80°, **On build plate only**, **Remove small overhangs**, **Don't support bridges** (bentang ≤ 10 mm).
+  - **Base pattern**: Rectilinear, Rectilinear grid, Zig-zag, Gyroid, Concentric, Hollow; spacing, sudut pola,
+    **support wall loops**, **normal support expansion**.
+  - **Top/Bottom Z distance**, **XY distance**, **top/bottom interface layers**, pola antarmuka (Rectilinear,
+    interlaced, Grid, Concentric) dan **interface spacing**; nilai kosong ikut profil filamen.
+  - **Tree**: branch angle, branch distance, branch diameter, tip diameter (cabang menyatu ke batang, menghindari model).
+  - **Raft** 0–6 layer dengan raft expansion (model diangkat setinggi raft + jarak kontak), brim, skirt.
+  Semua pilihan tercatat di header G-code (`support_type`, `support_style`, `raft_layers`, dst.).
+- Slicing berjalan di thread latar berprioritas rendah; progres (maks. 20×/detik) hanya menggambar ulang
+  kartu progres, bukan seluruh layar. Kartu progres menampilkan tumpukan layer isometrik yang "dibangun",
+  garis pindai & nozzle di layer yang sedang diproses, langkah tahap, persen, waktu, dan tombol batal merah.
 
-Batasan: dinding Classic (tanpa Arachne), support normal (bukan tree), tanpa seam scarf, fuzzy skin,
+Batasan: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual / Organic),
+tree support berupa cabang lurus yang lebih sederhana dari Creality Print, tanpa seam scarf, fuzzy skin,
 prime tower, atau multi-warna. Untuk model rumit gunakan Creality Print di PC dengan setting dari aplikasi.
 
 ## Sambungan printer
@@ -99,16 +115,18 @@ app/src/main/java/com/filatune/k2/
 │   ├── model/          # K2Pro (batas mesin), Filament, ResultOption, ProfileValues, InfillPattern, Visual
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, TempPrefs (suhu kustom), sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
-│   ├── slicer/         # MeshReader, Orientation (putar X/Y/Z, rebahkan), Contours, Fill, Slicer, GcodeWriter
+│   ├── slicer/         # MeshReader, Orientation (putar X/Y/Z, rebahkan), Contours, Fill, Slicer (support normal/tree, raft), GcodeWriter
 │   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
 │       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
     ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
     ├── settings/       # UserTemps & TemperaturePanel (suhu kustom per filamen)
-    ├── slicer/         # SlicerViewModel, tampilan layer 2D
+    ├── slicer/         # SlicerViewModel, SupportPanel (pilihan support & raft), SliceProgressCard (animasi progres), tampilan layer 2D
     ├── printer/        # PrinterViewModel, panel koneksi LAN, panel CFS, kamera (CameraController, CameraPanel)
-    ├── theme/  components/  screens/  navigation/
+    ├── theme/          # Warna SHARX 3D Printing (navy, hijau, merah stop)
+    ├── components/     # SharxLogo, StopButton, Panel, dll.
+    ├── screens/  navigation/
 ```
 
 ## Build & uji
@@ -136,7 +154,9 @@ memeriksa format sinyal WebRTC, pembacaan MJPEG (dengan/tanpa Content-Length, fr
 kamera, urutan cadangan, sambung ulang, nyala otomatis, dan bahwa respons dibaca di luar thread pemanggil.
 `OrientationTest` memeriksa putar X/Y/Z, balik, rebahkan otomatis, arah normal, dan bahwa viewer menempatkan
 model persis sama dengan mesh yang di-slice. `TemperatureOverrideTest` memeriksa suhu kustom sampai ke
-G-code. Semua memakai printer/kamera simulasi, bukan perangkat asli.
+G-code. `SupportOptionsTest` memeriksa bahwa setiap tipe, gaya, pola, dan antarmuka support menghasilkan
+jalur; tree memakai jejak plat jauh lebih kecil dari normal; ambang sudut, "hanya di plat", "jangan support
+jembatan", dan raft benar-benar mengubah G-code; serta progres melewati semua tahap dan bisa dibatalkan. Semua memakai printer/kamera simulasi, bukan perangkat asli.
 
 ## Sumber
 

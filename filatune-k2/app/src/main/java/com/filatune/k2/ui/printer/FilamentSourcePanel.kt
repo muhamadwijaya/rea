@@ -60,9 +60,9 @@ import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.SpoolIcon
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite600
-import com.filatune.k2.ui.theme.Graphite800
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy600
+import com.filatune.k2.ui.theme.Navy800
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -186,7 +186,7 @@ fun FilamentSourceContent(
                     color = TextMid,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Graphite800).padding(6.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Navy800).padding(6.dp),
                 )
             }
         }
@@ -230,13 +230,13 @@ private fun OptionCard(
             .fillMaxWidth()
             .padding(bottom = 6.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Violet.copy(alpha = 0.16f) else Graphite800)
-            .border(if (selected) 2.dp else 1.dp, if (selected) Violet else Graphite600, RoundedCornerShape(10.dp))
+            .background(if (selected) Violet.copy(alpha = 0.16f) else Navy800)
+            .border(if (selected) 2.dp else 1.dp, if (selected) Violet else Navy600, RoundedCornerShape(10.dp))
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(Graphite600.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) { leading() }
+        Box(Modifier.size(28.dp).clip(CircleShape).background(Navy600.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) { leading() }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,14 +305,14 @@ private fun SlotCard(s: CfsSlot, chosen: Boolean, used: Boolean, filament: Filam
     val border = when {
         chosen -> Violet
         match -> Mint.copy(alpha = 0.7f)
-        else -> Graphite600
+        else -> Navy600
     }
     val desc = "Slot ${s.label}, ${if (unknown) "isi belum terbaca" else s.content}" + (if (match) ", cocok dengan profil" else "") +
         (if (used) ", akan dipakai" else "") + (if (s.selected == true) ", sedang aktif di printer" else "")
     Column(
         modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (chosen) Violet.copy(alpha = 0.16f) else Graphite800)
+            .background(if (chosen) Violet.copy(alpha = 0.16f) else Navy800)
             .border(if (chosen) 2.dp else 1.dp, border, RoundedCornerShape(10.dp))
             .clickable(enabled = s.loaded || unknown, role = Role.RadioButton, onClick = onClick)
             .semantics {
@@ -327,7 +327,7 @@ private fun SlotCard(s: CfsSlot, chosen: Boolean, used: Boolean, filament: Filam
                 .size(22.dp)
                 .clip(CircleShape)
                 .background(if (s.loaded) parseColor(s.color) ?: Color(0xFF9CA3AF) else Color.Transparent)
-                .border(1.dp, if (s.loaded) Color.White.copy(alpha = 0.35f) else if (unknown) Violet.copy(alpha = 0.6f) else Graphite600, CircleShape),
+                .border(1.dp, if (s.loaded) Color.White.copy(alpha = 0.35f) else if (unknown) Violet.copy(alpha = 0.6f) else Navy600, CircleShape),
         )
         Spacer(Modifier.height(3.dp))
         Text(s.label, color = if (s.loaded || unknown) TextHigh else TextLow, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -343,7 +343,7 @@ private fun SlotCard(s: CfsSlot, chosen: Boolean, used: Boolean, filament: Filam
             overflow = TextOverflow.Ellipsis,
         )
         s.percent?.let { Text("$it%", color = TextLow, fontSize = 10.sp) }
-        if (s.selected == true) Text("aktif", color = Cyan, fontSize = 10.sp)
+        if (s.selected == true) Text("aktif", color = SharxGreen, fontSize = 10.sp)
         if (used) {
             Spacer(Modifier.height(2.dp))
             UsedBadge("dipakai")

@@ -313,7 +313,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         )
     }
 
-    fun header(st: SliceStats, firstLayer: DoubleArray, model: String): String {
+    fun header(st: SliceStats, firstLayer: DoubleArray, model: String, extra: List<String> = emptyList()): String {
         val p = s.profile
         val chamberHeat = p.chamberTemp > K2Pro.CHAMBER_FAN_ONLY_MAX
         return buildString {
@@ -331,6 +331,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             append("; layer_height = ").append(num(p.layerHeight, 3)).append('\n')
             append("; initial_layer_height = ").append(num(p.firstLayerHeight, 3)).append('\n')
             append("; sparse_infill_density = ").append(s.infillPercentOverride ?: p.infillPercent).append("%\n")
+            for (line in extra) append("; ").append(line).append('\n')
             append("; SET PRINT AREA MIN AND MAX COORDINATES TO ENABLE ADAPTIVE PROBING\n")
             if (firstLayer[0] <= firstLayer[2]) {
                 append("; MINX = ").append(num(firstLayer[0], 2)).append('\n')

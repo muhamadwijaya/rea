@@ -37,9 +37,9 @@ import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -67,15 +67,15 @@ fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
             Surface(
                 Modifier.fillMaxWidth().clickable { onGuide(id) },
                 shape = RoundedCornerShape(14.dp),
-                color = Graphite800,
-                border = BorderStroke(1.dp, Graphite700),
+                color = Navy800,
+                border = BorderStroke(1.dp, Navy700),
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title, color = TextHigh, fontWeight = FontWeight.SemiBold)
                         Text(subtitle, color = TextMid, fontSize = 12.sp)
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Cyan)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = SharxGreen)
                 }
             }
         }
@@ -105,7 +105,7 @@ fun GuideDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit) {
             item { Text(guide.subtitle, color = TextMid, style = MaterialTheme.typography.bodyMedium) }
             items(guide.sections) { section ->
                 Panel {
-                    Text(section.heading, color = Cyan, style = MaterialTheme.typography.titleSmall)
+                    Text(section.heading, color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(4.dp))
                     section.items.forEachIndexed { i, item -> Bullet(item, if (section.numbered) i + 1 else null) }
                     if (section.note.isNotEmpty()) Text(section.note, color = TextLow, fontSize = 12.sp)
@@ -146,9 +146,9 @@ fun DryingScreen(padding: PaddingValues, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(4.dp))
                     Row {
-                        Text(d.tempLabel, color = Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(d.tempLabel, color = SharxGreen, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Spacer(Modifier.width(16.dp))
-                        Text(d.hoursLabel, color = Cyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(d.hoursLabel, color = SharxGreen, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                     if (d.note.isNotEmpty()) Text(d.note, color = TextMid, fontSize = 12.sp)
                     Text(names.joinToString(), color = TextLow, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))

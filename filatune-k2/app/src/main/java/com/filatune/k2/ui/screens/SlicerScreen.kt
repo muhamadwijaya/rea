@@ -86,10 +86,11 @@ import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.Slicer
-import com.filatune.k2.backend.slicer.SupportMode
 import com.filatune.k2.ui.components.Bullet
 import com.filatune.k2.ui.components.KeyValue
 import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.components.StopTextButton
+import com.filatune.k2.ui.components.chipColors
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.components.StatTile
@@ -101,6 +102,8 @@ import com.filatune.k2.ui.printer.busy
 import com.filatune.k2.ui.slicer.LayerView2D
 import com.filatune.k2.ui.slicer.LoadedModel
 import com.filatune.k2.ui.slicer.SliceJob
+import com.filatune.k2.ui.slicer.SliceProgressCard
+import com.filatune.k2.ui.slicer.SupportPanel
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import com.filatune.k2.ui.slicer.featureColor
 import com.filatune.k2.ui.viewer.FullscreenViewer
@@ -110,9 +113,9 @@ import com.filatune.k2.ui.viewer.ViewerPlaceholder
 import com.filatune.k2.ui.settings.TemperatureEditor
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -195,8 +198,8 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
-    Panel(accent = Cyan) {
-        Text("1 · Model", color = Cyan, style = MaterialTheme.typography.titleSmall)
+    Panel(accent = SharxGreen) {
+        Text("1 · Model", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         Button(onClick = onOpen, modifier = Modifier.fillMaxWidth(), enabled = !vm.loadingModel) {
             Icon(Icons.Filled.Add, contentDescription = null)
@@ -211,13 +214,13 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
                     selected = vm.model?.source == "Contoh: ${s.label}",
                     onClick = { vm.loadSample(s.id) },
                     label = { Text(s.label) },
-                    colors = chipColors(Cyan),
+                    colors = chipColors(SharxGreen),
                 )
             }
         }
         if (vm.loadingModel) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                CircularProgressIndicator(Modifier.size(20.dp), color = Cyan, strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(20.dp), color = SharxGreen, strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Membaca model…", color = TextMid)
             }
@@ -293,7 +296,7 @@ private fun ModelControls(vm: SlicerViewModel, maxScale: Double, fits: Boolean) 
                 onValueChange = { vm.scalePercent = (it / 5).roundToInt() * 5.0 },
                 valueRange = 10f..400f,
                 modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
+                colors = SliderDefaults.colors(thumbColor = SharxGreen, activeTrackColor = SharxGreen),
             )
             Text("${vm.scalePercent.roundToInt()}%", color = if (fits) TextHigh else Coral, modifier = Modifier.width(52.dp), fontWeight = FontWeight.SemiBold)
         }
@@ -322,7 +325,7 @@ private fun OrientationControls(vm: SlicerViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = vm::layFlat, enabled = !vm.orienting, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             if (vm.orienting) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Cyan)
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = SharxGreen)
                 Spacer(Modifier.width(6.dp))
             }
             Text("Rebahkan otomatis", fontSize = 13.sp)
@@ -332,7 +335,7 @@ private fun OrientationControls(vm: SlicerViewModel) {
     }
     AxisRow(vm, Axis.X, "Putar X", Coral)
     AxisRow(vm, Axis.Y, "Putar Y", Mint)
-    AxisRow(vm, Axis.Z, "Putar Z", Cyan)
+    AxisRow(vm, Axis.Z, "Putar Z", SharxGreen)
     Text(
         "X & Y merebahkan / menegakkan model, Z memutar di atas plat. Model selalu diturunkan sampai menempel ke plat. " +
             "\"Rebahkan otomatis\" menaruh sisi datar terluas di plat (cetak lebih stabil, support lebih sedikit).",
@@ -385,7 +388,7 @@ private fun ProfilePanel(vm: SlicerViewModel, profile: ProfileResult, onPickFila
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Graphite800)
+                .background(Navy800)
                 .clickable(onClickLabel = "Ganti filamen", onClick = onPickFilament)
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -407,7 +410,7 @@ private fun ProfilePanel(vm: SlicerViewModel, profile: ProfileResult, onPickFila
                     selected = n == vm.nozzle,
                     onClick = { vm.nozzle = n },
                     label = { Text(nozzleLabel(n) + if (ok) "" else " ✕") },
-                    colors = chipColors(Cyan),
+                    colors = chipColors(SharxGreen),
                 )
             }
         }
@@ -429,11 +432,11 @@ private fun ProfilePanel(vm: SlicerViewModel, profile: ProfileResult, onPickFila
                 TextButton(onClick = { editTemps = !editTemps }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
                     Text(
                         if (editTemps) "Tutup pengaturan suhu" else if (profile.values.customTemps) "Atur suhu (kustom aktif)…" else "Atur suhu sendiri…",
-                        color = Coral,
+                        color = SharxGreen,
                     )
                 }
                 if (editTemps) {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Graphite800).padding(10.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Navy800).padding(10.dp)) {
                         TemperatureEditor(profile.values)
                     }
                 }
@@ -464,24 +467,10 @@ private fun ProfileSummary(v: ProfileValues) {
 private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
     val v = (profile as? ProfileResult.Ready)?.values
     Panel {
-        Text("3 · Opsi slicing", color = Cyan, style = MaterialTheme.typography.titleSmall)
+        Text("3 · Opsi slicing", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(4.dp))
-        Text("Support", color = TextMid, fontSize = 12.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SupportMode.entries.forEach { s ->
-                FilterChip(selected = vm.support == s, onClick = { vm.support = s }, label = { Text(s.label) }, colors = chipColors(Mint))
-            }
-        }
-        if (vm.support == SupportMode.NORMAL) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Hanya bertumpu di plat", color = TextHigh, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = vm.supportOnPlate,
-                    onCheckedChange = { vm.supportOnPlate = it },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Mint, checkedTrackColor = Mint.copy(alpha = 0.4f)),
-                )
-            }
-        }
+        SupportPanel(vm.support, v?.support) { vm.support = it }
+        Spacer(Modifier.height(4.dp))
         Text("Brim", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             BrimMode.entries.forEach { b ->
@@ -527,22 +516,12 @@ private fun SliceControls(vm: SlicerViewModel, profile: ProfileResult) {
     val job = vm.job
     val ready = profile is ProfileResult.Ready && vm.model != null && vm.scalePercent <= vm.maxScale() + 1e-6
     when (job) {
-        is SliceJob.Running -> Panel(accent = Cyan) {
-            Text("Slicing…", color = Cyan, style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth(), color = Cyan, trackColor = Graphite700)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${(job.progress * 100).roundToInt()}% · ${job.stage}", color = TextMid, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { vm.cancelSlice() }) { Text("Batal", color = Coral) }
-            }
-        }
+        is SliceJob.Running -> SliceProgressCard(job.progress, onCancel = { vm.cancelSlice() })
         else -> Column {
             Button(
                 onClick = { vm.slice() },
                 enabled = ready,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color(0xFF2A1D00)),
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
@@ -568,7 +547,7 @@ private fun ResultPanel(r: SliceResult, stale: Boolean) {
         if (stale) Text("Setting atau model berubah sejak slicing ini. Tekan \"Slice ulang\" agar G-code sesuai.", color = Amber, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(durationText(st.printSeconds), "Perkiraan waktu", Cyan, Modifier.weight(1f))
+            StatTile(durationText(st.printSeconds), "Perkiraan waktu", SharxGreen, Modifier.weight(1f))
             StatTile("${fmt1(st.filamentGrams)} g", "Filamen", Amber, Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
@@ -600,10 +579,10 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     val description = "Pratinjau 3D jalur cetak sampai layer ${vm.previewLayer + 1}, bisa diputar 360 derajat"
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pratinjau jalur", color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            FilterChip(selected = vm.preview3D, onClick = { vm.preview3D = true }, label = { Text("3D") }, colors = chipColors(Cyan))
+            Text("Pratinjau jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            FilterChip(selected = vm.preview3D, onClick = { vm.preview3D = true }, label = { Text("3D") }, colors = chipColors(SharxGreen))
             Spacer(Modifier.width(6.dp))
-            FilterChip(selected = !vm.preview3D, onClick = { vm.preview3D = false }, label = { Text("Per layer") }, colors = chipColors(Cyan))
+            FilterChip(selected = !vm.preview3D, onClick = { vm.preview3D = false }, label = { Text("Per layer") }, colors = chipColors(SharxGreen))
         }
         val box = Modifier.fillMaxWidth().height(320.dp)
         when {
@@ -630,7 +609,7 @@ private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolea
                 onValueChange = { vm.previewLayer = it.roundToInt() },
                 valueRange = 0f..r.preview.lastIndex.toFloat(),
                 modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
+                colors = SliderDefaults.colors(thumbColor = SharxGreen, activeTrackColor = SharxGreen),
             )
             TextButton(onClick = { vm.previewLayer = (layer + 1).coerceAtMost(r.preview.lastIndex) }, enabled = layer < r.preview.lastIndex) { Text("+") }
         }
@@ -646,7 +625,7 @@ private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolea
                 Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.hiddenFeatures = if (off) vm.hiddenFeatures - f else vm.hiddenFeatures + f }.padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (off) Graphite700 else featureColor(f)))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (off) Navy700 else featureColor(f)))
                 Text(
                     " ${f.label} ${fmt1((r.stats.featureMm[f] ?: 0.0) / 1000)} m",
                     color = if (off) TextLow else TextHigh,
@@ -661,8 +640,8 @@ private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolea
 private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filament: Filament, onSave: () -> Unit, onSend: () -> Unit) {
     val status by printer.status.collectAsState()
     val transfer = printer.transfer
-    Panel(accent = Cyan) {
-        Text("4 · Simpan atau cetak", color = Cyan, style = MaterialTheme.typography.titleSmall)
+    Panel(accent = SharxGreen) {
+        Text("4 · Simpan atau cetak", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
         FilamentSourcePicker(printer, filament)
         Spacer(Modifier.height(10.dp))
@@ -689,17 +668,17 @@ private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filamen
         when (transfer) {
             is Transfer.Preparing -> {
                 Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Graphite700)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Navy700)
                 Text(transfer.message, color = TextMid, fontSize = 12.sp)
             }
             is Transfer.Uploading -> {
                 Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth(), color = Cyan, trackColor = Graphite700)
+                LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy700)
                 Text("Mengunggah ${transfer.name}… ${(transfer.progress * 100).roundToInt()}%", color = TextMid, fontSize = 12.sp)
             }
             is Transfer.Starting -> {
                 Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Amber, trackColor = Graphite700)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Amber, trackColor = Navy700)
                 Text("Memulai cetak ${transfer.name}… menunggu konfirmasi printer", color = TextMid, fontSize = 12.sp)
             }
             is Transfer.Finished -> {
@@ -761,7 +740,7 @@ private fun SendDialog(result: SliceResult, vm: SlicerViewModel, printer: Printe
         dismissButton = {
             Row {
                 if (printer.hostValid) TextButton(onClick = { printer.send(result.gcode, result.fileName, print = false); onDismiss() }) { Text("Unggah saja") }
-                TextButton(onClick = onDismiss) { Text("Batal") }
+                StopTextButton("Batal", onClick = onDismiss)
             }
         },
     )
@@ -775,7 +754,8 @@ private fun LimitsPanel() {
             Spacer(Modifier.width(6.dp))
             Text("Batasan slicer internal", color = Amber, style = MaterialTheme.typography.titleSmall)
         }
-        Bullet("Slicer ponsel ini dasar: dinding Classic (tanpa Arachne), support normal (bukan tree), tanpa seam scarf, fuzzy skin, atau multi-warna.", color = Amber)
+        Bullet("Slicer ponsel ini dasar: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual/Organic), tanpa seam scarf, fuzzy skin, atau multi-warna.", color = Amber)
+        Bullet("Tree support versi ponsel memakai cabang lurus yang menyatu ke batang; bentuknya lebih sederhana dari tree/organic Creality Print. Cek pratinjau sebelum cetak.", color = Amber)
         Bullet("Pola infill yang belum didukung dipetakan ke pola terdekat dan dicatat di hasil slicing.", color = Amber)
         Bullet("Untuk model rumit atau multi-warna CFS, gunakan Creality Print di PC dengan setting dari tab Filamen.", color = Amber)
         Bullet("Selalu pantau layer pertama. Hasil belum diverifikasi pada setiap model dan printer fisik.", color = Amber)
@@ -811,7 +791,7 @@ private fun FilamentPicker(current: String, onDismiss: () -> Unit, onPick: (Stri
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (f.id == current) Cyan.copy(alpha = 0.12f) else Color.Transparent)
+                                .background(if (f.id == current) SharxGreen.copy(alpha = 0.12f) else Color.Transparent)
                                 .clickable { onPick(f.id) }
                                 .padding(vertical = 10.dp, horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -847,12 +827,6 @@ private fun WarningRow(text: String, color: Color = Amber) {
 }
 
 @Composable
-private fun chipColors(accent: Color) = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = accent.copy(alpha = 0.22f),
-    selectedLabelColor = accent,
-    labelColor = TextHigh,
-)
-
 private fun fmt1(x: Double) = "%.1f".format(java.util.Locale.US, x)
 
 internal fun durationText(sec: Double): String {
@@ -867,7 +841,7 @@ internal fun durationText(sec: Double): String {
 
 /** Status ringkas printer untuk layar lain. */
 internal fun stateColor(s: PrintState) = when (s) {
-    PrintState.PRINTING, PrintState.STARTING -> Cyan
+    PrintState.PRINTING, PrintState.STARTING -> SharxGreen
     PrintState.PAUSED, PrintState.BUSY, PrintState.CONNECTING -> Amber
     PrintState.FINISHED, PrintState.IDLE -> Mint
     PrintState.ERROR, PrintState.STOPPED -> Coral

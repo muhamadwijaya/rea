@@ -92,11 +92,12 @@ import com.filatune.k2.backend.printer.camera.MjpegReader
 import com.filatune.k2.backend.printer.camera.openMjpeg
 import com.filatune.k2.ui.components.FullscreenIcon
 import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.components.StopButton
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.VideoCamIcon
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
+import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -128,11 +129,11 @@ fun CameraPanel(vm: PrinterViewModel) {
 @Composable
 fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onLight: ((Boolean) -> Unit)? = null) {
     val state = cam.state
-    Panel(accent = Cyan) {
+    Panel(accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(VideoCamIcon, contentDescription = null, tint = Cyan, modifier = Modifier.size(20.dp))
+            Icon(VideoCamIcon, contentDescription = null, tint = SharxGreen, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Kamera printer", color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("Kamera printer", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             when (state) {
                 CameraState.Off -> Pill("Mati", TextLow)
                 is CameraState.Probing -> Pill("Mencari", Amber)
@@ -187,7 +188,7 @@ fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onL
         Spacer(Modifier.height(6.dp))
         Text("Sumber video", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cyan.copy(alpha = 0.22f), selectedLabelColor = Cyan, labelColor = TextHigh)
+            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
             CameraMode.entries.forEach { m ->
                 FilterChip(selected = cam.mode == m, onClick = { cam.chooseMode(m, host) }, label = { Text(m.label) }, colors = colors)
             }
@@ -201,7 +202,7 @@ fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onL
                 Text(if (state is CameraState.Failed) "Coba lagi" else "Nyalakan kamera")
             }
         } else {
-            OutlinedButton(onClick = { cam.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Matikan kamera") }
+            StopButton("Matikan kamera", onClick = { cam.stop() }, modifier = Modifier.fillMaxWidth())
         }
         SwitchRow("Nyala otomatis", "Kamera langsung menyala saat printer tersambung", cam.autoStart) { cam.chooseAutoStart(it) }
         SwitchRow(
@@ -252,7 +253,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Cyan, checkedTrackColor = Cyan.copy(alpha = 0.4f)),
+            colors = SwitchDefaults.colors(checkedThumbColor = SharxGreen, checkedTrackColor = SharxGreen.copy(alpha = 0.4f)),
         )
     }
 }
@@ -266,7 +267,7 @@ private fun CameraSurface(cam: CameraController, modifier: Modifier, detectCompa
         when (val s = cam.state) {
             CameraState.Off -> Text("Kamera mati", color = TextLow, fontSize = 13.sp)
             is CameraState.Probing -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = Cyan)
+                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = SharxGreen)
                 Spacer(Modifier.height(8.dp))
                 Text(s.message, color = TextMid, fontSize = 12.sp)
             }
@@ -550,7 +551,7 @@ private fun MjpegView(endpoint: CameraEndpoint.Mjpeg, cam: CameraController, ses
     val f = frame
     if (f == null) {
         Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = Cyan)
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = SharxGreen)
         }
     } else {
         // seq dibaca agar setiap frame baru menggambar ulang walau objek bitmap dipakai ulang.

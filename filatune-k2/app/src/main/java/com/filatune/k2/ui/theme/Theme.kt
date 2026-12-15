@@ -13,14 +13,26 @@ import com.filatune.k2.backend.model.FilamentCategory
 import com.filatune.k2.backend.model.Origin
 import com.filatune.k2.backend.model.Severity
 
-val Graphite950 = Color(0xFF0B0F14)
-val Graphite900 = Color(0xFF11161D)
-val Graphite850 = Color(0xFF161D26)
-val Graphite800 = Color(0xFF1C2531)
-val Graphite700 = Color(0xFF263241)
-val Graphite600 = Color(0xFF334255)
+// Warna merek SHARX 3D Printing, diambil langsung dari logo.
+val SharxNavy = Color(0xFF04101F)
+val SharxGreen = Color(0xFF98F92A)
+val SharxGreenDeep = Color(0xFF3C6A10)
+val OnSharxGreen = SharxNavy
+
+/** Merah menyala khusus tombol batal/stop, agar aksi menghentikan langsung terbaca. */
+val StopRed = Color(0xFFFF1E3C)
+val OnStopRed = Color.White
+
+// Permukaan gelap bernuansa navy logo; 950 = latar logo persis.
+val Navy950 = SharxNavy
+val Navy900 = Color(0xFF07182B)
+val Navy850 = Color(0xFF0B1F36)
+val Navy800 = Color(0xFF102741)
+val Navy700 = Color(0xFF18334F)
+val Navy600 = Color(0xFF254665)
+
+// Warna data (kategori, asal nilai, tingkat peringatan, visual setting) — bukan warna tombol.
 val Cyan = Color(0xFF22D3EE)
-val CyanDeep = Color(0xFF0E7490)
 val Amber = Color(0xFFFBBF24)
 val Coral = Color(0xFFF87171)
 val Mint = Color(0xFF4ADE80)
@@ -58,27 +70,27 @@ fun categoryColor(category: FilamentCategory) = when (category) {
 }
 
 private val Scheme = darkColorScheme(
-    primary = Cyan,
-    onPrimary = Color(0xFF002A33),
-    primaryContainer = CyanDeep,
+    primary = SharxGreen,
+    onPrimary = OnSharxGreen,
+    primaryContainer = SharxGreenDeep,
     onPrimaryContainer = TextHigh,
     secondary = Amber,
     onSecondary = Color(0xFF2A1D00),
     tertiary = Mint,
     error = Coral,
-    background = Graphite950,
+    background = Navy950,
     onBackground = TextHigh,
-    surface = Graphite900,
+    surface = Navy900,
     onSurface = TextHigh,
-    surfaceVariant = Graphite800,
+    surfaceVariant = Navy800,
     onSurfaceVariant = TextMid,
-    surfaceContainer = Graphite850,
-    surfaceContainerHigh = Graphite800,
-    surfaceContainerHighest = Graphite700,
-    surfaceContainerLow = Graphite900,
-    surfaceContainerLowest = Graphite950,
-    outline = Graphite600,
-    outlineVariant = Graphite700,
+    surfaceContainer = Navy850,
+    surfaceContainerHigh = Navy800,
+    surfaceContainerHighest = Navy700,
+    surfaceContainerLow = Navy900,
+    surfaceContainerLowest = Navy950,
+    outline = Navy600,
+    outlineVariant = Navy700,
 )
 
 private val Type = Typography().let { t ->

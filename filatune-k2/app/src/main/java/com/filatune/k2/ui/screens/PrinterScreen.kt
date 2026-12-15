@@ -34,7 +34,7 @@ import com.filatune.k2.ui.printer.PrinterLanPanel
 import com.filatune.k2.ui.printer.PrinterSafetyNote
 import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.Cyan
+import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
@@ -57,13 +57,13 @@ fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: F
         item { PrinterSafetyNote() }
         items(K2Pro.specs.groupBy { it.group }.toList()) { (group, specs) ->
             Panel {
-                Text(group, color = Cyan, style = MaterialTheme.typography.titleSmall)
+                Text(group, color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                 specs.forEach { KeyValue(it.label, it.value) }
             }
         }
         item {
             Panel {
-                Text("Cara aplikasi menghitung", color = Cyan, style = MaterialTheme.typography.titleSmall)
+                Text("Cara aplikasi menghitung", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                 Bullet("Nilai dasar per filamen (suhu, PA, MVS, flow, kipas, retraksi) berlaku untuk nozzle 0.4 mm profil Standar.")
                 Bullet("Opsi hasil mengatur tinggi layer, dinding, atap/alas, infill, kecepatan, akselerasi, suhu, dan kipas.")
                 Bullet("Kecepatan setiap fitur dibatasi MVS: kecepatan ≤ MVS ÷ (tinggi layer × lebar garis). Dinding luar & permukaan atas memakai 80% MVS.")
@@ -83,11 +83,11 @@ fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: F
         }
         item {
             Panel {
-                Text("Sumber data", color = Cyan, style = MaterialTheme.typography.titleSmall)
+                Text("Sumber data", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                 Guides.sources.forEach { s ->
                     Text(
                         s.title,
-                        color = Cyan,
+                        color = SharxGreen,
                         textDecoration = TextDecoration.Underline,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(vertical = 5.dp).clickable { uri.openUri(s.url) },

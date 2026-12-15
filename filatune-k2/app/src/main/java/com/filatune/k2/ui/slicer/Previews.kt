@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.PreviewLayer
 import com.filatune.k2.backend.slicer.SliceResult
-import com.filatune.k2.ui.theme.Graphite950
+import com.filatune.k2.ui.theme.Navy950
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.viewer.ViewerColors
 import kotlin.math.max
@@ -60,7 +60,7 @@ fun LayerView2D(result: SliceResult, layer: Int, hidden: Set<Feature>, modifier:
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Graphite950)
+            .background(Navy950)
             .semantics { contentDescription = "Tampak atas layer ${layer + 1}" }
             .pointerInput(result) {
                 detectTransformGestures { _, pan, z, _ ->

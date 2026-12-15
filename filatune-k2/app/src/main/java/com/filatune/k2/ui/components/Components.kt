@@ -1,7 +1,7 @@
 package com.filatune.k2.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,22 +17,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.AnimatedVisibility
@@ -43,40 +44,72 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
+import com.filatune.k2.R
 import com.filatune.k2.backend.engine.SheetRow
 import com.filatune.k2.ui.visual.SettingVisual
 import com.filatune.k2.backend.model.Advice
 import com.filatune.k2.backend.model.Origin
 import com.filatune.k2.backend.model.Severity
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite600
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
-import com.filatune.k2.ui.theme.Graphite850
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy600
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
+import com.filatune.k2.ui.theme.Navy850
+import com.filatune.k2.ui.theme.OnStopRed
+import com.filatune.k2.ui.theme.StopRed
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 import com.filatune.k2.ui.theme.originColor
 import com.filatune.k2.ui.theme.severityColor
 
-/** Logo aplikasi: nozzle dengan lapisan cetak, digambar sama seperti ikon peluncur. */
+/** Logo SHARX 3D Printing (vektor hasil tracing dari logo pemilik). */
 @Composable
-fun AppLogo(size: Dp = 44.dp) {
-    Canvas(Modifier.size(size)) {
-        val s = this.size.minDimension
-        drawRoundRect(Graphite800, size = Size(s, s), cornerRadius = CornerRadius(s * 0.24f))
-        val body = Path().apply {
-            moveTo(s * 0.30f, s * 0.18f); lineTo(s * 0.70f, s * 0.18f); lineTo(s * 0.70f, s * 0.40f)
-            lineTo(s * 0.58f, s * 0.54f); lineTo(s * 0.42f, s * 0.54f); lineTo(s * 0.30f, s * 0.40f); close()
+fun SharxLogo(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.sharx_logo),
+        contentDescription = "SHARX 3D Printing",
+        modifier = modifier,
+        contentScale = ContentScale.Fit,
+    )
+}
+
+/** Warna chip pilihan dengan aksen [accent] (dipakai panel slicer & support). */
+@Composable
+fun chipColors(accent: Color) = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = accent.copy(alpha = 0.22f),
+    selectedLabelColor = accent,
+    labelColor = TextHigh,
+)
+
+/** Tombol batal/stop: merah menyala supaya aksi menghentikan tidak tertukar dengan tombol hijau. */
+@Composable
+fun StopButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = StopRed, contentColor = OnStopRed),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
         }
-        drawPath(body, Cyan)
-        drawRect(Graphite800, topLeft = Offset(s * 0.30f, s * 0.27f), size = Size(s * 0.40f, s * 0.035f))
-        val stroke = s * 0.055f
-        drawLine(Amber, Offset(s * 0.22f, s * 0.66f), Offset(s * 0.78f, s * 0.66f), stroke, StrokeCap.Round)
-        drawLine(Amber.copy(alpha = 0.75f), Offset(s * 0.26f, s * 0.75f), Offset(s * 0.74f, s * 0.75f), stroke, StrokeCap.Round)
-        drawLine(Amber.copy(alpha = 0.5f), Offset(s * 0.30f, s * 0.84f), Offset(s * 0.70f, s * 0.84f), stroke, StrokeCap.Round)
+        Text(text, fontWeight = FontWeight.Bold)
     }
+}
+
+/** Varian teks dari [StopButton], untuk tombol batal di dialog. */
+@Composable
+fun StopTextButton(text: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) { Text(text, color = StopRed, fontWeight = FontWeight.Bold) }
 }
 
 @Composable
@@ -84,8 +117,8 @@ fun Panel(modifier: Modifier = Modifier, accent: Color? = null, content: @Compos
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = Graphite850,
-        border = BorderStroke(1.dp, accent?.copy(alpha = 0.55f) ?: Graphite700),
+        color = Navy850,
+        border = BorderStroke(1.dp, accent?.copy(alpha = 0.55f) ?: Navy700),
     ) {
         Column(Modifier.padding(16.dp), content = content)
     }
@@ -120,7 +153,7 @@ fun Pill(text: String, color: Color, filled: Boolean = false) {
 
 @Composable
 fun StatTile(value: String, label: String, color: Color, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(14.dp), color = Graphite800, border = BorderStroke(1.dp, color.copy(alpha = 0.35f))) {
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = Navy800, border = BorderStroke(1.dp, color.copy(alpha = 0.35f))) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, color = color, fontWeight = FontWeight.Bold, fontSize = 18.sp, textAlign = TextAlign.Center, maxLines = 1)
             Text(label, color = TextMid, fontSize = 11.sp, textAlign = TextAlign.Center, lineHeight = 13.sp)
@@ -139,7 +172,7 @@ fun Rating(label: String, value: Int, color: Color) {
                     .height(8.dp)
                     .width(26.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(if (i < value) color else Graphite700),
+                    .background(if (i < value) color else Navy700),
             )
         }
     }
@@ -197,7 +230,7 @@ fun SettingRow(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (expanded) Cyan.copy(alpha = 0.07f) else Color.Transparent)
+                .background(if (expanded) SharxGreen.copy(alpha = 0.07f) else Color.Transparent)
                 .clickable(onClickLabel = "Lihat animasi & penjelasan", onClick = onToggle)
                 .padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.Top,
@@ -213,7 +246,7 @@ fun SettingRow(
                     color = when {
                         !row.active -> TextLow
                         row.origin == Origin.DEFAULT -> TextMid
-                        else -> Cyan
+                        else -> SharxGreen
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -231,7 +264,7 @@ fun SettingRow(
             Icon(
                 if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = null,
-                tint = if (expanded) Cyan else TextLow,
+                tint = if (expanded) SharxGreen else TextLow,
                 modifier = Modifier.padding(start = 2.dp).size(20.dp),
             )
         }
@@ -248,7 +281,7 @@ fun SettingRow(
                 extra?.invoke()
             }
         }
-        if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(Graphite700))
+        if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(Navy700))
     }
 }
 
@@ -266,7 +299,7 @@ fun OriginLegend() {
 }
 
 @Composable
-fun Bullet(text: String, index: Int? = null, color: Color = Cyan) {
+fun Bullet(text: String, index: Int? = null, color: Color = SharxGreen) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Box(Modifier.width(26.dp)) {
             if (index != null) {
@@ -281,5 +314,5 @@ fun Bullet(text: String, index: Int? = null, color: Color = Cyan) {
 
 @Composable
 fun Divider() {
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(Graphite600.copy(alpha = 0.6f)))
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(Navy600.copy(alpha = 0.6f)))
 }

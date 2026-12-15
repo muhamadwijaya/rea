@@ -9,14 +9,14 @@ import androidx.compose.ui.graphics.toArgb
 import com.filatune.k2.ui.navigation.AppNavHost
 import com.filatune.k2.ui.settings.UserTemps
 import com.filatune.k2.ui.theme.FilaTuneTheme
-import com.filatune.k2.ui.theme.Graphite900
-import com.filatune.k2.ui.theme.Graphite950
+import com.filatune.k2.ui.theme.Navy900
+import com.filatune.k2.ui.theme.Navy950
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Graphite950.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(Graphite900.toArgb()),
+            statusBarStyle = SystemBarStyle.dark(Navy950.toArgb()),
+            navigationBarStyle = SystemBarStyle.dark(Navy900.toArgb()),
         )
         super.onCreate(savedInstanceState)
         UserTemps.attach(this)

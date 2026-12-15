@@ -37,8 +37,8 @@ import com.filatune.k2.ui.components.LayersIcon
 import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite900
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy900
 import com.filatune.k2.ui.theme.TextMid
 
 private object Routes {
@@ -83,7 +83,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
             if (currentTab != null) {
-                NavigationBar(containerColor = Graphite900) {
+                NavigationBar(containerColor = Navy900) {
                     tabs.forEach { tab ->
                         NavigationBarItem(
                             selected = tab == currentTab,
@@ -91,9 +91,9 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                             icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(tab.label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Cyan,
-                                selectedTextColor = Cyan,
-                                indicatorColor = Cyan.copy(alpha = 0.16f),
+                                selectedIconColor = SharxGreen,
+                                selectedTextColor = SharxGreen,
+                                indicatorColor = SharxGreen.copy(alpha = 0.16f),
                                 unselectedIconColor = TextMid,
                                 unselectedTextColor = TextMid,
                             ),

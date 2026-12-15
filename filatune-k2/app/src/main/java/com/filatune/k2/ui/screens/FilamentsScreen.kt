@@ -56,9 +56,9 @@ import com.filatune.k2.backend.model.SupportStatus
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -93,7 +93,7 @@ fun FilamentsScreen(padding: PaddingValues, initialCategory: FilamentCategory?, 
             },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Graphite700),
+            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Navy700),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -104,7 +104,7 @@ fun FilamentsScreen(padding: PaddingValues, initialCategory: FilamentCategory?, 
                     selected = category == null,
                     onClick = { category = null },
                     label = { Text("Semua (${FilamentCatalog.all.size})") },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cyan.copy(alpha = 0.2f), selectedLabelColor = Cyan),
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.2f), selectedLabelColor = SharxGreen),
                 )
             }
             items(FilamentCategory.entries) { c ->
@@ -152,8 +152,8 @@ fun FilamentRow(f: Filament, onClick: () -> Unit) {
     Surface(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
-        color = Graphite800,
-        border = BorderStroke(1.dp, Graphite700),
+        color = Navy800,
+        border = BorderStroke(1.dp, Navy700),
     ) {
         Row(Modifier.heightIn(min = 76.dp)) {
             Box(Modifier.width(5.dp).fillMaxHeight().heightIn(min = 76.dp).background(color))
@@ -186,7 +186,7 @@ fun FilamentRow(f: Filament, onClick: () -> Unit) {
                         SupportStatus.LIMITED -> Pill(f.status.label, Amber, filled = true)
                         SupportStatus.NOT_SUPPORTED -> Pill(f.status.label, Coral, filled = true)
                     }
-                    Pill(f.cfs.label, Cyan)
+                    Pill(f.cfs.label, SharxGreen)
                 }
             }
         }

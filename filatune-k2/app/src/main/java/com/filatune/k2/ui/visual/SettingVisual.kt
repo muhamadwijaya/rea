@@ -55,10 +55,10 @@ import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite600
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
-import com.filatune.k2.ui.theme.Graphite950
+import com.filatune.k2.ui.theme.Navy600
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
+import com.filatune.k2.ui.theme.Navy950
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -102,7 +102,7 @@ fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modi
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(12.dp))
-            .background(Graphite950)
+            .background(Navy950)
             .semantics { contentDescription = description },
     ) {
         val t = raw - floor(raw)
@@ -214,7 +214,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
     private fun DrawScope.ratingDots(x: Float, y: Float, value: Int, color: Color) {
         val r = 3.5.dp.toPx()
         repeat(5) { i ->
-            drawCircle(if (i < value) color else Graphite600, r, Offset(x + r + i * 3.2f * r, y + r))
+            drawCircle(if (i < value) color else Navy600, r, Offset(x + r + i * 3.2f * r, y + r))
         }
     }
 
@@ -285,14 +285,14 @@ internal class VisualPainter(private val tm: TextMeasurer) {
     }
 
     private fun DrawScope.fanRotor(c: Offset, r: Float, angle: Float, color: Color = TextMid) {
-        drawCircle(Graphite700, r, c)
-        drawCircle(Graphite600, r, c, style = Stroke(2.dp.toPx()))
+        drawCircle(Navy700, r, c)
+        drawCircle(Navy600, r, c, style = Stroke(2.dp.toPx()))
         repeat(4) { k ->
             rotate(angle + k * 90f, pivot = c) {
                 drawOval(color.copy(alpha = 0.85f), Offset(c.x - r * 0.2f, c.y - r * 0.9f), Size(r * 0.4f, r * 0.78f))
             }
         }
-        drawCircle(Graphite600, r * 0.22f, c)
+        drawCircle(Navy600, r * 0.22f, c)
     }
 
     // ---------- Quality ----------
@@ -361,7 +361,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         // Nozzle dilihat dari atas: lubang (kuning) = diameter nozzle, garis keluar lebih lebar dari lubang.
         val nr = (n / 2 * px).toFloat()
         drawCircle(Brass.copy(alpha = 0.9f), nr * 1.6f, head, style = Stroke(nr * 0.6f))
-        drawCircle(Graphite950, nr, head)
+        drawCircle(Navy950, nr, head)
         drawCircle(Amber, nr, head, style = Stroke(1.5f * d))
         val y0 = top + lw / 2
         bracket(x1 + lw / 2 + 5 * d, y0 - lw / 2, y0 + lw / 2, Cyan)
@@ -459,7 +459,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val p = t * steps.size
         val cur = floor(p).toInt()
         val frac = p - cur
-        for (i in 0 until c) drawPath(loop(i), Graphite700, style = Stroke(lw * 0.9f))
+        for (i in 0 until c) drawPath(loop(i), Navy700, style = Stroke(lw * 0.9f))
         val inner = lw * c
         steps.forEachIndexed { si, step ->
             if (si > cur) return@forEachIndexed
@@ -508,7 +508,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         listOf(false, true).forEachIndexed { i, arachne ->
             val x0 = pad + i * (pw + pad)
             val selected = arachne == v.arachne
-            drawRoundRect(if (selected) Amber else Graphite600, Offset(x0, y0), Size(pw, ph), CornerRadius(10 * d), style = Stroke(if (selected) 2 * d else d))
+            drawRoundRect(if (selected) Amber else Navy600, Offset(x0, y0), Size(pw, ph), CornerRadius(10 * d), style = Stroke(if (selected) 2 * d else d))
             text((if (selected) "✓ " else "") + if (arachne) "Arachne" else "Classic", x0 + 4 * d, pad - 2 * d, if (selected) Amber else TextLow, 12.sp, bold = selected)
             val xa = x0 + 10 * d
             val xb = x0 + pw - 10 * d
@@ -517,7 +517,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
             val wedge = Path().apply {
                 moveTo(xa, cy - hh(xa)); lineTo(xb, cy - hh(xb)); lineTo(xb, cy + hh(xb)); lineTo(xa, cy + hh(xa)); close()
             }
-            drawPath(wedge, Graphite800)
+            drawPath(wedge, Navy800)
             val lw = ph * 0.14f
             val xr = xa + (xb - xa) * t
             val step = 2.5f * d
@@ -607,7 +607,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val s = min(size.height - 2 * pad, size.width * 0.5f)
         val left = pad
         val top = (size.height - s) / 2
-        drawRoundRect(Graphite800, Offset(left, top), Size(s, s), CornerRadius(8 * d))
+        drawRoundRect(Navy800, Offset(left, top), Size(s, s), CornerRadius(8 * d))
         val wall = 5 * d
         drawRoundRect(Cyan, Offset(left + wall / 2, top + wall / 2), Size(s - wall, s - wall), CornerRadius(7 * d), style = Stroke(wall * 0.8f))
         val inL = left + wall * 1.4f
@@ -629,7 +629,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val layerText = if (morph) "berubah tiap layer (3D)" else "layer ${layer + 1} dari 2"
         if (morph) {
             val bx = left + s + 8 * d
-            drawLine(Graphite600, Offset(bx, top + s), Offset(bx, top), 3 * d, StrokeCap.Round)
+            drawLine(Navy600, Offset(bx, top + s), Offset(bx, top), 3 * d, StrokeCap.Round)
             drawCircle(Amber, 4 * d, Offset(bx, top + s - s * t))
         }
         val x = left + s + 20 * d
@@ -668,7 +668,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val g = Offset(size.width * 0.79f, size.height * 0.56f)
         val frac = (mmPerSec / K2Pro.MAX_SPEED.toFloat()).coerceIn(0f, 1f)
         val stroke = Stroke(8 * d, cap = StrokeCap.Round)
-        drawArc(Graphite600, 180f, 180f, false, Offset(g.x - r, g.y - r), Size(2 * r, 2 * r), style = stroke)
+        drawArc(Navy600, 180f, 180f, false, Offset(g.x - r, g.y - r), Size(2 * r, 2 * r), style = stroke)
         val color = when {
             frac > 0.66f -> Coral
             frac > 0.33f -> Amber
@@ -706,7 +706,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val fill = Path().apply { addPath(curve); close() }
         drawPath(fill, Cyan.copy(alpha = 0.14f))
         drawPath(curve, Cyan, style = Stroke(2.5f * d, join = StrokeJoin.Round))
-        drawLine(Graphite600, Offset(gl, gb), Offset(gr, gb), 1.5f * d)
+        drawLine(Navy600, Offset(gl, gb), Offset(gr, gb), 1.5f * d)
         val tAcc = vt / a
         val tCruise = (length - 2 * ramp) / vt
         val total = 2 * tAcc + tCruise
@@ -721,7 +721,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         }
         drawCircle(Amber, 5 * d, Offset(gx(sPos), gy(vel)))
         val trackY = pad + 36 * d
-        drawLine(Graphite600, Offset(gl, trackY + 2 * d), Offset(gr, trackY + 2 * d), 2 * d)
+        drawLine(Navy600, Offset(gl, trackY + 2 * d), Offset(gr, trackY + 2 * d), 2 * d)
         nozzle(Offset(gx(sPos), trackY), 0.55f)
         text("$mmPerSec2 mm/s²", gl, pad - 2 * d, Cyan, 15.sp, bold = true)
         text("kecepatan ${vel.roundToInt()} mm/s", gr, pad, TextMid, 11.sp, Align.End)
@@ -735,7 +735,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val xc = size.width * 0.46f
         val yt = pad + 14 * d
         val path = Path().apply { moveTo(x0, yb); lineTo(xc, yb); lineTo(xc, yt) }
-        drawPath(path, Graphite700, style = Stroke(6 * d, join = StrokeJoin.Round))
+        drawPath(path, Navy700, style = Stroke(6 * d, join = StrokeJoin.Round))
         val vmax = 200f
         val k = (mmPerSec / vmax).coerceIn(0.02f, 1f)
         val l1 = xc - x0
@@ -764,7 +764,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         text("Jerk $mmPerSec mm/s", bx, pad, Cyan, 15.sp, bold = true)
         text("kecepatan di sudut", bx, pad + 20 * d, TextMid, 10.sp)
         text("Kecepatan saat ini", bx, size.height * 0.5f, TextLow, 10.sp)
-        drawRoundRect(Graphite700, Offset(bx, size.height * 0.5f + 16 * d), Size(bw, 10 * d), CornerRadius(5 * d))
+        drawRoundRect(Navy700, Offset(bx, size.height * 0.5f + 16 * d), Size(bw, 10 * d), CornerRadius(5 * d))
         drawRoundRect(Amber, Offset(bx, size.height * 0.5f + 16 * d), Size(bw * vf, 10 * d), CornerRadius(5 * d))
         text("${(vf * vmax).roundToInt()} mm/s", bx, size.height * 0.5f + 30 * d, TextHigh, 11.sp)
         text("gelombang = ringing", bx, size.height - pad - 14 * d, TextLow, 10.sp)
@@ -783,7 +783,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val tx = pad + 14 * d
         val tTop = pad + 6 * d
         val tBot = size.height - pad - 24 * d
-        drawRoundRect(Graphite700, Offset(tx - 6 * d, tTop), Size(12 * d, tBot - tTop + 8 * d), CornerRadius(6 * d))
+        drawRoundRect(Navy700, Offset(tx - 6 * d, tTop), Size(12 * d, tBot - tTop + 8 * d), CornerRadius(6 * d))
         val fillTop = tBot - (tBot - tTop) * frac
         drawRoundRect(Coral, Offset(tx - 3.5f * d, fillTop), Size(7 * d, tBot - fillTop + 8 * d), CornerRadius(3.5f * d))
         drawCircle(Coral, 11 * d, Offset(tx, tBot + 10 * d))
@@ -811,7 +811,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
                 val bw = 130 * d
                 val by0 = pad + 6 * d
                 val bh = size.height - 2 * pad - 12 * d
-                drawRoundRect(Graphite600, Offset(bx0, by0), Size(bw, bh), CornerRadius(8 * d), style = Stroke(2 * d))
+                drawRoundRect(Navy600, Offset(bx0, by0), Size(bw, bh), CornerRadius(8 * d), style = Stroke(2 * d))
                 val heater = Path()
                 var yy = by0 + 16 * d
                 var flip = false
@@ -856,7 +856,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
                 val bx0 = pad
                 val bw = size.width * 0.56f
                 val by0 = pad + 4 * d
-                drawRoundRect(Graphite600, Offset(bx0, by0), Size(bw, bedY - by0), CornerRadius(8 * d), style = Stroke(2 * d))
+                drawRoundRect(Navy600, Offset(bx0, by0), Size(bw, bedY - by0), CornerRadius(8 * d), style = Stroke(2 * d))
                 drawRect(Cyan.copy(alpha = 0.8f), Offset(bx0 + bw * 0.35f, bedY - 32 * d), Size(34 * d, 32 * d))
                 val fc = Offset(bx0 + bw - 22 * d, by0 + 22 * d)
                 fanRotor(fc, 16 * d, angle)
@@ -872,7 +872,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
             }
             FanKind.AUX -> {
                 val fc = Offset(pad + 26 * d, size.height * 0.48f)
-                drawRect(Graphite700, Offset(pad, pad), Size(8 * d, bedY - pad))
+                drawRect(Navy700, Offset(pad, pad), Size(8 * d, bedY - pad))
                 fanRotor(fc, 24 * d, angle)
                 bed(bedY, pad + 8 * d, size.width * 0.66f)
                 val part = Offset(size.width * 0.44f, bedY)
@@ -1045,7 +1045,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
                 drawLine(if (withPa) Cyan else Cyan.copy(alpha = 0.55f), Offset(x, y), Offset(x + step, y), w)
                 x += step
             }
-            drawLine(Graphite600, Offset(xm, y - 16 * d), Offset(xm, y - 10 * d), 2 * d)
+            drawLine(Navy600, Offset(xm, y - 16 * d), Offset(xm, y - 10 * d), 2 * d)
         }
         text("Tanpa PA (K = 0)", x0, rows[0].first - 34 * d, TextLow, 11.sp)
         text("gumpal di sudut", xm - 30 * d, rows[0].first + 10 * d, Coral, 10.sp)
@@ -1058,7 +1058,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val tx = pad + 30 * d
         val tTop = pad + 4 * d
         val tBot = size.height - pad - 34 * d
-        drawRoundRect(Graphite700, Offset(tx - 11 * d, tTop), Size(22 * d, tBot - tTop), CornerRadius(4 * d))
+        drawRoundRect(Navy700, Offset(tx - 11 * d, tTop), Size(22 * d, tBot - tTop), CornerRadius(4 * d))
         drawRect(Coral.copy(alpha = 0.35f), Offset(tx - 16 * d, tBot - 46 * d), Size(32 * d, 30 * d))
         nozzle(Offset(tx, tBot + 28 * d), 1.2f)
         val speedTurns = max(1, (mm3 / 8).roundToInt())
@@ -1071,7 +1071,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val bx1 = size.width - pad
         val by = size.height * 0.42f
         val frac = (mm3 / K2Pro.HOTEND_MAX_FLOW).toFloat().coerceIn(0f, 1f)
-        drawRoundRect(Graphite700, Offset(bx0, by), Size(bx1 - bx0, 12 * d), CornerRadius(6 * d))
+        drawRoundRect(Navy700, Offset(bx0, by), Size(bx1 - bx0, 12 * d), CornerRadius(6 * d))
         drawRoundRect(Cyan, Offset(bx0, by), Size((bx1 - bx0) * frac, 12 * d), CornerRadius(6 * d))
         text("${fmt(mm3)} mm³/s", bx0, pad, Cyan, 17.sp, bold = true)
         text("Max volumetric speed", bx0, pad + 24 * d, TextMid, 10.sp)
@@ -1205,7 +1205,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         bed(bedY, pad, size.width * 0.66f)
         val x0 = pad + 16 * d
         val w = size.width * 0.5f
-        val layersSpec = listOf(Graphite600 to 8f, Graphite600 to 8f, Amber.copy(alpha = 0.8f) to 5f, Amber.copy(alpha = 0.8f) to 5f)
+        val layersSpec = listOf(Navy600 to 8f, Navy600 to 8f, Amber.copy(alpha = 0.8f) to 5f, Amber.copy(alpha = 0.8f) to 5f)
         val total = layersSpec.size + 1
         val progress = t * total
         var y = bedY
@@ -1258,7 +1258,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val r = min(size.height * 0.3f, 40 * d)
         drawRoundRect(Cyan.copy(alpha = 0.55f), Offset(c.x - r * 1.9f, c.y - r * 1.6f), Size(r * 3.8f, r * 3.2f), CornerRadius(8 * d))
         val printed = r * (0.84f + 0.16f * pingPong(t))
-        drawCircle(Graphite950, printed, c)
+        drawCircle(Navy950, printed, c)
         drawCircle(TextHigh, r, c, style = Stroke(1.5f * d, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * d, 4 * d))))
         repeat(4) { k ->
             val a = k * PI.toFloat() / 2 + PI.toFloat() / 4
@@ -1500,7 +1500,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val tipX = if (parked) size.width * 0.6f else ox + ow * (local / 0.72f)
         nozzle(Offset(tipX, if (parked) pad + 40 * d else bedY - (layer + 1) * lh - 2 * d), 0.8f)
         val cam = Offset(size.width - pad - 22 * d, pad + 16 * d)
-        drawRoundRect(Graphite600, Offset(cam.x - 18 * d, cam.y - 12 * d), Size(36 * d, 24 * d), CornerRadius(4 * d))
+        drawRoundRect(Navy600, Offset(cam.x - 18 * d, cam.y - 12 * d), Size(36 * d, 24 * d), CornerRadius(4 * d))
         drawCircle(TextMid, 7 * d, cam)
         if (parked) drawCircle(Color.White.copy(alpha = 0.6f * (1 - (local - 0.72f) / 0.28f)), 26 * d, cam)
         text("Timelapse", size.width - pad, pad + 34 * d, Amber, 13.sp, Align.End, bold = true)
@@ -1544,7 +1544,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         drawRoundRect(Cyan, Offset(left, top), Size(right - left, bottom - top), CornerRadius(10 * d), style = Stroke(3 * d))
         val hc = Offset((left + right) / 2, (top + bottom) / 2 - 8 * d)
         val hr = (bottom - top) * 0.26f
-        drawCircle(Graphite950, hr, hc)
+        drawCircle(Navy950, hr, hc)
         drawCircle(Cyan, hr, hc, style = Stroke(3 * d))
         val a = Offset(left + 18 * d, hc.y)
         val b = Offset(right - 18 * d, hc.y)
@@ -1616,9 +1616,9 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val d = density
         val c = Offset(pad + 52 * d, size.height / 2)
         val r = min(size.height * 0.38f, 52 * d)
-        drawCircle(Graphite700, r, c)
+        drawCircle(Navy700, r, c)
         drawCircle(Cyan.copy(alpha = 0.85f), r * 0.82f, c, style = Stroke(r * 0.42f))
-        drawCircle(Graphite950, r * 0.32f, c)
+        drawCircle(Navy950, r * 0.32f, c)
         repeat(3) { k ->
             rotate(t * 360f * 2 + k * 120f, pivot = c) {
                 drawLine(TextMid, c, Offset(c.x, c.y - r * 0.32f), 3 * d)
@@ -1627,7 +1627,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val start = Offset(c.x + r * 0.2f, c.y - r)
         val ex = size.width * 0.62f
         drawLine(Cyan, start, Offset(ex, c.y - r * 0.4f), 3 * d)
-        drawRoundRect(Graphite600, Offset(ex, c.y - r * 0.7f), Size(30 * d, 40 * d), CornerRadius(5 * d))
+        drawRoundRect(Navy600, Offset(ex, c.y - r * 0.7f), Size(30 * d, 40 * d), CornerRadius(5 * d))
         rotate(-t * 360f * 4, pivot = Offset(ex + 15 * d, c.y - r * 0.4f)) {
             repeat(6) { k ->
                 rotate(k * 60f, pivot = Offset(ex + 15 * d, c.y - r * 0.4f)) {

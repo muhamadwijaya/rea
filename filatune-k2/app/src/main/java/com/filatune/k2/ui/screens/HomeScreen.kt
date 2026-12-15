@@ -35,7 +35,7 @@ import com.filatune.k2.backend.engine.fmt
 import com.filatune.k2.backend.model.FilamentCategory
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ResultOption
-import com.filatune.k2.ui.components.AppLogo
+import com.filatune.k2.ui.components.SharxLogo
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.visual.SettingVisual
@@ -44,9 +44,9 @@ import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.ui.components.StatTile
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
-import com.filatune.k2.ui.theme.Cyan
-import com.filatune.k2.ui.theme.Graphite700
-import com.filatune.k2.ui.theme.Graphite800
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy800
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -68,19 +68,17 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppLogo(52.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("FilaTune K2", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
-                    Text("Setting filamen profesional untuk ${K2Pro.NAME}", style = MaterialTheme.typography.bodyMedium, color = TextMid)
-                }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                SharxLogo(Modifier.fillMaxWidth(0.86f).testTag("sharx-logo"))
+                Spacer(Modifier.height(10.dp))
+                Text("FilaTune K2", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
+                Text("Setting filamen profesional untuk ${K2Pro.NAME}", style = MaterialTheme.typography.bodyMedium, color = TextMid)
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatTile("$printable", "filamen siap cetak", Mint, Modifier.weight(1f))
-                StatTile("${ResultOption.entries.size}", "opsi hasil", Cyan, Modifier.weight(1f))
+                StatTile("${ResultOption.entries.size}", "opsi hasil", SharxGreen, Modifier.weight(1f))
                 StatTile("${K2Pro.nozzles.size}", "ukuran nozzle", Amber, Modifier.weight(1f))
             }
         }
@@ -93,7 +91,7 @@ fun HomeScreen(
                     Surface(
                         Modifier.width(150.dp).clickable { onFilament(f.id) },
                         shape = RoundedCornerShape(14.dp),
-                        color = Graphite800,
+                        color = Navy800,
                         border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
                     ) {
                         Column(Modifier.padding(12.dp)) {
@@ -116,8 +114,8 @@ fun HomeScreen(
                     Surface(
                         Modifier.weight(1f).clickable { onCategory(c) },
                         shape = RoundedCornerShape(14.dp),
-                        color = Graphite800,
-                        border = BorderStroke(1.dp, Graphite700),
+                        color = Navy800,
+                        border = BorderStroke(1.dp, Navy700),
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color))
@@ -140,16 +138,16 @@ fun HomeScreen(
                         Text(o.label, color = TextHigh, style = MaterialTheme.typography.titleSmall)
                         Text(o.tagline, color = TextMid, fontSize = 12.sp)
                     }
-                    Text("${fmt(o.layerByNozzle.getValue(0.4))} mm", color = Cyan, fontWeight = FontWeight.Bold)
+                    Text("${fmt(o.layerByNozzle.getValue(0.4))} mm", color = SharxGreen, fontWeight = FontWeight.Bold)
                 }
             }
         }
         item { SectionTitle("Pola infill", "Animasi semua pola infill seperti di Creality Print") }
         item {
-            Panel(accent = Cyan, modifier = Modifier.clickable { onGuide(INFILL_ID) }) {
+            Panel(accent = SharxGreen, modifier = Modifier.clickable { onGuide(INFILL_ID) }) {
                 SettingVisual(Visual.Infill(InfillPattern.GYROID, 20), "Animasi pola infill Gyroid", height = 140.dp)
                 Spacer(Modifier.height(8.dp))
-                Text("Buka Galeri Pola Infill →", color = Cyan, fontWeight = FontWeight.SemiBold)
+                Text("Buka Galeri Pola Infill →", color = SharxGreen, fontWeight = FontWeight.SemiBold)
             }
         }
         item { SectionTitle("Batas mesin ${K2Pro.NAME}", "Semua profil dijepit ke batas ini") }
@@ -162,7 +160,7 @@ fun HomeScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile("${K2Pro.MAX_SPEED}", "mm/s maks", Cyan, Modifier.weight(1f))
+                StatTile("${K2Pro.MAX_SPEED}", "mm/s maks", SharxGreen, Modifier.weight(1f))
                 StatTile("20k", "mm/s² akselerasi", Mint, Modifier.weight(1f))
                 StatTile("${fmt(K2Pro.HOTEND_MAX_FLOW)}", "mm³/s hotend", Amber, Modifier.weight(1f))
             }
@@ -176,7 +174,7 @@ fun HomeScreen(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("Buka Alur Kalibrasi →", color = Cyan, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onGuide("calibration") })
+                Text("Buka Alur Kalibrasi →", color = SharxGreen, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onGuide("calibration") })
             }
         }
         item {

@@ -17,7 +17,8 @@ import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
-import com.filatune.k2.backend.slicer.SupportMode
+import com.filatune.k2.backend.slicer.SupportOptions
+import com.filatune.k2.backend.slicer.SupportType
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -132,7 +133,7 @@ class SlicerTest {
         val p = profile()
         val mesh = SampleModels.bridge()
         val without = slice(mesh, SliceSettings(p))
-        val with = slice(mesh, SliceSettings(p, support = SupportMode.NORMAL))
+        val with = slice(mesh, SliceSettings(p, support = SupportOptions(type = SupportType.NORMAL)))
         assertEquals(0.0, without.stats.featureMm[Feature.SUPPORT] ?: 0.0, 1e-9)
         assertTrue((with.stats.featureMm[Feature.SUPPORT] ?: 0.0) > 100)
         assertTrue((with.stats.featureMm[Feature.SUPPORT_INTERFACE] ?: 0.0) > 50)
@@ -171,7 +172,7 @@ class SlicerTest {
     fun sphereWithSupportAndGyroid() {
         val p = profile("hyper-pla", ResultOption.FINE)
         val t0 = System.nanoTime()
-        val r = slice(sphere(), SliceSettings(p, support = SupportMode.NORMAL, infillOverride = InfillPattern.GYROID))
+        val r = slice(sphere(), SliceSettings(p, support = SupportOptions(type = SupportType.NORMAL), infillOverride = InfillPattern.GYROID))
         val sec = (System.nanoTime() - t0) / 1e9
         assertTrue("slicing bola ${"%.1f".format(sec)} s", sec < 60)
         // Ambang 30°: hanya ±3 mm terbawah bola yang butuh support, sebagian besar berupa lapisan antarmuka.

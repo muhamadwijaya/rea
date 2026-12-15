@@ -56,7 +56,14 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import androidx.lifecycle.ViewModelProvider
+import com.filatune.k2.backend.slicer.SliceStage
+import com.filatune.k2.backend.slicer.SupportStyle
+import com.filatune.k2.ui.slicer.SlicerViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -103,6 +110,16 @@ class ScreenTourTest {
         rule.waitUntil(timeoutMillis = 30_000) {
             val nodes = rule.onAllNodesWithTag("viewer-sw", useUnmergedTree = true).fetchSemanticsNodes()
             nodes.isNotEmpty() && nodes.all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
+        }
+        Thread.sleep(200)
+        rule.waitForIdle()
+    }
+
+    /** Seperti [waitViewers], tetapi lolos bila tidak ada viewer di layar (sudah digulir lewat). */
+    private fun waitVisibleViewers() {
+        rule.waitUntil(timeoutMillis = 30_000) {
+            rule.onAllNodesWithTag("viewer-sw", useUnmergedTree = true).fetchSemanticsNodes()
+                .all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
         }
         Thread.sleep(200)
         rule.waitForIdle()
@@ -448,4 +465,67 @@ class ScreenTourTest {
         waitFor("Mengapa tidak didukung")
         shot("21-peek-tidak-didukung")
     }
+
+    @Test
+    fun slicerSupportOptionsAndBuildProgress() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Slicer K2 Pro")
+        rule.onNodeWithText("Uji jembatan & overhang").performClick()
+        waitFor("uji-jembatan")
+        // Support: pilih Tree (auto), gaya Tree Strong, lalu buka pengaturan lanjutan.
+        scrollTo("Tree (auto)")
+        tapText("Tree (auto)")
+        waitFor("Tree Strong")
+        tapText("Tree Strong")
+        scrollTo("Pengaturan lanjutan support")
+        tapText("Pengaturan lanjutan support")
+        waitFor("Branch angle")
+        scrollTo("Threshold angle")
+        waitVisibleViewers()
+        shot("25a-slicer-support-tree")
+        scrollTo("Base pattern")
+        shot("25b-slicer-support-pola")
+        scrollTo("Branch angle")
+        shot("25c-slicer-support-tree-lanjutan")
+        tap("Raft layers +1")
+        tap("Raft layers +1")
+        scrollTo("Raft expansion")
+        shot("25d-slicer-raft")
+
+        // Tahan thread slicing di tengah tahap G-code untuk memotret animasi progres.
+        val vm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        assertEquals(SupportStyle.TREE_STRONG, vm.support.style)
+        assertEquals(2, vm.support.raftLayers)
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        vm.progressProbe = { p ->
+            if (p.stage == SliceStage.PATHS && p.layer * 2 >= p.layers && reached.count > 0) {
+                reached.countDown()
+                release.await(60, TimeUnit.SECONDS)
+            }
+        }
+        scrollTo("Slice sekarang")
+        tapText("Slice sekarang")
+        assertTrue("slicing tidak mencapai tahap G-code", reached.await(120, TimeUnit.SECONDS))
+        waitFor("Membangun slice…")
+        waitFor("Jalur & G-code", substring = true)
+        scrollTo("Membangun slice…")
+        shot("25e-slicer-progres")
+        vm.progressProbe = null
+        release.countDown()
+        rule.waitUntil(timeoutMillis = 120_000) {
+            rule.onAllNodesWithText("Hasil slicing").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D jalur", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("25f-slicer-tree-pratinjau")
+    }
+
+    private fun tapText(text: String) {
+        rule.onNodeWithText(text).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.waitForIdle()
+    }
+
 }
