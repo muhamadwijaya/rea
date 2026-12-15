@@ -44,6 +44,7 @@ import com.filatune.k2.ui.viewer.Geometry
 import com.filatune.k2.ui.viewer.MeshGeometry
 import com.filatune.k2.ui.viewer.MeshPlacement
 import com.filatune.k2.ui.viewer.ToolpathGeometry
+import com.filatune.k2.ui.live.PrintSimulation
 import com.filatune.k2.ui.viewer.ViewerController
 import java.io.File
 import java.util.concurrent.Executors
@@ -104,6 +105,13 @@ data class SliceKey(
     val temps: TempOverride,
 )
 
+/** Cara melihat hasil slice. */
+enum class PreviewMode(val label: String) {
+    PATHS_3D("3D"),
+    LAYER("Per layer"),
+    SIMULATION("Simulasi"),
+}
+
 class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         UserTemps.attach(app)
@@ -129,8 +137,13 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     val pathView = ViewerController()
     var showOverhang by mutableStateOf(true)
     var previewLayer by mutableIntStateOf(0)
-    var preview3D by mutableStateOf(true)
+    var previewMode by mutableStateOf(PreviewMode.PATHS_3D)
     var hiddenFeatures by mutableStateOf(emptySet<Feature>())
+    /** Simulasi cetak hasil slice (printhead bergerak di sepanjang jalur). */
+    val sim = PrintSimulation(viewModelScope)
+    /** Kamera simulasi sendiri: zoom di mode 3D tidak terbawa, dan framing memakai batas objek (tanpa garis purge). */
+    val simView = ViewerController()
+    var simGhost by mutableStateOf(true)
 
     var model by mutableStateOf<LoadedModel?>(null)
         private set
@@ -315,6 +328,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val scale = scalePercent
         val rot = orientation
         sliceJob?.cancel()
+        sim.clear()
         val state = SliceProgressState(System.currentTimeMillis())
         job = SliceJob.Running(state)
         sliceJob = viewModelScope.launch(slicerDispatcher) {

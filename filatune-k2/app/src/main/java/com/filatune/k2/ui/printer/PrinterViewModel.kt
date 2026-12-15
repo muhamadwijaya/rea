@@ -13,6 +13,7 @@ import com.filatune.k2.backend.printer.FeedTarget
 import com.filatune.k2.backend.printer.FilamentRouting
 import com.filatune.k2.backend.printer.FilamentSource
 import com.filatune.k2.backend.printer.HostInput
+import com.filatune.k2.backend.printer.MotionSample
 import com.filatune.k2.backend.printer.PrinterException
 import com.filatune.k2.backend.printer.PrinterLink
 import com.filatune.k2.backend.printer.PrinterLinks
@@ -80,6 +81,15 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Kamera printer (WebRTC bawaan K2 atau MJPEG), memakai alamat [host] yang sama. */
     val camera = CameraController(viewModelScope, prefs, PrinterLinks.client)
+
+    /** Posisi nozzle & kecepatan (beberapa kali per detik saat mencetak). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val motion: StateFlow<MotionSample?> = linkFlow
+        .flatMapLatest { it?.motion ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Tampilan cetak live 3D (jalur + printhead mengikuti printer). */
+    val live = LivePrintController(viewModelScope, File(app.cacheDir, "live-gcode"), status, motion) { linkFlow.value }
 
     init {
         // Printer tersambung → kamera langsung dinyalakan (bisa dimatikan di panel kamera).
@@ -206,6 +216,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 transfer = Transfer.Uploading(name, 0f)
                 val remote = l.upload(file, name) { p -> transfer = Transfer.Uploading(name, p) }
+                live.remember(file, remote)
                 if (!print) {
                     transfer = Transfer.Finished("$remote terunggah ke printer. Mulai cetak dari layar printer bila siap.", true)
                     return@launch

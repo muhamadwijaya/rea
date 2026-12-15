@@ -50,6 +50,8 @@ class CrealityLink(
     override val status: StateFlow<PrinterStatus> = _status.asStateFlow()
 
     private val merged = HashMap<String, Any?>()
+    private val _motion = MutableStateFlow<MotionSample?>(null)
+    override val motion: StateFlow<MotionSample?> = _motion.asStateFlow()
     private val fileList = MutableStateFlow<Pair<Long, Any?>?>(null)
     private val _cfs = MutableStateFlow<CfsInfo?>(null)
     override val cfs: StateFlow<CfsInfo?> = _cfs.asStateFlow()
@@ -177,6 +179,11 @@ class CrealityLink(
             mergeInto(o)
             (o.opt("params") as? JSONObject)?.let { mergeInto(it) }
             _status.value = toStatus()
+            // Posisi nozzle dikirim printer beberapa kali per detik saat mencetak ("X:117.90 Y:126.54 Z:3.20").
+            if (o.has("curPosition") || o.has("realTimeSpeed")) {
+                val pos = parsePosition(merged["curPosition"] as? String)
+                _motion.value = MotionSample(System.nanoTime(), pos?.get(0), pos?.get(1), pos?.get(2), num("realTimeSpeed"))
+            }
         }
     }
 
@@ -297,6 +304,7 @@ class CrealityLink(
         ws = null
         scope.cancel()
         _status.value = PrinterStatus(state = PrintState.OFFLINE)
+        _motion.value = null
     }
 
     companion object {
@@ -337,6 +345,19 @@ class CrealityLink(
                 if (multiColor) params["enableSelfTest"] = 0
                 listOf(Json.write(mapOf("method" to "set", "params" to params)))
             }
+        }
+
+        /** "X:117.90 Y:126.54 Z:3.20" → [x, y, z]; null bila salah satu sumbu tidak terbaca. */
+        internal fun parsePosition(s: String?): DoubleArray? {
+            if (s.isNullOrBlank()) return null
+            val out = DoubleArray(3) { Double.NaN }
+            for (token in s.trim().split(' ', '\t', ',')) {
+                val t = token.trim()
+                if (t.length < 3 || t[1] != ':') continue
+                val idx = when (t[0].uppercaseChar()) { 'X' -> 0; 'Y' -> 1; 'Z' -> 2; else -> -1 }
+                if (idx >= 0) t.substring(2).toDoubleOrNull()?.takeIf { it.isFinite() }?.let { out[idx] = it }
+            }
+            return if (out.any { it.isNaN() }) null else out
         }
 
         const val K2_DIR = "/mnt/UDISK/printer_data/gcodes/"

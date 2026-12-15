@@ -68,10 +68,12 @@ object GL {
     const val BLEND = 0x0BE2
     const val BYTE = 0x1400
     const val SHORT = 0x1402
+    const val UNSIGNED_SHORT = 0x1403
     const val FLOAT = 0x1406
     const val ALIASED_LINE_WIDTH_RANGE = 0x846E
     const val ARRAY_BUFFER = 0x8892
     const val STATIC_DRAW = 0x88E4
+    const val DYNAMIC_DRAW = 0x88E8
     const val FRAGMENT_SHADER = 0x8B30
     const val VERTEX_SHADER = 0x8B31
     const val COMPILE_STATUS = 0x8B81

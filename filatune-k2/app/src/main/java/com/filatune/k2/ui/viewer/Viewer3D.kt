@@ -77,9 +77,11 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -102,6 +104,9 @@ class ViewerController {
     var fullscreen by mutableStateOf(false)
     /** GPU gagal (shader/memori) → pakai renderer cadangan. */
     var gpuFailed by mutableStateOf<String?>(null)
+    /** FPS terukur selama animasi live/simulasi; null = sedang diam (menggambar hanya saat berubah). */
+    var fps by mutableStateOf<Float?>(null)
+        internal set
 
     internal var aspect = 1.4f
     private var home = camera
@@ -254,7 +259,7 @@ fun Viewer3D(
         if (gpu && controller.gpuFailed == null) {
             GpuLayer(controller, current)
         } else {
-            SoftwareLayer(current)
+            SoftwareLayer(controller, current)
         }
         Box(Modifier.matchParentSize().viewerGestures(controller, scope))
         Toolbar(controller, onFullscreen)
@@ -266,13 +271,21 @@ fun Viewer3D(
 private fun GpuLayer(controller: ViewerController, frame: androidx.compose.runtime.State<() -> ViewerFrame?>) {
     var view by remember { mutableStateOf<ViewerSurfaceView?>(null) }
     AndroidView(
-        factory = { ctx -> ViewerSurfaceView(ctx) { msg -> controller.gpuFailed = msg }.also { view = it } },
+        factory = { ctx ->
+            ViewerSurfaceView(ctx, onFailure = { msg -> controller.gpuFailed = msg }, onFps = { fps -> controller.fps = fps })
+                .also { view = it }
+        },
         modifier = Modifier.fillMaxSize(),
     )
     val v = view ?: return
     LaunchedEffect(v) {
-        snapshotFlow { frame.value() }.collect { f -> if (f != null) v.submit(f) }
+        snapshotFlow { frame.value() }.collect { f ->
+            if (f == null) return@collect
+            if (f.live?.animate != true) controller.fps = null
+            v.submit(f)
+        }
     }
+    DisposableEffect(v) { onDispose { controller.fps = null } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, v) {
         val obs = LifecycleEventObserver { _, e ->
@@ -287,9 +300,12 @@ private fun GpuLayer(controller: ViewerController, frame: androidx.compose.runti
     }
 }
 
-/** Renderer cadangan: digambar di thread latar ke bitmap (dua buffer bergantian). */
+/**
+ * Renderer cadangan: digambar di thread latar ke bitmap (dua buffer bergantian).
+ * Selama live/simulasi berjalan, digambar ulang terus (secepat CPU mampu, maks ±30 fps).
+ */
 @Composable
-private fun SoftwareLayer(frame: androidx.compose.runtime.State<() -> ViewerFrame?>) {
+private fun SoftwareLayer(controller: ViewerController, frame: androidx.compose.runtime.State<() -> ViewerFrame?>) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     val renderer = remember { SoftwareRenderer() }
@@ -301,13 +317,30 @@ private fun SoftwareLayer(frame: androidx.compose.runtime.State<() -> ViewerFram
         var next = 0
         snapshotFlow { frame.value() }.conflate().collectLatest { f ->
             if (f == null) return@collectLatest
-            val px = withContext(Dispatchers.Default) { renderer.render(f, w, h, f.interacting) }
-            val bmp = buffers[next]
-            next = 1 - next
-            bmp.setPixels(px, 0, w, 0, 0, w, h)
-            image = bmp.asImageBitmap()
+            val animate = f.live?.animate == true
+            if (!animate) controller.fps = null
+            var frames = 0
+            var since = System.nanoTime()
+            do {
+                val start = System.nanoTime()
+                val px = withContext(Dispatchers.Default) { renderer.render(f, w, h, f.interacting || animate, start) }
+                val bmp = buffers[next]
+                next = 1 - next
+                bmp.setPixels(px, 0, w, 0, 0, w, h)
+                image = bmp.asImageBitmap()
+                if (!animate) break
+                frames++
+                val now = System.nanoTime()
+                if (now - since >= 1_000_000_000L) {
+                    controller.fps = frames * 1e9f / (now - since)
+                    frames = 0; since = now
+                }
+                // Jeda minimal agar UI tetap lancar; dijalankan di Default supaya jam uji Compose tidak ikut maju.
+                withContext(Dispatchers.Default) { delay(max(4L, 33L - (now - start) / 1_000_000L)) }
+            } while (true)
         }
     }
+    DisposableEffect(Unit) { onDispose { controller.fps = null } }
     Box(
         Modifier
             .fillMaxSize()
@@ -403,6 +436,20 @@ private fun Modifier.viewerGestures(controller: ViewerController, scope: Corouti
 
 @Composable
 private fun BoxScope.Toolbar(controller: ViewerController, onFullscreen: (() -> Unit)?) {
+    controller.fps?.let { fps ->
+        Text(
+            "LIVE · ${fps.roundToInt()} fps",
+            color = SharxGreen,
+            fontSize = 10.sp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 8.dp, bottom = 34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xCC0B0F14))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .semantics { contentDescription = "Kecepatan gambar ${fps.roundToInt()} frame per detik" },
+        )
+    }
     if (!controller.touched) {
         Text(
             "1 jari: putar 360° · 2 jari: geser\ncubit: zoom · ketuk 2×: reset",

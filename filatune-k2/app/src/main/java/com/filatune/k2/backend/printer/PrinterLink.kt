@@ -61,6 +61,21 @@ data class PrinterStatus(
 
 class PrinterException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+/**
+ * Laporan gerak cepat (beberapa kali per detik saat mencetak), terpisah dari [PrinterStatus] agar
+ * layar status tidak digambar ulang setiap nozzle bergerak. [atNanos] = waktu laporan diterima (System.nanoTime).
+ */
+class MotionSample(
+    val atNanos: Long,
+    val x: Double?,
+    val y: Double?,
+    val z: Double?,
+    /** Kecepatan nozzle nyata (mm/s) bila dilaporkan. */
+    val speed: Double? = null,
+    /** Posisi baca file G-code (byte) — hanya Klipper/Moonraker. */
+    val filePosition: Long? = null,
+)
+
 /** Hasil perintah mulai cetak: printer tidak membalas perintah secara langsung, jadi konfirmasi dibaca dari status. */
 data class StartResult(val remotePath: String, val confirmed: Boolean)
 
@@ -71,6 +86,9 @@ interface PrinterLink : Closeable {
 
     /** Membuka koneksi; melempar [PrinterException] bila printer tidak menjawab. */
     suspend fun connect()
+
+    /** Posisi nozzle terakhir; null = belum dilaporkan. */
+    val motion: StateFlow<MotionSample?>
 
     /** Isi CFS terakhir yang dibaca; null = belum/tidak bisa dibaca (mis. mode Moonraker). */
     val cfs: StateFlow<CfsInfo?>
@@ -86,6 +104,12 @@ interface PrinterLink : Closeable {
     suspend fun pause()
     suspend fun resume()
     suspend fun stop()
+
+    /**
+     * Unduh G-code [remoteName] dari printer ke [dest] (dipakai tampilan cetak live).
+     * false = mode ini tidak menyediakan unduhan file.
+     */
+    suspend fun downloadGcode(remoteName: String, dest: File, maxBytes: Long, onProgress: (Float) -> Unit = {}): Boolean = false
 
     /** Lampu ruang cetak; default: tidak didukung. */
     suspend fun setLight(on: Boolean) {

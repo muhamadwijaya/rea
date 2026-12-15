@@ -1,7 +1,9 @@
 package com.filatune.k2.ui.viewer
 
+import com.filatune.k2.backend.live.LiveCursor
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -19,21 +21,74 @@ class SoftwareRenderer {
     private val shade = FloatArray(3)
     private val clip = FloatArray(4)
 
+    private val cursor = LiveCursor()
+    private val identity3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+
     /** Hasil ARGB berukuran [width]×[height]. [lod] = sedang disentuh: detail dikurangi. */
-    fun render(frame: ViewerFrame, width: Int, height: Int, lod: Boolean): IntArray {
+    fun render(frame: ViewerFrame, width: Int, height: Int, lod: Boolean, nanos: Long = System.nanoTime()): IntArray {
         val r = raster?.takeIf { it.w == width && it.h == height } ?: Raster(width, height).also { raster = it }
         r.clear(argb(ViewerColors.background, 1f))
-        val cam = frame.camera
+        val lv = frame.live
+        if (lv != null) cursor.update(lv.geometry.timeline, lv.playhead, nanos)
+        val cam = if (lv?.followLayer == true) frame.camera.copy(tz = cursor.head[2]) else frame.camera
         val vp = cam.viewProjection(width.toFloat() / height)
         val eye = cam.eye()
         val light = Lighting.light(cam)
+        val pxPerMm = height / (2f * cam.distance * kotlin.math.tan(Math.toRadians(cam.fovY / 2.0)).toFloat())
+        val lineW = (0.42f * pxPerMm).roundToInt().coerceIn(1, 3)
         frame.mesh?.let { mesh(r, frame, lodMesh(it, if (lod) 20_000 else 80_000), vp, eye, light) }
-        frame.paths?.let {
-            val pxPerMm = height / (2f * cam.distance * kotlin.math.tan(Math.toRadians(cam.fovY / 2.0)).toFloat())
-            paths(r, frame, it, vp, light, if (lod) 60_000 else 400_000, (0.42f * pxPerMm).roundToInt().coerceIn(1, 3))
-        }
+        frame.paths?.let { paths(r, frame, it, vp, light, if (lod) 60_000 else 400_000, lineW) }
+        if (lv != null) live(r, lv, vp, eye, light, if (lod) 60_000 else 300_000, lineW)
         bed(r, vp, eye[2] < 0f)
         return r.color.copyOf()
+    }
+
+    /** Cetak live: jalur sampai playhead (dijarangkan bila sangat banyak), layer aktif utuh, printhead, sisa samar. */
+    private fun live(r: Raster, lv: LiveView, vp: FloatArray, eye: FloatArray, light: FloatArray, budget: Int, width: Int) {
+        val tl = lv.geometry.timeline
+        val i = cursor.move
+        val head = cursor.head
+        val l = tl.layerOf(i)
+        val currentZ = if (l < 0) Float.MAX_VALUE else (tl.layerZ[l] + (if (l > 0) tl.layerZ[l - 1] else 0f)) / 2f
+        val zTop = max(head[2], 0.2f)
+        val step = max(1, ceil(i / budget.toDouble()).toInt())
+        for (k in 0 until i) {
+            val f = tl.feature(k) ?: continue
+            val current = tl.z(k + 1) >= currentZ
+            if (!current && k % step != 0) continue
+            liveSegment(r, vp, tl.x(k), tl.y(k), tl.z(k), tl.x(k + 1), tl.y(k + 1), tl.z(k + 1), f, light, zTop, current, width)
+        }
+        tl.feature(i)?.let { f ->
+            if (cursor.fraction > 0f) liveSegment(r, vp, tl.x(i), tl.y(i), tl.z(i), head[0], head[1], head[2], f, light, zTop, true, width + 1)
+        }
+        if (lv.showHead) {
+            for (part in Geometry.printhead) {
+                val model = Mat4.mul(Mat4.translation(head[0], head[1], head[2] + part.baseZ), part.geometry.dequant)
+                meshWith(r, part.geometry, model, identity3, part.color, false, vp, eye, light)
+            }
+        }
+        if (lv.ghost) {
+            val n = tl.moveCount
+            val gStep = max(1, ceil((n - i) / (budget / 3.0)).toInt())
+            val g = ViewerColors.ghost
+            val color = rgb(g.r, g.g, g.b)
+            var k = i + 1
+            while (k < n) {
+                if (tl.isExtrusion(k)) segment(r, vp, tl.x(k), tl.y(k), tl.z(k), tl.x(k + 1), tl.y(k + 1), tl.z(k + 1), color, 1, g.a, false)
+                k += gStep
+            }
+        }
+    }
+
+    private fun liveSegment(
+        r: Raster, vp: FloatArray, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+        f: com.filatune.k2.backend.slicer.Feature, light: FloatArray, zTop: Float, current: Boolean, width: Int,
+    ) {
+        val c = ViewerColors.feature(f)
+        val ang = atan2(y1 - y0, x1 - x0)
+        val k = Lighting.pathShade(ang, light, z1 / zTop) * (if (current) 1.12f else 0.92f)
+        val add = if (current) 0.05f else 0f
+        segment(r, vp, x0, y0, z0, x1, y1, z1, rgb(c.r * k + add, c.g * k + add, c.b * k + add), if (current) width + 1 else width, 1f, true)
     }
 
     private var lodSrc: MeshGeometry? = null
@@ -56,13 +111,19 @@ class SoftwareRenderer {
         }
     }
 
-    private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) {
-        val model = ViewerCore.modelMatrix(frame, g)
+    private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) =
+        meshWith(
+            r, g, ViewerCore.modelMatrix(frame, g), frame.placement.normal,
+            if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang, vp, eye, light,
+        )
+
+    private fun meshWith(
+        r: Raster, g: MeshGeometry, model: FloatArray, nm: FloatArray, base: Rgba, showOverhang: Boolean,
+        vp: FloatArray, eye: FloatArray, light: FloatArray,
+    ) {
         val mvp = Mat4.mul(vp, model)
         val buf = g.data.duplicate().order(ByteOrder.nativeOrder())
         val tris = g.shownTriangles
-        val nm = frame.placement.normal
-        val base = if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig
         val sx = FloatArray(3); val sy = FloatArray(3); val sz = FloatArray(3)
         val w = FloatArray(4)
         var t = 0
@@ -87,7 +148,7 @@ class SoftwareRenderer {
                 val nx = nm[0] * nx0 + nm[3] * ny0 + nm[6] * nz0
                 val ny = nm[1] * nx0 + nm[4] * ny0 + nm[7] * nz0
                 val nz = nm[2] * nx0 + nm[5] * ny0 + nm[8] * nz0
-                Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, frame.showOverhang, shade)
+                Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, showOverhang, shade)
                 val c = if (shade[2] > 0f) ViewerColors.overhang else base
                 val color = rgb(c.r * shade[0] + shade[1], c.g * shade[0] + shade[1], c.b * shade[0] + shade[1])
                 r.triangle(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], color, 1f, true)

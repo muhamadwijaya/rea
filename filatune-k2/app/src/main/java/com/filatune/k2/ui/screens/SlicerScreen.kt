@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,6 +102,12 @@ import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.printer.Transfer
 import com.filatune.k2.ui.printer.busy
 import com.filatune.k2.ui.slicer.LayerView2D
+import com.filatune.k2.ui.components.PauseIcon
+import com.filatune.k2.ui.components.PlayIcon
+import com.filatune.k2.ui.live.LiveScene
+import com.filatune.k2.ui.live.PrintSimulation
+import com.filatune.k2.ui.slicer.PreviewMode
+import com.filatune.k2.ui.viewer.LiveView
 import com.filatune.k2.ui.slicer.LoadedModel
 import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SliceProgressCard
@@ -116,6 +124,7 @@ import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.Navy700
 import com.filatune.k2.ui.theme.Navy800
+import com.filatune.k2.ui.theme.Navy900
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
@@ -123,6 +132,10 @@ import com.filatune.k2.ui.theme.TextMid
 import com.filatune.k2.ui.theme.Violet
 import com.filatune.k2.ui.theme.categoryColor
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterViewModel, onOpenPrinter: () -> Unit) {
@@ -578,23 +591,157 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     }
     val description = "Pratinjau 3D jalur cetak sampai layer ${vm.previewLayer + 1}, bisa diputar 360 derajat"
     Panel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pratinjau jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            FilterChip(selected = vm.preview3D, onClick = { vm.preview3D = true }, label = { Text("3D") }, colors = chipColors(SharxGreen))
-            Spacer(Modifier.width(6.dp))
-            FilterChip(selected = !vm.preview3D, onClick = { vm.preview3D = false }, label = { Text("Per layer") }, colors = chipColors(SharxGreen))
+        Text("Pratinjau jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PreviewMode.entries.forEach { m ->
+                FilterChip(
+                    selected = vm.previewMode == m,
+                    onClick = {
+                        if (vm.previewMode == PreviewMode.SIMULATION && m != PreviewMode.SIMULATION) vm.sim.pause()
+                        vm.previewMode = m
+                    },
+                    label = { Text(m.label) },
+                    colors = chipColors(SharxGreen),
+                )
+            }
         }
         val box = Modifier.fillMaxWidth().height(320.dp)
-        when {
-            !vm.preview3D -> LayerView2D(r, vm.previewLayer, vm.hiddenFeatures, box)
-            viewer.fullscreen -> {
-                ViewerPlaceholder(box) { viewer.fullscreen = false }
-                FullscreenViewer(viewer, r.fileName, frame, description) { PreviewControls(vm, r, compact = true) }
+        when (vm.previewMode) {
+            PreviewMode.LAYER -> {
+                LayerView2D(r, vm.previewLayer, vm.hiddenFeatures, box)
+                PreviewControls(vm, r, compact = false)
             }
-            else -> Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
+            PreviewMode.PATHS_3D -> {
+                if (viewer.fullscreen) {
+                    ViewerPlaceholder(box) { viewer.fullscreen = false }
+                    FullscreenViewer(viewer, r.fileName, frame, description) { PreviewControls(vm, r, compact = true) }
+                } else {
+                    Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
+                }
+                PreviewControls(vm, r, compact = false)
+            }
+            PreviewMode.SIMULATION -> SimulationView(vm, done, box)
         }
-        PreviewControls(vm, r, compact = false)
     }
+}
+
+/** Simulasi cetak: printhead 3D berjalan di sepanjang jalur G-code, bisa dipercepat & digeser. */
+@Composable
+private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifier) {
+    val sim = vm.sim
+    val r = done.result
+    val viewer = vm.simView
+    LaunchedEffect(done) { sim.prepare(done, r.gcode, r.fileName) }
+    val scene = sim.scene
+    if (scene == null) {
+        Box(box.clip(RoundedCornerShape(12.dp)).background(Navy900), contentAlignment = Alignment.Center) {
+            val err = sim.error
+            if (err != null) {
+                Text(err, color = Amber, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = SharxGreen)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Menyiapkan simulasi… ${((sim.loading ?: 0f) * 100).roundToInt()}%", color = TextMid, fontSize = 12.sp)
+                }
+            }
+        }
+        return
+    }
+    LaunchedEffect(scene) {
+        val b = scene.timeline.objectBounds
+        viewer.frame(scene, b[0], b[1], 0f, b[2], b[3], b[4])
+    }
+    LaunchedEffect(scene, sim.playing) {
+        // Teks & slider ±10×/detik; posisi printhead sendiri dihitung renderer tiap frame.
+        while (sim.playing) {
+            sim.tick()
+            withContext(Dispatchers.Default) { delay(100) }
+        }
+        sim.tick()
+    }
+    val frame = {
+        sim.version
+        ViewerFrame(
+            camera = viewer.camera,
+            interacting = viewer.interacting,
+            live = LiveView(scene.geometry, scene.playhead, ghost = vm.simGhost, animate = sim.playing),
+        )
+    }
+    val description = "Simulasi cetak 3D ${r.fileName}: printhead bergerak di sepanjang jalur, bisa diputar 360 derajat"
+    if (viewer.fullscreen) {
+        ViewerPlaceholder(box) { viewer.fullscreen = false }
+        FullscreenViewer(viewer, "Simulasi · ${r.fileName}", frame, description) { SimulationControls(vm, r, scene, compact = true) }
+    } else {
+        Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
+    }
+    SimulationControls(vm, r, scene, compact = false)
+}
+
+@Composable
+private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveScene, compact: Boolean) {
+    val sim = vm.sim
+    val tl = scene.timeline
+    val duration = tl.duration
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (sim.playing) {
+            OutlinedButton(onClick = { sim.pause() }) {
+                Icon(PauseIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Jeda")
+            }
+        } else {
+            Button(onClick = { sim.play() }) {
+                Icon(PlayIcon, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Putar")
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PrintSimulation.SPEEDS.forEach { x ->
+                FilterChip(
+                    selected = sim.speed == x,
+                    onClick = { sim.chooseSpeed(x) },
+                    label = { Text("${x}×", fontSize = 12.sp) },
+                    colors = chipColors(SharxGreen),
+                )
+            }
+        }
+    }
+    Slider(
+        value = if (duration > 0) (sim.time / duration).toFloat().coerceIn(0f, 1f) else 0f,
+        onValueChange = { sim.seek(it * duration) },
+        modifier = Modifier.semantics { contentDescription = "Posisi simulasi" },
+        colors = SliderDefaults.colors(thumbColor = SharxGreen, activeTrackColor = SharxGreen),
+    )
+    val move = tl.moveAt(sim.time)
+    val layer = tl.layerOf(move) + 1
+    val feature = tl.feature(move)?.label ?: "Pindah (travel)"
+    Text(
+        "${clock(sim.time)} / ${clock(duration)} · Layer ${layer.coerceAtLeast(1)} / ${tl.layerCount} · $feature",
+        color = TextHigh,
+        fontSize = 13.sp,
+    )
+    if (!compact) {
+        Text(
+            "Waktu dari perencana gerak (akselerasi & tikungan): ${clock(duration)}. Perkiraan slicer: ${clock(r.stats.printSeconds)}.",
+            color = TextLow,
+            fontSize = 11.sp,
+        )
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Sisa model samar", color = TextHigh, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = vm.simGhost,
+            onCheckedChange = { vm.simGhost = it },
+            colors = SwitchDefaults.colors(checkedThumbColor = SharxGreen, checkedTrackColor = SharxGreen.copy(alpha = 0.4f)),
+        )
+    }
+}
+
+private fun clock(sec: Double): String {
+    val s = sec.roundToLong().coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

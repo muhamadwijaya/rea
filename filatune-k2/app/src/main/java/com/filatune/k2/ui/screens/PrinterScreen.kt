@@ -30,6 +30,7 @@ import com.filatune.k2.ui.components.OriginLegend
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.printer.CameraPanel
 import com.filatune.k2.ui.printer.FilamentSourcePanel
+import com.filatune.k2.ui.printer.LivePrintPanel
 import com.filatune.k2.ui.printer.PrinterLanPanel
 import com.filatune.k2.ui.printer.PrinterSafetyNote
 import com.filatune.k2.ui.printer.PrinterViewModel
@@ -52,6 +53,7 @@ fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: F
             Text("Sambungan LAN untuk mengirim & memantau cetakan, plus spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
         item { PrinterLanPanel(printer) }
+        item { LivePrintPanel(printer) }
         item { CameraPanel(printer) }
         item { FilamentSourcePanel(printer, filament) }
         item { PrinterSafetyNote() }

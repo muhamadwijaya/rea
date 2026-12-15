@@ -1,19 +1,23 @@
 package com.filatune.k2.ui.viewer
 
+import com.filatune.k2.backend.live.GcodeTimeline
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.slicer.Bounds
 import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceResult
 import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val Q = 32767f
@@ -62,6 +66,30 @@ class ToolpathGeometry internal constructor(
     /** Z ter-kuantisasi (untuk gradasi tinggi di shader). */
     fun quantZ(z: Float): Float = (z - dequant[14]) / dequant[10]
 }
+
+/**
+ * Semua gerakan file G-code dalam urutan cetak untuk tampilan live: gerakan i = vertex 2i dan 2i+1,
+ * sehingga "sudah dicetak" cukup satu drawArrays(0, 2i). Per vertex 8 byte: x,y,z short + meta
+ * (unsigned short: jenis × 4096 + arah segmen 0..4095). Travel (jenis 15) dibuang di vertex shader.
+ */
+class LiveGeometry internal constructor(
+    val timeline: GcodeTimeline,
+    val data: ByteBuffer,
+    /** Kuantisasi → mm dunia. */
+    val dequant: FloatArray,
+) {
+    val vertexCount get() = timeline.moveCount * 2
+
+    fun quantX(x: Float) = (x - dequant[12]) / dequant[0]
+    fun quantY(y: Float) = (y - dequant[13]) / dequant[5]
+    fun quantZ(z: Float) = (z - dequant[14]) / dequant[10]
+
+    /** Meta (jenis + arah) gerakan [move] seperti tersimpan di buffer. */
+    fun meta(move: Int): Short = data.getShort(move * 2 * Geometry.PATH_STRIDE + 6)
+}
+
+/** Satu bagian printhead (mesh lokal: dasar di Z = 0, pusat XY = 0) yang digeser ke posisi nozzle. */
+class HeadPart internal constructor(val geometry: MeshGeometry, val color: Rgba, val baseZ: Float)
 
 /** Plat & volume cetak K2 Pro sebagai garis/segitiga float (mm dunia). */
 class BedGeometry internal constructor(
@@ -176,6 +204,64 @@ object Geometry {
         val dequant = Mat4.mul(Mat4.translation(cx, cy, cz), scale3(hx / Q, hy / Q, hz / Q))
         val layerZ = FloatArray(layers.size) { layers[it].z.toFloat() }
         return ToolpathGeometry(features, layerZ, dequant, minX, minY, maxX, maxY, maxZ)
+    }
+
+    /** Jalur urutan cetak untuk tampilan live (dibangun di thread latar). */
+    fun live(t: GcodeTimeline): LiveGeometry {
+        val n = t.moveCount
+        val minX = t.minX - 2f; val maxX = t.maxX + 2f; val minY = t.minY - 2f; val maxY = t.maxY + 2f
+        val maxZ = max(t.maxZ + 1f, 1f)
+        val cx = (minX + maxX) / 2; val cy = (minY + maxY) / 2; val cz = maxZ / 2
+        val hx = max((maxX - minX) / 2, 1e-3f); val hy = max((maxY - minY) / 2, 1e-3f); val hz = max(maxZ / 2, 1e-3f)
+        val buf = direct(n * 2 * PATH_STRIDE)
+        val p = t.points
+        for (i in 0 until n) {
+            val a = 3 * i
+            val ax = p[a]; val ay = p[a + 1]; val az = p[a + 2]
+            val bx = p[a + 3]; val by = p[a + 4]; val bz = p[a + 5]
+            val ang = ((atan2((by - ay).toDouble(), (bx - ax).toDouble()) + PI) / (2 * PI) * 4096).toInt() and 4095
+            val meta = ((t.kinds[i].toInt() shl 12) or ang).toShort()
+            buf.putShort(quant(ax, cx, hx)); buf.putShort(quant(ay, cy, hy)); buf.putShort(quant(az, cz, hz)); buf.putShort(meta)
+            buf.putShort(quant(bx, cx, hx)); buf.putShort(quant(by, cy, hy)); buf.putShort(quant(bz, cz, hz)); buf.putShort(meta)
+        }
+        buf.ready()
+        val dequant = Mat4.mul(Mat4.translation(cx, cy, cz), scale3(hx / Q, hy / Q, hz / Q))
+        return LiveGeometry(t, buf, dequant)
+    }
+
+    /**
+     * Printhead sederhana (ukuran mm mendekati hotend nyata): nozzle kuningan, blok pemanas,
+     * badan toolhead navy dengan garis hijau. Ujung nozzle tepat di titik cetak.
+     */
+    val printhead: List<HeadPart> by lazy {
+        fun part(tris: FloatArray, color: Long, baseZ: Float) = HeadPart(mesh(Mesh("printhead", tris)), Rgba.of(color), baseZ)
+        listOf(
+            part(nozzle(), 0xFFD9A441, 0f),
+            part(SampleModels.box(-8f, -8f, 5f, 8f, 8f, 14f), 0xFFB8C2CC, 5f),
+            part(SampleModels.box(-17f, -15f, 16f, 17f, 15f, 38f), 0xFF1E3A5F, 16f),
+            part(SampleModels.box(-17.4f, -15.4f, 33f, 17.4f, 15.4f, 34.6f), 0xFF98F92A, 33f),
+        )
+    }
+
+    /** Kerucut nozzle (ujung Ø0.9 → Ø4.8) + mur heksagonal. */
+    private fun nozzle(): FloatArray {
+        val out = ArrayList<Float>(600)
+        fun tri(vararg v: Float) = v.forEach { out.add(it) }
+        fun ring(r0: Float, z0: Float, r1: Float, z1: Float, seg: Int, caps: Boolean) {
+            for (k in 0 until seg) {
+                val a0 = 2 * PI * k / seg; val a1 = 2 * PI * (k + 1) / seg
+                val c0 = cos(a0).toFloat(); val s0 = sin(a0).toFloat(); val c1 = cos(a1).toFloat(); val s1 = sin(a1).toFloat()
+                tri(r0 * c0, r0 * s0, z0, r0 * c1, r0 * s1, z0, r1 * c1, r1 * s1, z1)
+                tri(r0 * c0, r0 * s0, z0, r1 * c1, r1 * s1, z1, r1 * c0, r1 * s0, z1)
+                if (caps) {
+                    tri(0f, 0f, z0, r0 * c1, r0 * s1, z0, r0 * c0, r0 * s0, z0)
+                    tri(0f, 0f, z1, r1 * c0, r1 * s0, z1, r1 * c1, r1 * s1, z1)
+                }
+            }
+        }
+        ring(0.45f, 0f, 2.4f, 3.2f, 20, caps = true)
+        ring(4f, 3.2f, 4f, 5f, 6, caps = true)
+        return out.toFloatArray()
     }
 
     val bed: BedGeometry by lazy { buildBed() }

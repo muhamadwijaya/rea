@@ -244,7 +244,7 @@ fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onL
 private const val DARK_LUMA = 18
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

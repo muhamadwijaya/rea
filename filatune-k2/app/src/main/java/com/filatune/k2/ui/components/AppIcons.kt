@@ -77,3 +77,20 @@ val SpoolIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/** Ikon putar (segitiga). */
+val PlayIcon: ImageVector by lazy {
+    ImageVector.Builder("Play", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) { moveTo(7f, 4.5f); lineTo(20f, 12f); lineTo(7f, 19.5f); close() }
+    }.build()
+}
+
+/** Ikon jeda (dua batang). */
+val PauseIcon: ImageVector by lazy {
+    ImageVector.Builder("Pause", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6f, 4.5f); lineTo(10f, 4.5f); lineTo(10f, 19.5f); lineTo(6f, 19.5f); close()
+            moveTo(14f, 4.5f); lineTo(18f, 4.5f); lineTo(18f, 19.5f); lineTo(14f, 19.5f); close()
+        }
+    }.build()
+}

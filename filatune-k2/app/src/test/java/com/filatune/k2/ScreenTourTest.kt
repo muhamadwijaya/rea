@@ -62,6 +62,17 @@ import androidx.lifecycle.ViewModelProvider
 import com.filatune.k2.backend.slicer.SliceStage
 import com.filatune.k2.backend.slicer.SupportStyle
 import com.filatune.k2.ui.slicer.SlicerViewModel
+import com.filatune.k2.backend.engine.ProfileEngine
+import com.filatune.k2.backend.live.GcodeTimeline
+import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.printer.PrinterProtocol
+import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.SampleModels
+import com.filatune.k2.backend.slicer.SliceSettings
+import com.filatune.k2.backend.slicer.Slicer
+import com.filatune.k2.ui.printer.LiveSource
+import com.filatune.k2.ui.printer.PrinterViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -303,7 +314,8 @@ class ScreenTourTest {
         }
         scrollTo("Hasil slicing")
         shot("26-slicer-hasil")
-        scrollTo("Pratinjau jalur")
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D jalur", substring = true))
+        rule.waitForIdle()
         waitViewers()
         shot("27-pratinjau-3d")
         rule.onNodeWithContentDescription("Pratinjau 3D jalur", substring = true)
@@ -311,15 +323,37 @@ class ScreenTourTest {
         rule.waitForIdle()
         waitViewers()
         shot("27b-pratinjau-3d-zoom")
-        rule.onNodeWithText("Per layer").performClick()
-        rule.waitForIdle()
+        tapText("Per layer")
         shot("28-pratinjau-layer")
+        // Simulasi cetak: printhead 3D di 45% waktu cetak (digeser lewat slider simulasi).
+        val svm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        tapText("Simulasi")
+        waitMain({ "simulasi belum siap: mode=${svm.previewMode} loading=${svm.sim.loading} error=${svm.sim.error}" }) { svm.sim.scene != null }
+        rule.runOnUiThread { svm.sim.seek(svm.sim.scene!!.timeline.duration * 0.45) }
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Simulasi cetak 3D", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("28b-simulasi-cetak")
+        // Gulir sampai baris terakhir kontrol agar tombol Putar tidak tertutup bilah navigasi.
+        scrollTo("Sisa model samar")
+        waitFor("Waktu dari perencana gerak", substring = true)
+        shot("28c-simulasi-kontrol")
+        tapText("Per layer")
         // Gulir sampai teks di bawah tombol agar tombol tidak tertutup bilah navigasi.
         scrollTo("Ukuran G-code", substring = true)
         shot("29-simpan-kirim")
+        val printerVm = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
+        // Prasyarat tes ini: alamat printer belum diisi (dialog mengarahkan ke tab Printer).
+        rule.runOnUiThread { printerVm.host = "" }
+        rule.waitForIdle()
         rule.onNodeWithText("Kirim ke K2 Pro").performClick()
         // Alamat printer belum diisi: dialog mengarahkan ke tab Printer (dialog = jendela terpisah, tidak ikut screenshot).
-        waitFor("Buka tab Printer")
+        try {
+            waitFor("Buka tab Printer")
+        } catch (e: Throwable) {
+            val texts = rule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().size
+            throw AssertionError("dialog tidak muncul: roots=$texts transfer=${printerVm.transfer} host='${printerVm.host}'", e)
+        }
         rule.onNodeWithText("Buka tab Printer").performClick()
         waitFor("Koneksi LAN")
         shot("30-printer-lan")
@@ -521,6 +555,91 @@ class ScreenTourTest {
         rule.waitForIdle()
         waitViewers()
         shot("25f-slicer-tree-pratinjau")
+    }
+
+    /**
+     * Cetak live 3D lewat jalur aplikasi asli: Moonraker simulasi melaporkan sedang mencetak kubus.gcode
+     * beserta posisi nozzle; aplikasi mengunduh G-code itu, lalu menampilkan jalur sampai posisi nozzle
+     * dan printhead 3D. Hanya simulasi: bukan bukti perilaku printer asli.
+     */
+    @Test
+    fun livePrintFollowsPrinterPosition() {
+        waitFor("FilaTune K2")
+        val p = (ProfileEngine.compute(FilamentCatalog.byId("hyper-pla")!!, 0.4, ResultOption.STANDARD) as ProfileResult.Ready).values
+        val dir = java.nio.file.Files.createTempDirectory("live-tour").toFile()
+        val r = Slicer(SliceSettings(p, appVersion = "test")).slice(SampleModels.cube().placed(100.0, Orientation.NONE, 150.0, 150.0), dir)
+        val bytes = r.gcode.readBytes()
+        val tl = GcodeTimeline.parse(r.gcode)
+        val t = tl.duration * 0.42
+        val move = tl.moveAt(t)
+        val pos = FloatArray(3).also { tl.position(move, tl.fraction(move, t), it) }
+        val layer = tl.layerOf(move) + 1
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/server/info" -> MockResponse().setBody("""{"result":{"klippy_state":"ready","moonraker_version":"v0.9"}}""")
+                    path.startsWith("/printer/objects/query") -> MockResponse().setBody(
+                        """{"result":{"status":{"print_stats":{"state":"printing","filename":"kubus.gcode","print_duration":600.0,""" +
+                            """"info":{"current_layer":$layer,"total_layer":${tl.layerCount}}},""" +
+                            """"extruder":{"temperature":219.6,"target":220.0},"heater_bed":{"temperature":60.1,"target":60.0},""" +
+                            """"display_status":{"progress":0.42},"virtual_sdcard":{"file_size":${bytes.size}},""" +
+                            """"motion_report":{"live_position":[${pos[0]},${pos[1]},${pos[2]},0],"live_velocity":187.5}}}}""",
+                    )
+                    path == "/server/files/gcodes/kubus.gcode" -> MockResponse().setBody(Buffer().write(bytes))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        val pvm = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
+        rule.onNodeWithText("Printer").performClick()
+        waitFor("Printer K2 Pro")
+        rule.runOnUiThread {
+            pvm.host = "127.0.0.1:${server.port}"
+            pvm.chooseProtocol(PrinterProtocol.MOONRAKER)
+            pvm.connect()
+        }
+        waitMain({ "live belum siap: source=${pvm.live.source} status=${pvm.status.value} error=${pvm.error}" }) {
+            pvm.live.source is LiveSource.Ready
+        }
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Cetak live 3D", substring = true))
+        rule.waitForIdle()
+        waitFor("Layer $layer / ${tl.layerCount}", substring = true)
+        waitFor("Sinkron ke posisi nozzle", substring = true)
+        waitVisibleViewers()
+        Thread.sleep(500)
+        shot("35-live-print-3d")
+        // Printhead di posisi laporan printer (playhead terkunci ke posisi nozzle).
+        val scene = (pvm.live.source as LiveSource.Ready).scene
+        val measured = scene.tracker.lastMeasure!!
+        assertTrue("sinkron posisi", measured.precise)
+        assertEquals(t, measured.time, 0.5)
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Ikuti layer"))
+        rule.waitForIdle()
+        shot("35b-live-print-kontrol")
+        rule.runOnUiThread {
+            pvm.disconnect()
+            // Jangan wariskan alamat printer simulasi ke tes lain (prefs bisa bertahan antar tes).
+            pvm.host = ""
+            // commit(): tulis sinkron; apply() bisa belum tersimpan saat tes berikutnya membaca file prefs.
+            rule.activity.getSharedPreferences("printer", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        waitMain({ "live belum kosong: ${pvm.live.source}" }, 10_000) { pvm.live.source is LiveSource.Idle }
+        server.shutdown()
+        dir.deleteRecursively()
+    }
+
+    /** Tunggu kerja latar yang melanjutkan di thread utama (looper Robolectric dijalankan manual). */
+    private fun waitMain(message: () -> String, timeoutMs: Long = 60_000, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > end) throw AssertionError(message())
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            rule.waitForIdle()
+            Thread.sleep(50)
+        }
     }
 
     private fun tapText(text: String) {

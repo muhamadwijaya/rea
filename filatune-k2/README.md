@@ -107,6 +107,37 @@ canvas dan melaporkan kecerahan; bila video berisi gambar tetapi layar tetap hit
 PixelCopy), mode kompatibilitas aktif sendiri dan frame JPEG ditampilkan langsung oleh aplikasi.
 Lampu: `{"method":"set","params":{"lightSw":0|1}}`.
 
+## Cetak live 3D & simulasi
+
+Tab Printer menampilkan cetakan yang sedang berjalan dalam 3D: jalur yang sudah dicetak, layer aktif (lebih
+terang), sisa model samar, dan printhead (nozzle, blok, badan, gantry) yang bergerak mengikuti printer. Viewer
+bisa diputar 360°, dibuka layar penuh, dan kamera bisa mengikuti tinggi layer.
+
+- **G-code yang dicetak.** File yang dikirim dari aplikasi disalin ke cache (`cacheDir/live-gcode`, 4 terbaru).
+  Mode Moonraker mengunduh file yang sedang dicetak (`/server/files/gcodes/…`, maks. 256 MB). Firmware stok
+  K2 tidak menyediakan unduhan G-code, jadi cetakan yang dikirim dari PC dimuat manual ("Muat file G-code…").
+- **Timeline.** `GcodeTimeline` membaca G-code sekali (G0–G3 termasuk busur, G90/G91, M82/M83, G92, M204,
+  `SET_VELOCITY_LIMIT`, M220, penanda layer Orca/Creality/Cura/Prusa) dan menghitung waktu setiap gerakan
+  dengan perencana gaya Klipper (akselerasi trapesium + `square_corner_velocity`), plus offset byte tiap baris.
+- **Sinkron.** `LiveTracker` mencocokkan laporan printer ke timeline, berurutan: posisi nozzle
+  (`curPosition` WebSocket Creality / `motion_report.live_position` Moonraker) → posisi baca file
+  (`virtual_sdcard.file_position`) → layer → persen. Dinding yang berulang tiap layer dipilih dengan layer yang
+  dilaporkan printer sampai terkunci, lalu dengan kontinuitas waktu; kunci dilepas bila layer terus berbeda
+  > 8 s. Laju printer dikalibrasi dari laporan 20–120 s terakhir, koreksi meluruh halus (τ 0,8 s), dan
+  playhead di layar tidak pernah mundur kecuali saat loncat (> 6 s).
+- **Render.** Satu buffer GPU berisi 2 vertex per gerakan sesuai urutan cetak, jadi "sudah dicetak" =
+  satu `drawArrays(0, 2·i)`; travel dibuang di vertex shader. Posisi printhead dihitung di thread GL tiap
+  frame (RENDERMODE_CONTINUOUSLY hanya saat mencetak/simulasi berjalan), tanpa rekomposisi Compose.
+  Aplikasi meminta mode layar dengan refresh tertinggi (`preferredDisplayModeId`) dan `Surface.setFrameRate`
+  (Android 11+); meteran "LIVE · N fps" menampilkan fps nyata di perangkat.
+- **Simulasi cetak** di pratinjau slicer: putar/jeda, kecepatan 1×/10×/50×/200×, slider waktu, layer & jenis
+  jalur saat ini, dan waktu perencana dibanding perkiraan slicer.
+
+Batasan: fps nyata bergantung GPU ponsel dan ukuran G-code (diuji hanya dengan GL tiruan & renderer
+perangkat lunak, bukan di ponsel); ketepatan posisi bergantung seberapa sering printer melapor; Z laporan
+Klipper ikut kompensasi bed mesh sehingga Z hanya dipakai sebagai petunjuk; G-code di atas 2 juta gerakan
+ditolak agar memori aman.
+
 ## Struktur
 
 ```
@@ -116,14 +147,16 @@ app/src/main/java/com/filatune/k2/
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, TempPrefs (suhu kustom), sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
 │   ├── slicer/         # MeshReader, Orientation (putar X/Y/Z, rebahkan), Contours, Fill, Slicer (support normal/tree, raft), GcodeWriter
+│   ├── live/           # GcodeTimeline (G-code → gerakan + waktu + offset), LiveTracker (Playhead, LiveCursor)
 │   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
 │       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
-    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU, printhead), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── live/           # LiveScene (timeline + geometri + playhead), PrintSimulation
     ├── settings/       # UserTemps & TemperaturePanel (suhu kustom per filamen)
     ├── slicer/         # SlicerViewModel, SupportPanel (pilihan support & raft), SliceProgressCard (animasi progres), tampilan layer 2D
-    ├── printer/        # PrinterViewModel, panel koneksi LAN, panel CFS, kamera (CameraController, CameraPanel)
+    ├── printer/        # PrinterViewModel, panel koneksi LAN, LivePrintController & LivePrintPanel, panel CFS, kamera
     ├── theme/          # Warna SHARX 3D Printing (navy, hijau, merah stop)
     ├── components/     # SharxLogo, StopButton, Panel, dll.
     ├── screens/  navigation/
@@ -156,7 +189,13 @@ kamera, urutan cadangan, sambung ulang, nyala otomatis, dan bahwa respons dibaca
 model persis sama dengan mesh yang di-slice. `TemperatureOverrideTest` memeriksa suhu kustom sampai ke
 G-code. `SupportOptionsTest` memeriksa bahwa setiap tipe, gaya, pola, dan antarmuka support menghasilkan
 jalur; tree memakai jejak plat jauh lebih kecil dari normal; ambang sudut, "hanya di plat", "jangan support
-jembatan", dan raft benar-benar mengubah G-code; serta progres melewati semua tahap dan bisa dibatalkan. Semua memakai printer/kamera simulasi, bukan perangkat asli.
+jembatan", dan raft benar-benar mengubah G-code; serta progres melewati semua tahap dan bisa dibatalkan.
+`LiveTimelineTest` memeriksa timeline dari G-code hasil slicer (jumlah & Z layer, offset baris, fitur, waktu
+vs perkiraan slicer), busur, mode relatif/absolut, retraksi, waktu trapesium, serta pelacak (terkunci ke posisi
+nozzle, tidak mundur, jeda, loncat, selesai, kalibrasi laju, lepas dari layer yang salah).
+`ViewerCoreLiveTest` menggambar tampilan live ke GL tiruan yang memeriksa setiap `drawArrays` tetap di dalam
+buffer, dan mengukur waktu CPU per frame. Tur layar memotret panel cetak live (Moonraker simulasi dengan
+unduhan G-code dan posisi nozzle) dan simulasi cetak di slicer. Semua memakai printer/kamera simulasi, bukan perangkat asli.
 
 ## Sumber
 

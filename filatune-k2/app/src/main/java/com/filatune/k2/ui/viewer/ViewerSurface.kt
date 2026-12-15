@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.filatune.k2.ui.DisplayRate
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
@@ -22,14 +23,28 @@ object GlSupport {
 }
 
 /**
- * GLSurfaceView yang hanya menggambar saat ada perubahan (RENDERMODE_WHEN_DIRTY):
- * tidak membebani baterai saat diam, tetapi tiap gerakan jari langsung digambar ulang di GPU.
+ * GLSurfaceView yang biasanya hanya menggambar saat ada perubahan (RENDERMODE_WHEN_DIRTY): hemat baterai
+ * saat diam. Selama cetak live / simulasi berjalan, beralih ke RENDERMODE_CONTINUOUSLY: satu frame tiap
+ * vsync (60/90/120 Hz sesuai layar), posisi printhead dihitung di thread GL tanpa melewati UI.
  */
-class ViewerSurfaceView(context: Context, private val onFailure: (String) -> Unit) : GLSurfaceView(context) {
+class ViewerSurfaceView(
+    context: Context,
+    private val onFailure: (String) -> Unit,
+    /** Laporan FPS nyata (dipanggil di thread UI, ±2× per detik) selama menggambar terus-menerus. */
+    private val onFps: (Float) -> Unit = {},
+) : GLSurfaceView(context) {
     @Volatile private var frame: ViewerFrame? = null
     @Volatile private var failed = false
     private val core = ViewerCore(AndroidGl, resources.displayMetrics.density)
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var continuous = false
+    /** Naik setiap mode berganti; thread GL mengulang hitungan FPS saat melihat nilai baru. */
+    @Volatile private var modeGen = 0
+
+    // hanya dipakai di thread GL
+    private var fpsFrames = 0
+    private var fpsStart = 0L
+    private var fpsGen = -1
 
     init {
         setEGLContextClientVersion(2)
@@ -38,14 +53,46 @@ class ViewerSurfaceView(context: Context, private val onFailure: (String) -> Uni
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = guard { core.onSurfaceCreated() }
             override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = guard { core.onSurfaceChanged(width, height) }
-            override fun onDrawFrame(gl: GL10?) = guard { core.draw(frame) }
+            override fun onDrawFrame(gl: GL10?) = guard {
+                val now = System.nanoTime()
+                core.draw(frame, now)
+                countFrame(now)
+            }
         })
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
     fun submit(f: ViewerFrame) {
         frame = f
-        if (!failed) requestRender()
+        if (failed) return
+        val animate = f.live?.animate == true
+        if (animate != continuous) {
+            continuous = animate
+            modeGen++
+            renderMode = if (animate) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        }
+        if (!animate) requestRender()
+    }
+
+    private fun countFrame(now: Long) {
+        if (!continuous) return
+        if (fpsGen != modeGen || fpsStart == 0L) { fpsGen = modeGen; fpsStart = now; fpsFrames = 0; return }
+        fpsFrames++
+        val dt = now - fpsStart
+        if (dt >= 500_000_000L) {
+            val fps = fpsFrames * 1e9f / dt
+            fpsFrames = 0; fpsStart = now
+            main.post { onFps(fps) }
+        }
+    }
+
+    /** Minta refresh rate tertinggi layar untuk surface ini (Android 11+), mis. 90/120 Hz. */
+    override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+        super.surfaceCreated(holder)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val rate = DisplayRate.maxRate(context)
+            if (rate > 0f) runCatching { holder.surface.setFrameRate(rate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+        }
     }
 
     private inline fun guard(block: () -> Unit) {
