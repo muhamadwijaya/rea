@@ -32,6 +32,11 @@ import com.filatune.k2.ui.screens.GuideDetailScreen
 import com.filatune.k2.ui.screens.GuidesScreen
 import com.filatune.k2.ui.screens.HomeScreen
 import com.filatune.k2.ui.screens.PrinterScreen
+import com.filatune.k2.ui.screens.SlicerScreen
+import com.filatune.k2.ui.components.LayersIcon
+import com.filatune.k2.ui.printer.PrinterViewModel
+import com.filatune.k2.ui.slicer.SlicerViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.filatune.k2.ui.theme.Cyan
 import com.filatune.k2.ui.theme.Graphite900
 import com.filatune.k2.ui.theme.TextMid
@@ -44,6 +49,7 @@ private object Routes {
     const val GUIDES = "guides"
     const val GUIDE = "guide/{id}"
     const val PRINTER = "printer"
+    const val SLICER = "slicer"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -51,12 +57,16 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.HOME, "Beranda", Icons.Filled.Home),
     Tab(Routes.FILAMENTS, "Filamen", Icons.AutoMirrored.Filled.List),
+    Tab(Routes.SLICER, "Slicer", LayersIcon),
     Tab(Routes.GUIDES, "Panduan", Icons.Filled.Build),
     Tab(Routes.PRINTER, "Printer", Icons.Filled.Info),
 )
 
 @Composable
 fun AppNavHost(nav: NavHostController = rememberNavController()) {
+    // Satu instance per activity: hasil slicing & koneksi printer bertahan saat berpindah tab.
+    val slicerVm: SlicerViewModel = viewModel()
+    val printerVm: PrinterViewModel = viewModel()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val currentTab = tabs.firstOrNull { tab ->
@@ -115,13 +125,20 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                     id = e.arguments?.getString("id").orEmpty(),
                     onBack = { nav.popBackStack() },
                     onInfillGallery = { nav.navigate("guide/$INFILL_ID") },
+                    onSlice = { id, nozzle, option ->
+                        slicerVm.useProfile(id, nozzle, option)
+                        openTab(Routes.SLICER)
+                    },
                 )
             }
             composable(Routes.GUIDES) { GuidesScreen(padding) { nav.navigate("guide/$it") } }
             composable(Routes.GUIDE, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
                 GuideDetailScreen(padding, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
             }
-            composable(Routes.PRINTER) { PrinterScreen(padding) }
+            composable(Routes.SLICER) {
+                SlicerScreen(padding, slicerVm, printerVm, onOpenPrinter = { openTab(Routes.PRINTER) })
+            }
+            composable(Routes.PRINTER) { PrinterScreen(padding, printerVm) }
         }
     }
 }

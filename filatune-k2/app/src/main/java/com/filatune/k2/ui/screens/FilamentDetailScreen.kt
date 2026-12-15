@@ -27,8 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -49,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,7 +96,13 @@ import com.filatune.k2.ui.theme.Violet
 import com.filatune.k2.ui.theme.categoryColor
 
 @Composable
-fun FilamentDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit, onInfillGallery: () -> Unit = {}) {
+fun FilamentDetailScreen(
+    padding: PaddingValues,
+    id: String,
+    onBack: () -> Unit,
+    onInfillGallery: () -> Unit = {},
+    onSlice: (String, Double, ResultOption) -> Unit = { _, _, _ -> },
+) {
     val filament = FilamentCatalog.byId(id) ?: return
     var nozzle by rememberSaveable { mutableStateOf(K2Pro.DEFAULT_NOZZLE) }
     var option by rememberSaveable { mutableStateOf(ResultOption.STANDARD) }
@@ -135,6 +145,17 @@ fun FilamentDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit,
                     is ProfileResult.Blocked -> item { BlockedPanel(r) }
                     is ProfileResult.Ready -> {
                         item { SummaryPanel(r) }
+                        item {
+                            Button(
+                                onClick = { onSlice(filament.id, nozzle, option) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color(0xFF2A1D00)),
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Slice model dengan profil ini", fontWeight = FontWeight.Bold)
+                            }
+                        }
                         if (r.advice.isNotEmpty()) {
                             item { SectionTitle("Catatan & peringatan", "${r.advice.size} hal untuk kombinasi ini") }
                             items(r.advice) { AdviceBox(it) }

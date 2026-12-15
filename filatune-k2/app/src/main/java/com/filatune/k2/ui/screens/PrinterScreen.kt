@@ -27,6 +27,9 @@ import com.filatune.k2.ui.components.Bullet
 import com.filatune.k2.ui.components.KeyValue
 import com.filatune.k2.ui.components.OriginLegend
 import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.printer.PrinterLanPanel
+import com.filatune.k2.ui.printer.PrinterSafetyNote
+import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Cyan
 import com.filatune.k2.ui.theme.TextHigh
@@ -34,7 +37,7 @@ import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 
 @Composable
-fun PrinterScreen(padding: PaddingValues) {
+fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel) {
     val uri = LocalUriHandler.current
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
@@ -43,8 +46,10 @@ fun PrinterScreen(padding: PaddingValues) {
     ) {
         item {
             Text("Printer ${K2Pro.NAME}", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
-            Text("Spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
+            Text("Sambungan LAN untuk mengirim & memantau cetakan, plus spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
+        item { PrinterLanPanel(printer) }
+        item { PrinterSafetyNote() }
         items(K2Pro.specs.groupBy { it.group }.toList()) { (group, specs) ->
             Panel {
                 Text(group, color = Cyan, style = MaterialTheme.typography.titleSmall)
@@ -89,7 +94,7 @@ fun PrinterScreen(padding: PaddingValues) {
             Column(Modifier.padding(top = 4.dp)) {
                 Text("FilaTune K2 v${BuildConfig.VERSION_NAME}", color = TextMid, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 Text(
-                    "Aplikasi independen dan sepenuhnya offline. Tidak berafiliasi dengan, disponsori, atau didukung oleh Creality. Nama produk disebut hanya untuk menunjukkan kompatibilitas.",
+                    "Aplikasi independen. Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN Anda. Tidak berafiliasi dengan, disponsori, atau didukung oleh Creality. Nama produk disebut hanya untuk menunjukkan kompatibilitas.",
                     color = TextLow,
                     fontSize = 11.sp,
                 )

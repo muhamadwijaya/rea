@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Sepenuhnya offline: tidak ada izin internet. Tautan sumber dibuka di browser. -->
+    <!--
+      Internet hanya dipakai untuk menghubungi printer di jaringan lokal (LAN) yang alamatnya diketik pengguna.
+      Profil, slicer, dan panduan tetap berjalan sepenuhnya offline. Tautan sumber dibuka di browser.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -15,6 +20,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.FilaTune">
 
         <activity

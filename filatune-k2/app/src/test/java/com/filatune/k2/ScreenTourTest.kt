@@ -169,6 +169,56 @@ class ScreenTourTest {
     }
 
     @Test
+    fun slicerFromProfileToPreview() {
+        waitFor("FilaTune K2")
+        // Dari detail filamen: profil yang dipilih dibawa ke slicer.
+        rule.onNodeWithText("Filamen").performClick()
+        search("PETG")
+        waitFor("Hyper PETG")
+        rule.onNodeWithText("Hyper PETG").performClick()
+        waitFor("Pilih hasil cetak")
+        scrollTo("Slice model dengan profil ini")
+        rule.onNodeWithText("Slice model dengan profil ini").performClick()
+        waitFor("Slicer K2 Pro")
+        shot("22-slicer")
+
+        rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
+        waitFor("kubus-20mm")
+        scrollTo("Putar")
+        rule.waitForIdle()
+        Thread.sleep(500)
+        shot("23-slicer-model")
+        scrollTo("Setting yang dipakai slicer")
+        shot("24-slicer-profil")
+        scrollTo("Sumber filamen")
+        shot("25-slicer-opsi")
+
+        scrollTo("Slice sekarang")
+        rule.onNodeWithText("Slice sekarang").performClick()
+        rule.waitUntil(timeoutMillis = 120_000) {
+            rule.onAllNodesWithText("Hasil slicing").fetchSemanticsNodes().isNotEmpty()
+        }
+        scrollTo("Hasil slicing")
+        shot("26-slicer-hasil")
+        scrollTo("Pratinjau jalur")
+        rule.waitForIdle()
+        Thread.sleep(500)
+        rule.waitForIdle()
+        shot("27-pratinjau-3d")
+        rule.onNodeWithText("Per layer").performClick()
+        rule.waitForIdle()
+        shot("28-pratinjau-layer")
+        scrollTo("Kirim ke K2 Pro")
+        shot("29-simpan-kirim")
+        rule.onNodeWithText("Kirim ke K2 Pro").performClick()
+        // Alamat printer belum diisi: dialog mengarahkan ke tab Printer (dialog = jendela terpisah, tidak ikut screenshot).
+        waitFor("Buka tab Printer")
+        rule.onNodeWithText("Buka tab Printer").performClick()
+        waitFor("Koneksi LAN")
+        shot("30-printer-lan")
+    }
+
+    @Test
     fun unsupportedMaterialExplainsWhy() {
         waitFor("FilaTune K2")
         rule.onNodeWithText("Filamen").performClick()

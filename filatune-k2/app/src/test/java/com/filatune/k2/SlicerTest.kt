@@ -1,0 +1,251 @@
+package com.filatune.k2
+
+import com.filatune.k2.backend.data.FilamentCatalog
+import com.filatune.k2.backend.engine.ProfileEngine
+import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.K2Pro
+import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ProfileValues
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.slicer.Feature
+import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshFormatException
+import com.filatune.k2.backend.slicer.MeshReader
+import com.filatune.k2.backend.slicer.SampleModels
+import com.filatune.k2.backend.slicer.SliceException
+import com.filatune.k2.backend.slicer.SliceResult
+import com.filatune.k2.backend.slicer.SliceSettings
+import com.filatune.k2.backend.slicer.Slicer
+import com.filatune.k2.backend.slicer.SupportMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.PI
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class SlicerTest {
+
+    private val out: File = Files.createTempDirectory("slicer").toFile()
+
+    private fun profile(id: String = "hyper-pla", option: ResultOption = ResultOption.STANDARD, nozzle: Double = 0.4): ProfileValues {
+        val r = ProfileEngine.compute(FilamentCatalog.byId(id)!!, nozzle, option)
+        return (r as ProfileResult.Ready).values
+    }
+
+    private fun slice(mesh: Mesh, settings: SliceSettings): SliceResult =
+        Slicer(settings).slice(mesh.placed(100.0, 0, 150.0, 150.0), out).also { r ->
+            System.getenv("SLICER_DUMP")?.let { dir -> r.gcode.copyTo(File(dir, r.fileName), overwrite = true) }
+        }
+
+    private class Move(val x: Double?, val y: Double?, val z: Double?, val e: Double?, val f: Double?)
+
+    private fun moves(gcode: String): List<Move> = gcode.lineSequence()
+        .filter { it.startsWith("G1 ") }
+        .map { line ->
+            fun v(c: Char) = line.split(' ').firstOrNull { it.startsWith(c) }?.substring(1)?.toDouble()
+            Move(v('X'), v('Y'), v('Z'), v('E'), v('F'))
+        }.toList()
+
+    @Test
+    fun cubeProducesValidKlipperGcode() {
+        val p = profile()
+        val r = slice(SampleModels.cube(), SliceSettings(p, appVersion = "test"))
+        val g = r.gcode.readText()
+        val expectedLayers = 1 + Math.round((20.0 - p.firstLayerHeight) / p.layerHeight).toInt()
+        assertTrue("layer ${r.stats.layers} vs ~$expectedLayers", abs(r.stats.layers - expectedLayers) <= 1)
+        assertTrue(g.contains("; total layer number: ${r.stats.layers}"))
+        assertTrue(g.contains("START_PRINT EXTRUDER_TEMP=${p.nozzleTempFirstLayer} BED_TEMP=${p.bedTempFirstLayer}"))
+        assertTrue(g.contains("END_PRINT"))
+        assertTrue(g.contains("M83"))
+        assertTrue(g.contains(";TYPE:Outer wall") && g.contains(";TYPE:Sparse infill") && g.contains(";TYPE:Top surface"))
+        assertTrue(g.indexOf("START_PRINT") < g.indexOf(";LAYER_CHANGE"))
+
+        val ms = moves(g.substringAfter(";LAYER_CHANGE"))
+        var maxFeed = 0.0
+        for (m in ms) {
+            m.x?.let { assertTrue("X $it di luar plat", it in 0.0..K2Pro.BUILD_X.toDouble()) }
+            m.y?.let { assertTrue("Y $it di luar plat", it in 0.0..K2Pro.BUILD_Y.toDouble()) }
+            m.z?.let { assertTrue("Z $it", it in 0.0..21.5) }
+            m.f?.let { maxFeed = maxOf(maxFeed, it / 60) }
+        }
+        assertTrue("feedrate $maxFeed mm/s melebihi batas", maxFeed <= K2Pro.MAX_SPEED)
+        // Retraksi harus seimbang: semua E negatif dikembalikan.
+        val eSum = ms.sumOf { it.e ?: 0.0 }
+        val printed = r.stats.filamentMm - 30.0
+        assertTrue("E total $eSum vs statistik $printed", abs(eSum - printed) < p.retractLength + 0.01)
+
+        // Volume ekstrusi masuk akal: kubus 20 mm dengan dinding + infill 15% -> 1,5..5 cm³.
+        val vol = printed * PI * 0.875 * 0.875 / 1000.0
+        assertTrue("volume ${"%.2f".format(vol)} cm³", vol in 1.5..5.0)
+        assertTrue(r.stats.printSeconds in 300.0..3600.0)
+        // Batas termasuk skirt (2 loop, 5 mm dari model).
+        assertTrue("minX ${r.stats.minX}", r.stats.minX in 130.0..140.5 && r.stats.maxX in 159.5..170.0)
+        assertEquals(r.stats.layers, r.preview.size)
+    }
+
+    @Test
+    fun temperaturesFollowProfileAndPlaFanTurnsOn() {
+        val p = profile("hyper-pla")
+        val g = slice(SampleModels.cube(), SliceSettings(p)).gcode.readText()
+        val layer2 = g.substringAfter("SET_PRINT_STATS_INFO CURRENT_LAYER=2\n").substringBefore(";TYPE")
+        if (p.nozzleTemp != p.nozzleTempFirstLayer) assertTrue(layer2.contains("M104 S${p.nozzleTemp}"))
+        if (p.bedTemp != p.bedTempFirstLayer) assertTrue(layer2.contains("M140 S${p.bedTemp}"))
+        val fans = Regex("M106 S(\\d+)").findAll(g).map { it.groupValues[1].toInt() }.toList()
+        assertTrue("kipas PLA harus menyala", fans.any { it > 0 })
+        assertTrue(g.contains("SET_PRESSURE_ADVANCE ADVANCE="))
+    }
+
+    @Test
+    fun cfsSlotEmitsToolChange() {
+        val g = slice(SampleModels.cube(), SliceSettings(profile(), cfsSlot = 2)).gcode.readText()
+        assertTrue(g.contains("\nT2 ; slot CFS 1C"))
+        val g2 = slice(SampleModels.cube(), SliceSettings(profile())).gcode.readText()
+        assertFalse(Regex("\nT\\d").containsMatchIn(g2))
+    }
+
+    @Test
+    fun vaseModeSpiralsWithoutRetraction() {
+        val p = profile("hyper-pla", ResultOption.VASE)
+        assertTrue(p.spiralVase)
+        val r = slice(SampleModels.cylinder(), SliceSettings(p))
+        val body = r.gcode.readText().substringAfter("CURRENT_LAYER=${p.bottomLayers + 3}\n").substringBefore(";TYPE:Custom")
+        val ms = moves(body)
+        assertTrue(ms.none { (it.e ?: 0.0) < 0 && it.x == null })
+        val zs = ms.mapNotNull { it.z }
+        assertTrue("Z harus naik bertahap", zs.size > 50 && zs.zipWithNext().all { (a, b) -> b >= a - 1e-6 })
+        assertEquals(null, r.infillUsed)
+    }
+
+    @Test
+    fun supportIsGeneratedUnderBridgeDeck() {
+        val p = profile()
+        val mesh = SampleModels.bridge()
+        val without = slice(mesh, SliceSettings(p))
+        val with = slice(mesh, SliceSettings(p, support = SupportMode.NORMAL))
+        assertEquals(0.0, without.stats.featureMm[Feature.SUPPORT] ?: 0.0, 1e-9)
+        assertTrue((with.stats.featureMm[Feature.SUPPORT] ?: 0.0) > 100)
+        assertTrue((with.stats.featureMm[Feature.SUPPORT_INTERFACE] ?: 0.0) > 50)
+        assertTrue((without.stats.featureMm[Feature.BRIDGE] ?: 0.0) > 50)
+    }
+
+    @Test
+    fun everySupportedInfillPatternSlices() {
+        val p = profile()
+        for (pattern in Slicer.supportedPatterns) {
+            val r = slice(SampleModels.cube(), SliceSettings(p, infillOverride = pattern, infillPercentOverride = 20))
+            assertEquals(pattern, r.infillUsed)
+            assertTrue("$pattern infill kosong", (r.stats.featureMm[Feature.SPARSE] ?: 0.0) > 200)
+        }
+        val mapped = Slicer(SliceSettings(p, infillOverride = InfillPattern.HONEYCOMB)).infillPattern
+        assertTrue(mapped in Slicer.supportedPatterns)
+    }
+
+    /** Bola UV (permukaan lengkung, overhang di bawah) untuk menguji support, overhang, dan gyroid sekaligus. */
+    private fun sphere(r: Float = 25f, seg: Int = 64, rings: Int = 32): Mesh {
+        val out = ArrayList<Float>()
+        fun p(i: Int, j: Int): FloatArray {
+            val th = Math.PI * j / rings; val ph = 2 * Math.PI * i / seg
+            return floatArrayOf((r * Math.sin(th) * Math.cos(ph)).toFloat(), (r * Math.sin(th) * Math.sin(ph)).toFloat(), (r - r * Math.cos(th)).toFloat())
+        }
+        fun tri(a: FloatArray, b: FloatArray, c: FloatArray) { out.addAll(a.toList()); out.addAll(b.toList()); out.addAll(c.toList()) }
+        for (j in 0 until rings) for (i in 0 until seg) {
+            val a = p(i, j); val b = p(i + 1, j); val c = p(i + 1, j + 1); val d = p(i, j + 1)
+            if (j > 0) tri(a, c, b)
+            if (j < rings - 1) tri(a, d, c)
+        }
+        return Mesh("bola", out.toFloatArray())
+    }
+
+    @Test
+    fun sphereWithSupportAndGyroid() {
+        val p = profile("hyper-pla", ResultOption.FINE)
+        val t0 = System.nanoTime()
+        val r = slice(sphere(), SliceSettings(p, support = SupportMode.NORMAL, infillOverride = InfillPattern.GYROID))
+        val sec = (System.nanoTime() - t0) / 1e9
+        assertTrue("slicing bola ${"%.1f".format(sec)} s", sec < 60)
+        // Ambang 30°: hanya ±3 mm terbawah bola yang butuh support, sebagian besar berupa lapisan antarmuka.
+        val support = (r.stats.featureMm[Feature.SUPPORT] ?: 0.0) + (r.stats.featureMm[Feature.SUPPORT_INTERFACE] ?: 0.0)
+        assertTrue("support $support mm", support > 100)
+        assertTrue((r.stats.featureMm[Feature.OVERHANG_WALL] ?: 0.0) > 20)
+        assertTrue((r.stats.featureMm[Feature.SPARSE] ?: 0.0) > 500)
+        assertEquals(50.0, r.stats.maxZ, 0.2)
+    }
+
+    @Test
+    fun oversizedModelIsRejected() {
+        try {
+            Slicer(SliceSettings(profile())).slice(SampleModels.cube().placed(1600.0, 0, 150.0, 150.0), out)
+            fail("harus ditolak")
+        } catch (e: SliceException) {
+            assertTrue(e.message!!.contains("melebihi"))
+        }
+    }
+
+    // ---------- pembaca file ----------
+
+    private fun binaryStl(mesh: Mesh): ByteArray {
+        val n = mesh.triangleCount
+        val bb = ByteBuffer.allocate(84 + 50 * n).order(ByteOrder.LITTLE_ENDIAN)
+        bb.put(ByteArray(80)); bb.putInt(n)
+        for (t in 0 until n) {
+            repeat(3) { bb.putFloat(0f) }
+            for (k in 0 until 9) bb.putFloat(mesh.tris[t * 9 + k])
+            bb.putShort(0)
+        }
+        return bb.array()
+    }
+
+    @Test
+    fun readsStlObjAnd3mf() {
+        val cube = SampleModels.cube()
+        val bin = MeshReader.read("cube.stl", binaryStl(cube))
+        assertEquals(cube.triangleCount, bin.triangleCount)
+        assertEquals(20.0, bin.bounds.sizeX, 1e-4)
+
+        val ascii = buildString {
+            append("solid t\n")
+            for (t in 0 until cube.triangleCount) {
+                append(" facet normal 0 0 0\n  outer loop\n")
+                for (k in 0 until 3) append("   vertex ${cube.tris[t * 9 + k * 3]} ${cube.tris[t * 9 + k * 3 + 1]} ${cube.tris[t * 9 + k * 3 + 2]}\n")
+                append("  endloop\n endfacet\n")
+            }
+            append("endsolid t\n")
+        }
+        assertEquals(cube.triangleCount, MeshReader.read("a.stl", ascii.toByteArray()).triangleCount)
+
+        val obj = "v 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\nv 0 0 10\nf 1 2 3 4\nf -4 -3 -2\n"
+        val o = MeshReader.read("q.obj", obj.toByteArray())
+        assertEquals(3, o.triangleCount)
+
+        val model = """<?xml version="1.0" encoding="UTF-8"?>
+            <model unit="centimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+             <resources><object id="1" type="model"><mesh>
+              <vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/></vertices>
+              <triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2"/></triangles>
+             </mesh></object></resources>
+             <build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/></build>
+            </model>"""
+        val zip = ByteArrayOutputStream()
+        ZipOutputStream(zip).use { z ->
+            z.putNextEntry(ZipEntry("3D/3dmodel.model")); z.write(model.toByteArray()); z.closeEntry()
+        }
+        val m = MeshReader.read("t.3mf", zip.toByteArray())
+        assertEquals(4, m.triangleCount)
+        assertEquals(10.0, m.bounds.sizeX, 1e-4) // 1 cm -> 10 mm
+        assertEquals(50.0, m.bounds.minX, 1e-4) // translasi 5 cm
+
+        try {
+            MeshReader.read("x.stl", "bukan model".toByteArray()); fail()
+        } catch (_: MeshFormatException) {
+        }
+    }
+}

@@ -1,0 +1,264 @@
+package com.filatune.k2.ui.slicer
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.filatune.k2.BuildConfig
+import com.filatune.k2.backend.data.FilamentCatalog
+import com.filatune.k2.backend.engine.ProfileEngine
+import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.K2Pro
+import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.printer.PrinterPrefs
+import com.filatune.k2.backend.slicer.BrimMode
+import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshFormatException
+import com.filatune.k2.backend.slicer.MeshReader
+import com.filatune.k2.backend.slicer.SampleModels
+import com.filatune.k2.backend.slicer.SliceException
+import com.filatune.k2.backend.slicer.SliceResult
+import com.filatune.k2.backend.slicer.SliceSettings
+import com.filatune.k2.backend.slicer.Slicer
+import com.filatune.k2.backend.slicer.SupportMode
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Model yang sudah dibaca (belum diskalakan/diletakkan). */
+class LoadedModel(val mesh: Mesh, val source: String)
+
+sealed interface SliceJob {
+    data object Idle : SliceJob
+    data class Running(val progress: Float, val stage: String) : SliceJob
+    data class Done(val result: SliceResult, val key: SliceKey) : SliceJob
+    data class Failed(val message: String) : SliceJob
+}
+
+/** Semua masukan yang memengaruhi G-code; dipakai untuk menandai hasil yang sudah usang. */
+data class SliceKey(
+    val model: LoadedModel?,
+    val filamentId: String,
+    val nozzle: Double,
+    val option: ResultOption,
+    val support: SupportMode,
+    val supportOnPlate: Boolean,
+    val brim: BrimMode,
+    val infill: InfillPattern?,
+    val infillPercent: Int?,
+    val cfsSlot: Int?,
+    val scale: Double,
+    val rotation: Int,
+)
+
+class SlicerViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = PrinterPrefs(app)
+
+    var filamentId by mutableStateOf("hyper-pla")
+    var nozzle by mutableDoubleStateOf(K2Pro.DEFAULT_NOZZLE)
+    var option by mutableStateOf(ResultOption.STANDARD)
+    var support by mutableStateOf(SupportMode.OFF)
+    var supportOnPlate by mutableStateOf(true)
+    var brim by mutableStateOf(BrimMode.AUTO)
+    var infillOverride by mutableStateOf<InfillPattern?>(null)
+    var infillPercent by mutableStateOf<Int?>(null)
+    var cfsSlot by mutableStateOf(prefs.cfsSlot)
+        private set
+    var scalePercent by mutableDoubleStateOf(100.0)
+    var rotation by mutableIntStateOf(0)
+
+    var model by mutableStateOf<LoadedModel?>(null)
+        private set
+    var loadingModel by mutableStateOf(false)
+        private set
+    var modelError by mutableStateOf<String?>(null)
+        private set
+    var job by mutableStateOf<SliceJob>(SliceJob.Idle)
+        private set
+
+    private var sliceJob: Job? = null
+
+    val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
+    val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option)
+
+    val key: SliceKey
+        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, cfsSlot, scalePercent, rotation)
+
+    fun updateCfsSlot(slot: Int?) {
+        cfsSlot = slot
+        prefs.cfsSlot = slot
+    }
+
+    /** Dipanggil dari layar detail filamen: "Slice dengan profil ini". */
+    fun useProfile(id: String, nozzle: Double, option: ResultOption) {
+        filamentId = id
+        this.nozzle = nozzle
+        this.option = option
+    }
+
+    fun loadSample(id: String) {
+        val s = SampleModels.byId(id) ?: return
+        model = LoadedModel(s.build(), "Contoh: ${s.label}")
+        modelError = null
+        scalePercent = 100.0
+        rotation = 0
+    }
+
+    fun loadFile(uri: Uri) {
+        val ctx = getApplication<Application>()
+        loadingModel = true
+        modelError = null
+        viewModelScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val size = c.getLong(1)
+                            if (size > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar (${size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB.")
+                            c.getString(0)
+                        } else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.stl"
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(256 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar. Batas ${MAX_FILE_BYTES shr 20} MB.")
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: throw MeshFormatException("File tidak bisa dibuka.")
+                    withContext(Dispatchers.Default) { LoadedModel(MeshReader.read(name, bytes), name) }
+                }
+                model = loaded
+                scalePercent = 100.0
+                rotation = 0
+                job = SliceJob.Idle
+            } catch (e: MeshFormatException) {
+                modelError = e.message
+            } catch (e: OutOfMemoryError) {
+                modelError = "Memori ponsel tidak cukup untuk model ini. Sederhanakan mesh atau perkecil file."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                modelError = "Gagal membaca file: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                loadingModel = false
+            }
+        }
+    }
+
+    /** Ukuran model setelah skala & rotasi (mm). */
+    fun placedSize(): Triple<Double, Double, Double>? {
+        val m = model ?: return null
+        val b = m.mesh.bounds
+        val s = scalePercent / 100
+        val r = Math.toRadians(rotation.toDouble())
+        val c = kotlin.math.abs(kotlin.math.cos(r)); val sn = kotlin.math.abs(kotlin.math.sin(r))
+        return Triple((b.sizeX * c + b.sizeY * sn) * s, (b.sizeX * sn + b.sizeY * c) * s, b.sizeZ * s)
+    }
+
+    /** Skala terbesar (persen) yang masih muat di plat K2 Pro. */
+    fun maxScale(): Double {
+        val m = model ?: return 100.0
+        val b = m.mesh.bounds
+        val limit = listOf(
+            (K2Pro.BUILD_X - 4) / b.sizeX.coerceAtLeast(1e-6),
+            (K2Pro.BUILD_Y - 4) / b.sizeY.coerceAtLeast(1e-6),
+            K2Pro.BUILD_Z / b.sizeZ.coerceAtLeast(1e-6),
+        ).min()
+        return (limit * 100).coerceAtMost(1000.0)
+    }
+
+    fun slice() {
+        val ready = profile as? ProfileResult.Ready ?: return
+        val m = model ?: return
+        val settings = SliceSettings(
+            profile = ready.values,
+            support = support,
+            supportOnPlateOnly = supportOnPlate,
+            brim = brim,
+            infillOverride = infillOverride,
+            infillPercentOverride = infillPercent,
+            cfsSlot = cfsSlot,
+            appVersion = BuildConfig.VERSION_NAME,
+        )
+        val k = key
+        val scale = scalePercent
+        val rot = rotation
+        sliceJob?.cancel()
+        job = SliceJob.Running(0f, "Menyiapkan model…")
+        sliceJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val placed = m.mesh.placed(scale, rot, K2Pro.BUILD_X / 2.0, K2Pro.BUILD_Y / 2.0)
+                val dir = File(getApplication<Application>().cacheDir, "gcode").apply {
+                    mkdirs()
+                    listFiles()?.forEach { it.delete() }
+                }
+                var lastReport = 0L
+                val result = Slicer(settings).slice(
+                    placed,
+                    dir,
+                    progress = { p, stage ->
+                        val now = System.nanoTime()
+                        if (now - lastReport > 50_000_000L || p >= 1f) {
+                            lastReport = now
+                            job = SliceJob.Running(p, stage)
+                        }
+                    },
+                    cancelled = { !isActive },
+                )
+                withContext(Dispatchers.Main) { job = SliceJob.Done(result, k) }
+            } catch (e: CancellationException) {
+                withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { if (job is SliceJob.Running) job = SliceJob.Idle }
+                throw e
+            } catch (e: SliceException) {
+                withContext(Dispatchers.Main) { job = SliceJob.Failed(e.message ?: "Slicing gagal.") }
+            } catch (e: OutOfMemoryError) {
+                withContext(Dispatchers.Main) { job = SliceJob.Failed("Memori ponsel tidak cukup. Perkecil model atau naikkan tinggi layer.") }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { job = SliceJob.Failed("Slicing gagal: ${e.message ?: e.javaClass.simpleName}") }
+            }
+        }
+    }
+
+    fun cancelSlice() {
+        sliceJob?.cancel()
+        job = SliceJob.Idle
+    }
+
+    /** Salin G-code hasil ke lokasi yang dipilih pengguna (Storage Access Framework). */
+    fun saveTo(uri: Uri, onDone: (String) -> Unit) {
+        val done = job as? SliceJob.Done ?: return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(uri)?.use { out -> done.result.gcode.inputStream().use { it.copyTo(out) } }
+                        ?: error("tidak bisa menulis")
+                    "G-code tersimpan (${done.result.gcode.length() / 1024} KB)."
+                }.getOrElse { "Gagal menyimpan: ${it.message}" }
+            }
+            onDone(msg)
+        }
+    }
+
+    companion object {
+        const val MAX_FILE_BYTES = 150L shl 20
+    }
+}

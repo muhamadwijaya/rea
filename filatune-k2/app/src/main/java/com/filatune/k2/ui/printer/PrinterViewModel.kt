@@ -1,0 +1,175 @@
+package com.filatune.k2.ui.printer
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.filatune.k2.backend.printer.HostInput
+import com.filatune.k2.backend.printer.PrinterException
+import com.filatune.k2.backend.printer.PrinterLink
+import com.filatune.k2.backend.printer.PrinterLinks
+import com.filatune.k2.backend.printer.PrinterPrefs
+import com.filatune.k2.backend.printer.PrinterProtocol
+import com.filatune.k2.backend.printer.PrinterStatus
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface Transfer {
+    data object Idle : Transfer
+    data class Uploading(val name: String, val progress: Float) : Transfer
+    data class Starting(val name: String) : Transfer
+    data class Finished(val message: String, val ok: Boolean) : Transfer
+}
+
+class PrinterViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = PrinterPrefs(app)
+
+    var host by mutableStateOf(prefs.host)
+    /** Null = deteksi otomatis. */
+    var protocolChoice by mutableStateOf(prefs.protocol)
+    var connecting by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var transfer by mutableStateOf<Transfer>(Transfer.Idle)
+        private set
+
+    private val linkFlow = MutableStateFlow<PrinterLink?>(null)
+    val link: PrinterLink? get() = linkFlow.value
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val status: StateFlow<PrinterStatus> = linkFlow
+        .flatMapLatest { it?.status ?: flowOf(PrinterStatus()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PrinterStatus())
+
+    private var transferJob: Job? = null
+
+    val hostValid: Boolean get() = HostInput.parse(host) != null
+
+    fun connect() {
+        if (connecting) return
+        val h = host.trim()
+        if (HostInput.parse(h) == null) {
+            error = "Alamat tidak valid. Contoh: 192.168.1.50"
+            return
+        }
+        prefs.host = h
+        prefs.protocol = protocolChoice
+        connecting = true
+        error = null
+        viewModelScope.launch {
+            try {
+                ensureConnected(h)
+            } catch (e: PrinterException) {
+                error = e.message
+            } finally {
+                connecting = false
+            }
+        }
+    }
+
+    private suspend fun ensureConnected(h: String = host.trim()): PrinterLink {
+        linkFlow.value?.let { l -> if (l.host == HostInput.parse(h)?.host && l.status.value.connected) return l }
+        linkFlow.value?.close()
+        linkFlow.value = null
+        val choice = protocolChoice
+        val l = if (choice == null) PrinterLinks.detect(h) else PrinterLinks.create(choice, h).also {
+            try {
+                it.connect()
+            } catch (e: PrinterException) {
+                it.close(); throw e
+            }
+        }
+        linkFlow.value = l
+        if (choice == null) {
+            // Simpan mode yang terdeteksi agar sambungan berikutnya langsung.
+            protocolChoice = l.protocol
+            prefs.protocol = l.protocol
+        }
+        return l
+    }
+
+    fun disconnect() {
+        transferJob?.cancel()
+        linkFlow.value?.close()
+        linkFlow.value = null
+        transfer = Transfer.Idle
+    }
+
+    fun chooseProtocol(p: PrinterProtocol?) {
+        if (p == protocolChoice) return
+        protocolChoice = p
+        prefs.protocol = p
+        disconnect()
+    }
+
+    /** Unggah G-code lalu (opsional) mulai cetak. */
+    fun send(file: File, name: String, print: Boolean) {
+        if (transfer is Transfer.Uploading || transfer is Transfer.Starting) return
+        transferJob = viewModelScope.launch {
+            try {
+                if (!hostValid) throw PrinterException("Isi alamat IP printer di tab Printer dulu.")
+                transfer = Transfer.Uploading(name, 0f)
+                val l = ensureConnected()
+                val remote = l.upload(file, name) { p -> transfer = Transfer.Uploading(name, p) }
+                if (!print) {
+                    transfer = Transfer.Finished("$remote terunggah ke printer. Mulai cetak dari layar printer bila siap.", true)
+                    return@launch
+                }
+                transfer = Transfer.Starting(remote)
+                val res = l.startPrint(remote)
+                transfer = if (res.confirmed) {
+                    Transfer.Finished("Printer mulai mencetak $remote.", true)
+                } else {
+                    Transfer.Finished(
+                        "$remote terunggah dan perintah cetak terkirim, tetapi printer belum melaporkan status mencetak. " +
+                            "Periksa layar printer; bila belum mulai, pilih file itu dari daftar file printer.",
+                        false,
+                    )
+                }
+            } catch (e: PrinterException) {
+                transfer = Transfer.Finished(e.message ?: "Gagal mengirim.", false)
+            } catch (e: CancellationException) {
+                transfer = Transfer.Idle
+                throw e
+            } catch (e: Exception) {
+                transfer = Transfer.Finished("Gagal mengirim: ${e.message ?: e.javaClass.simpleName}", false)
+            }
+        }
+    }
+
+    fun clearTransfer() {
+        if (transfer is Transfer.Finished) transfer = Transfer.Idle
+    }
+
+    private fun control(action: suspend PrinterLink.() -> Unit) {
+        val l = linkFlow.value ?: return
+        viewModelScope.launch {
+            try {
+                l.action()
+                error = null
+            } catch (e: PrinterException) {
+                error = e.message
+            }
+        }
+    }
+
+    fun pause() = control { pause() }
+    fun resume() = control { resume() }
+    fun stop() = control { stop() }
+
+    override fun onCleared() {
+        linkFlow.value?.close()
+    }
+}

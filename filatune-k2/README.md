@@ -1,8 +1,10 @@
 # FilaTune K2
 
-Aplikasi Android offline berisi setting filamen profesional untuk printer 3D **Creality K2 Pro**:
+Aplikasi Android berisi setting filamen profesional untuk printer 3D **Creality K2 Pro**:
 semua keluarga filamen, empat ukuran nozzle, dan tujuh opsi hasil cetak, lengkap dengan parameter
-yang bisa langsung dimasukkan ke Creality Print.
+yang bisa langsung dimasukkan ke Creality Print. Versi 1.2 menambahkan **slicer di ponsel** yang
+memakai profil tersebut, serta **sambungan LAN** untuk mengirim G-code dan memulai cetak di K2 Pro.
+Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
 > menunjukkan kompatibilitas.
@@ -17,6 +19,8 @@ yang bisa langsung dimasukkan ke Creality Print.
 | Setting lengkap | Pohon setting Creality Print: tab Process **Quality / Strength / Speed / Support / Multifilament / Others** dan profil **Filament** (± 330 baris per profil). Nama setting dan nilai dalam bahasa Inggris persis seperti di slicer; penjelasan dalam bahasa Indonesia. Bisa dicari lintas tab |
 | Animasi | Setiap setting bisa diketuk untuk membuka animasi fungsinya (layer, seam & scarf, urutan dinding, Classic vs Arachne, kecepatan, akselerasi, jerk, suhu, kipas, retraksi, flow, pressure advance, MVS, overhang, bridge, support, raft, brim/skirt, prime tower, fuzzy skin, vase, dll.) |
 | Galeri infill | 20 pola infill Creality Print (Grid, Gyroid, Cubic, Adaptive Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Triangles, Tri-hexagon, Rectilinear, Aligned Rectilinear, Line, Cross Hatch, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral, Monotonic, Monotonic line) dengan animasi dan kepadatan yang bisa digeser |
+| Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala & rotasi, pratinjau 3D model, slicing di latar belakang (bisa dibatalkan), pratinjau jalur 3D & per layer, simpan G-code |
+| Kirim ke printer | Mode **Creality bawaan** (unggah HTTP port 80 + WebSocket 9999, sama seperti slicer PC) atau **Moonraker/Fluidd** (4408/7125, printer yang di-root). Deteksi otomatis, unggah & cetak dengan konfirmasi, status suhu/progres/layer, jeda/lanjut/hentikan |
 | Panduan | Alur kalibrasi, troubleshooting, suhu chamber, CFS & spool, nozzle, layer pertama, filamen macet, TPU, CF/GF, multi-warna, glosarium, keamanan, tabel pengeringan |
 
 Setiap nilai diberi label asal: **Resmi** (tabel Creality), **Umum** (rekomendasi umum),
@@ -35,6 +39,33 @@ Setiap nilai diberi label asal: **Resmi** (tabel Creality), **Umum** (rekomendas
 - Semua hasil dijepit ke batas K2 Pro: nozzle 300 °C, bed 110 °C, chamber 60 °C, 600 mm/s,
   20.000 mm/s², dan laju alir hotend 40 mm³/s.
 
+## Slicer internal
+
+Slicer ditulis dalam Kotlin dengan [JTS](https://github.com/locationtech/jts) untuk geometri 2D.
+Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
+
+- Tinggi layer & layer awal, jumlah dinding (plus dinding ekstra bergantian), lapisan atas/bawah,
+  infill (Grid, Gyroid, Cubic, Triangles, Line, Rectilinear, Aligned Rectilinear, Concentric; pola lain
+  dipetakan ke yang terdekat dan dicatat), ironing, mode vas spiral, posisi seam, kompensasi elephant foot.
+- Kecepatan per fitur dengan batas MVS, perlambatan layer awal, akselerasi per fitur (`M204`),
+  dinding overhang & jembatan (arah jembatan dari tumpuan ke tumpuan, kipas overhang),
+  perlambatan & kipas berdasarkan waktu layer, kipas aux, retraksi & z-hop, suhu layer awal → layer
+  berikutnya, pressure advance (`SET_PRESSURE_ADVANCE`).
+- G-code Klipper untuk K2 Pro: header `HEADER_BLOCK`, `START_PRINT EXTRUDER_TEMP=… BED_TEMP=… CHAMBER_TEMP=…`,
+  garis purge seperti profil mesin K2 Pro, `;TYPE:` per fitur, `SET_PRINT_STATS_INFO`, dan `END_PRINT`.
+  Slot CFS opsional (`T0`–`T3`).
+- Support normal otomatis (ambang 30°, jarak Z atas, lapisan antarmuka, opsi hanya dari plat), brim otomatis, skirt.
+
+Batasan: dinding Classic (tanpa Arachne), support normal (bukan tree), tanpa seam scarf, fuzzy skin,
+prime tower, atau multi-warna. Untuk model rumit gunakan Creality Print di PC dengan setting dari aplikasi.
+
+## Sambungan printer
+
+Protokol LAN bawaan firmware Creality berbasis Klipper tidak didokumentasikan resmi; implementasi
+mengikuti sumber komunitas (lihat Sumber). Port printer tidak memakai sandi atau enkripsi, jadi gunakan
+hanya di jaringan tepercaya. Uji `PrinterLinkTest` memakai printer simulasi (MockWebServer) untuk
+memeriksa pesan yang dikirim aplikasi; ini belum membuktikan perilaku setiap versi firmware K2 Pro.
+
 ## Struktur
 
 ```
@@ -42,9 +73,13 @@ app/src/main/java/com/filatune/k2/
 ├── backend/            # Kelompok backend (tanpa Android UI)
 │   ├── model/          # K2Pro (batas mesin), Filament, ResultOption, ProfileValues, InfillPattern, Visual
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, sumber
-│   └── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
+│   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
+│   ├── slicer/         # MeshReader, Contours, Fill, Slicer, GcodeWriter (mesh → G-code K2 Pro)
+│   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, PrinterPrefs
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
+    ├── slicer/         # SlicerViewModel, pratinjau 3D model & jalur
+    ├── printer/        # PrinterViewModel, panel koneksi LAN
     ├── theme/  components/  screens/  navigation/
 ```
 
@@ -53,7 +88,7 @@ app/src/main/java/com/filatune/k2/
 Butuh JDK 17 dan Android SDK 36 (`local.properties` berisi `sdk.dir`).
 
 ```bash
-gradle :app:testDebugUnitTest   # uji data & mesin, tur layar, dan katalog animasi (PNG di app/build/screenshots)
+gradle :app:testDebugUnitTest   # uji data & mesin, slicer, koneksi printer simulasi, tur layar, katalog animasi (PNG di app/build/screenshots)
 gradle :app:assembleRelease     # APK di app/build/outputs/apk/release
 ```
 
@@ -65,6 +100,9 @@ terhadap batas mesin, batas MVS, dan rentang material, serta mencocokkan profil 
 dengan tabel resmi. Uji yang sama memastikan pohon setting memuat nama-nama setting Creality Print
 yang penting dan setiap setting punya nilai serta penjelasan. `VisualCatalogTest` menggambar setiap
 jenis animasi dan semua pola infill pada tiga fase (`visual-*.png`) untuk diperiksa secara visual.
+`SlicerTest` men-slice kubus, silinder vas, uji jembatan, dan bola, lalu memeriksa jumlah layer,
+batas koordinat plat, feedrate ≤ 600 mm/s, keseimbangan retraksi, volume ekstrusi, suhu, kipas,
+support, overhang, semua pola infill, serta pembacaan STL/OBJ/3MF.
 
 ## Sumber
 
@@ -74,6 +112,13 @@ jenis animasi dan semua pola infill pada tiga fase (`visual-*.png`) untuk diperi
 - [Creality Wiki — Filament drying](https://wiki.creality.com/en/filament-drying)
 - [Creality Wiki — Print TPU filament](https://wiki.creality.com/en/k2-flagship-series/k2-plus/print-tpu-filament)
 - [Creality Wiki — K2 Pro first layer](https://wiki.creality.com/en/k2-flagship-series/k2-pro/first-layer-adhesion-compression) dan [jammed filament](https://wiki.creality.com/en/k2-flagship-series/k2-pro/jammed-filament)
+
+Slicer & sambungan printer:
+
+- [OrcaSlicer — profil mesin Creality K2 Pro 0.4 nozzle](https://github.com/SoftFever/OrcaSlicer/blob/main/resources/profiles/Creality/machine/Creality%20K2%20Pro%200.4%20nozzle.json) (start/end G-code, batas mesin)
+- [Creality Wiki — K2 Plus 3rd-party slicing](https://wiki.creality.com/en/k2-flagship-series/k2-plus/3rd-party-slicing)
+- [layerstream-slicer](https://github.com/iliap669/layerstream-slicer) dan [creality-flightdeck API](https://github.com/Floriantoine/creality-flightdeck) (protokol HTTP + WebSocket 9999)
+- [PrintGuard — printers](https://github.com/oliverbravery/PrintGuard/blob/main/docs/printers.md), [HelixScreen — Creality K2](https://helixscreen.org/dev/printers/creality-k2/), [SimplyPrint — K2 Plus](https://simplyprint.io/setup-guide/creality/k2-plus)
 
 Tabel resmi diterbitkan untuk K2 Plus (seri K2). Aplikasi menerapkannya pada K2 Pro hanya di dalam
 batas K2 Pro. Filamen di luar tabel memakai rentang umum produsen dan harus dikalibrasi.
