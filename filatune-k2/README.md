@@ -4,7 +4,9 @@ Aplikasi Android berisi setting filamen profesional untuk printer 3D **Creality 
 semua keluarga filamen, empat ukuran nozzle, dan tujuh opsi hasil cetak, lengkap dengan parameter
 yang bisa langsung dimasukkan ke Creality Print. Versi 1.2 menambahkan **slicer di ponsel** yang
 memakai profil tersebut, serta **sambungan LAN** untuk mengirim G-code dan memulai cetak di K2 Pro.
-Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN.
+Versi 1.3 menambahkan **viewer 3D GPU** (putar 360°, zoom, geser), **pemetaan slot CFS** dengan
+cadangan spool holder, dan **kamera printer**. Profil, panduan, dan slicer bekerja offline; jaringan
+hanya dipakai untuk printer di LAN.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
 > menunjukkan kompatibilitas.
@@ -19,7 +21,10 @@ Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printe
 | Setting lengkap | Pohon setting Creality Print: tab Process **Quality / Strength / Speed / Support / Multifilament / Others** dan profil **Filament** (± 330 baris per profil). Nama setting dan nilai dalam bahasa Inggris persis seperti di slicer; penjelasan dalam bahasa Indonesia. Bisa dicari lintas tab |
 | Animasi | Setiap setting bisa diketuk untuk membuka animasi fungsinya (layer, seam & scarf, urutan dinding, Classic vs Arachne, kecepatan, akselerasi, jerk, suhu, kipas, retraksi, flow, pressure advance, MVS, overhang, bridge, support, raft, brim/skirt, prime tower, fuzzy skin, vase, dll.) |
 | Galeri infill | 20 pola infill Creality Print (Grid, Gyroid, Cubic, Adaptive Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Triangles, Tri-hexagon, Rectilinear, Aligned Rectilinear, Line, Cross Hatch, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral, Monotonic, Monotonic line) dengan animasi dan kepadatan yang bisa digeser |
-| Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala & rotasi, pratinjau 3D model, slicing di latar belakang (bisa dibatalkan), pratinjau jalur 3D & per layer, simpan G-code |
+| Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala & rotasi, slicing di latar belakang (bisa dibatalkan), simpan G-code |
+| Viewer 3D | OpenGL ES 2.0: model dan jalur cetak diunggah sekali ke GPU, hanya digambar ulang saat disentuh. 1 jari = putar 360°, 2 jari = geser + cubit zoom, ketuk dua kali = reset, putar otomatis, preset Iso/Depan/Samping/Atas/Bawah/Plat, layar penuh, tandai overhang > 45°, layer bisa digeser, fitur bisa disembunyikan. Model > 400 ribu segitiga disederhanakan (vertex clustering). Tanpa GPU: renderer perangkat lunak |
+| CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. **Otomatis**: slot cocok bila CFS terdeteksi, spool holder bila tidak. Bisa juga pilih spool holder atau slot tertentu. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
+| Kamera | WebRTC bawaan K2 (port 8000), stream MJPEG (port 8080), atau webcam Moonraker. Pencarian otomatis dengan cadangan berurutan, layar penuh, info resolusi/fps, berhenti saat aplikasi di latar |
 | Kirim ke printer | Mode **Creality bawaan** (unggah HTTP port 80 + WebSocket 9999, sama seperti slicer PC) atau **Moonraker/Fluidd** (4408/7125, printer yang di-root). Deteksi otomatis, unggah & cetak dengan konfirmasi, status suhu/progres/layer, jeda/lanjut/hentikan |
 | Panduan | Alur kalibrasi, troubleshooting, suhu chamber, CFS & spool, nozzle, layer pertama, filamen macet, TPU, CF/GF, multi-warna, glosarium, keamanan, tabel pengeringan |
 
@@ -53,7 +58,7 @@ Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
   berikutnya, pressure advance (`SET_PRESSURE_ADVANCE`).
 - G-code Klipper untuk K2 Pro: header `HEADER_BLOCK`, `START_PRINT EXTRUDER_TEMP=… BED_TEMP=… CHAMBER_TEMP=…`,
   garis purge seperti profil mesin K2 Pro, `;TYPE:` per fitur, `SET_PRINT_STATS_INFO`, dan `END_PRINT`.
-  Slot CFS opsional (`T0`–`T3`).
+  G-code selalu memakai alat `T0` seperti profil resmi; slot CFS fisik dipilih saat mulai cetak.
 - Support normal otomatis (ambang 30°, jarak Z atas, lapisan antarmuka, opsi hanya dari plat), brim otomatis, skirt.
 
 Batasan: dinding Classic (tanpa Arachne), support normal (bukan tree), tanpa seam scarf, fuzzy skin,
@@ -66,6 +71,18 @@ mengikuti sumber komunitas (lihat Sumber). Port printer tidak memakai sandi atau
 hanya di jaringan tepercaya. Uji `PrinterLinkTest` memakai printer simulasi (MockWebServer) untuk
 memeriksa pesan yang dikirim aplikasi; ini belum membuktikan perilaku setiap versi firmware K2 Pro.
 
+**CFS.** Aplikasi mengirim `{"method":"get","params":{"boxsInfo":1}}` lewat WebSocket 9999. Unit CFS aktif
+(`type` 0, `state` 1) dinomori ulang 1..n, warna `#dRRGGBB` diubah ke `#RRGGBB`. Untuk slot CFS, cetak
+dimulai dengan `colorMatch` (alat `T1A` → `boxId`/`materialId`) lalu `multiColorPrint`; untuk spool holder
+dengan `opGcodeFile` (+ `enableSelfTest: 0`), seperti klien Creality di OrcaSlicer. Mode Moonraker tidak
+membaca CFS.
+
+**Kamera.** WebRTC: halaman lokal di WebView membuat offer (tanpa server STUN/TURN, jadi hanya LAN),
+aplikasi mengirimnya sebagai base64 JSON ke `POST http://IP:8000/call/webrtc_local` (`Content-Type: plain/text`)
+dan meneruskan jawabannya, sama seperti go2rtc `creality://`. Beberapa firmware K2 dilaporkan menutup
+video di port 8000; aplikasi lalu mencoba MJPEG `http://IP:8080/?action=stream` dan webcam yang terdaftar
+di Moonraker (`/server/webcams/list`).
+
 ## Struktur
 
 ```
@@ -75,11 +92,13 @@ app/src/main/java/com/filatune/k2/
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
 │   ├── slicer/         # MeshReader, Contours, Fill, Slicer, GcodeWriter (mesh → G-code K2 Pro)
-│   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, PrinterPrefs
+│   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
+│       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
-    ├── slicer/         # SlicerViewModel, pratinjau 3D model & jalur
-    ├── printer/        # PrinterViewModel, panel koneksi LAN
+    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU), ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── slicer/         # SlicerViewModel, tampilan layer 2D
+    ├── printer/        # PrinterViewModel, panel koneksi LAN, panel CFS, kamera (CameraController, CameraPanel)
     ├── theme/  components/  screens/  navigation/
 ```
 
@@ -103,6 +122,9 @@ jenis animasi dan semua pola infill pada tiga fase (`visual-*.png`) untuk diperi
 `SlicerTest` men-slice kubus, silinder vas, uji jembatan, dan bola, lalu memeriksa jumlah layer,
 batas koordinat plat, feedrate ≤ 600 mm/s, keseimbangan retraksi, volume ekstrusi, suhu, kipas,
 support, overhang, semua pola infill, serta pembacaan STL/OBJ/3MF.
+`CfsTest` memeriksa pembacaan `boxsInfo`, pemilihan slot otomatis, dan JSON mulai cetak; `CameraTest`
+memeriksa format sinyal WebRTC, pembacaan MJPEG (dengan/tanpa Content-Length, frame terpotong), pencarian
+kamera, dan urutan cadangan. Semua memakai printer/kamera simulasi, bukan perangkat asli.
 
 ## Sumber
 
@@ -119,6 +141,13 @@ Slicer & sambungan printer:
 - [Creality Wiki — K2 Plus 3rd-party slicing](https://wiki.creality.com/en/k2-flagship-series/k2-plus/3rd-party-slicing)
 - [layerstream-slicer](https://github.com/iliap669/layerstream-slicer) dan [creality-flightdeck API](https://github.com/Floriantoine/creality-flightdeck) (protokol HTTP + WebSocket 9999)
 - [PrintGuard — printers](https://github.com/oliverbravery/PrintGuard/blob/main/docs/printers.md), [HelixScreen — Creality K2](https://helixscreen.org/dev/printers/creality-k2/), [SimplyPrint — K2 Plus](https://simplyprint.io/setup-guide/creality/k2-plus)
+
+CFS & kamera:
+
+- OrcaSlicer [CrealityPrintAgent.cpp](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/slic3r/Utils/CrealityPrintAgent.cpp) dan [CrealityPrint.cpp](https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/slic3r/Utils/CrealityPrint.cpp) (`boxsInfo`, `colorMatch`, `multiColorPrint`)
+- [ha_creality_ws](https://github.com/3dg1luk43/ha_creality_ws) (status `cfsConnect`, isi CFS)
+- go2rtc [client_creality.go](https://github.com/AlexxIT/go2rtc/blob/master/internal/webrtc/client_creality.go) dan [dokumentasi WebRTC](https://go2rtc.org/internal/webrtc/) (sinyal kamera port 8000), [K2-Camera](https://github.com/DnG-Crafts/K2-Camera)
+- Forum Creality: [K2 Plus camera feed no longer on port 8000](https://forum.creality.com/t/k2-plus-camera-feed-no-longer-on-port-8000/51384), [K2 Pro webcam feed](https://forum.creality.com/t/k2-pro-webcam-feed-to-homeassistant-or-frigate/54563); [Creality Helper Script — kamera K2 Plus](https://sw3defy.github.io/Creality-Helper-Script-Wiki-K2-Plus/configurations/configure-camera/)
 
 Tabel resmi diterbitkan untuk K2 Plus (seri K2). Aplikasi menerapkannya pada K2 Pro hanya di dalam
 batas K2 Pro. Filamen di luar tabel memakai rentang umum produsen dan harus dikalibrasi.

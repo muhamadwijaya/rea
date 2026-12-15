@@ -343,7 +343,9 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             append("START_PRINT EXTRUDER_TEMP=").append(p.nozzleTempFirstLayer)
                 .append(" BED_TEMP=").append(p.bedTempFirstLayer)
                 .append(" CHAMBER_TEMP=").append(p.chamberTemp).append('\n')
-            s.cfsSlot?.let { append("T").append(it).append(" ; slot CFS ").append(SLOT_NAMES[it]).append('\n') }
+            // Seperti profil resmi K2: G-code memakai alat T0 (filamen pertama). Slot CFS fisik
+            // dipetakan saat mulai cetak (colorMatch) atau dipakai spool holder.
+            append("T0\n")
             append("M109 S").append(p.nozzleTempFirstLayer).append('\n')
             append("M204 S2000\n")
             append("G1 Z3 F600\n")
@@ -372,7 +374,6 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         /** E total garis purge (15 + 15 mm filamen). */
         const val PURGE_E = 30.0
         const val PURGE_SECONDS = 12.0
-        val SLOT_NAMES = listOf("1A", "1B", "1C", "1D")
 
         fun duration(sec: Double): String {
             val t = sec.roundToInt()

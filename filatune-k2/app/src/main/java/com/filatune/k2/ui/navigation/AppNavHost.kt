@@ -138,7 +138,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
             composable(Routes.SLICER) {
                 SlicerScreen(padding, slicerVm, printerVm, onOpenPrinter = { openTab(Routes.PRINTER) })
             }
-            composable(Routes.PRINTER) { PrinterScreen(padding, printerVm) }
+            composable(Routes.PRINTER) { PrinterScreen(padding, printerVm, filament = slicerVm.filament) }
         }
     }
 }

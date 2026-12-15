@@ -6,6 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.printer.CfsInfo
+import com.filatune.k2.backend.printer.FeedPlan
+import com.filatune.k2.backend.printer.FeedTarget
+import com.filatune.k2.backend.printer.FilamentRouting
+import com.filatune.k2.backend.printer.FilamentSource
 import com.filatune.k2.backend.printer.HostInput
 import com.filatune.k2.backend.printer.PrinterException
 import com.filatune.k2.backend.printer.PrinterLink
@@ -27,10 +33,14 @@ import kotlinx.coroutines.launch
 
 sealed interface Transfer {
     data object Idle : Transfer
+    /** Sebelum unggah: menyambung dan membaca isi CFS. */
+    data class Preparing(val message: String) : Transfer
     data class Uploading(val name: String, val progress: Float) : Transfer
     data class Starting(val name: String) : Transfer
     data class Finished(val message: String, val ok: Boolean) : Transfer
 }
+
+val Transfer.busy: Boolean get() = this is Transfer.Preparing || this is Transfer.Uploading || this is Transfer.Starting
 
 class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = PrinterPrefs(app)
@@ -53,7 +63,48 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { it?.status ?: flowOf(PrinterStatus()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, PrinterStatus())
 
+    /** Isi CFS dari printer yang terhubung (null = belum terbaca / tidak didukung). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cfs: StateFlow<CfsInfo?> = linkFlow
+        .flatMapLatest { it?.cfs ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    var source by mutableStateOf(prefs.source)
+        private set
+    var cfsRefreshing by mutableStateOf(false)
+        private set
+
     private var transferJob: Job? = null
+
+    /** Kamera printer (WebRTC bawaan K2 atau MJPEG), memakai alamat [host] yang sama. */
+    val camera = CameraController(viewModelScope, prefs, PrinterLinks.client)
+
+    fun chooseSource(s: FilamentSource) {
+        source = s
+        prefs.source = s
+    }
+
+    fun refreshCfs() {
+        val l = linkFlow.value ?: return
+        if (cfsRefreshing) return
+        cfsRefreshing = true
+        viewModelScope.launch {
+            try {
+                l.refreshCfs()
+            } finally {
+                cfsRefreshing = false
+            }
+        }
+    }
+
+    /** Rencana sumber filamen dengan data CFS yang sudah diketahui (pratinjau di dialog). */
+    fun plan(filament: Filament?): FeedPlan {
+        val l = linkFlow.value
+        if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
+            return FeedPlan.Ready(FeedTarget.SpoolHolder, "Mode Moonraker: filamen mengikuti pengaturan printer (alat T0).")
+        }
+        return FilamentRouting.plan(source, cfs.value, filament)
+    }
 
     val hostValid: Boolean get() = HostInput.parse(host) != null
 
@@ -114,23 +165,43 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         disconnect()
     }
 
-    /** Unggah G-code lalu (opsional) mulai cetak. */
-    fun send(file: File, name: String, print: Boolean) {
-        if (transfer is Transfer.Uploading || transfer is Transfer.Starting) return
+    /**
+     * Unggah G-code lalu (opsional) mulai cetak. Sebelum mengunggah untuk dicetak, isi CFS dibaca
+     * ulang: slot yang cocok dipakai, tanpa CFS → spool holder, tidak cocok → dibatalkan dengan pesan.
+     */
+    fun send(file: File, name: String, print: Boolean, filament: Filament? = null) {
+        if (transfer.busy) return
         transferJob = viewModelScope.launch {
             try {
                 if (!hostValid) throw PrinterException("Isi alamat IP printer di tab Printer dulu.")
-                transfer = Transfer.Uploading(name, 0f)
+                transfer = Transfer.Preparing("Menyambung ke printer…")
                 val l = ensureConnected()
+                var plan: FeedPlan.Ready? = null
+                if (print) {
+                    if (l.protocol == PrinterProtocol.CREALITY) {
+                        transfer = Transfer.Preparing("Membaca isi CFS…")
+                        cfsRefreshing = true
+                        try { l.refreshCfs() } finally { cfsRefreshing = false }
+                    }
+                    when (val p = plan(filament)) {
+                        is FeedPlan.Blocked -> {
+                            transfer = Transfer.Finished("Belum dikirim. ${p.summary}", false)
+                            return@launch
+                        }
+                        is FeedPlan.Ready -> plan = p
+                    }
+                }
+                transfer = Transfer.Uploading(name, 0f)
                 val remote = l.upload(file, name) { p -> transfer = Transfer.Uploading(name, p) }
                 if (!print) {
                     transfer = Transfer.Finished("$remote terunggah ke printer. Mulai cetak dari layar printer bila siap.", true)
                     return@launch
                 }
                 transfer = Transfer.Starting(remote)
-                val res = l.startPrint(remote)
+                val feed = plan?.target ?: FeedTarget.SpoolHolder
+                val res = l.startPrint(remote, feed)
                 transfer = if (res.confirmed) {
-                    Transfer.Finished("Printer mulai mencetak $remote.", true)
+                    Transfer.Finished("Printer mulai mencetak $remote. ${plan?.summary ?: ""}".trim(), true)
                 } else {
                     Transfer.Finished(
                         "$remote terunggah dan perintah cetak terkirim, tetapi printer belum melaporkan status mencetak. " +
@@ -170,6 +241,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() = control { stop() }
 
     override fun onCleared() {
+        camera.stop()
         linkFlow.value?.close()
     }
 }

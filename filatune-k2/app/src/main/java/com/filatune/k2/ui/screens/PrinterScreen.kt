@@ -22,11 +22,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.BuildConfig
 import com.filatune.k2.backend.data.Guides
+import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.ui.components.Bullet
 import com.filatune.k2.ui.components.KeyValue
 import com.filatune.k2.ui.components.OriginLegend
 import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.printer.CameraPanel
+import com.filatune.k2.ui.printer.FilamentSourcePanel
 import com.filatune.k2.ui.printer.PrinterLanPanel
 import com.filatune.k2.ui.printer.PrinterSafetyNote
 import com.filatune.k2.ui.printer.PrinterViewModel
@@ -37,7 +40,7 @@ import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 
 @Composable
-fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel) {
+fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: Filament? = null) {
     val uri = LocalUriHandler.current
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
@@ -49,6 +52,8 @@ fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel) {
             Text("Sambungan LAN untuk mengirim & memantau cetakan, plus spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
         item { PrinterLanPanel(printer) }
+        item { CameraPanel(printer.camera, printer.host) }
+        item { FilamentSourcePanel(printer, filament) }
         item { PrinterSafetyNote() }
         items(K2Pro.specs.groupBy { it.group }.toList()) { (group, specs) ->
             Panel {

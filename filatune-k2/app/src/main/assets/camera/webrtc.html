@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Halaman lokal: tidak memuat apa pun dari jaringan. Sinyal WebRTC dikirim lewat aplikasi (window.Android). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<script>
+'use strict';
+(function () {
+  var video = document.getElementById('v');
+  var bridge = window.Android;
+  var pc = null;
+  var playing = false;
+  var finished = false;
+
+  function report(s) {
+    try { bridge.state(String(s)); } catch (e) { /* jembatan belum siap */ }
+  }
+
+  function fail(msg) {
+    if (finished) return;
+    finished = true;
+    report('failed:' + msg);
+    try { if (pc) pc.close(); } catch (e) { /* abaikan */ }
+  }
+
+  function iceComplete(conn, ms) {
+    return new Promise(function (resolve) {
+      if (conn.iceGatheringState === 'complete') { resolve(); return; }
+      var t = setTimeout(resolve, ms);
+      conn.addEventListener('icegatheringstatechange', function () {
+        if (conn.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+      });
+    });
+  }
+
+  async function start() {
+    if (typeof RTCPeerConnection !== 'function') { fail('WebView tidak mendukung WebRTC'); return; }
+    // Tanpa server STUN/TURN: hanya kandidat LAN, video tidak keluar dari jaringan lokal.
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.addTransceiver('video', { direction: 'sendrecv' });
+    pc.ontrack = function (e) {
+      video.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+      var p = video.play();
+      if (p && p.catch) p.catch(function () { /* autoplay muted */ });
+    };
+    pc.oniceconnectionstatechange = function () {
+      var s = pc.iceConnectionState;
+      report('ice:' + s);
+      if (s === 'failed') fail(playing ? 'video terputus' : 'koneksi ICE gagal');
+      if (s === 'disconnected' && playing) {
+        setTimeout(function () { if (pc && pc.iceConnectionState === 'disconnected') fail('video terputus'); }, 5000);
+      }
+    };
+    video.addEventListener('playing', function () {
+      if (playing) return;
+      playing = true;
+      report('playing:' + video.videoWidth + 'x' + video.videoHeight);
+    });
+    var offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await iceComplete(pc, 3000);
+    report('offer');
+    bridge.offer(pc.localDescription.sdp);
+    setTimeout(function () { if (!playing) fail('tidak ada video dalam 15 detik'); }, 15000);
+  }
+
+  window.onAnswer = function (sdp) {
+    if (!pc || finished) return;
+    pc.setRemoteDescription({ type: 'answer', sdp: sdp }).catch(function (e) { fail('jawaban ditolak: ' + e); });
+  };
+  window.onSignalError = function (msg) { fail(String(msg)); };
+  window.addEventListener('pagehide', function () { try { if (pc) pc.close(); } catch (e) { /* abaikan */ } });
+
+  start().catch(function (e) { fail(String(e)); });
+})();
+</script>
+</body>
+</html>

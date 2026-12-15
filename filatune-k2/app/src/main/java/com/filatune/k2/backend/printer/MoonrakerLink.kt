@@ -34,6 +34,11 @@ class MoonrakerLink(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow(PrinterStatus())
     override val status: StateFlow<PrinterStatus> = _status.asStateFlow()
+
+    /** Moonraker tidak memberi data CFS; pemilihan slot dilakukan di layar printer. */
+    override val cfs: StateFlow<CfsInfo?> = MutableStateFlow<CfsInfo?>(null).asStateFlow()
+
+    override suspend fun refreshCfs(): CfsInfo? = null
     private var base: String? = null
     private var poller: Job? = null
     private var failures = 0
@@ -109,7 +114,7 @@ class MoonrakerLink(
         name
     }
 
-    override suspend fun startPrint(remoteName: String): StartResult = withContext(Dispatchers.IO) {
+    override suspend fun startPrint(remoteName: String, feed: FeedTarget): StartResult = withContext(Dispatchers.IO) {
         val name = remoteGcodeName(remoteName)
         if (_status.value.active) throw PrinterException("Printer sedang mencetak. Hentikan atau tunggu selesai dulu.")
         post(url("/printer/print/start?filename=" + URLEncoder.encode(name, "UTF-8")))

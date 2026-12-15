@@ -105,11 +105,12 @@ class SlicerTest {
     }
 
     @Test
-    fun cfsSlotEmitsToolChange() {
-        val g = slice(SampleModels.cube(), SliceSettings(profile(), cfsSlot = 2)).gcode.readText()
-        assertTrue(g.contains("\nT2 ; slot CFS 1C"))
-        val g2 = slice(SampleModels.cube(), SliceSettings(profile())).gcode.readText()
-        assertFalse(Regex("\nT\\d").containsMatchIn(g2))
+    fun startSelectsToolZeroLikeOfficialProfile() {
+        val g = slice(SampleModels.cube(), SliceSettings(profile())).gcode.readText()
+        // Slot fisik CFS ditentukan saat mulai cetak (colorMatch), G-code selalu memakai T0.
+        val afterStart = g.substringAfter("\nSTART_PRINT EXTRUDER_TEMP=")
+        assertTrue(afterStart.substringAfter("\n").startsWith("T0\n"))
+        assertEquals(1, Regex("\nT\\d").findAll(g).count())
     }
 
     @Test

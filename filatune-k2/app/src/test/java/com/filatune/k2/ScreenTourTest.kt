@@ -1,19 +1,56 @@
 package com.filatune.k2
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.filatune.k2.backend.data.FilamentCatalog
+import com.filatune.k2.backend.printer.CfsInfo
+import com.filatune.k2.backend.printer.FilamentRouting
+import com.filatune.k2.backend.printer.FilamentSource
+import com.filatune.k2.ui.components.Panel
+import com.filatune.k2.ui.printer.CameraController
+import com.filatune.k2.ui.printer.CameraPanel
+import com.filatune.k2.ui.printer.FilamentSourceContent
+import com.filatune.k2.backend.printer.PrinterPrefs
+import com.filatune.k2.backend.printer.camera.CameraProbe
+import android.graphics.Paint
+import kotlinx.coroutines.cancel
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import com.filatune.k2.ui.theme.FilaTuneTheme
+import com.filatune.k2.ui.theme.Violet
+import org.json.JSONObject
 import android.graphics.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +91,16 @@ class ScreenTourTest {
             view.draw(Canvas(bitmap))
             File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    /** Renderer cadangan (Robolectric tanpa GPU) menggambar di thread latar: tunggu sampai semua viewer siap. */
+    private fun waitViewers() {
+        rule.waitUntil(timeoutMillis = 30_000) {
+            val nodes = rule.onAllNodesWithTag("viewer-sw", useUnmergedTree = true).fetchSemanticsNodes()
+            nodes.isNotEmpty() && nodes.all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
+        }
+        Thread.sleep(200)
+        rule.waitForIdle()
     }
 
     private fun search(text: String) {
@@ -185,12 +232,22 @@ class ScreenTourTest {
         rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
         waitFor("kubus-20mm")
         scrollTo("Putar")
-        rule.waitForIdle()
-        Thread.sleep(500)
+        waitViewers()
         shot("23-slicer-model")
+        // Gestur: geser satu jari memutar kamera 360°, preset "Atas" mengganti sudut pandang.
+        rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true)
+            .performTouchInput { swipe(center, center + Offset(-260f, 90f), 400) }
+        rule.waitForIdle()
+        waitViewers()
+        shot("23b-slicer-model-orbit")
+        rule.onNodeWithText("Bawah").performClick()
+        waitViewers()
+        shot("23c-slicer-model-bawah")
+        rule.onNodeWithText("Iso").performClick()
+        waitViewers()
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
-        scrollTo("Sumber filamen")
+        scrollTo("Pola infill")
         shot("25-slicer-opsi")
 
         scrollTo("Slice sekarang")
@@ -201,14 +258,18 @@ class ScreenTourTest {
         scrollTo("Hasil slicing")
         shot("26-slicer-hasil")
         scrollTo("Pratinjau jalur")
-        rule.waitForIdle()
-        Thread.sleep(500)
-        rule.waitForIdle()
+        waitViewers()
         shot("27-pratinjau-3d")
+        rule.onNodeWithContentDescription("Pratinjau 3D jalur", substring = true)
+            .performTouchInput { pinch(center - Offset(60f, 0f), center - Offset(150f, 0f), center + Offset(60f, 0f), center + Offset(150f, 0f), 300) }
+        rule.waitForIdle()
+        waitViewers()
+        shot("27b-pratinjau-3d-zoom")
         rule.onNodeWithText("Per layer").performClick()
         rule.waitForIdle()
         shot("28-pratinjau-layer")
-        scrollTo("Kirim ke K2 Pro")
+        // Gulir sampai teks di bawah tombol agar tombol tidak tertutup bilah navigasi.
+        scrollTo("Ukuran G-code", substring = true)
         shot("29-simpan-kirim")
         rule.onNodeWithText("Kirim ke K2 Pro").performClick()
         // Alamat printer belum diisi: dialog mengarahkan ke tab Printer (dialog = jendela terpisah, tidak ikut screenshot).
@@ -216,6 +277,118 @@ class ScreenTourTest {
         rule.onNodeWithText("Buka tab Printer").performClick()
         waitFor("Koneksi LAN")
         shot("30-printer-lan")
+        scrollTo("Sumber filamen · CFS")
+        shot("31-printer-cfs-belum-tersambung")
+    }
+
+    /** Panel kamera menampilkan stream MJPEG simulasi (frame JPEG asli dari Bitmap.compress) lewat MockWebServer. */
+    @Test
+    fun cameraPanelShowsMjpegStream() {
+        waitFor("FilaTune K2")
+        val frames = Buffer()
+        val boundary = "boundarydonotcross"
+        for (i in 0 until 40) {
+            val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).apply {
+                drawColor(android.graphics.Color.rgb(18, 24, 32))
+                val p = Paint().apply { isAntiAlias = true }
+                p.color = android.graphics.Color.rgb(60, 70, 85)
+                drawRect(40f, 290f, 600f, 320f, p) // plat
+                p.color = android.graphics.Color.rgb(34, 211, 238)
+                drawRect(250f, 290f - i * 3f, 390f, 290f, p) // cetakan tumbuh per frame
+                p.color = android.graphics.Color.rgb(250, 204, 21)
+                drawRect(300f + (i % 10) * 8f, 150f - i * 3f, 330f + (i % 10) * 8f, 180f - i * 3f, p) // kepala cetak
+                p.color = android.graphics.Color.WHITE
+                p.textSize = 22f
+                drawText("SIMULASI · frame ${i + 1}", 24f, 36f, p)
+            }
+            val jpg = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+            frames.writeUtf8("--$boundary\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.size}\r\n\r\n").write(jpg).writeUtf8("\r\n")
+        }
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/?action=snapshot" -> MockResponse().setHeader("Content-Type", "image/jpeg").setBody(Buffer().write(byteArrayOf(-1, -40, -1, -39)))
+                "/?action=stream" -> MockResponse()
+                    .setHeader("Content-Type", "multipart/x-mixed-replace;boundary=$boundary")
+                    .setBody(frames.clone())
+                    .throttleBody(frames.size / 40, 120, java.util.concurrent.TimeUnit.MILLISECONDS)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        val closed = MockWebServer().run { start(); val p = port; shutdown(); p }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val cam = CameraController(scope, PrinterPrefs(rule.activity), okhttp3.OkHttpClient()) { c, h ->
+            CameraProbe(c, h, webrtcPort = closed, mjpegPort = server.port, moonrakerPort = closed, frontendPorts = listOf(closed))
+        }
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                FilaTuneTheme {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                        CameraPanel(cam, "127.0.0.1")
+                    }
+                }
+            }
+        }
+        waitFor("Nyalakan kamera")
+        rule.onNodeWithText("Nyalakan kamera").performClick()
+        val end = System.currentTimeMillis() + 20_000
+        while (cam.detail?.contains("fps") != true) {
+            if (System.currentTimeMillis() > end) throw AssertionError("kamera belum tampil: state=${cam.state} detail=${cam.detail}")
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            rule.waitForIdle()
+            Thread.sleep(50)
+        }
+        rule.waitForIdle()
+        shot("33-kamera-mjpeg")
+        rule.runOnUiThread { cam.stop() }
+        scope.cancel()
+        server.shutdown()
+    }
+
+    /** Panel CFS dengan isi simulasi (format boxsInfo seperti klien Creality), tanpa printer asli. */
+    @Test
+    fun cfsPanelWithLoadedSlots() {
+        waitFor("FilaTune K2")
+        val info = CfsInfo.parse(
+            JSONObject(
+                """{"boxsInfo":{"materialBoxs":[
+                {"id":0,"state":1,"type":1,"materials":[{"id":0,"state":0,"vendor":"","type":"","name":"","color":""}]},
+                {"id":1,"state":1,"type":0,"materials":[
+                 {"id":0,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#0F5F5F5","percent":72},
+                 {"id":1,"state":1,"vendor":"Creality","type":"PETG","name":"Hyper PETG","color":"#0E4572E","percent":40},
+                 {"id":2,"state":1,"vendor":"Generic","type":"PLA-CF","name":"","color":"#0262626"},
+                 {"id":3,"state":0,"vendor":"","type":"","name":"","color":""}]}]}}""",
+            ),
+        )!!
+        val petg = FilamentCatalog.byId("hyper-petg")!!
+        val abs = FilamentCatalog.byId("hyper-abs")!!
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                FilaTuneTheme {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Panel(accent = Violet) {
+                            FilamentSourceContent(
+                                connected = true, moonraker = false, info = info, refreshing = false,
+                                source = FilamentSource.Auto, plan = FilamentRouting.plan(FilamentSource.Auto, info, petg),
+                                filament = petg, onChoose = {}, onRefresh = {},
+                            )
+                        }
+                        Panel(accent = Violet) {
+                            FilamentSourceContent(
+                                connected = true, moonraker = false, info = null, refreshing = false,
+                                source = FilamentSource.Auto, plan = FilamentRouting.plan(FilamentSource.Auto, null, abs),
+                                filament = abs, onChoose = {}, onRefresh = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        waitFor("Otomatis: slot CFS 1B", substring = true)
+        waitFor("CFS tidak terdeteksi → memakai spool holder.", substring = true)
+        shot("32-cfs-slot-otomatis")
     }
 
     @Test

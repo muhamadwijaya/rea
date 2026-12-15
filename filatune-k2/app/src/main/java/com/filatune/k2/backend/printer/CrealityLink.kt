@@ -51,6 +51,11 @@ class CrealityLink(
 
     private val merged = HashMap<String, Any?>()
     private val fileList = MutableStateFlow<Pair<Long, Any?>?>(null)
+    private val _cfs = MutableStateFlow<CfsInfo?>(null)
+    override val cfs: StateFlow<CfsInfo?> = _cfs.asStateFlow()
+    private val cfsStamp = MutableStateFlow(0L)
+    @Volatile private var lastCfsRequest = 0L
+    @Volatile private var cfsConnect: Int? = null
     @Volatile private var ws: WebSocket? = null
     @Volatile private var lastMessage = 0L
     @Volatile private var closed = false
@@ -61,11 +66,19 @@ class CrealityLink(
     override suspend fun connect() {
         _status.value = _status.value.copy(state = PrintState.CONNECTING, message = null)
         open()
+        scope.launch { runCatching { refreshCfs() } }
         watchdog?.cancel()
         watchdog = scope.launch {
             while (isActive && !closed) {
                 delay(5_000)
                 val socket = ws
+                val now = System.currentTimeMillis()
+                // Printer tidak mengirim isi CFS sendiri: baca ulang berkala (lebih jarang saat mencetak).
+                val every = if (_status.value.active) 120_000 else 30_000
+                if (socket != null && cfsConnect != 0 && now - lastCfsRequest > every) {
+                    lastCfsRequest = now
+                    socket.send(cmd("get", "boxsInfo", 1))
+                }
                 if (System.currentTimeMillis() - lastMessage > silenceMs) {
                     socket?.cancel()
                     ws = null
@@ -144,6 +157,21 @@ class CrealityLink(
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return
         for (key in arrayOf("retGcodeFileInfo2", "retGcodeFileInfo")) {
             if (o.has(key)) fileList.value = System.nanoTime() to o.get(key)
+        }
+        if (o.has("boxsInfo")) {
+            CfsInfo.parse(o)?.let {
+                _cfs.value = it
+                cfsStamp.value = System.nanoTime()
+            }
+            return
+        }
+        if (o.has("cfsConnect")) {
+            val c = o.optInt("cfsConnect", -1).takeIf { it == 0 || it == 1 }
+            val was = cfsConnect
+            cfsConnect = c
+            // CFS baru dipasang/dinyalakan → baca isinya; dicabut → spool holder.
+            if (c == 1 && was == 0) ws?.let { lastCfsRequest = System.currentTimeMillis(); it.send(cmd("get", "boxsInfo", 1)) }
+            if (c == 0 && was == 1) _cfs.value = CfsInfo.NONE
         }
         synchronized(merged) {
             mergeInto(o)
@@ -226,12 +254,23 @@ class CrealityLink(
         return dir + name
     }
 
-    override suspend fun startPrint(remoteName: String): StartResult {
+    override suspend fun refreshCfs(): CfsInfo? {
+        val socket = ws ?: return _cfs.value
+        val before = System.nanoTime()
+        lastCfsRequest = System.currentTimeMillis()
+        socket.send(cmd("get", "boxsInfo", 1))
+        // Printer yang melaporkan cfsConnect = 0 biasanya tidak menjawab; tunggu lebih singkat.
+        val got = withTimeoutOrNull(if (cfsConnect == 0) 2_500 else 6_000) { cfsStamp.first { it >= before } }
+        if (got == null && cfsConnect == 0) _cfs.value = CfsInfo.NONE
+        return _cfs.value
+    }
+
+    override suspend fun startPrint(remoteName: String, feed: FeedTarget): StartResult {
         val name = remoteGcodeName(remoteName)
         val path = resolvePath(name)
         val socket = ws ?: throw PrinterException("Belum terhubung ke printer.")
         if (_status.value.active) throw PrinterException("Printer sedang mencetak. Hentikan atau tunggu selesai dulu.")
-        socket.send(cmd("set", "opGcodeFile", "printprt:$path"))
+        startCommands(path, feed, multiColor = _cfs.value != null).forEach { socket.send(it) }
         val confirmed = withTimeoutOrNull(20_000) {
             status.first { s -> s.state == PrintState.PRINTING || s.state == PrintState.STARTING }
         } != null
@@ -266,6 +305,34 @@ class CrealityLink(
                 else -> append(c)
             }
             append('"')
+        }
+
+        /**
+         * Perintah mulai cetak seperti Creality Print / OrcaSlicer:
+         * - slot CFS: colorMatch (alat G-code T1A → unit & slot fisik) lalu multiColorPrint;
+         * - spool holder: opGcodeFile (+ enableSelfTest bila printer mengenal CFS).
+         */
+        internal fun startCommands(path: String, feed: FeedTarget, multiColor: Boolean): List<String> = when (feed) {
+            is FeedTarget.Cfs -> listOf(
+                Json.write(
+                    mapOf(
+                        "method" to "set",
+                        "params" to mapOf(
+                            "colorMatch" to mapOf(
+                                "path" to path,
+                                "list" to listOf(mapOf("id" to "T1A", "type" to feed.type, "color" to feed.color, "boxId" to feed.box, "materialId" to feed.slot)),
+                            ),
+                        ),
+                    ),
+                ),
+                Json.write(mapOf("method" to "set", "params" to mapOf("multiColorPrint" to mapOf("gcode" to path, "enableSelfTest" to 0)))),
+            )
+            FeedTarget.SpoolHolder -> {
+                val params = LinkedHashMap<String, Any>()
+                params["opGcodeFile"] = "printprt:$path"
+                if (multiColor) params["enableSelfTest"] = 0
+                listOf(Json.write(mapOf("method" to "set", "params" to params)))
+            }
         }
 
         const val K2_DIR = "/mnt/UDISK/printer_data/gcodes/"

@@ -52,6 +52,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,11 +70,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.data.FilamentCatalog
 import com.filatune.k2.backend.engine.fmt
+import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.nozzleLabel
+import com.filatune.k2.backend.printer.FilamentSource
 import com.filatune.k2.backend.printer.PrintState
 import com.filatune.k2.backend.slicer.BrimMode
 import com.filatune.k2.backend.slicer.Feature
@@ -87,13 +90,20 @@ import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.components.StatTile
+import com.filatune.k2.ui.printer.FilamentSourcePicker
+import com.filatune.k2.ui.printer.PlanLine
 import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.printer.Transfer
-import com.filatune.k2.ui.slicer.MeshPreview
+import com.filatune.k2.ui.printer.busy
+import com.filatune.k2.ui.slicer.LayerView2D
+import com.filatune.k2.ui.slicer.LoadedModel
 import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SlicerViewModel
-import com.filatune.k2.ui.slicer.ToolpathPreview
 import com.filatune.k2.ui.slicer.featureColor
+import com.filatune.k2.ui.viewer.FullscreenViewer
+import com.filatune.k2.ui.viewer.Viewer3D
+import com.filatune.k2.ui.viewer.ViewerFrame
+import com.filatune.k2.ui.viewer.ViewerPlaceholder
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.Cyan
@@ -144,11 +154,12 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
                 item { SectionTitle("Catatan slicing", "${done.result.warnings.size} hal") }
                 items(done.result.warnings) { w -> WarningRow(w) }
             }
-            item(key = "preview") { PreviewPanel(done.result) }
+            item(key = "preview") { PreviewPanel(vm, done) }
             item(key = "actions") {
                 ActionsPanel(
                     result = done.result,
                     printer = printer,
+                    filament = vm.filament,
                     onSave = { saveFile.launch(done.result.fileName) },
                     onSend = { sendDialog = true },
                 )
@@ -221,11 +232,56 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(8.dp))
-        val placed = remember(m, vm.scalePercent, vm.rotation) { m.mesh.placed(vm.scalePercent, vm.rotation, K2Pro.BUILD_X / 2.0, K2Pro.BUILD_Y / 2.0) }
-        MeshPreview(placed, Modifier.fillMaxWidth().height(210.dp))
-        Spacer(Modifier.height(8.dp))
         val maxScale = vm.maxScale()
         val fits = vm.scalePercent <= maxScale + 1e-6
+        ModelViewer(vm, m, size, fits)
+        if (m.geometry.decimated) {
+            Text(
+                "Tampilan memakai ${"%,d".format(m.geometry.shownTriangles).replace(',', '.')} segitiga agar tetap mulus; slicing tetap memakai mesh asli.",
+                color = TextLow,
+                fontSize = 11.sp,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        ModelControls(vm, maxScale, fits)
+    }
+}
+
+@Composable
+private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double, Double, Double>, fits: Boolean) {
+    val viewer = vm.modelView
+    val g = m.geometry
+    LaunchedEffect(m, size) {
+        val cx = K2Pro.BUILD_X / 2f; val cy = K2Pro.BUILD_Y / 2f
+        val hx = (size.first / 2).toFloat(); val hy = (size.second / 2).toFloat()
+        viewer.frame(m, cx - hx, cy - hy, 0f, cx + hx, cy + hy, size.third.toFloat())
+    }
+    val frame = {
+        ViewerFrame(
+            camera = viewer.camera,
+            mesh = g,
+            meshScale = (vm.scalePercent / 100).toFloat(),
+            meshRotationDeg = vm.rotation.toFloat(),
+            meshFits = fits,
+            showOverhang = vm.showOverhang,
+            interacting = viewer.interacting,
+        )
+    }
+    val description = "Pratinjau 3D model di plat K2 Pro, bisa diputar 360 derajat"
+    if (viewer.fullscreen) {
+        ViewerPlaceholder(Modifier.fillMaxWidth().height(280.dp)) { viewer.fullscreen = false }
+        FullscreenViewer(viewer, m.mesh.name, frame, description) {
+            ModelControls(vm, vm.maxScale(), fits)
+        }
+    } else {
+        Viewer3D(viewer, frame, Modifier.fillMaxWidth().height(280.dp), description, onFullscreen = { viewer.fullscreen = true })
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelControls(vm: SlicerViewModel, maxScale: Double, fits: Boolean) {
+    Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Skala", color = TextMid, modifier = Modifier.width(56.dp))
             Slider(
@@ -248,8 +304,19 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
                 }
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(featureOverhang))
+            Text(" Tandai overhang > 45° (butuh support)", color = TextHigh, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Switch(
+                checked = vm.showOverhang,
+                onCheckedChange = { vm.showOverhang = it },
+                colors = SwitchDefaults.colors(checkedThumbColor = featureOverhang, checkedTrackColor = featureOverhang.copy(alpha = 0.4f)),
+            )
+        }
     }
 }
+
+private val featureOverhang = Color(0xFFFB923C)
 
 // ---------------------------------------------------------------- Profil
 
@@ -379,19 +446,6 @@ private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
                 TextButton(onClick = { vm.infillPercent = null }) { Text("Kembalikan ke profil (${v.infillPercent}%)") }
             }
         }
-        Text("Sumber filamen", color = TextMid, fontSize = 12.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = vm.cfsSlot == null, onClick = { vm.updateCfsSlot(null) }, label = { Text("Yang terpasang") }, colors = chipColors(Amber))
-            listOf("1A", "1B", "1C", "1D").forEachIndexed { i, label ->
-                FilterChip(selected = vm.cfsSlot == i, onClick = { vm.updateCfsSlot(i) }, label = { Text("CFS $label") }, colors = chipColors(Amber))
-            }
-        }
-        Text(
-            if (vm.cfsSlot == null) "Tanpa perintah ganti filamen: printer memakai filamen yang sedang dimuat."
-            else "G-code memanggil T${vm.cfsSlot} setelah START_PRINT agar CFS memuat slot ini.",
-            color = TextLow,
-            fontSize = 11.sp,
-        )
     }
 }
 
@@ -457,62 +511,94 @@ private fun ResultPanel(r: SliceResult, stale: Boolean) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewPanel(r: SliceResult) {
-    var layer by remember(r) { mutableIntStateOf(r.preview.lastIndex.coerceAtLeast(0)) }
-    var threeD by remember(r) { mutableStateOf(true) }
-    var hidden by remember(r) { mutableStateOf(emptySet<Feature>()) }
+private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
+    val r = done.result
+    val viewer = vm.pathView
+    val paths = done.paths
+    LaunchedEffect(paths) { viewer.frame(paths, paths.minX, paths.minY, 0f, paths.maxX, paths.maxY, paths.maxZ) }
+    val frame = {
+        ViewerFrame(
+            camera = viewer.camera,
+            paths = paths,
+            layer = vm.previewLayer,
+            hidden = vm.hiddenFeatures,
+            interacting = viewer.interacting,
+        )
+    }
+    val description = "Pratinjau 3D jalur cetak sampai layer ${vm.previewLayer + 1}, bisa diputar 360 derajat"
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Pratinjau jalur", color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            FilterChip(selected = threeD, onClick = { threeD = true }, label = { Text("3D") }, colors = chipColors(Cyan))
+            FilterChip(selected = vm.preview3D, onClick = { vm.preview3D = true }, label = { Text("3D") }, colors = chipColors(Cyan))
             Spacer(Modifier.width(6.dp))
-            FilterChip(selected = !threeD, onClick = { threeD = false }, label = { Text("Per layer") }, colors = chipColors(Cyan))
+            FilterChip(selected = !vm.preview3D, onClick = { vm.preview3D = false }, label = { Text("Per layer") }, colors = chipColors(Cyan))
         }
-        ToolpathPreview(r, layer, threeD, hidden, Modifier.fillMaxWidth().height(300.dp))
-        if (r.preview.size > 1) {
+        val box = Modifier.fillMaxWidth().height(320.dp)
+        when {
+            !vm.preview3D -> LayerView2D(r, vm.previewLayer, vm.hiddenFeatures, box)
+            viewer.fullscreen -> {
+                ViewerPlaceholder(box) { viewer.fullscreen = false }
+                FullscreenViewer(viewer, r.fileName, frame, description) { PreviewControls(vm, r, compact = true) }
+            }
+            else -> Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
+        }
+        PreviewControls(vm, r, compact = false)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolean) {
+    val layer = vm.previewLayer.coerceIn(0, r.preview.lastIndex.coerceAtLeast(0))
+    if (r.preview.size > 1) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { vm.previewLayer = (layer - 1).coerceAtLeast(0) }, enabled = layer > 0) { Text("−") }
             Slider(
                 value = layer.toFloat(),
-                onValueChange = { layer = it.roundToInt() },
+                onValueChange = { vm.previewLayer = it.roundToInt() },
                 valueRange = 0f..r.preview.lastIndex.toFloat(),
+                modifier = Modifier.weight(1f),
                 colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
             )
+            TextButton(onClick = { vm.previewLayer = (layer + 1).coerceAtMost(r.preview.lastIndex) }, enabled = layer < r.preview.lastIndex) { Text("+") }
         }
-        val pl = r.preview.getOrNull(layer)
-        if (pl != null) Text("Layer ${layer + 1} / ${r.preview.size} · Z ${fmt(pl.z)} mm · tebal ${fmt(pl.height)} mm", color = TextMid, fontSize = 12.sp)
-        Spacer(Modifier.height(6.dp))
-        Text("Ketuk jenis jalur untuk menyembunyikan/menampilkan:", color = TextLow, fontSize = 11.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Feature.entries.filter { (r.stats.featureMm[it] ?: 0.0) > 0 }.forEach { f ->
-                val off = f in hidden
-                Row(
-                    Modifier.clip(RoundedCornerShape(6.dp)).clickable { hidden = if (off) hidden - f else hidden + f }.padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (off) Graphite700 else featureColor(f)))
-                    Text(
-                        " ${f.label} ${fmt1((r.stats.featureMm[f] ?: 0.0) / 1000)} m",
-                        color = if (off) TextLow else TextHigh,
-                        fontSize = 11.sp,
-                    )
-                }
+    }
+    val pl = r.preview.getOrNull(layer)
+    if (pl != null) Text("Layer ${layer + 1} / ${r.preview.size} · Z ${fmt(pl.z)} mm · tebal ${fmt(pl.height)} mm", color = TextMid, fontSize = 12.sp)
+    Spacer(Modifier.height(6.dp))
+    if (!compact) Text("Ketuk jenis jalur untuk menyembunyikan/menampilkan:", color = TextLow, fontSize = 11.sp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Feature.entries.filter { (r.stats.featureMm[it] ?: 0.0) > 0 }.forEach { f ->
+            val off = f in vm.hiddenFeatures
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.hiddenFeatures = if (off) vm.hiddenFeatures - f else vm.hiddenFeatures + f }.padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (off) Graphite700 else featureColor(f)))
+                Text(
+                    " ${f.label} ${fmt1((r.stats.featureMm[f] ?: 0.0) / 1000)} m",
+                    color = if (off) TextLow else TextHigh,
+                    fontSize = 11.sp,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, onSave: () -> Unit, onSend: () -> Unit) {
+private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filament: Filament, onSave: () -> Unit, onSend: () -> Unit) {
     val status by printer.status.collectAsState()
     val transfer = printer.transfer
     Panel(accent = Cyan) {
         Text("4 · Simpan atau cetak", color = Cyan, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
+        FilamentSourcePicker(printer, filament)
+        Spacer(Modifier.height(10.dp))
         Button(
             onClick = onSend,
             modifier = Modifier.fillMaxWidth().height(48.dp),
-            enabled = transfer !is Transfer.Uploading && transfer !is Transfer.Starting,
+            enabled = !transfer.busy,
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
             Spacer(Modifier.width(6.dp))
@@ -530,6 +616,11 @@ private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, onSave:
         else "Alamat printer belum diisi (tab Printer)."
         Text(target, color = if (status.connected) Mint else TextMid, fontSize = 12.sp)
         when (transfer) {
+            is Transfer.Preparing -> {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Graphite700)
+                Text(transfer.message, color = TextMid, fontSize = 12.sp)
+            }
             is Transfer.Uploading -> {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth(), color = Cyan, trackColor = Graphite700)
@@ -553,7 +644,7 @@ private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, onSave:
 @Composable
 private fun SendDialog(result: SliceResult, vm: SlicerViewModel, printer: PrinterViewModel, onDismiss: () -> Unit, onOpenPrinter: () -> Unit) {
     val status by printer.status.collectAsState()
-    val profile = (vm.profile as? ProfileResult.Ready)?.values
+    @Suppress("UNUSED_VARIABLE") val cfs by printer.cfs.collectAsState() // rekomposisi saat isi CFS berubah
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Kirim ke K2 Pro") },
@@ -576,17 +667,22 @@ private fun SendDialog(result: SliceResult, vm: SlicerViewModel, printer: Printe
                 Spacer(Modifier.height(6.dp))
                 Text("Sebelum mencetak, pastikan:", color = TextHigh, fontSize = 13.sp)
                 Bullet("Plat bersih, terpasang rata, dan tidak ada sisa cetakan.")
-                Bullet(
-                    "Filamen ${profile?.filament?.name ?: ""} sudah dimuat" +
-                        (vm.cfsSlot?.let { " di slot CFS ${listOf("1A", "1B", "1C", "1D")[it]}" } ?: " di ekstruder") + ".",
-                )
+                Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
                 Bullet("Nozzle terpasang ${nozzleLabel(vm.nozzle)} mm sesuai profil.")
                 Bullet("Area printer aman dan Anda bisa memantau layer pertama.")
+                Spacer(Modifier.height(6.dp))
+                Text("Sumber filamen", color = TextHigh, fontSize = 13.sp)
+                PlanLine(
+                    printer.plan(vm.filament),
+                    vm.filament,
+                    pending = !status.connected && printer.source == FilamentSource.Auto,
+                )
+                Text("Isi CFS dibaca ulang dari printer tepat sebelum mulai cetak; bila tidak ada slot yang cocok, cetak tidak dimulai.", color = TextLow, fontSize = 11.sp)
             }
         },
         confirmButton = {
             if (printer.hostValid) {
-                Button(onClick = { printer.send(result.gcode, result.fileName, print = true); onDismiss() }) { Text("Unggah & cetak") }
+                Button(onClick = { printer.send(result.gcode, result.fileName, print = true, filament = vm.filament); onDismiss() }) { Text("Unggah & cetak") }
             } else {
                 Button(onClick = onOpenPrinter) { Text("Buka tab Printer") }
             }

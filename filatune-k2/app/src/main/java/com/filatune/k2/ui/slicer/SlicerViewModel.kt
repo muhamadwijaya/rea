@@ -18,8 +18,8 @@ import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ResultOption
-import com.filatune.k2.backend.printer.PrinterPrefs
 import com.filatune.k2.backend.slicer.BrimMode
+import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshFormatException
 import com.filatune.k2.backend.slicer.MeshReader
@@ -29,6 +29,10 @@ import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.SupportMode
+import com.filatune.k2.ui.viewer.Geometry
+import com.filatune.k2.ui.viewer.MeshGeometry
+import com.filatune.k2.ui.viewer.ToolpathGeometry
+import com.filatune.k2.ui.viewer.ViewerController
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,13 +41,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Model yang sudah dibaca (belum diskalakan/diletakkan). */
-class LoadedModel(val mesh: Mesh, val source: String)
+/** Model yang sudah dibaca (belum diskalakan/diletakkan) + data GPU-nya, disiapkan sekali di thread latar. */
+class LoadedModel(val mesh: Mesh, val source: String, val geometry: MeshGeometry)
 
 sealed interface SliceJob {
     data object Idle : SliceJob
     data class Running(val progress: Float, val stage: String) : SliceJob
-    data class Done(val result: SliceResult, val key: SliceKey) : SliceJob
+    data class Done(val result: SliceResult, val key: SliceKey, val paths: ToolpathGeometry) : SliceJob
     data class Failed(val message: String) : SliceJob
 }
 
@@ -58,14 +62,11 @@ data class SliceKey(
     val brim: BrimMode,
     val infill: InfillPattern?,
     val infillPercent: Int?,
-    val cfsSlot: Int?,
     val scale: Double,
     val rotation: Int,
 )
 
 class SlicerViewModel(app: Application) : AndroidViewModel(app) {
-    private val prefs = PrinterPrefs(app)
-
     var filamentId by mutableStateOf("hyper-pla")
     var nozzle by mutableDoubleStateOf(K2Pro.DEFAULT_NOZZLE)
     var option by mutableStateOf(ResultOption.STANDARD)
@@ -74,10 +75,16 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var brim by mutableStateOf(BrimMode.AUTO)
     var infillOverride by mutableStateOf<InfillPattern?>(null)
     var infillPercent by mutableStateOf<Int?>(null)
-    var cfsSlot by mutableStateOf(prefs.cfsSlot)
-        private set
     var scalePercent by mutableDoubleStateOf(100.0)
     var rotation by mutableIntStateOf(0)
+
+    /** Kamera viewer model & jalur; disimpan di sini agar sudut pandang bertahan saat layar digulir. */
+    val modelView = ViewerController()
+    val pathView = ViewerController()
+    var showOverhang by mutableStateOf(true)
+    var previewLayer by mutableIntStateOf(0)
+    var preview3D by mutableStateOf(true)
+    var hiddenFeatures by mutableStateOf(emptySet<Feature>())
 
     var model by mutableStateOf<LoadedModel?>(null)
         private set
@@ -94,12 +101,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option)
 
     val key: SliceKey
-        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, cfsSlot, scalePercent, rotation)
-
-    fun updateCfsSlot(slot: Int?) {
-        cfsSlot = slot
-        prefs.cfsSlot = slot
-    }
+        get() = SliceKey(model, filamentId, nozzle, option, support, supportOnPlate, brim, infillOverride, infillPercent, scalePercent, rotation)
 
     /** Dipanggil dari layar detail filamen: "Slice dengan profil ini". */
     fun useProfile(id: String, nozzle: Double, option: ResultOption) {
@@ -110,7 +112,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadSample(id: String) {
         val s = SampleModels.byId(id) ?: return
-        model = LoadedModel(s.build(), "Contoh: ${s.label}")
+        val mesh = s.build()
+        model = LoadedModel(mesh, "Contoh: ${s.label}", Geometry.mesh(mesh))
         modelError = null
         scalePercent = 100.0
         rotation = 0
@@ -143,7 +146,10 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         out.toByteArray()
                     } ?: throw MeshFormatException("File tidak bisa dibuka.")
-                    withContext(Dispatchers.Default) { LoadedModel(MeshReader.read(name, bytes), name) }
+                    withContext(Dispatchers.Default) {
+                        val mesh = MeshReader.read(name, bytes)
+                        LoadedModel(mesh, name, Geometry.mesh(mesh))
+                    }
                 }
                 model = loaded
                 scalePercent = 100.0
@@ -195,7 +201,6 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             brim = brim,
             infillOverride = infillOverride,
             infillPercentOverride = infillPercent,
-            cfsSlot = cfsSlot,
             appVersion = BuildConfig.VERSION_NAME,
         )
         val k = key
@@ -223,7 +228,13 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     },
                     cancelled = { !isActive },
                 )
-                withContext(Dispatchers.Main) { job = SliceJob.Done(result, k) }
+                job = SliceJob.Running(1f, "Menyiapkan pratinjau 3D…")
+                val paths = Geometry.toolpaths(result)
+                withContext(Dispatchers.Main) {
+                    previewLayer = (result.preview.size - 1).coerceAtLeast(0)
+                    hiddenFeatures = emptySet()
+                    job = SliceJob.Done(result, k, paths)
+                }
             } catch (e: CancellationException) {
                 withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) { if (job is SliceJob.Running) job = SliceJob.Idle }
                 throw e

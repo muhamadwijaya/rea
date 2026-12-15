@@ -42,3 +42,38 @@ val WifiIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/** Ikon layar penuh (empat sudut). */
+val FullscreenIcon: ImageVector by lazy {
+    ImageVector.Builder("Fullscreen", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 3f); lineTo(10f, 3f); lineTo(10f, 5.5f); lineTo(5.5f, 5.5f); lineTo(5.5f, 10f); lineTo(3f, 10f); close()
+            moveTo(14f, 3f); lineTo(21f, 3f); lineTo(21f, 10f); lineTo(18.5f, 10f); lineTo(18.5f, 5.5f); lineTo(14f, 5.5f); close()
+            moveTo(3f, 14f); lineTo(5.5f, 14f); lineTo(5.5f, 18.5f); lineTo(10f, 18.5f); lineTo(10f, 21f); lineTo(3f, 21f); close()
+            moveTo(18.5f, 14f); lineTo(21f, 14f); lineTo(21f, 21f); lineTo(14f, 21f); lineTo(14f, 18.5f); lineTo(18.5f, 18.5f); close()
+        }
+    }.build()
+}
+
+/** Ikon kamera video untuk siaran kamera printer. */
+val VideoCamIcon: ImageVector by lazy {
+    ImageVector.Builder("VideoCam", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 6f); lineTo(15f, 6f); curveTo(16.1f, 6f, 17f, 6.9f, 17f, 8f); lineTo(17f, 10.5f); lineTo(21f, 7.5f)
+            lineTo(21f, 16.5f); lineTo(17f, 13.5f); lineTo(17f, 16f); curveTo(17f, 17.1f, 16.1f, 18f, 15f, 18f); lineTo(3f, 18f)
+            curveTo(1.9f, 18f, 1f, 17.1f, 1f, 16f); lineTo(1f, 8f); curveTo(1f, 6.9f, 1.9f, 6f, 3f, 6f); close()
+        }
+    }.build()
+}
+
+/** Ikon spool filamen (CFS / spool holder). */
+val SpoolIcon: ImageVector by lazy {
+    ImageVector.Builder("Spool", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+            moveTo(12f, 2f); curveTo(17.5f, 2f, 22f, 6.5f, 22f, 12f); curveTo(22f, 17.5f, 17.5f, 22f, 12f, 22f)
+            curveTo(6.5f, 22f, 2f, 17.5f, 2f, 12f); curveTo(2f, 6.5f, 6.5f, 2f, 12f, 2f); close()
+            moveTo(12f, 9f); curveTo(10.3f, 9f, 9f, 10.3f, 9f, 12f); curveTo(9f, 13.7f, 10.3f, 15f, 12f, 15f)
+            curveTo(13.7f, 15f, 15f, 13.7f, 15f, 12f); curveTo(15f, 10.3f, 13.7f, 9f, 12f, 9f); close()
+        }
+    }.build()
+}

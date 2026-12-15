@@ -15,7 +15,13 @@ class PrinterPrefs(context: Context) {
         get() = sp.getString("protocol", null)?.let { n -> PrinterProtocol.entries.firstOrNull { it.name == n } }
         set(value) = sp.edit().putString("protocol", value?.name).apply()
 
-    var cfsSlot: Int?
-        get() = sp.getInt("cfsSlot", -1).takeIf { it in 0..3 }
-        set(value) = sp.edit().putInt("cfsSlot", value ?: -1).apply()
+    /** Asal filamen saat mulai cetak: otomatis (CFS bila terdeteksi), spool holder, atau slot tertentu. */
+    var source: FilamentSource
+        get() = FilamentSource.decode(sp.getString("source", null))
+        set(value) = sp.edit().putString("source", value.encode()).remove("cfsSlot").apply()
+
+    /** Mode kamera terakhir yang berhasil (lihat CameraMode); null = coba otomatis. */
+    var cameraMode: String?
+        get() = sp.getString("cameraMode", null)
+        set(value) = sp.edit().putString("cameraMode", value).apply()
 }

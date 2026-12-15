@@ -1,6 +1,12 @@
 package com.filatune.k2
 
+import com.filatune.k2.backend.data.FilamentCatalog
+import com.filatune.k2.backend.printer.CfsInfo
 import com.filatune.k2.backend.printer.CrealityLink
+import com.filatune.k2.backend.printer.FeedPlan
+import com.filatune.k2.backend.printer.FeedTarget
+import com.filatune.k2.backend.printer.FilamentRouting
+import com.filatune.k2.backend.printer.FilamentSource
 import com.filatune.k2.backend.printer.HostInput
 import com.filatune.k2.backend.printer.MoonrakerLink
 import com.filatune.k2.backend.printer.PrintState
@@ -44,6 +50,8 @@ class PrinterLinkTest {
     private val wsIn = LinkedBlockingQueue<String>()
     private val uploads = LinkedBlockingQueue<RecordedRequest>()
     @Volatile private var printerSocket: WebSocket? = null
+    /** Jawaban simulasi untuk `boxsInfo`; null = printer tidak menjawab. */
+    @Volatile private var boxsReply: String? = null
 
     @Before
     fun setUp() {
@@ -72,7 +80,8 @@ class PrinterLinkTest {
                                         """/mnt/UDISK/printer_data/gcodes/kubus.gcode:kubus.gcode:20:100:300:1000:"}}""",
                                 )
                             }
-                            if (p.has("opGcodeFile")) {
+                            if (p.has("boxsInfo")) boxsReply?.let { webSocket.send(it) }
+                            if (p.has("opGcodeFile") || p.has("multiColorPrint")) {
                                 webSocket.send("""{"state":1,"printFileName":"/mnt/UDISK/printer_data/gcodes/kubus.gcode","printProgress":0,"layer":1,"TotalLayer":100}""")
                             }
                         }
@@ -98,6 +107,50 @@ class PrinterLinkTest {
     }
 
     private fun gcode(): File = Files.createTempFile("kubus", ".gcode").toFile().apply { writeText(";test\nG1 X1 Y1\n") }
+
+    @Test
+    fun crealityCfsPrintUsesMatchingSlot() = runBlocking {
+        boxsReply = """{"boxsInfo":{"materialBoxs":[{"id":1,"state":1,"type":0,"materials":[""" +
+            """{"id":0,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#0FFFFFF"},""" +
+            """{"id":1,"state":1,"vendor":"Creality","type":"PETG","name":"Hyper PETG","color":"#0FF8800"}]}]}}"""
+        val link = CrealityLink("127.0.0.1", client, httpPort = server.port, wsPort = server.port)
+        link.connect()
+        val info = withTimeout(5_000) { link.cfs.first { it != null } }!!
+        assertEquals(1, info.boxCount)
+        assertEquals(info, link.refreshCfs())
+        val plan = FilamentRouting.plan(FilamentSource.Auto, info, FilamentCatalog.byId("hyper-petg")) as FeedPlan.Ready
+        assertEquals(FeedTarget.Cfs(1, 1, "PETG", "#FF8800"), plan.target)
+
+        val name = link.upload(gcode(), "kubus", onProgress = {})
+        val res = link.startPrint(name, plan.target)
+        assertTrue(res.confirmed)
+        val sent = generateSequence { wsIn.poll() }.toList()
+        assertTrue(sent.count { it == """{"method":"get","params":{"boxsInfo":1}}""" } >= 2)
+        assertTrue(
+            sent.contains(
+                """{"method":"set","params":{"colorMatch":{"path":"/mnt/UDISK/printer_data/gcodes/kubus.gcode",""" +
+                    """"list":[{"id":"T1A","type":"PETG","color":"#FF8800","boxId":1,"materialId":1}]}}}""",
+            ),
+        )
+        assertTrue(sent.contains("""{"method":"set","params":{"multiColorPrint":{"gcode":"/mnt/UDISK/printer_data/gcodes/kubus.gcode","enableSelfTest":0}}}"""))
+        assertTrue(sent.none { it.contains("opGcodeFile") })
+        link.close()
+    }
+
+    @Test
+    fun crealityCfsUnpluggedFallsBackToNone() = runBlocking {
+        val link = CrealityLink("127.0.0.1", client, httpPort = server.port, wsPort = server.port)
+        link.connect()
+        withTimeout(5_000) { link.status.first { it.state == PrintState.IDLE } }
+        // Printer tanpa CFS melaporkan cfsConnect 0 dan tidak menjawab boxsInfo.
+        printerSocket!!.send("""{"cfsConnect":0,"nozzleTemp":"30.0"}""")
+        withTimeout(5_000) { link.status.first { it.nozzle == 30.0 } }
+        assertEquals(CfsInfo.NONE, link.refreshCfs())
+        assertEquals(CfsInfo.NONE, link.cfs.value)
+        val plan = FilamentRouting.plan(FilamentSource.Auto, link.cfs.value, FilamentCatalog.byId("hyper-pla")) as FeedPlan.Ready
+        assertEquals(FeedTarget.SpoolHolder, plan.target)
+        link.close()
+    }
 
     @Test
     fun crealityUploadStartAndControl() = runBlocking {

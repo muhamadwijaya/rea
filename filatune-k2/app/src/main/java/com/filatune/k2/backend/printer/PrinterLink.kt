@@ -70,10 +70,17 @@ interface PrinterLink : Closeable {
     /** Membuka koneksi; melempar [PrinterException] bila printer tidak menjawab. */
     suspend fun connect()
 
+    /** Isi CFS terakhir yang dibaca; null = belum/tidak bisa dibaca (mis. mode Moonraker). */
+    val cfs: StateFlow<CfsInfo?>
+
+    /** Minta isi CFS terbaru dari printer (menunggu jawaban sebentar). */
+    suspend fun refreshCfs(): CfsInfo?
+
     /** Mengunggah G-code; mengembalikan nama file di printer. */
     suspend fun upload(file: File, remoteName: String, onProgress: (Float) -> Unit = {}): String
 
-    suspend fun startPrint(remoteName: String): StartResult
+    /** Mulai cetak; [feed] menentukan filamen dari slot CFS atau spool holder. */
+    suspend fun startPrint(remoteName: String, feed: FeedTarget = FeedTarget.SpoolHolder): StartResult
     suspend fun pause()
     suspend fun resume()
     suspend fun stop()

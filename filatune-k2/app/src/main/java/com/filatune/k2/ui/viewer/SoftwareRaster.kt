@@ -1,0 +1,271 @@
+package com.filatune.k2.ui.viewer
+
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Renderer cadangan murni Kotlin (z-buffer) untuk perangkat/emulator tanpa OpenGL ES 2.0.
+ * Memakai kamera, warna, dan rumus cahaya yang sama dengan [ViewerCore], dengan level detail
+ * dibatasi agar tetap responsif.
+ */
+class SoftwareRenderer {
+    private var raster: Raster? = null
+    private val shade = FloatArray(3)
+    private val clip = FloatArray(4)
+
+    /** Hasil ARGB berukuran [width]×[height]. [lod] = sedang disentuh: detail dikurangi. */
+    fun render(frame: ViewerFrame, width: Int, height: Int, lod: Boolean): IntArray {
+        val r = raster?.takeIf { it.w == width && it.h == height } ?: Raster(width, height).also { raster = it }
+        r.clear(argb(ViewerColors.background, 1f))
+        val cam = frame.camera
+        val vp = cam.viewProjection(width.toFloat() / height)
+        val eye = cam.eye()
+        val light = Lighting.light(cam)
+        frame.mesh?.let { mesh(r, frame, lodMesh(it, if (lod) 20_000 else 80_000), vp, eye, light) }
+        frame.paths?.let {
+            val pxPerMm = height / (2f * cam.distance * kotlin.math.tan(Math.toRadians(cam.fovY / 2.0)).toFloat())
+            paths(r, frame, it, vp, light, if (lod) 60_000 else 400_000, (0.42f * pxPerMm).roundToInt().coerceIn(1, 3))
+        }
+        bed(r, vp, eye[2] < 0f)
+        return r.color.copyOf()
+    }
+
+    private var lodSrc: MeshGeometry? = null
+    private val lodCache = HashMap<Int, MeshGeometry>()
+
+    /** Versi mesh yang disederhanakan (vertex clustering, tanpa lubang) untuk raster CPU. */
+    private fun lodMesh(g: MeshGeometry, maxTris: Int): MeshGeometry {
+        if (g.shownTriangles <= maxTris) return g
+        if (lodSrc !== g) { lodCache.clear(); lodSrc = g }
+        return lodCache.getOrPut(maxTris) {
+            val buf = g.data.duplicate().order(ByteOrder.nativeOrder())
+            val out = FloatArray(g.vertexCount * 3)
+            val p = FloatArray(4)
+            for (v in 0 until g.vertexCount) {
+                val o = v * Geometry.MESH_STRIDE
+                Mat4.transform(g.dequant, buf.getShort(o).toFloat(), buf.getShort(o + 2).toFloat(), buf.getShort(o + 4).toFloat(), p)
+                out[v * 3] = p[0]; out[v * 3 + 1] = p[1]; out[v * 3 + 2] = p[2]
+            }
+            Geometry.mesh(com.filatune.k2.backend.slicer.Mesh("lod", out), maxTris)
+        }
+    }
+
+    private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) {
+        val model = ViewerCore.modelMatrix(frame, g)
+        val mvp = Mat4.mul(vp, model)
+        val buf = g.data.duplicate().order(ByteOrder.nativeOrder())
+        val tris = g.shownTriangles
+        val a = Math.toRadians(frame.meshRotationDeg.toDouble())
+        val ca = kotlin.math.cos(a).toFloat(); val sa = kotlin.math.sin(a).toFloat()
+        val base = if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig
+        val sx = FloatArray(3); val sy = FloatArray(3); val sz = FloatArray(3)
+        val w = FloatArray(4)
+        var t = 0
+        while (t < tris) {
+            var ok = true
+            var cx = 0f; var cy = 0f; var cz = 0f
+            for (j in 0..2) {
+                val o = (t * 3 + j) * Geometry.MESH_STRIDE
+                val qx = buf.getShort(o).toFloat(); val qy = buf.getShort(o + 2).toFloat(); val qz = buf.getShort(o + 4).toFloat()
+                Mat4.transform(mvp, qx, qy, qz, clip)
+                if (clip[3] < 1e-3f) { ok = false; break }
+                sx[j] = (clip[0] / clip[3] * 0.5f + 0.5f) * r.w
+                sy[j] = (0.5f - clip[1] / clip[3] * 0.5f) * r.h
+                sz[j] = clip[2] / clip[3]
+                Mat4.transform(model, qx, qy, qz, w)
+                cx += w[0]; cy += w[1]; cz += w[2]
+            }
+            if (ok) {
+                val o = t * 3 * Geometry.MESH_STRIDE + 8
+                val nx0 = buf.get(o) / 127f; val ny0 = buf.get(o + 1) / 127f; val nz = buf.get(o + 2) / 127f
+                val nx = ca * nx0 - sa * ny0; val ny = sa * nx0 + ca * ny0
+                Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, frame.showOverhang, shade)
+                val c = if (shade[2] > 0f) ViewerColors.overhang else base
+                val color = rgb(c.r * shade[0] + shade[1], c.g * shade[0] + shade[1], c.b * shade[0] + shade[1])
+                r.triangle(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], color, 1f, true)
+            }
+            t++
+        }
+    }
+
+    private fun paths(r: Raster, frame: ViewerFrame, g: ToolpathGeometry, vp: FloatArray, light: FloatArray, budget: Int, width: Int) {
+        if (g.layerCount == 0) return
+        val layer = frame.layer.coerceIn(0, g.layerCount - 1)
+        val mvp = Mat4.mul(vp, g.dequant)
+        val z0 = g.quantZ(g.layerZ[0]); val z1 = g.quantZ(g.layerZ[layer])
+        val visible = g.features.filter { it.feature !in frame.hidden }
+        val below = visible.sumOf { it.endOf(layer - 1) } / 2
+        val step = max(1, ceil(below / budget.toDouble()).toInt())
+        for (f in visible) {
+            val buf = f.data.duplicate().order(ByteOrder.nativeOrder())
+            val c = ViewerColors.feature(f.feature)
+            val end0 = f.endOf(layer - 1)
+            val end1 = f.endOf(layer)
+            var s = 0
+            while (s < end1 / 2) {
+                val current = s * 2 >= end0
+                if (!current && s % step != 0) { s++; continue }
+                val o = s * 2 * Geometry.PATH_STRIDE
+                val qz = buf.getShort(o + 4).toFloat()
+                val ang = buf.getShort(o + 6) * (PI.toFloat() / 32767f)
+                val k = Lighting.pathShade(ang, light, (qz - z0) / max(z1 - z0, 1f)) * (if (current) 1.12f else 0.92f)
+                val add = if (current) 0.05f else 0f
+                val color = rgb(c.r * k + add, c.g * k + add, c.b * k + add)
+                segment(r, mvp, buf.getShort(o).toFloat(), buf.getShort(o + 2).toFloat(), qz,
+                    buf.getShort(o + 8).toFloat(), buf.getShort(o + 10).toFloat(), buf.getShort(o + 12).toFloat(),
+                    color, if (current) width + 1 else width, 1f, true)
+                s++
+            }
+        }
+    }
+
+    private fun bed(r: Raster, vp: FloatArray, fromBelow: Boolean) {
+        val bed = Geometry.bed
+        val p = ViewerColors.plate
+        val plateColor = argb(p, 1f)
+        val alpha = if (fromBelow) 0.30f else p.a
+        // Plat dipecah 10 mm agar segitiga yang memotong bidang dekat kamera tidak hilang semua.
+        val n = 30
+        val cs = com.filatune.k2.backend.model.K2Pro.BUILD_X / n.toFloat()
+        val sx = FloatArray(4); val sy = FloatArray(4); val sz = FloatArray(4); val ok = BooleanArray(4)
+        for (i in 0 until n) for (j in 0 until n) {
+            val xs = floatArrayOf(i * cs, (i + 1) * cs, (i + 1) * cs, i * cs)
+            val ys = floatArrayOf(j * cs, j * cs, (j + 1) * cs, (j + 1) * cs)
+            for (k in 0..3) {
+                Mat4.transform(vp, xs[k], ys[k], -0.06f, clip)
+                ok[k] = clip[3] > 1e-3f
+                if (ok[k]) {
+                    sx[k] = (clip[0] / clip[3] * 0.5f + 0.5f) * r.w
+                    sy[k] = (0.5f - clip[1] / clip[3] * 0.5f) * r.h
+                    sz[k] = clip[2] / clip[3]
+                }
+            }
+            if (ok[0] && ok[1] && ok[2]) r.triangle(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], plateColor, alpha, false)
+            if (ok[0] && ok[2] && ok[3]) r.triangle(sx[0], sy[0], sz[0], sx[2], sy[2], sz[2], sx[3], sy[3], sz[3], plateColor, alpha, false)
+        }
+        fun lines(first: Int, count: Int, c: Rgba, width: Int) {
+            val a = bed.lineFloats(first, count)
+            val color = argb(c, 1f)
+            var k = 0
+            while (k + 5 < a.size) {
+                segment(r, vp, a[k], a[k + 1], a[k + 2], a[k + 3], a[k + 4], a[k + 5], color, width, c.a, false)
+                k += 6
+            }
+        }
+        lines(bed.minorFirst, bed.minorCount, ViewerColors.gridMinor, 1)
+        lines(bed.majorFirst, bed.majorCount, ViewerColors.gridMajor, 1)
+        lines(bed.volumeFirst, bed.volumeCount, ViewerColors.volume, 1)
+        lines(bed.frameFirst, bed.frameCount, ViewerColors.frame, 1)
+        lines(bed.frontFirst, bed.frontCount, ViewerColors.front, 2)
+    }
+
+    private val c0 = FloatArray(4)
+    private val c1 = FloatArray(4)
+
+    /** Segmen 3D → klip di bidang dekat → raster. */
+    private fun segment(
+        r: Raster, m: FloatArray, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
+        color: Int, width: Int, alpha: Float, writeDepth: Boolean,
+    ) {
+        Mat4.transform(m, x0, y0, z0, c0)
+        Mat4.transform(m, x1, y1, z1, c1)
+        val eps = 1e-3f
+        if (c0[3] < eps && c1[3] < eps) return
+        if (c0[3] < eps || c1[3] < eps) {
+            val t = (eps - c0[3]) / (c1[3] - c0[3])
+            val dst = if (c0[3] < eps) c0 else c1
+            for (k in 0..3) dst[k] = c0[k] + (c1[k] - c0[k]) * t
+        }
+        r.line(
+            (c0[0] / c0[3] * 0.5f + 0.5f) * r.w, (0.5f - c0[1] / c0[3] * 0.5f) * r.h, c0[2] / c0[3],
+            (c1[0] / c1[3] * 0.5f + 0.5f) * r.w, (0.5f - c1[1] / c1[3] * 0.5f) * r.h, c1[2] / c1[3],
+            color, width, alpha, writeDepth,
+        )
+    }
+
+    private fun argb(c: Rgba, a: Float) = rgb(c.r, c.g, c.b) and 0x00FFFFFF or ((a * 255).roundToInt().coerceIn(0, 255) shl 24)
+
+    private fun rgb(r: Float, g: Float, b: Float): Int =
+        (0xFF shl 24) or ((r * 255).roundToInt().coerceIn(0, 255) shl 16) or ((g * 255).roundToInt().coerceIn(0, 255) shl 8) or (b * 255).roundToInt().coerceIn(0, 255)
+}
+
+/** Buffer warna + kedalaman sederhana. Kedalaman = z NDC (lebih kecil = lebih dekat). */
+internal class Raster(val w: Int, val h: Int) {
+    val color = IntArray(w * h)
+    private val depth = FloatArray(w * h)
+
+    fun clear(argb: Int) {
+        color.fill(argb)
+        depth.fill(Float.MAX_VALUE)
+    }
+
+    private fun put(i: Int, z: Float, c: Int, alpha: Float, writeDepth: Boolean) {
+        if (z > depth[i] || z < -1f || z > 1f) return
+        color[i] = if (alpha >= 0.999f) c else blend(c, color[i], alpha)
+        if (writeDepth) depth[i] = z
+    }
+
+    fun triangle(
+        ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, cx: Float, cy: Float, cz: Float,
+        c: Int, alpha: Float, writeDepth: Boolean,
+    ) {
+        val area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        if (abs(area) < 1e-6f) return
+        val x0 = max(0, floor(min(ax, min(bx, cx))).toInt()); val x1 = min(w - 1, ceil(max(ax, max(bx, cx))).toInt())
+        val y0 = max(0, floor(min(ay, min(by, cy))).toInt()); val y1 = min(h - 1, ceil(max(ay, max(by, cy))).toInt())
+        if (x0 > x1 || y0 > y1) return
+        val inv = 1f / area
+        for (y in y0..y1) {
+            val py = y + 0.5f
+            for (x in x0..x1) {
+                val px = x + 0.5f
+                val w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * inv
+                val w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * inv
+                val w2 = 1f - w0 - w1
+                if (w0 < 0f || w1 < 0f || w2 < 0f) continue
+                put(y * w + x, w0 * az + w1 * bz + w2 * cz, c, alpha, writeDepth)
+            }
+        }
+    }
+
+    fun line(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, c: Int, width: Int, alpha: Float, writeDepth: Boolean) {
+        // Potong ke persegi layar (Liang–Barsky) agar garis sangat panjang tidak diiterasi.
+        var t0 = 0f; var t1 = 1f
+        val dx = x1 - x0; val dy = y1 - y0
+        val p = floatArrayOf(-dx, dx, -dy, dy)
+        val q = floatArrayOf(x0 + 1, w - x0, y0 + 1, h - y0)
+        for (k in 0..3) {
+            if (p[k] == 0f) { if (q[k] < 0f) return } else {
+                val t = q[k] / p[k]
+                if (p[k] < 0f) { if (t > t1) return; if (t > t0) t0 = t } else { if (t < t0) return; if (t < t1) t1 = t }
+            }
+        }
+        val ax = x0 + dx * t0; val ay = y0 + dy * t0; val az = z0 + (z1 - z0) * t0
+        val bx = x0 + dx * t1; val by = y0 + dy * t1; val bz = z0 + (z1 - z0) * t1
+        val n = max(1, max(abs(bx - ax), abs(by - ay)).roundToInt())
+        val half = width / 2
+        for (i in 0..n) {
+            val t = i.toFloat() / n
+            val x = (ax + (bx - ax) * t).toInt(); val y = (ay + (by - ay) * t).toInt()
+            val z = az + (bz - az) * t - 1e-5f
+            for (oy in -half until width - half) for (ox in -half until width - half) {
+                val xx = x + ox; val yy = y + oy
+                if (xx in 0 until w && yy in 0 until h) put(yy * w + xx, z, c, alpha, writeDepth)
+            }
+        }
+    }
+
+    private fun blend(src: Int, dst: Int, a: Float): Int {
+        val ia = 1f - a
+        val r = ((src shr 16 and 0xFF) * a + (dst shr 16 and 0xFF) * ia).toInt()
+        val g = ((src shr 8 and 0xFF) * a + (dst shr 8 and 0xFF) * ia).toInt()
+        val b = ((src and 0xFF) * a + (dst and 0xFF) * ia).toInt()
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}

@@ -40,8 +40,6 @@ data class SliceSettings(
     val brim: BrimMode = BrimMode.AUTO,
     val infillOverride: InfillPattern? = null,
     val infillPercentOverride: Int? = null,
-    /** Null = pakai filamen yang sedang terpasang di ekstruder (tanpa perintah T). 0..3 = slot CFS 1A..1D. */
-    val cfsSlot: Int? = null,
     val appVersion: String = "",
 )
 
