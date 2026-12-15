@@ -113,7 +113,8 @@ private fun BoxScope.BuildCaption(state: SliceProgressState) {
         text,
         color = TextHigh,
         fontSize = 11.sp,
-        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Navy950.copy(alpha = 0.75f)).padding(horizontal = 6.dp, vertical = 2.dp),
+        // Di atas baris preset tampilan (Iso/Depan/…) di bagian bawah viewer.
+        modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 46.dp).clip(RoundedCornerShape(6.dp)).background(Navy950.copy(alpha = 0.75f)).padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 
