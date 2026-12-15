@@ -1,0 +1,420 @@
+package com.filatune.k2.backend.engine
+
+import com.filatune.k2.backend.model.Abrasive
+import com.filatune.k2.backend.model.Accels
+import com.filatune.k2.backend.model.Advice
+import com.filatune.k2.backend.model.CfsSupport
+import com.filatune.k2.backend.model.Cooling
+import com.filatune.k2.backend.model.DataSource
+import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.model.FilamentCategory
+import com.filatune.k2.backend.model.Ironing
+import com.filatune.k2.backend.model.K2Pro
+import com.filatune.k2.backend.model.LineWidths
+import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ProfileValues
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.model.Severity
+import com.filatune.k2.backend.model.Speeds
+import com.filatune.k2.backend.model.SupportStatus
+import com.filatune.k2.backend.model.nozzleLabel
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Menghitung lembar parameter lengkap untuk satu filamen × nozzle × opsi hasil.
+ *
+ * Aturan inti:
+ * - Nilai dasar filamen (suhu, PA, MVS, flow, kipas, retraksi) dipakai apa adanya untuk Standar @ 0.4 mm.
+ * - Kecepatan tiap fitur dibatasi MVS: v ≤ MVS / (tinggi layer × lebar garis); dinding luar & permukaan atas
+ *   hanya memakai 80% MVS demi kualitas permukaan.
+ * - Semua hasil dijepit ke batas K2 Pro (nozzle 300 °C, bed 110 °C, chamber 60 °C, 600 mm/s, 20.000 mm/s²)
+ *   dan ke rentang suhu material.
+ */
+object ProfileEngine {
+
+    private const val QUALITY_SHARE = 0.8
+
+    private data class SpeedTargets(
+        val outer: Int, val inner: Int, val top: Int, val sparse: Int, val solid: Int,
+        val support: Int, val bridge: Int, val first: Int, val firstInfill: Int, val travel: Int,
+    )
+
+    private fun speedTargets(option: ResultOption) = when (option) {
+        ResultOption.ULTRA_DETAIL -> SpeedTargets(60, 120, 80, 200, 150, 80, 30, 40, 60, 400)
+        ResultOption.FINE -> SpeedTargets(120, 200, 120, 270, 200, 120, 40, 50, 80, 500)
+        ResultOption.STANDARD -> SpeedTargets(200, 300, 200, 300, 250, 150, 50, 50, 80, 500)
+        ResultOption.DRAFT -> SpeedTargets(250, 350, 220, 400, 300, 200, 50, 60, 100, 600)
+        ResultOption.STRONG -> SpeedTargets(120, 200, 150, 200, 180, 120, 40, 50, 80, 500)
+        ResultOption.SURFACE -> SpeedTargets(80, 200, 100, 250, 200, 120, 40, 50, 80, 500)
+        ResultOption.VASE -> SpeedTargets(120, 120, 120, 200, 150, 120, 40, 40, 60, 400)
+    }
+
+    private fun accelTargets(option: ResultOption) = when (option) {
+        ResultOption.ULTRA_DETAIL -> Accels(5000, 2000, 4000, 2000, 8000, 10000, 500)
+        ResultOption.FINE -> Accels(8000, 3000, 6000, 3000, 10000, 12000, 500)
+        ResultOption.STANDARD -> Accels(10000, 5000, 8000, 5000, 12000, 15000, 500)
+        ResultOption.DRAFT -> Accels(15000, 8000, 12000, 8000, 20000, 20000, 800)
+        ResultOption.STRONG -> Accels(8000, 4000, 6000, 4000, 10000, 12000, 500)
+        ResultOption.SURFACE -> Accels(6000, 2500, 5000, 2500, 10000, 12000, 500)
+        ResultOption.VASE -> Accels(3000, 3000, 3000, 3000, 5000, 10000, 500)
+    }
+
+    /** MVS untuk diameter nozzle lain diturunkan dari nilai 0.4 mm dan dibatasi laju alir hotend seri K2. */
+    fun effectiveMvs(base: Double, nozzle: Double): Double {
+        val scaled = when {
+            nozzle <= 0.2 -> max(1.0, base * 0.15)
+            nozzle <= 0.4 -> base
+            nozzle <= 0.6 -> base * 1.15
+            else -> base * 1.3
+        }
+        return round1(min(scaled, K2Pro.HOTEND_MAX_FLOW))
+    }
+
+    /** Pressure advance turun untuk nozzle besar dan naik untuk nozzle kecil; titik awal sebelum kalibrasi. */
+    fun scaledPressureAdvance(base: Double, nozzle: Double): Double = round3(
+        when {
+            nozzle <= 0.2 -> base * 1.4
+            nozzle <= 0.4 -> base
+            nozzle <= 0.6 -> base * 0.7
+            else -> base * 0.5
+        },
+    )
+
+    fun compute(filament: Filament, nozzle: Double, option: ResultOption): ProfileResult {
+        val t = filament.traits
+        val base = filament.base
+        if (!filament.printable || base == null) {
+            return ProfileResult.Blocked(
+                filament, nozzle, option,
+                reason = filament.statusNote.ifEmpty { "Material ini di luar kemampuan K2 Pro." },
+                alternative = "Pilih material lain dari kategori yang sama, atau gunakan printer dengan hotend/chamber bersuhu lebih tinggi.",
+            )
+        }
+        if (nozzle + 1e-9 < t.minNozzle) {
+            val preferred = t.preferredNozzle ?: t.minNozzle
+            return ProfileResult.Blocked(
+                filament, nozzle, option,
+                reason = "Nozzle ${nozzleLabel(nozzle)} mm berisiko tersumbat oleh material ini " +
+                    (if (t.flexible) "(filamen lunak menekuk di jalur sempit)." else "(serat/partikel lebih besar dari lubang nozzle)."),
+                alternative = "Gunakan nozzle ≥ ${nozzleLabel(t.minNozzle)} mm; paling disarankan ${nozzleLabel(preferred)} mm.",
+            )
+        }
+        if (option == ResultOption.VASE && !t.vaseFriendly) {
+            return ProfileResult.Blocked(
+                filament, nozzle, option,
+                reason = "Mode vas tidak disarankan untuk material ini: satu dinding komposit/support terlalu rapuh atau mudah bocor.",
+                alternative = "Gunakan opsi Standar dengan 2 dinding, atau pilih PLA/PETG/TPU untuk mode vas.",
+            )
+        }
+
+        val vase = option == ResultOption.VASE
+        val limited = mutableListOf<String>()
+
+        // Suhu
+        val nozzleBoost = when {
+            t.flexible -> 0
+            nozzle >= 0.8 -> 10
+            nozzle >= 0.6 -> 5
+            else -> 0
+        }
+        val optionTemp = when (option) {
+            ResultOption.ULTRA_DETAIL -> -5
+            ResultOption.FINE, ResultOption.STANDARD, ResultOption.SURFACE -> 0
+            ResultOption.DRAFT -> if (t.cooling == Cooling.HIGH) 10 else 5
+            ResultOption.STRONG -> 10
+            ResultOption.VASE -> 5
+        }
+        val tempCeiling = min(t.nozzleRange.last, K2Pro.MAX_NOZZLE_TEMP)
+        val tempFloor = min(t.nozzleRange.first, base.nozzleTemp)
+        val nozzleTemp = (base.nozzleTemp + nozzleBoost + optionTemp).coerceIn(tempFloor, max(tempCeiling, base.nozzleTemp))
+            .coerceAtMost(K2Pro.MAX_NOZZLE_TEMP)
+        val nozzleTempFirst = if (t.flexible) nozzleTemp else min(nozzleTemp + 5, max(tempCeiling, nozzleTemp))
+        val bedTemp = base.bedTemp.coerceAtMost(K2Pro.MAX_BED_TEMP)
+        val chamberBoost = option == ResultOption.STRONG &&
+            (t.category == FilamentCategory.STYRENIC || t.category == FilamentCategory.PC)
+        val chamberTemp = (if (chamberBoost) max(base.chamberTemp, t.chamberRange.last) else base.chamberTemp)
+            .coerceAtMost(K2Pro.MAX_CHAMBER_TEMP)
+
+        // Geometri
+        val layer = option.layerByNozzle.getValue(nozzle)
+        val firstLayer = round2(max(K2Pro.MIN_LAYER, nozzle * 0.5))
+        val strong = option == ResultOption.STRONG
+        val wide = strong || option == ResultOption.DRAFT
+        val widths = LineWidths(
+            default = w(nozzle, 1.05),
+            outerWall = w(nozzle, if (vase) 1.25 else if (strong) 1.125 else if (option == ResultOption.ULTRA_DETAIL) 1.0 else 1.05),
+            innerWall = w(nozzle, if (wide) 1.25 else 1.125),
+            topSurface = w(nozzle, if (option == ResultOption.ULTRA_DETAIL) 1.0 else 1.05),
+            sparseInfill = w(nozzle, if (wide) 1.25 else 1.125),
+            solidInfill = w(nozzle, 1.05),
+            support = w(nozzle, 1.05),
+            firstLayer = w(nozzle, 1.25),
+        )
+        val walls = if (vase) 1 else max(option.minWalls, ceil(option.wallTargetMm / widths.innerWall - 1e-6).toInt())
+        val topLayers = if (vase) 0 else max(3, ceil(option.topMm / layer - 1e-6).toInt())
+        val bottomLayers = max(2, ceil(option.bottomMm / layer - 1e-6).toInt())
+        val infill = when {
+            vase -> 0
+            t.flexible && !strong -> 20
+            else -> option.infill
+        }
+        val pattern = when {
+            vase -> "—"
+            t.flexible -> "Gyroid"
+            else -> option.infillPattern
+        }
+
+        // Kecepatan
+        val mvs = effectiveMvs(base.maxVolumetricSpeed, nozzle)
+        val cap = t.speedCap?.let { (it * nozzle / 0.4).roundToInt() }
+        val s = speedTargets(option)
+        fun speed(name: String, target: Int, width: Double, height: Double, share: Double = 1.0): Int {
+            val byFlow = mvs * share / (width * height)
+            val ceiling = min(byFlow, (cap ?: K2Pro.MAX_SPEED).toDouble())
+            val result = floor5(min(target.toDouble(), min(ceiling, K2Pro.MAX_SPEED.toDouble())))
+            if (result < target && ceiling < target) limited += name
+            return result
+        }
+        val bridgeArea = PI * nozzle * nozzle / 4
+        val outer = speed("dinding luar", s.outer, widths.outerWall, layer, QUALITY_SHARE)
+        val inner = speed("dinding dalam", s.inner, widths.innerWall, layer)
+        val top = speed("permukaan atas", s.top, widths.topSurface, layer, QUALITY_SHARE)
+        val sparse = speed("infill", s.sparse, widths.sparseInfill, layer)
+        val solid = speed("infill padat", s.solid, widths.solidInfill, layer)
+        val speeds = Speeds(
+            outerWall = outer,
+            innerWall = inner,
+            topSurface = top,
+            sparseInfill = sparse,
+            solidInfill = solid,
+            gapFill = max(5, floor5(solid * 0.8)),
+            support = speed("support", s.support, widths.support, layer),
+            bridge = max(5, floor5(min(s.bridge.toDouble(), mvs / bridgeArea))),
+            firstLayer = speed("layer pertama", s.first, widths.firstLayer, firstLayer),
+            firstLayerInfill = speed("infill layer pertama", s.firstInfill, widths.firstLayer, firstLayer),
+            travel = min(if (t.flexible) min(s.travel, 400) else s.travel, K2Pro.MAX_SPEED),
+        )
+
+        // Akselerasi
+        val a = accelTargets(option)
+        val accelFactor = when {
+            t.flexible -> 0.3
+            cap != null -> 0.6
+            else -> 1.0
+        }
+        fun acc(v: Int) = (round100(v * accelFactor)).coerceIn(300, K2Pro.MAX_ACCEL)
+        val accels = Accels(
+            normal = acc(a.normal),
+            outerWall = acc(a.outerWall),
+            innerWall = acc(a.innerWall),
+            topSurface = acc(a.topSurface),
+            sparseInfill = acc(a.sparseInfill),
+            travel = acc(a.travel),
+            firstLayer = if (t.flexible) 300 else a.firstLayer,
+        )
+
+        // Pendinginan
+        var fanMin = base.fanMin
+        var fanMax = base.fanMax
+        var auxFan = base.auxFan
+        when {
+            strong && t.cooling == Cooling.HIGH && !t.flexible -> {
+                fanMin = min(fanMin, 60); fanMax = min(fanMax, 80); auxFan = round10(auxFan * 0.5)
+            }
+            strong && t.cooling == Cooling.MEDIUM -> {
+                fanMin = round10(fanMin * 0.5); fanMax = round10(fanMax * 0.6)
+            }
+            strong && t.cooling == Cooling.LOW -> {
+                fanMin = round10(fanMin * 0.5); fanMax = round10(fanMax * 0.5)
+            }
+            (option == ResultOption.ULTRA_DETAIL || option == ResultOption.FINE) && t.cooling == Cooling.LOW -> {
+                fanMax = min(100, round10(fanMax * 1.2))
+            }
+            else -> Unit
+        }
+        val noFanLayers = when {
+            t.flexible -> 1
+            t.cooling == Cooling.HIGH -> 1
+            t.cooling == Cooling.MEDIUM -> 2
+            else -> 3
+        }
+
+        // Retraksi & lain-lain
+        val ironing = if (option == ResultOption.SURFACE && !t.flexible) Ironing(10, round2(0.15 * nozzle / 0.4), 30) else null
+        val supportZ = round2(layer + if (t.category == FilamentCategory.PETG || t.flexible) 0.04 else 0.0)
+        val infillFlow = round1(layer * widths.sparseInfill * speeds.sparseInfill)
+
+        val values = ProfileValues(
+            filament = filament,
+            nozzle = nozzle,
+            option = option,
+            nozzleTemp = nozzleTemp,
+            nozzleTempFirstLayer = nozzleTempFirst,
+            bedTemp = bedTemp,
+            bedTempFirstLayer = bedTemp,
+            chamberTemp = chamberTemp,
+            layerHeight = layer,
+            firstLayerHeight = firstLayer,
+            widths = widths,
+            walls = walls,
+            topLayers = topLayers,
+            bottomLayers = bottomLayers,
+            infillPercent = infill,
+            infillPattern = pattern,
+            topPattern = "Monotonic line",
+            seam = option.seam,
+            ironing = ironing,
+            spiralVase = vase,
+            speeds = speeds,
+            accels = accels,
+            maxVolumetricSpeed = mvs,
+            flowRatio = base.flowRatio,
+            pressureAdvance = scaledPressureAdvance(base.pressureAdvance, nozzle),
+            fanMin = fanMin,
+            fanMax = fanMax,
+            fanMinLayerTime = base.fanMinLayerTime,
+            slowDownLayerTime = base.slowDownLayerTime,
+            overhangThreshold = base.overhangThreshold,
+            overhangFan = base.overhangFan,
+            auxFan = auxFan,
+            noFanFirstLayers = noFanLayers,
+            retractLength = base.retractLength,
+            retractSpeed = base.retractSpeed,
+            zHop = if (vase) 0.0 else t.zHop,
+            wipe = !t.flexible,
+            brimMm = t.brimMm,
+            elephantFoot = t.elephantFoot,
+            supportTopZ = supportZ,
+            infillFlow = infillFlow,
+            limitedFeatures = limited.distinct(),
+        )
+        return ProfileResult.Ready(values, advise(values))
+    }
+
+    /**
+     * Perkiraan kasar waktu cetak kubus uji (menit), hanya untuk membandingkan opsi hasil satu sama lain.
+     * Menghitung dinding, infill, atap/alas, ironing, profil percepatan trapesium per segmen,
+     * waktu layer minimum, dan ±1.5 detik overhead ganti layer. Travel & retraksi diabaikan.
+     */
+    fun estimateCubeMinutes(v: ProfileValues, side: Double = 40.0): Double {
+        fun seg(len: Double, speed: Int, accel: Int): Double {
+            val vel = speed.toDouble()
+            val a = accel.toDouble()
+            return if (len >= vel * vel / a) len / vel + vel / a else 2 * sqrt(len / a)
+        }
+        val layers = ceil((side - v.firstLayerHeight) / v.layerHeight - 1e-9).toInt() + 1
+        val core = max(0.0, side - 2 * v.walls * v.widths.innerWall)
+        fun fill(width: Double, density: Double, speed: Int, accel: Int): Double {
+            if (core <= 0.0 || density <= 0.0) return 0.0
+            val lines = core * density / width
+            return lines * seg(core, speed, accel)
+        }
+        var total = 0.0
+        for (i in 0 until layers) {
+            val first = i == 0
+            val a = v.accels
+            val s = v.speeds
+            var t = 4 * seg(side, if (first) s.firstLayer else s.outerWall, if (first) a.firstLayer else a.outerWall)
+            t += (v.walls - 1) * 4 * seg(side, if (first) s.firstLayer else s.innerWall, if (first) a.firstLayer else a.innerWall)
+            val top = !v.spiralVase && i >= layers - v.topLayers
+            t += when {
+                first -> fill(v.widths.firstLayer, 1.0, s.firstLayerInfill, a.firstLayer)
+                i < v.bottomLayers -> fill(v.widths.solidInfill, 1.0, s.solidInfill, a.normal)
+                top -> fill(v.widths.topSurface, 1.0, s.topSurface, a.topSurface)
+                v.spiralVase -> 0.0
+                else -> fill(v.widths.sparseInfill, v.infillPercent / 100.0, s.sparseInfill, a.sparseInfill)
+            }
+            if (i == layers - 1) v.ironing?.let { t += fill(it.spacing, 1.0, it.speed, a.topSurface) }
+            total += max(t, v.slowDownLayerTime.toDouble()) + 1.5
+        }
+        return total / 60.0
+    }
+
+    private fun advise(v: ProfileValues): List<com.filatune.k2.backend.model.Advice> {
+        val f = v.filament
+        val t = f.traits
+        val out = mutableListOf<Advice>()
+        fun add(sev: Severity, text: String) = out.add(Advice(sev, text))
+
+        if (f.status == SupportStatus.LIMITED) add(Severity.CAUTION, f.statusNote)
+        when (t.abrasive) {
+            Abrasive.HIGH -> add(Severity.DANGER, "Material abrasif: wajib nozzle keras (hardened steel / tungsten carbide / silicon carbide). Nozzle kuningan akan cepat aus.")
+            Abrasive.MILD -> add(Severity.CAUTION, "Sedikit abrasif: nozzle keras disarankan untuk pemakaian rutin.")
+            Abrasive.NONE -> Unit
+        }
+        t.preferredNozzle?.let { pref ->
+            if (v.nozzle + 1e-9 < pref) add(Severity.INFO, "Nozzle ${nozzleLabel(pref)} mm paling disarankan untuk material ini (risiko sumbatan lebih kecil).")
+        }
+        when (f.cfs) {
+            CfsSupport.NO -> add(Severity.CAUTION, "Jangan dimuat di CFS: gunakan spool holder eksternal.")
+            CfsSupport.DRY_FIRST -> add(Severity.INFO, "Boleh lewat CFS hanya bila filamen benar-benar kering.")
+            CfsSupport.PENDING -> add(Severity.INFO, "Creality belum merilis parameter CFS 2 untuk material ini di K2 Pro: uji dulu atau pakai spool eksternal.")
+            CfsSupport.NOT_LISTED -> add(Severity.INFO, "Tidak tercantum di tabel kompatibilitas CFS 2: lebih aman dari spool eksternal.")
+            CfsSupport.YES -> Unit
+        }
+        if (t.flexible) {
+            add(Severity.CAUTION, "Matikan \"Auto PA Calibration\" dan \"Flow Ratio Calibration\" di Print Settings; umpankan TPU langsung ke ekstruder (tanpa PTFE).")
+        }
+        if (v.nozzleTemp >= K2Pro.MAX_NOZZLE_TEMP) {
+            add(Severity.CAUTION, "Suhu nozzle berada di batas maksimum hotend K2 Pro (300 °C): tidak ada ruang untuk menaikkan suhu lagi.")
+        }
+        if (t.cooling == Cooling.LOW) {
+            add(Severity.CAUTION, t.enclosure)
+        } else if (v.chamberTemp <= 35) {
+            add(Severity.INFO, "Chamber ${v.chamberTemp} °C (mode kipas chamber). Jangan memanaskan chamber untuk material suhu rendah; buka tutup atas bila ruangan panas.")
+        }
+        if (v.chamberTemp > K2Pro.CHAMBER_FAN_ONLY_MAX) {
+            add(Severity.INFO, "Chamber > 40 °C memakai pemanas aktif. Di ruangan < 15 °C dengan listrik 110 V, 60 °C mungkin tidak tercapai: tambahkan insulasi.")
+        }
+        when (v.option) {
+            ResultOption.ULTRA_DETAIL -> if (v.nozzle >= 0.6) add(Severity.CAUTION, "Detail ultra paling efektif dengan nozzle 0.2/0.4 mm; nozzle besar tidak bisa membentuk detail kecil.")
+            ResultOption.FINE -> add(Severity.INFO, "Creality: profil halus tidak disarankan untuk model multi-warna berukuran besar (waktu & purge sangat besar).")
+            ResultOption.DRAFT -> if (v.nozzle <= 0.2) add(Severity.INFO, "Nozzle 0.2 mm tidak cocok untuk cetak cepat; gunakan 0.4–0.8 mm.")
+            ResultOption.STRONG -> add(
+                Severity.INFO,
+                "Part terlemah di arah Z (antar-layer): orientasikan beban sejajar layer." +
+                    if (v.chamberTemp > (f.base?.chamberTemp ?: 0)) " Chamber dinaikkan ke ${v.chamberTemp} °C untuk ikatan layer." else "",
+            )
+            ResultOption.SURFACE -> add(Severity.INFO, if (v.ironing != null) "Ironing hanya di permukaan atas datar; nonaktifkan untuk model tanpa permukaan atas datar." else "Ironing dimatikan untuk material fleksibel.")
+            ResultOption.VASE -> add(Severity.INFO, "Aktifkan \"Spiral vase\" di slicer; model harus satu badan tertutup tanpa atap. Retraksi & z-hop tidak dipakai.")
+            ResultOption.STANDARD -> Unit
+        }
+        if (f.category == FilamentCategory.SUPPORT) {
+            add(Severity.INFO, "Material support: biasanya dipakai sebagai filamen support/antarmuka; pengaturan model mengikuti filamen utama.")
+        }
+        if (v.limitedFeatures.isNotEmpty()) {
+            add(Severity.INFO, "Kecepatan ${v.limitedFeatures.joinToString()} diturunkan oleh MVS ${fmt(v.maxVolumetricSpeed)} mm³/s" +
+                (t.speedCap?.let { " / batas material ±$it mm/s" } ?: "") + ".")
+        }
+        if (f.source == DataSource.GENERIC) {
+            add(Severity.INFO, "Nilai dasar adalah rekomendasi umum (bukan nilai resmi Creality). Lakukan uji suhu & flow untuk merek Anda.")
+        }
+        if (v.nozzle != 0.4) {
+            add(Severity.INFO, "PA dan MVS untuk nozzle ${nozzleLabel(v.nozzle)} mm diturunkan dari nilai 0.4 mm: jalankan kalibrasi PA & flow.")
+        }
+        return out
+    }
+
+    private fun w(nozzle: Double, factor: Double) = round2(nozzle * factor)
+}
+
+internal fun round1(x: Double) = (x * 10).roundToInt() / 10.0
+internal fun round2(x: Double) = (x * 100).roundToInt() / 100.0
+internal fun round3(x: Double) = (x * 1000).roundToInt() / 1000.0
+private fun floor5(x: Double) = max(5, (floor(x / 5.0) * 5).toInt())
+private fun floor5(x: Int) = floor5(x.toDouble())
+private fun round10(x: Double) = ((x / 10.0).roundToInt() * 10)
+private fun round10(x: Int) = round10(x.toDouble())
+private fun round100(x: Double) = ((x / 100.0).roundToInt() * 100)
+
+/** Format angka tanpa nol berlebih: 0.80 → "0.8", 23.0 → "23". */
+fun fmt(x: Double): String {
+    val s = "%.3f".format(java.util.Locale.US, x).trimEnd('0').trimEnd('.')
+    return if (s == "-0") "0" else s
+}
