@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -64,6 +65,8 @@ import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -97,6 +100,10 @@ fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modi
     )
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val painter = remember(measurer) { VisualPainter(measurer) }
+    if (visual is Visual.Infill && PatternSamples.morphs(visual.pattern)) {
+        // Pola 3D: semua layer contoh dihitung di latar; sementara itu gambar memakai layer yang sudah ada.
+        LaunchedEffect(visual) { withContext(Dispatchers.Default) { PatternSamples.warm(visual.pattern, visual.density) } }
+    }
     Canvas(
         modifier
             .fillMaxWidth()
@@ -614,14 +621,14 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val inT = top + wall * 1.4f
         val inS = s - wall * 2.8f
         val map: (Offset) -> Offset = { o -> Offset(inL + o.x * inS, inT + o.y * inS) }
-        val lw = max(1.4f * d, InfillGeometry.LINE * inS * 0.95f)
-        val morph = InfillGeometry.morphs(pattern)
+        val lw = max(1.4f * d, PatternSamples.LINE * inS * 0.95f)
+        val morph = PatternSamples.morphs(pattern)
         val layer = if (t < 0.5f) 0 else 1
         clipRect(inL, inT, inL + inS, inT + inS) {
             if (morph) {
-                polylines(InfillGeometry.paths(pattern, density, t), map, Cyan.copy(alpha = 0.92f), lw)
+                polylines(PatternSamples.pathsCached(pattern, density, t), map, Cyan.copy(alpha = 0.92f), lw)
             } else {
-                val lines = InfillGeometry.paths(pattern, density, layer * 0.5f)
+                val lines = PatternSamples.paths(pattern, density, layer * 0.5f)
                 polylines(lines, map, Cyan.copy(alpha = 0.28f), lw)
                 tracedPolylines(lines, map, (t * 2f) % 1f, Cyan, lw)?.let { drawCircle(Amber, max(3 * d, lw), it) }
             }

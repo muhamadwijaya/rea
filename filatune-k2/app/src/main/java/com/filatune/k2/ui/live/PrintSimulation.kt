@@ -18,8 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Simulasi cetak G-code hasil slice: printhead berjalan di sepanjang jalur dengan waktu dari
- * perencana gerak (akselerasi & tikungan), dipercepat [speed]×. Renderer membaca playhead tiap frame.
+ * Print preview (simulasi cetak) G-code hasil slice: printhead berjalan di sepanjang jalur dengan waktu
+ * dari perencana gerak (akselerasi & tikungan), dipercepat [speed]× (lihat [SPEEDS]). Renderer membaca
+ * playhead tiap frame.
  */
 class PrintSimulation(private val scope: CoroutineScope) {
     var scene by mutableStateOf<LiveScene?>(null)
@@ -42,6 +43,13 @@ class PrintSimulation(private val scope: CoroutineScope) {
 
     private var key: Any? = null
     private var job: Job? = null
+    /** Mulai putar otomatis begitu G-code selesai dibaca (tombol "Print preview"). */
+    private var playOnReady = false
+
+    /** Putar sekarang bila sudah siap, atau segera setelah selesai disiapkan. */
+    fun playWhenReady() {
+        if (scene != null) play() else playOnReady = true
+    }
 
     /** Siapkan simulasi untuk [file] (hasil slice [key]); tidak memuat ulang bila sama. */
     fun prepare(key: Any, file: File, name: String) {
@@ -65,6 +73,7 @@ class PrintSimulation(private val scope: CoroutineScope) {
                 }
                 scene = s
                 version++
+                if (playOnReady) { playOnReady = false; play() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GcodeException) {
@@ -125,6 +134,7 @@ class PrintSimulation(private val scope: CoroutineScope) {
 
     fun clear() {
         job?.cancel()
+        playOnReady = false
         key = null
         scene = null
         loading = null
@@ -134,6 +144,7 @@ class PrintSimulation(private val scope: CoroutineScope) {
     }
 
     companion object {
-        val SPEEDS = listOf(1, 10, 50, 200)
+        /** Pilihan kecepatan print preview (× waktu cetak nyata). */
+        val SPEEDS = listOf(1, 2, 5, 10, 25, 50, 100, 200, 500)
     }
 }

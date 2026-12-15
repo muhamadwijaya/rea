@@ -210,14 +210,20 @@ internal object Fill {
         return out
     }
 
+    /** Medan permukaan minimal periodik (TPMS) yang kontur nolnya menjadi pola isian. */
+    enum class Field { GYROID, TPMS_D, TPMS_FK }
+
+    /** Gyroid: kontur nol dari sin x·cos y + sin y·cos z + sin z·cos x pada ketinggian [z]. */
+    fun gyroid(geo: Geo, region: Geometry, z: Double, period: Double): List<DoubleArray> = implicit(geo, region, z, period, Field.GYROID)
+
     /**
-     * Gyroid: kontur nol dari sin x·cos y + sin y·cos z + sin z·cos x pada ketinggian [z],
-     * diambil dengan marching squares lalu dipotong ke [region].
+     * Kontur nol medan [field] berperiode [period] pada ketinggian [z], diambil dengan marching squares
+     * lalu dipotong ke [region]. Suku trigonometri dihitung per sumbu sekali (medan dapat dipisah).
      */
-    fun gyroid(geo: Geo, region: Geometry, z: Double, period: Double): List<DoubleArray> {
+    fun implicit(geo: Geo, region: Geometry, z: Double, period: Double, field: Field): List<DoubleArray> {
         if (region.isEmpty) return emptyList()
         val env = region.envelopeInternal
-        val cell = min(period / 14.0, 0.6)
+        val cell = if (field == Field.TPMS_FK) min(period / 22.0, 0.45) else min(period / 14.0, 0.6)
         val x0 = env.minX - cell; val y0 = env.minY - cell
         val nx = max(1, ceil((env.width + 2 * cell) / cell).toInt())
         val ny = max(1, ceil((env.height + 2 * cell) / cell).toInt())
@@ -230,10 +236,19 @@ internal object Fill {
         val sz = sin(k * z); val cz = cos(k * z)
         val w = nx + 1
         val f = DoubleArray(w * (ny + 1))
-        for (j in 0..ny) for (i in 0..nx) {
-            val v = sx[i] * cy[j] + sy[j] * cz + sz * cx[i]
-            f[j * w + i] = if (v == 0.0) 1e-12 else v
+        when (field) {
+            Field.GYROID -> for (j in 0..ny) for (i in 0..nx) f[j * w + i] = sx[i] * cy[j] + sy[j] * cz + sz * cx[i]
+            Field.TPMS_D -> for (j in 0..ny) for (i in 0..nx) {
+                f[j * w + i] = sx[i] * sy[j] * sz + sx[i] * cy[j] * cz + cx[i] * sy[j] * cz + cx[i] * cy[j] * sz
+            }
+            Field.TPMS_FK -> {
+                val c2x = DoubleArray(nx + 1) { cos(2 * k * (x0 + it * cell)) }
+                val c2y = DoubleArray(ny + 1) { cos(2 * k * (y0 + it * cell)) }
+                val c2z = cos(2 * k * z)
+                for (j in 0..ny) for (i in 0..nx) f[j * w + i] = c2x[i] * sy[j] * cz + cx[i] * c2y[j] * sz + sx[i] * cy[j] * c2z
+            }
         }
+        for (q in f.indices) if (f[q] == 0.0) f[q] = 1e-12
         val hCount = nx * (ny + 1)
         fun hEdge(i: Int, j: Int) = j * nx + i
         fun vEdge(i: Int, j: Int) = hCount + j * w + i

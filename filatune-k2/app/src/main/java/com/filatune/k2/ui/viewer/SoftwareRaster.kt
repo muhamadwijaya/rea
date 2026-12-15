@@ -39,6 +39,7 @@ class SoftwareRenderer {
         frame.mesh?.let { mesh(r, frame, lodMesh(it, if (lod) 20_000 else 80_000), vp, eye, light) }
         frame.paths?.let { paths(r, frame, it, vp, light, if (lod) 60_000 else 400_000, lineW) }
         if (lv != null) live(r, lv, vp, eye, light, if (lod) 60_000 else 300_000, lineW)
+        frame.build?.let { build(r, it, vp, eye, light, if (lod) 60_000 else 250_000, lineW) }
         bed(r, vp, eye[2] < 0f)
         return r.color.copyOf()
     }
@@ -76,6 +77,55 @@ class SoftwareRenderer {
             while (k < n) {
                 if (tl.isExtrusion(k)) segment(r, vp, tl.x(k), tl.y(k), tl.z(k), tl.x(k + 1), tl.y(k + 1), tl.z(k + 1), color, 1, g.a, false)
                 k += gStep
+            }
+        }
+    }
+
+    /** Build realtime: jalur jadi (dijarangkan bila banyak, layer teratas utuh), kontur samar, printhead. */
+    private fun build(r: Raster, b: BuildView, vp: FloatArray, eye: FloatArray, light: FloatArray, budget: Int, width: Int) {
+        val g = b.geometry
+        val mvp = Mat4.mul(vp, g.dequant)
+        val head = b.head
+        val z0 = g.quantZ(0f)
+        val z1 = g.quantZ(max(head?.z ?: g.bounds[5], 0.2f))
+        val layerQ = if (head == null) Float.MAX_VALUE else g.quantZ(head.z - head.layerHeight / 2f)
+        val step = max(1, ceil(b.paths.vertexCount / 2 / budget.toDouble()).toInt())
+        val features = com.filatune.k2.backend.slicer.Feature.entries
+        var s = 0
+        for (k in b.paths.chunks.indices) {
+            val buf = b.paths.chunks[k].duplicate().order(ByteOrder.nativeOrder())
+            for (seg in 0 until b.paths.counts[k] / 2) {
+                val o = seg * 2 * Geometry.PATH_STRIDE
+                val qz = buf.getShort(o + 4).toFloat()
+                val current = qz >= layerQ
+                if (!current && s++ % step != 0) continue
+                val meta = buf.getShort(o + 6).toInt() and 0xFFFF
+                val f = features.getOrNull(meta shr 12) ?: continue
+                val ang = (meta and 4095) * (2 * PI.toFloat() / 4096f) - PI.toFloat()
+                val c = ViewerColors.feature(f)
+                val sh = Lighting.pathShade(ang, light, (qz - z0) / max(z1 - z0, 1f)) * (if (current) 1.12f else 0.92f)
+                val add = if (current) 0.05f else 0f
+                segment(r, mvp, buf.getShort(o).toFloat(), buf.getShort(o + 2).toFloat(), qz,
+                    buf.getShort(o + 8).toFloat(), buf.getShort(o + 10).toFloat(), buf.getShort(o + 12).toFloat(),
+                    rgb(c.r * sh + add, c.g * sh + add, c.b * sh + add), if (current) width + 1 else width, 1f, true)
+            }
+        }
+        val gh = ViewerColors.ghost
+        val ghostColor = rgb(gh.r, gh.g, gh.b)
+        val ghostAlpha = if (head == null) 0.55f else gh.a
+        for (k in b.outlines.chunks.indices) {
+            val buf = b.outlines.chunks[k].duplicate().order(ByteOrder.nativeOrder())
+            for (seg in 0 until b.outlines.counts[k] / 2) {
+                val o = seg * 2 * Geometry.PATH_STRIDE
+                segment(r, mvp, buf.getShort(o).toFloat(), buf.getShort(o + 2).toFloat(), buf.getShort(o + 4).toFloat(),
+                    buf.getShort(o + 8).toFloat(), buf.getShort(o + 10).toFloat(), buf.getShort(o + 12).toFloat(),
+                    ghostColor, 1, ghostAlpha, false)
+            }
+        }
+        if (head != null) {
+            for (part in Geometry.printhead) {
+                val model = Mat4.mul(Mat4.translation(head.x, head.y, head.z + part.baseZ), part.geometry.dequant)
+                meshWith(r, part.geometry, model, identity3, part.color, false, vp, eye, light)
             }
         }
     }

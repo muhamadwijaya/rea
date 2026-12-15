@@ -58,7 +58,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             Feature.SUPPORT -> support
             Feature.SUPPORT_INTERFACE -> supportInterface
             Feature.SKIRT, Feature.BRIM -> skirt
-            Feature.IRONING -> v.ironing?.speed ?: topSurface
+            Feature.IRONING -> v.ironing?.speed ?: IRONING_SPEED
         }.toDouble()
     }
 
@@ -103,7 +103,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     private fun flowFor(f: Feature) = v.flowRatio * when (f) {
         Feature.BRIDGE -> v.bridgeFlow
-        Feature.IRONING -> (v.ironing?.flowPercent ?: 10) / 100.0
+        Feature.IRONING -> (s.surface.ironingFlow ?: v.ironing?.flowPercent ?: 10).coerceIn(SurfaceOptions.FLOW_RANGE) / 100.0
         else -> 1.0
     }
 
@@ -375,6 +375,8 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         /** E total garis purge (15 + 15 mm filamen). */
         const val PURGE_E = 30.0
         const val PURGE_SECONDS = 12.0
+        /** Kecepatan ironing bila profil filamen tidak memakai ironing tetapi pengguna menyalakannya (mm/s). */
+        const val IRONING_SPEED = 30
 
         fun duration(sec: Double): String {
             val t = sec.roundToInt()

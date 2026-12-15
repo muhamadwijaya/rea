@@ -19,6 +19,10 @@ import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.SupportOptions
 import com.filatune.k2.backend.slicer.SupportType
+import com.filatune.k2.backend.slicer.SurfaceOptions
+import com.filatune.k2.backend.slicer.IroningType
+import com.filatune.k2.backend.slicer.IroningPattern
+import com.filatune.k2.backend.slicer.TuneOptions
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -141,15 +145,68 @@ class SlicerTest {
     }
 
     @Test
-    fun everySupportedInfillPatternSlices() {
+    fun everyInfillPatternSlicesForReal() {
         val p = profile()
-        for (pattern in Slicer.supportedPatterns) {
+        val reference = slice(SampleModels.cube(), SliceSettings(p, infillOverride = InfillPattern.RECTILINEAR, infillPercentOverride = 20))
+        val refMm = reference.stats.featureMm[Feature.SPARSE] ?: 0.0
+        assertTrue(refMm > 500)
+        for (pattern in InfillPattern.sparsePatterns) {
             val r = slice(SampleModels.cube(), SliceSettings(p, infillOverride = pattern, infillPercentOverride = 20))
             assertEquals(pattern, r.infillUsed)
-            assertTrue("$pattern infill kosong", (r.stats.featureMm[Feature.SPARSE] ?: 0.0) > 200)
+            assertTrue("pola $pattern tidak boleh dipetakan ke pola lain", r.warnings.none { it.contains("belum didukung") })
+            assertTrue(r.gcode.readText().contains("; sparse_infill_pattern = ${pattern.label}"))
+            val mm = r.stats.featureMm[Feature.SPARSE] ?: 0.0
+            when (pattern) {
+                // Hanya kerucut di bawah atap: jauh lebih sedikit dari pola biasa.
+                InfillPattern.LIGHTNING -> assertTrue("$pattern $mm", mm in 30.0..refMm * 0.8)
+                InfillPattern.SUPPORT_CUBIC -> assertTrue("$pattern $mm", mm in refMm * 0.2..refMm * 1.1)
+                InfillPattern.LOCKED_ZAG -> assertTrue("$pattern $mm", mm in refMm * 0.9..refMm * 3.5)
+                else -> assertTrue("$pattern $mm vs $refMm", mm in refMm * 0.55..refMm * 1.7)
+            }
         }
-        val mapped = Slicer(SliceSettings(p, infillOverride = InfillPattern.HONEYCOMB)).infillPattern
-        assertTrue(mapped in Slicer.supportedPatterns)
+    }
+
+    @Test
+    fun surfacePatternsAndIroningChangeTopLayers() {
+        val p = profile()
+        val plain = slice(SampleModels.cube(), SliceSettings(p, surface = SurfaceOptions(ironing = IroningType.OFF)))
+        assertEquals(0.0, plain.stats.featureMm[Feature.IRONING] ?: 0.0, 1e-9)
+        val topMm = plain.stats.featureMm[Feature.TOP] ?: 0.0
+        for (pattern in InfillPattern.surfacePatterns) {
+            val r = slice(SampleModels.cube(), SliceSettings(p, surface = SurfaceOptions(top = pattern, bottom = pattern, ironing = IroningType.OFF)))
+            val g = r.gcode.readText()
+            assertTrue(g.contains("; top_surface_pattern = ${pattern.label}") && g.contains("; bottom_surface_pattern = ${pattern.label}"))
+            val mm = r.stats.featureMm[Feature.TOP] ?: 0.0
+            // Permukaan tertutup penuh: panjang garis ≈ luas / jarak, untuk pola apa pun.
+            assertTrue("$pattern top $mm vs $topMm", mm in topMm * 0.75..topMm * 1.3)
+        }
+        val ironTop = slice(SampleModels.cube(), SliceSettings(p, surface = SurfaceOptions(ironing = IroningType.TOP)))
+        // File G-code ditimpa slice berikutnya (nama sama): baca header sekarang.
+        assertTrue(ironTop.gcode.readText().contains("; ironing_type = Top surfaces"))
+        val ironAll = slice(SampleModels.cube(), SliceSettings(p, surface = SurfaceOptions(ironing = IroningType.ALL_SOLID, ironingPattern = IroningPattern.CONCENTRIC)))
+        val a = ironTop.stats.featureMm[Feature.IRONING] ?: 0.0
+        val b = ironAll.stats.featureMm[Feature.IRONING] ?: 0.0
+        assertTrue("ironing atas $a", a > 500)
+        assertTrue("ironing semua layer padat $b > $a", b > a * 2)
+    }
+
+    @Test
+    fun tuneOverridesReachGcode() {
+        val p = profile()
+        val tune = TuneOptions(layerHeight = 0.28, walls = 4, topLayers = 6, bottomLayers = 5, speedPercent = 80)
+        val tuned = tune.applyTo(p)
+        assertEquals(0.28, tuned.layerHeight, 1e-9)
+        assertEquals(4, tuned.walls)
+        assertEquals((p.speeds.outerWall * 0.8).toInt(), tuned.speeds.outerWall)
+        assertEquals(p.speeds.firstLayer, tuned.speeds.firstLayer)
+        val r = slice(SampleModels.cube(), SliceSettings(tuned, tune = tune))
+        val g = r.gcode.readText()
+        assertTrue(g.contains("; layer_height = 0.28\n") && g.contains("; wall_loops = 4") && g.contains("; top_shell_layers = 6"))
+        assertTrue(g.contains("; print_speed_factor = 80%"))
+        val base = slice(SampleModels.cube(), SliceSettings(p))
+        assertTrue("layer lebih tebal → layer lebih sedikit", r.stats.layers < base.stats.layers)
+        // Batas tinggi layer mengikuti nozzle (25–75%).
+        assertEquals(0.3, TuneOptions(layerHeight = 0.5).applyTo(p).layerHeight, 1e-9)
     }
 
     /** Bola UV (permukaan lengkung, overhang di bawah) untuk menguji support, overhang, dan gyroid sekaligus. */

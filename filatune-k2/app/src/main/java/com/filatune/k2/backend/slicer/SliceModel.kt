@@ -148,13 +148,149 @@ enum class BrimMode(val label: String) {
     ON("Brim 5 mm"),
 }
 
-/** Pilihan slicing di luar profil filamen. */
+/** Ironing type (nama persis Creality Print/Orca). */
+enum class IroningType(val label: String, val note: String) {
+    OFF("No ironing", "Tanpa ironing: permukaan atas apa adanya dari pola atas."),
+    TOP("Top surfaces", "Semua permukaan atas yang datar dilewati nozzle panas sekali lagi."),
+    TOPMOST("Topmost surface", "Hanya permukaan paling atas model; permukaan atas di tengah model dibiarkan."),
+    ALL_SOLID("All solid layer", "Semua layer padat (atas & isian padat) diratakan; paling halus tetapi paling lama."),
+}
+
+/** Ironing pattern. */
+enum class IroningPattern(val label: String) {
+    RECTILINEAR("Rectilinear"),
+    CONCENTRIC("Concentric"),
+}
+
+/**
+ * Pola permukaan atas/bawah, isian padat dalam, dan ironing.
+ * [ironing] null = ikut profil (Top surfaces bila profil filamen memakai ironing).
+ */
+data class SurfaceOptions(
+    val top: InfillPattern = InfillPattern.MONOTONIC_LINE,
+    val bottom: InfillPattern = InfillPattern.MONOTONIC,
+    val internal: InfillPattern = InfillPattern.RECTILINEAR,
+    val ironing: IroningType? = null,
+    val ironingPattern: IroningPattern = IroningPattern.RECTILINEAR,
+    /** Persen aliran ironing; null = profil (10%). */
+    val ironingFlow: Int? = null,
+    /** Jarak garis ironing (mm); null = profil. */
+    val ironingSpacing: Double? = null,
+) {
+    fun ironingType(v: ProfileValues): IroningType = ironing ?: if (v.ironing != null) IroningType.TOP else IroningType.OFF
+
+    companion object {
+        val FLOW_RANGE = 5..30
+        val SPACING_RANGE = 0.05..0.30
+    }
+}
+
+/** Preset hasil permukaan: kombinasi pola atas/bawah + ironing yang umum dipakai. */
+enum class SurfaceFinish(val label: String, val note: String, val options: SurfaceOptions) {
+    SMOOTH(
+        "Smooth (paling halus)", "Monotonic + ironing: permukaan atas rata dan mengilap seragam. Paling lama.",
+        SurfaceOptions(InfillPattern.MONOTONIC, InfillPattern.MONOTONIC, InfillPattern.RECTILINEAR, IroningType.TOP),
+    ),
+    STANDARD(
+        "Standar", "Monotonic line di atas, Monotonic di bawah: rapi tanpa tambahan waktu ironing.",
+        SurfaceOptions(InfillPattern.MONOTONIC_LINE, InfillPattern.MONOTONIC, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    FAST(
+        "Cepat", "Rectilinear zig-zag: paling sedikit perpindahan, garis kadang tampak beda arah.",
+        SurfaceOptions(InfillPattern.RECTILINEAR, InfillPattern.RECTILINEAR, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    ALIGNED(
+        "Searah", "Aligned Rectilinear: semua garis atas & bawah satu arah, kesan sikat (brushed).",
+        SurfaceOptions(InfillPattern.ALIGNED_RECTILINEAR, InfillPattern.ALIGNED_RECTILINEAR, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    CONCENTRIC(
+        "Konsentris", "Garis mengikuti kontur ke dalam: cocok untuk tutup bulat dan TPU.",
+        SurfaceOptions(InfillPattern.CONCENTRIC, InfillPattern.CONCENTRIC, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    HILBERT(
+        "Dekoratif Hilbert", "Kurva Hilbert berliku: tekstur labirin di atas & alas. Lambat.",
+        SurfaceOptions(InfillPattern.HILBERT, InfillPattern.HILBERT, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    SPIRAL(
+        "Dekoratif spiral", "Archimedean Chords: spiral dari tengah, cantik untuk alas bulat.",
+        SurfaceOptions(InfillPattern.ARCHIMEDEAN, InfillPattern.ARCHIMEDEAN, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    STAR(
+        "Dekoratif bintang", "Octagram Spiral: spiral bintang delapan sudut.",
+        SurfaceOptions(InfillPattern.OCTAGRAM, InfillPattern.OCTAGRAM, InfillPattern.RECTILINEAR, IroningType.OFF),
+    ),
+    ;
+
+    companion object {
+        /** Preset yang cocok dengan pilihan (abaikan nilai flow/spacing ironing). */
+        fun of(o: SurfaceOptions): SurfaceFinish? = entries.firstOrNull {
+            it.options.top == o.top && it.options.bottom == o.bottom && it.options.internal == o.internal &&
+                it.options.ironing == o.ironing && (o.ironing == IroningType.OFF || o.ironing == null || it.options.ironingPattern == o.ironingPattern)
+        }
+    }
+}
+
+/**
+ * Penyesuaian pengguna di atas profil (null = ikut profil). Diterapkan sekali ke [ProfileValues]
+ * sebelum slicing, sehingga slicer, G-code, dan ringkasan memakai nilai yang sama.
+ */
+data class TuneOptions(
+    val layerHeight: Double? = null,
+    val walls: Int? = null,
+    val topLayers: Int? = null,
+    val bottomLayers: Int? = null,
+    /** Pengali kecepatan cetak (dinding, isian, permukaan, support); layer pertama & travel tetap. */
+    val speedPercent: Int = 100,
+) {
+    val isDefault get() = this == TuneOptions()
+
+    fun applyTo(v: ProfileValues): ProfileValues {
+        if (v.spiralVase) return v
+        var r = v
+        layerHeight?.let { r = r.copy(layerHeight = round2(it.coerceIn(layerRange(v.nozzle)))) }
+        walls?.let { r = r.copy(walls = it.coerceIn(WALL_RANGE)) }
+        topLayers?.let { r = r.copy(topLayers = it.coerceIn(SHELL_RANGE), topShellMm = 0.0) }
+        bottomLayers?.let { r = r.copy(bottomLayers = it.coerceIn(SHELL_RANGE), bottomShellMm = 0.0) }
+        val k = speedPercent.coerceIn(SPEED_RANGE)
+        if (k != 100) {
+            fun f(x: Int) = (x * k / 100.0).toInt().coerceAtLeast(5)
+            val sp = r.speeds
+            r = r.copy(
+                speeds = sp.copy(
+                    outerWall = f(sp.outerWall), innerWall = f(sp.innerWall), topSurface = f(sp.topSurface),
+                    sparseInfill = f(sp.sparseInfill), solidInfill = f(sp.solidInfill), gapFill = f(sp.gapFill),
+                    support = f(sp.support), supportInterface = f(sp.supportInterface),
+                ),
+            )
+        }
+        return r
+    }
+
+    companion object {
+        val WALL_RANGE = 1..10
+        val SHELL_RANGE = 0..20
+        val SPEED_RANGE = 50..150
+        /** Tinggi layer praktis: 25–75% diameter nozzle. */
+        fun layerRange(nozzle: Double) = round2(nozzle * 0.25)..round2(nozzle * 0.75)
+        private fun round2(x: Double) = Math.round(x * 100) / 100.0
+    }
+}
+
+/** Jumlah layer atap padat: maksimum dari jumlah layer dan tebal minimum (mm) profil. */
+fun ProfileValues.topShellCount(): Int = kotlin.math.max(topLayers, kotlin.math.ceil(topShellMm / layerHeight - 1e-6).toInt())
+
+/** Jumlah layer alas padat: maksimum dari jumlah layer dan tebal minimum (mm) profil. */
+fun ProfileValues.bottomShellCount(): Int = kotlin.math.max(bottomLayers, kotlin.math.ceil(bottomShellMm / layerHeight - 1e-6).toInt())
+
+/** Pilihan slicing di luar profil filamen. [profile] sudah memuat [tune]. */
 data class SliceSettings(
     val profile: ProfileValues,
     val support: SupportOptions = SupportOptions(),
     val brim: BrimMode = BrimMode.AUTO,
     val infillOverride: InfillPattern? = null,
     val infillPercentOverride: Int? = null,
+    val surface: SurfaceOptions = SurfaceOptions(),
+    val tune: TuneOptions = TuneOptions(),
     val appVersion: String = "",
 )
 
@@ -207,7 +343,8 @@ class LayerOutline(val z: Float, val rings: List<FloatArray>)
 
 /**
  * Laporan progres slicing. [outline] hanya terisi untuk layer sampel (≤ [Slicer.OUTLINE_SAMPLES]),
- * sehingga UI bisa menggambar tumpukan layer tanpa membebani memori.
+ * sehingga UI bisa menggambar tumpukan layer tanpa membebani memori. [built] dikirim untuk setiap
+ * layer jalur dan tidak boleh dibuang oleh pembatas laju UI.
  */
 class SliceProgress(
     val fraction: Float,
@@ -215,6 +352,10 @@ class SliceProgress(
     val layer: Int = 0,
     val layers: Int = 0,
     val outline: LayerOutline? = null,
+    /** Tahap jalur: layer yang baru selesai (untuk tampilan build 3D realtime) + posisi nozzle terakhir. */
+    val built: PreviewLayer? = null,
+    val headX: Float = 0f,
+    val headY: Float = 0f,
 ) {
     val text: String
         get() = if (layers > 0) "${stage.label} ${layer.coerceIn(0, layers)}/$layers" else stage.label

@@ -26,6 +26,8 @@ class ViewerFrame(
     val interacting: Boolean = false,
     /** Cetak live / simulasi: jalur sampai posisi playhead + printhead (menggantikan [paths]). */
     val live: LiveView? = null,
+    /** Slicing sedang berjalan: kontur & jalur yang sudah jadi, bertambah realtime. */
+    val build: BuildView? = null,
 )
 
 /**
@@ -305,6 +307,11 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
     private var liveSrc: LiveGeometry? = null
     private var dynBuf = 0
     private var gantryBuf = 0
+    /** Buffer GPU build realtime: satu per potongan, beserta jumlah vertex yang sudah diunggah. */
+    private class Uploaded(val ids: ArrayList<Int> = ArrayList(), val counts: ArrayList<Int> = ArrayList())
+    private var buildSrc: BuildGeometry? = null
+    private val buildOutlines = Uploaded()
+    private val buildPaths = Uploaded()
     private val headBufs = IntArray(Geometry.printhead.size)
     private val cursor = LiveCursor()
     private var followZ = Float.NaN
@@ -319,6 +326,8 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         meshSrc = null; meshBuf = 0
         pathSrc = null; pathBufs.clear()
         liveSrc = null; liveBuf = 0; dynBuf = 0; gantryBuf = 0
+        buildSrc = null
+        for (u in listOf(buildOutlines, buildPaths)) { u.ids.clear(); u.counts.clear() }
         headBufs.fill(0)
         bedLines = 0; bedPlate = 0
         mesh = program(Shaders.MESH_VS, Shaders.MESH_FS, "a_pos", "a_nrm")
@@ -360,6 +369,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         frame.mesh?.let { drawMesh(frame, it, vp, eye, light) }
         frame.paths?.let { drawPaths(frame, it, vp, light) }
         if (lv != null) drawLive(lv, cam, vp, eye, light)
+        frame.build?.let { drawBuild(it, cam, vp, eye, light) } ?: releaseBuild()
         drawBed(vp, fromBelow = eye[2] < 0f)
         gl.disable(GL.BLEND)
         gl.depthMask(true)
@@ -455,6 +465,85 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
             gl.disableVertexAttribArray(0)
         }
         if (lv.showHead) drawGantry(head, vp)
+    }
+
+    /** Build realtime: jalur yang sudah jadi (warna fitur, layer teratas terang), kontur samar, nozzle. */
+    private fun drawBuild(b: BuildView, cam: OrbitCamera, vp: FloatArray, eye: FloatArray, light: FloatArray) {
+        val p = live ?: return
+        val g = b.geometry
+        if (buildSrc !== g) {
+            releaseBuild()
+            buildSrc = g
+        }
+        sync(buildOutlines, b.outlines)
+        sync(buildPaths, b.paths)
+        val head = b.head
+        val mvp = Mat4.mul(vp, g.dequant)
+        val pxPerMm = height / (2f * cam.distance * tan(Math.toRadians(cam.fovY / 2.0)).toFloat())
+        val hi = min(lineMax, 18f * density)
+        val base = (0.42f * pxPerMm).coerceIn(min(max(1f, 0.75f * density), hi), hi)
+        gl.useProgram(p.id)
+        gl.uniformMatrix4(p.u("u_mvp"), mvp)
+        gl.uniform3f(p.u("u_light"), light[0], light[1], light[2])
+        val topZ = head?.z ?: g.bounds[5]
+        gl.uniform2f(p.u("u_zRange"), g.quantZ(0f), g.quantZ(max(topZ, 0.2f)))
+        gl.uniform1f(p.u("u_layerZ"), if (head == null) Float.MAX_VALUE else g.quantZ(head.z - head.layerHeight / 2f))
+        val gc = ViewerColors.ghost
+        gl.uniform4f(p.u("u_ghostColor"), gc.r, gc.g, gc.b, if (head == null) 0.55f else gc.a)
+        gl.enableVertexAttribArray(0)
+        gl.enableVertexAttribArray(1)
+        gl.uniform1f(p.u("u_ghost"), 0f)
+        gl.lineWidth(base)
+        for (k in buildPaths.ids.indices) {
+            bindLive(buildPaths.ids[k])
+            gl.drawArrays(GL.LINES, 0, buildPaths.counts[k])
+        }
+        // Kontur model: tampil jelas saat pemotongan, lalu samar di belakang jalur yang sedang dibangun.
+        if (buildOutlines.ids.isNotEmpty()) {
+            gl.uniform1f(p.u("u_ghost"), 1f)
+            gl.enable(GL.BLEND)
+            gl.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+            gl.depthMask(false)
+            gl.lineWidth(max(1f, base * 0.8f))
+            for (k in buildOutlines.ids.indices) {
+                bindLive(buildOutlines.ids[k])
+                gl.drawArrays(GL.LINES, 0, buildOutlines.counts[k])
+            }
+            gl.depthMask(true)
+            gl.disable(GL.BLEND)
+        }
+        gl.disableVertexAttribArray(1)
+        gl.disableVertexAttribArray(0)
+        if (head != null) {
+            val h = floatArrayOf(head.x, head.y, head.z)
+            drawHead(h, vp, eye, light)
+            drawGantry(h, vp)
+        }
+    }
+
+    /** Unggah bagian potongan yang baru diumumkan (potongan penuh hanya sekali). */
+    private fun sync(u: Uploaded, src: GrowingLines.Published) {
+        for (k in src.chunks.indices) {
+            val count = src.counts[k]
+            if (k >= u.ids.size) { u.ids += gl.genBuffer(); u.counts += 0 }
+            if (u.counts[k] == count) continue
+            val data = src.chunks[k].duplicate()
+            (data as java.nio.Buffer).position(0)
+            (data as java.nio.Buffer).limit(count * Geometry.PATH_STRIDE)
+            gl.bindBuffer(GL.ARRAY_BUFFER, u.ids[k])
+            gl.bufferData(GL.ARRAY_BUFFER, count * Geometry.PATH_STRIDE, data, GL.DYNAMIC_DRAW)
+            checkUpload()
+            u.counts[k] = count
+        }
+    }
+
+    private fun releaseBuild() {
+        if (buildSrc == null) return
+        for (u in listOf(buildOutlines, buildPaths)) {
+            u.ids.forEach { gl.deleteBuffer(it) }
+            u.ids.clear(); u.counts.clear()
+        }
+        buildSrc = null
     }
 
     private fun bindLive(buf: Int) {

@@ -222,17 +222,17 @@ fun supportSummary(o: SupportOptions): String = buildString {
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     Text(text, color = TextMid, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
 }
 
 @Composable
-private fun Note(text: String) {
+internal fun Note(text: String) {
     Text(text, color = TextLow, fontSize = 11.sp, lineHeight = 14.sp)
 }
 
 @Composable
-private fun SwitchRow(title: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         Column(Modifier.weight(1f)) {
             Text(title, color = TextHigh, fontSize = 14.sp)
@@ -247,7 +247,7 @@ private fun SwitchRow(title: String, note: String, checked: Boolean, onChange: (
 }
 
 @Composable
-private fun SliderRow(
+internal fun SliderRow(
     label: String,
     value: Double,
     range: ClosedFloatingPointRange<Double>,
@@ -284,7 +284,7 @@ private fun SliderRow(
 }
 
 @Composable
-private fun StepperRow(label: String, value: Int, range: IntRange, note: String?, onChange: (Int) -> Unit) {
+internal fun StepperRow(label: String, value: Int, range: IntRange, note: String?, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         Column(Modifier.weight(1f)) {
             Text(label, color = TextHigh, fontSize = 14.sp)

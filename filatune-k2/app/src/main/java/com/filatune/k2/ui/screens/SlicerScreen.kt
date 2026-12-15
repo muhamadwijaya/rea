@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.data.FilamentCatalog
 import com.filatune.k2.backend.engine.fmt
 import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ProfileValues
@@ -112,6 +115,10 @@ import com.filatune.k2.ui.slicer.LoadedModel
 import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SliceProgressCard
 import com.filatune.k2.ui.slicer.SupportPanel
+import com.filatune.k2.ui.slicer.BrimSection
+import com.filatune.k2.ui.slicer.InfillSection
+import com.filatune.k2.ui.slicer.SurfaceSection
+import com.filatune.k2.ui.slicer.TuneSection
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import com.filatune.k2.ui.slicer.featureColor
 import com.filatune.k2.ui.viewer.FullscreenViewer
@@ -136,6 +143,7 @@ import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @Composable
 fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterViewModel, onOpenPrinter: () -> Unit) {
@@ -149,8 +157,11 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
     val profile = vm.profile
     val job = vm.job
 
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -165,11 +176,26 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
         item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }) }
         item { ProfilePanel(vm, profile, onPickFilament = { pickFilament = true }) }
         item { OptionsPanel(vm, profile) }
+        (profile as? ProfileResult.Ready)?.values?.let { tuned ->
+            item(key = "opt-infill") { InfillSection(vm, tuned) }
+            item(key = "opt-surface") { SurfaceSection(vm, tuned) }
+            item(key = "opt-tune") {
+                val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
+                TuneSection(vm, base, tuned)
+            }
+        }
         item { SliceControls(vm, profile) }
         val done = job as? SliceJob.Done
         if (done != null) {
             val stale = done.key != vm.key
-            item(key = "result") { ResultPanel(done.result, stale) }
+            item(key = "result") {
+                ResultPanel(done.result, stale) {
+                    vm.startPrintPreview()
+                    // Gulir ke panel pratinjau (setelah hasil & catatan slicing).
+                    val warnings = done.result.warnings.size
+                    scope.launch { listState.animateScrollToItem(previewIndex(profile is ProfileResult.Ready, warnings)) }
+                }
+            }
             if (done.result.warnings.isNotEmpty()) {
                 item { SectionTitle("Catatan slicing", "${done.result.warnings.size} hal") }
                 items(done.result.warnings) { w -> WarningRow(w) }
@@ -204,6 +230,14 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
         )
     }
+}
+
+/** Indeks item "preview" di daftar slicer (harus mengikuti urutan item di [SlicerScreen]). */
+private fun previewIndex(sections: Boolean, warnings: Int): Int {
+    // judul, model, profil, opsi, [infill, permukaan, kustom], tombol slice, hasil, [catatan + n].
+    var i = 4 + (if (sections) 3 else 0) + 1 + 1
+    if (warnings > 0) i += 1 + warnings
+    return i
 }
 
 // ---------------------------------------------------------------- Model
@@ -475,7 +509,6 @@ private fun ProfileSummary(v: ProfileValues) {
 
 // ---------------------------------------------------------------- Opsi
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
     val v = (profile as? ProfileResult.Ready)?.values
@@ -484,41 +517,7 @@ private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
         Spacer(Modifier.height(4.dp))
         SupportPanel(vm.support, v?.support) { vm.support = it }
         Spacer(Modifier.height(4.dp))
-        Text("Brim", color = TextMid, fontSize = 12.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrimMode.entries.forEach { b ->
-                FilterChip(selected = vm.brim == b, onClick = { vm.brim = b }, label = { Text(b.label) }, colors = chipColors(Mint))
-            }
-        }
-        if (v != null && !v.spiralVase) {
-            Text("Pola infill", color = TextMid, fontSize = 12.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = vm.infillOverride == null,
-                    onClick = { vm.infillOverride = null },
-                    label = { Text("Ikut profil (${v.infillPattern?.label ?: "—"})") },
-                    colors = chipColors(Violet),
-                )
-                Slicer.supportedPatterns.forEach { p ->
-                    FilterChip(selected = vm.infillOverride == p, onClick = { vm.infillOverride = p }, label = { Text(p.label) }, colors = chipColors(Violet))
-                }
-            }
-            val pct = vm.infillPercent ?: v.infillPercent
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Kepadatan", color = TextMid, modifier = Modifier.width(80.dp))
-                Slider(
-                    value = pct.toFloat(),
-                    onValueChange = { vm.infillPercent = (it / 5).roundToInt() * 5 },
-                    valueRange = 0f..100f,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(thumbColor = Violet, activeTrackColor = Violet),
-                )
-                Text("$pct%", color = TextHigh, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp))
-            }
-            if (vm.infillPercent != null) {
-                TextButton(onClick = { vm.infillPercent = null }) { Text("Kembalikan ke profil (${v.infillPercent}%)") }
-            }
-        }
+        BrimSection(vm, v)
     }
 }
 
@@ -529,7 +528,7 @@ private fun SliceControls(vm: SlicerViewModel, profile: ProfileResult) {
     val job = vm.job
     val ready = profile is ProfileResult.Ready && vm.model != null && vm.scalePercent <= vm.maxScale() + 1e-6
     when (job) {
-        is SliceJob.Running -> SliceProgressCard(job.progress, onCancel = { vm.cancelSlice() })
+        is SliceJob.Running -> SliceProgressCard(job.progress, vm.buildView, onCancel = { vm.cancelSlice() })
         else -> Column {
             Button(
                 onClick = { vm.slice() },
@@ -550,7 +549,7 @@ private fun SliceControls(vm: SlicerViewModel, profile: ProfileResult) {
 }
 
 @Composable
-private fun ResultPanel(r: SliceResult, stale: Boolean) {
+private fun ResultPanel(r: SliceResult, stale: Boolean, onPrintPreview: () -> Unit) {
     val st = r.stats
     Panel(accent = Mint) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -571,6 +570,13 @@ private fun ResultPanel(r: SliceResult, stale: Boolean) {
         Spacer(Modifier.height(6.dp))
         Text(r.fileName, color = TextMid, fontSize = 12.sp)
         Text("Waktu adalah perkiraan slicer (akselerasi disederhanakan); printer bisa sedikit berbeda.", color = TextLow, fontSize = 11.sp)
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = onPrintPreview, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Icon(PlayIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Print preview (simulasi cetak 3D)", fontWeight = FontWeight.Bold)
+        }
+        Text("Printhead 3D berjalan di jalur G-code; kecepatan bisa dipilih 1×–500×.", color = TextLow, fontSize = 11.sp)
     }
 }
 
@@ -625,7 +631,7 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     }
 }
 
-/** Simulasi cetak: printhead 3D berjalan di sepanjang jalur G-code, bisa dipercepat & digeser. */
+/** Print preview: printhead 3D berjalan di sepanjang jalur G-code, kecepatan bisa dipilih & bisa digeser. */
 @Composable
 private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifier) {
     val sim = vm.sim
@@ -642,7 +648,7 @@ private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifi
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = SharxGreen)
                     Spacer(Modifier.height(8.dp))
-                    Text("Menyiapkan simulasi… ${((sim.loading ?: 0f) * 100).roundToInt()}%", color = TextMid, fontSize = 12.sp)
+                    Text("Menyiapkan print preview… ${((sim.loading ?: 0f) * 100).roundToInt()}%", color = TextMid, fontSize = 12.sp)
                 }
             }
         }
@@ -668,10 +674,10 @@ private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifi
             live = LiveView(scene.geometry, scene.playhead, ghost = vm.simGhost, animate = sim.playing),
         )
     }
-    val description = "Simulasi cetak 3D ${r.fileName}: printhead bergerak di sepanjang jalur, bisa diputar 360 derajat"
+    val description = "Print preview 3D ${r.fileName}: printhead bergerak di sepanjang jalur, bisa diputar 360 derajat"
     if (viewer.fullscreen) {
         ViewerPlaceholder(box) { viewer.fullscreen = false }
-        FullscreenViewer(viewer, "Simulasi · ${r.fileName}", frame, description) { SimulationControls(vm, r, scene, compact = true) }
+        FullscreenViewer(viewer, "Print preview · ${r.fileName}", frame, description) { SimulationControls(vm, r, scene, compact = true) }
     } else {
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
     }
@@ -697,7 +703,10 @@ private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveS
                 Text("Putar")
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).semantics { contentDescription = "Kecepatan print preview" },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             PrintSimulation.SPEEDS.forEach { x ->
                 FilterChip(
                     selected = sim.speed == x,
@@ -721,6 +730,11 @@ private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveS
         "${clock(sim.time)} / ${clock(duration)} · Layer ${layer.coerceAtLeast(1)} / ${tl.layerCount} · $feature",
         color = TextHigh,
         fontSize = 13.sp,
+    )
+    Text(
+        "Kecepatan preview ${sim.speed}× · preview selesai dalam ±${clock((duration - sim.time).coerceAtLeast(0.0) / sim.speed)}",
+        color = SharxGreen,
+        fontSize = 12.sp,
     )
     if (!compact) {
         Text(
@@ -903,7 +917,7 @@ private fun LimitsPanel() {
         }
         Bullet("Slicer ponsel ini dasar: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual/Organic), tanpa seam scarf, fuzzy skin, atau multi-warna.", color = Amber)
         Bullet("Tree support versi ponsel memakai cabang lurus yang menyatu ke batang; bentuknya lebih sederhana dari tree/organic Creality Print. Cek pratinjau sebelum cetak.", color = Amber)
-        Bullet("Pola infill yang belum didukung dipetakan ke pola terdekat dan dicatat di hasil slicing.", color = Amber)
+        Bullet("Semua ${InfillPattern.sparsePatterns.size} pola infill dibuat oleh slicer ini sendiri. Lightning, Adaptive Cubic, dan Support Cubic memakai zona \"di bawah permukaan atas\" yang disederhanakan (kerucut 45°), bukan algoritme pohon/oktree Orca. Contour Concentric & Spiral Inset belum tersedia.", color = Amber)
         Bullet("Untuk model rumit atau multi-warna CFS, gunakan Creality Print di PC dengan setting dari tab Filamen.", color = Amber)
         Bullet("Selalu pantau layer pertama. Hasil belum diverifikasi pada setiap model dan printer fisik.", color = Amber)
     }

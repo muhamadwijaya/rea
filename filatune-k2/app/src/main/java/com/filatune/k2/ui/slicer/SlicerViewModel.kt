@@ -20,6 +20,7 @@ import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.TempOverride
 import com.filatune.k2.backend.slicer.Axis
@@ -35,11 +36,16 @@ import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
-import com.filatune.k2.backend.slicer.LayerOutline
 import com.filatune.k2.backend.slicer.SliceProgress
 import com.filatune.k2.backend.slicer.SliceStage
 import com.filatune.k2.backend.slicer.SupportOptions
+import com.filatune.k2.backend.slicer.SurfaceOptions
+import com.filatune.k2.backend.slicer.TuneOptions
+import com.filatune.k2.backend.slicer.ImpactInput
+import com.filatune.k2.backend.slicer.bottomShellCount
+import com.filatune.k2.backend.slicer.topShellCount
 import com.filatune.k2.ui.settings.UserTemps
+import com.filatune.k2.ui.viewer.BuildGeometry
 import com.filatune.k2.ui.viewer.Geometry
 import com.filatune.k2.ui.viewer.MeshGeometry
 import com.filatune.k2.ui.viewer.MeshPlacement
@@ -70,14 +76,16 @@ sealed interface SliceJob {
 /**
  * Progres slicing yang sedang berjalan. Hanya kartu progres yang membaca nilai ini, sehingga pembaruan
  * 20×/detik tidak membuat seluruh layar slicer (termasuk viewer 3D) ikut menyusun ulang.
+ * [build] diisi langsung dari thread slicing (kontur & jalur tiap layer); [version] naik setiap pembaruan
+ * sehingga viewer build 3D menggambar ulang tanpa rekomposisi.
  */
-class SliceProgressState(val startedAtMs: Long) {
+class SliceProgressState(val startedAtMs: Long, val build: BuildGeometry) {
     var fraction by mutableFloatStateOf(0f)
     var stage by mutableStateOf(SliceStage.PREPARE)
     var layer by mutableIntStateOf(0)
     var layers by mutableIntStateOf(0)
-    /** Layer sampel yang sudah dipotong, untuk animasi model yang sedang "dibangun". */
-    var outlines by mutableStateOf<List<LayerOutline>>(emptyList())
+    var version by mutableIntStateOf(0)
+        private set
 
     val text: String get() = SliceProgress(fraction, stage, layer, layers).text
 
@@ -86,7 +94,7 @@ class SliceProgressState(val startedAtMs: Long) {
         stage = p.stage
         layer = p.layer
         layers = p.layers
-        p.outline?.let { outlines = outlines + it }
+        version++
     }
 }
 
@@ -100,16 +108,21 @@ data class SliceKey(
     val brim: BrimMode,
     val infill: InfillPattern?,
     val infillPercent: Int?,
+    val surface: SurfaceOptions,
+    val tune: TuneOptions,
     val scale: Double,
     val orientation: Orientation,
     val temps: TempOverride,
 )
 
+/** Parameter yang terakhir diubah: animasinya ditampilkan & disorot di tampilan dampak 3D. */
+enum class ParamFocus { INFILL, DENSITY, SURFACE, IRONING, LAYER, WALLS, SHELLS, SPEED, BRIM }
+
 /** Cara melihat hasil slice. */
 enum class PreviewMode(val label: String) {
     PATHS_3D("3D"),
     LAYER("Per layer"),
-    SIMULATION("Simulasi"),
+    SIMULATION("Print preview"),
 }
 
 class SlicerViewModel(app: Application) : AndroidViewModel(app) {
@@ -125,6 +138,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var brim by mutableStateOf(BrimMode.AUTO)
     var infillOverride by mutableStateOf<InfillPattern?>(null)
     var infillPercent by mutableStateOf<Int?>(null)
+    /** Pola permukaan atas/bawah/isian padat + ironing. */
+    var surface by mutableStateOf(SurfaceOptions())
+    /** Penyesuaian layer, dinding, atap/alas, dan kecepatan di atas profil. */
+    var tune by mutableStateOf(TuneOptions())
+    var focus by mutableStateOf<ParamFocus?>(null)
     var scalePercent by mutableDoubleStateOf(100.0)
     /** Orientasi model (putar X/Y/Z); slicer dan viewer memakai nilai yang sama. */
     var orientation by mutableStateOf(Orientation.NONE)
@@ -135,6 +153,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     /** Kamera viewer model & jalur; disimpan di sini agar sudut pandang bertahan saat layar digulir. */
     val modelView = ViewerController()
     val pathView = ViewerController()
+    /** Kamera build 3D realtime selama slicing. */
+    val buildView = ViewerController()
     var showOverhang by mutableStateOf(true)
     var previewLayer by mutableIntStateOf(0)
     var previewMode by mutableStateOf(PreviewMode.PATHS_3D)
@@ -179,10 +199,37 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
     /** Suhu kustom pengguna untuk filamen terpilih (kosong = preset). */
     val temps: TempOverride get() = UserTemps.of(filamentId)
-    val profile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option, temps)
+    /** Profil filamen tanpa penyesuaian pengguna (untuk "nilai profil" di samping pengaturan). */
+    val baseProfile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option, temps)
+
+    /** Profil filamen + penyesuaian pengguna ([tune]); inilah nilai yang dipakai slicer. */
+    val profile: ProfileResult
+        get() = when (val p = baseProfile) {
+            is ProfileResult.Ready -> p.copy(values = tune.applyTo(p.values))
+            else -> p
+        }
 
     val key: SliceKey
-        get() = SliceKey(model, filamentId, nozzle, option, support, brim, infillOverride, infillPercent, scalePercent, orientation, temps)
+        get() = SliceKey(model, filamentId, nozzle, option, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, temps)
+
+    /** Masukan animasi dampak 3D dari nilai yang akan dipakai slicer. */
+    fun impactInput(v: ProfileValues): ImpactInput = ImpactInput(
+        layerHeight = v.layerHeight,
+        firstLayerHeight = v.firstLayerHeight,
+        walls = v.walls,
+        topLayers = v.topShellCount(),
+        bottomLayers = v.bottomShellCount(),
+        infill = if (v.spiralVase) null else infillOverride ?: v.infillPattern ?: InfillPattern.GRID,
+        density = infillPercent ?: v.infillPercent,
+        surface = surface,
+        ironing = surface.ironingType(v),
+        lineWidth = v.nozzle * 1.125,
+        brimMm = when (brim) {
+            BrimMode.OFF -> 0.0
+            BrimMode.ON -> 5.0
+            BrimMode.AUTO -> v.brimMm.toDouble()
+        },
+    )
 
     /** Dipanggil dari layar detail filamen: "Slice dengan profil ini". */
     fun useProfile(id: String, nozzle: Double, option: ResultOption) {
@@ -322,6 +369,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             brim = brim,
             infillOverride = infillOverride,
             infillPercentOverride = infillPercent,
+            surface = surface,
+            tune = tune,
             appVersion = BuildConfig.VERSION_NAME,
         )
         val k = key
@@ -329,7 +378,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val rot = orientation
         sliceJob?.cancel()
         sim.clear()
-        val state = SliceProgressState(System.currentTimeMillis())
+        val (sx, sy, sz) = placedSize() ?: Triple(20.0, 20.0, 20.0)
+        val cx = K2Pro.BUILD_X / 2.0; val cy = K2Pro.BUILD_Y / 2.0
+        val build = BuildGeometry((cx - sx / 2).toFloat(), (cy - sy / 2).toFloat(), (cx + sx / 2).toFloat(), (cy + sy / 2).toFloat(), sz.toFloat())
+        val state = SliceProgressState(System.currentTimeMillis(), build)
+        buildView.frame(k, build.bounds[0], build.bounds[1], 0f, build.bounds[3], build.bounds[4], build.bounds[5])
         job = SliceJob.Running(state)
         sliceJob = viewModelScope.launch(slicerDispatcher) {
             try {
@@ -343,9 +396,12 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     placed,
                     dir,
                     progress = { p ->
-                        // Maks ~20 pembaruan/detik; kontur sampel selalu diteruskan untuk animasi.
+                        // Kontur & layer jadi selalu masuk ke build 3D (langsung di thread ini, tanpa state UI);
+                        // state progres dibatasi ±20 pembaruan/detik.
+                        p.outline?.let { build.addOutline(it) }
+                        p.built?.let { build.addLayer(it, p.headX, p.headY) }
                         val now = System.nanoTime()
-                        if (p.outline != null || now - lastReport > 50_000_000L || p.fraction >= 1f) {
+                        if (now - lastReport > 50_000_000L || p.fraction >= 1f) {
                             lastReport = now
                             Snapshot.withMutableSnapshot { state.update(p) }
                             progressProbe?.invoke(p)
@@ -371,6 +427,12 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Main) { job = SliceJob.Failed("Slicing gagal: ${e.message ?: e.javaClass.simpleName}") }
             }
         }
+    }
+
+    /** Tombol "Print preview": buka mode preview cetak dan langsung putar. */
+    fun startPrintPreview() {
+        previewMode = PreviewMode.SIMULATION
+        sim.playWhenReady()
     }
 
     fun cancelSlice() {

@@ -58,13 +58,18 @@ class Slicer(private val settings: SliceSettings) {
         val infill: Geometry,
     )
 
-    private val requestedPattern: InfillPattern? = when {
+    /** Pola isian jarang yang dipakai (semua pola dibuat langsung oleh [Infill]). */
+    val infillPattern: InfillPattern? = when {
         v.spiralVase -> null
         else -> settings.infillOverride ?: v.infillPattern ?: InfillPattern.GRID
     }
 
-    /** Pola yang didukung slicer internal; sisanya dipetakan ke pola terdekat. */
-    val infillPattern: InfillPattern? = requestedPattern?.let { mapPattern(it) }
+    private val surf = settings.surface
+    private val ironType = surf.ironingType(v)
+    private val ironSpacing = (surf.ironingSpacing ?: v.ironing?.spacing ?: (0.1 * v.nozzle / 0.4)).coerceIn(SurfaceOptions.SPACING_RANGE)
+
+    /** Zona di bawah permukaan atas per layer (hanya untuk pola yang memakainya). */
+    private var zones: List<Geometry>? = null
 
     private val density: Double = ((settings.infillPercentOverride ?: v.infillPercent).coerceIn(0, 100)) / 100.0
 
@@ -74,9 +79,6 @@ class Slicer(private val settings: SliceSettings) {
         progress: (SliceProgress) -> Unit = {},
         cancelled: () -> Boolean = { false },
     ): SliceResult {
-        if (requestedPattern != null && infillPattern != requestedPattern) {
-            warnings += "Pola ${requestedPattern.label} belum didukung slicer internal; dipakai ${infillPattern?.label}."
-        }
         val raftCount = so.raftLayers.coerceIn(SupportOptions.RAFT_RANGE)
         val raftHeights = DoubleArray(raftCount) { if (it == 0) v.firstLayerHeight else v.layerHeight }
         val raftTop = raftHeights.sum()
@@ -122,8 +124,8 @@ class Slicer(private val settings: SliceSettings) {
         if (emptyInside > 0) warnings += "$emptyInside layer kosong di tengah model; mesh mungkin rusak atau melayang."
 
         // 3. Dinding & area isian per layer.
-        val bottomCount = max(v.bottomLayers, ceil(v.bottomShellMm / v.layerHeight - 1e-6).toInt())
-        val topCount = max(v.topLayers, ceil(v.topShellMm / v.layerHeight - 1e-6).toInt())
+        val bottomCount = v.bottomShellCount()
+        val topCount = v.topShellCount()
         val layers = ArrayList<LayerGeom>(n)
         for (i in 0 until n) {
             if (cancelled()) throw CancellationException()
@@ -145,6 +147,10 @@ class Slicer(private val settings: SliceSettings) {
             if (vaseBody && polys.size > 1 && i == bottomCount) warnings += "Mode vas hanya mencetak satu kontur; bagian lain diabaikan."
             layers += LayerGeom(zs[i], h, slices[i], islands, infill)
             progress(SliceProgress(0.3f + 0.15f * (i + 1) / n, SliceStage.WALLS, i + 1, n))
+        }
+
+        if (infillPattern != null && Infill.usesZone(infillPattern)) {
+            zones = Infill.Zones(geo).build(layers.map { it.slice }, DoubleArray(layers.size) { layers[it].h })
         }
 
         // 4. Support (normal/tree) dan raft.
@@ -182,7 +188,7 @@ class Slicer(private val settings: SliceSettings) {
                 if (r == 0) trackFirstLayer(paths)
                 writer.writeLayer(r, raftZ, h, paths, PreparedGeometryFactory.prepare(area))
                 preview.add(raftZ, h, paths)
-                progress(SliceProgress(0.55f + 0.43f * (r + 1) / total, SliceStage.PATHS, r + 1, total))
+                progress(SliceProgress(0.55f + 0.43f * (r + 1) / total, SliceStage.PATHS, r + 1, total, built = preview.layers.last(), headX = pos[0].toFloat(), headY = pos[1].toFloat()))
             }
             for (i in 0 until n) {
                 if (cancelled()) throw CancellationException()
@@ -202,7 +208,7 @@ class Slicer(private val settings: SliceSettings) {
                 val travelSafe = PreparedGeometryFactory.prepare(support?.area?.get(i)?.let { geo.union(lg.slice, it) } ?: lg.slice)
                 writer.writeLayer(wi, top, lg.h, paths, travelSafe)
                 preview.add(top, lg.h, paths)
-                progress(SliceProgress(0.55f + 0.43f * (wi + 1) / total, SliceStage.PATHS, wi + 1, total))
+                progress(SliceProgress(0.55f + 0.43f * (wi + 1) / total, SliceStage.PATHS, wi + 1, total, built = preview.layers.last(), headX = pos[0].toFloat(), headY = pos[1].toFloat()))
             }
         }
         val stats = writer.stats()
@@ -449,16 +455,25 @@ class Slicer(private val settings: SliceSettings) {
         for (p in geo.polygons(bridge)) {
             addAll(Fill.orderPolylines(Fill.hatch(geo, p, bridgeAngle(p, lower!!, angle), spacing(v.nozzle, h)), pos), Feature.BRIDGE, v.nozzle)
         }
+        // Layer pertama memakai pola permukaan bawah; layer lain pola isian padat dalam.
         val solidFeature = if (first) Feature.BOTTOM else Feature.SOLID
-        addAll(Fill.orderPolylines(Fill.hatch(geo, internal, angle, spacing(solidW, h)), pos), solidFeature, solidW)
-        if (!sparse.isEmpty && density > 0.001 && infillPattern != null) addAll(sparseLines(sparse, i, lg.z, sparseW, pos), Feature.SPARSE, sparseW)
+        addAll(Infill.solid(geo, if (first) surf.bottom else surf.internal, internal, angle, spacing(solidW, h), pos), solidFeature, solidW)
+        if (!sparse.isEmpty && density > 0.001 && infillPattern != null) {
+            addAll(Infill.sparse(geo, infillPattern, sparse, i, lg.z, sparseW, density, zones?.get(i), pos), Feature.SPARSE, sparseW)
+        }
+        val tw = if (first) v.widths.firstLayer else topW
         if (!topSurface.isEmpty) {
-            val tw = if (first) v.widths.firstLayer else topW
-            addAll(Fill.hatch(geo, topSurface, angle, spacing(tw, h), monotonic = true), if (first) Feature.BOTTOM else Feature.TOP, tw)
-            val ir = v.ironing
-            if (ir != null && !first) {
-                val region = geo.offset(topSurface, -tw * 0.5)
-                addAll(Fill.hatch(geo, region, angle + 90, ir.spacing, monotonic = true), Feature.IRONING, tw)
+            addAll(Infill.solid(geo, if (first) surf.bottom else surf.top, topSurface, angle, spacing(tw, h), pos), if (first) Feature.BOTTOM else Feature.TOP, tw)
+        }
+        if (!first) {
+            val ironRegion = when (ironType) {
+                IroningType.OFF -> geo.empty
+                IroningType.TOP -> topSurface
+                IroningType.TOPMOST -> if (i == layers.size - 1) topSurface else geo.empty
+                IroningType.ALL_SOLID -> geo.union(topSurface, internal)
+            }
+            if (!ironRegion.isEmpty) {
+                addAll(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw)
             }
         }
         return out
@@ -483,20 +498,6 @@ class Slicer(private val settings: SliceSettings) {
         }
         val dia = MinimumDiameter(p).diameter.coordinates
         return if (dia.size >= 2) deg(dia[1].x - dia[0].x, dia[1].y - dia[0].y) else fallback
-    }
-
-    private fun sparseLines(region: Geometry, i: Int, z: Double, w: Double, pos: DoubleArray): List<DoubleArray> {
-        val d = density.coerceIn(0.02, 1.0)
-        val lines = when (infillPattern) {
-            InfillPattern.GYROID -> Fill.gyroid(geo, region, z, 2.43 * w / d)
-            InfillPattern.CUBIC -> listOf(0.0, 60.0, 120.0).flatMap { Fill.hatch(geo, region, it, 3 * w / d, phase = z * 1.0) }
-            InfillPattern.TRIANGLES -> listOf(0.0, 60.0, 120.0).flatMap { Fill.hatch(geo, region, it, 3 * w / d) }
-            InfillPattern.LINE, InfillPattern.RECTILINEAR -> Fill.hatch(geo, region, if (i % 2 == 0) 45.0 else 135.0, w / d)
-            InfillPattern.ALIGNED_RECTILINEAR -> Fill.hatch(geo, region, 45.0, w / d)
-            InfillPattern.CONCENTRIC -> Fill.concentric(geo, region, w / d)
-            else -> listOf(45.0, 135.0).flatMap { Fill.hatch(geo, region, it, 2 * w / d) } // GRID
-        }
-        return Fill.orderPolylines(lines, pos)
     }
 
     // ---------- Skirt & brim ----------
@@ -944,6 +945,19 @@ class Slicer(private val settings: SliceSettings) {
             }
         }
         add("raft_layers = $raftCount")
+        add("sparse_infill_pattern = ${infillPattern?.label ?: "none"}")
+        add("top_surface_pattern = ${surf.top.label}")
+        add("bottom_surface_pattern = ${surf.bottom.label}")
+        add("internal_solid_infill_pattern = ${surf.internal.label}")
+        add("ironing_type = ${ironType.label}")
+        if (ironType != IroningType.OFF) {
+            add("ironing_pattern = ${surf.ironingPattern.label}")
+            add("ironing_spacing = ${f2(ironSpacing)}")
+        }
+        add("wall_loops = ${v.walls}")
+        add("top_shell_layers = ${v.topLayers}")
+        add("bottom_shell_layers = ${v.bottomLayers}")
+        if (settings.tune.speedPercent != 100) add("print_speed_factor = ${settings.tune.speedPercent}%")
         if (raftCount > 0) add("raft_expansion = ${f2(so.raftExpansion)}")
     }
 
@@ -965,24 +979,8 @@ class Slicer(private val settings: SliceSettings) {
         private const val MAX_TREE_NODES = 2500
 
         /** Jumlah layer sampel & titik per layer untuk animasi progres. */
-        const val OUTLINE_SAMPLES = 48
+        const val OUTLINE_SAMPLES = 96
         private const val OUTLINE_POINTS = 400
-
-        fun mapPattern(p: InfillPattern): InfillPattern = when (p) {
-            InfillPattern.GRID, InfillPattern.GYROID, InfillPattern.CUBIC, InfillPattern.TRIANGLES,
-            InfillPattern.LINE, InfillPattern.RECTILINEAR, InfillPattern.ALIGNED_RECTILINEAR, InfillPattern.CONCENTRIC -> p
-            InfillPattern.ADAPTIVE_CUBIC, InfillPattern.SUPPORT_CUBIC -> InfillPattern.CUBIC
-            InfillPattern.HONEYCOMB, InfillPattern.HONEYCOMB_3D, InfillPattern.TRI_HEXAGON -> InfillPattern.TRIANGLES
-            InfillPattern.CROSS_HATCH, InfillPattern.LIGHTNING -> InfillPattern.GRID
-            InfillPattern.MONOTONIC, InfillPattern.MONOTONIC_LINE -> InfillPattern.RECTILINEAR
-            InfillPattern.HILBERT, InfillPattern.ARCHIMEDEAN, InfillPattern.OCTAGRAM -> InfillPattern.CONCENTRIC
-        }
-
-        /** Pola yang benar-benar dibuat slicer internal (untuk pilihan di UI). */
-        val supportedPatterns = listOf(
-            InfillPattern.GRID, InfillPattern.GYROID, InfillPattern.CUBIC, InfillPattern.TRIANGLES,
-            InfillPattern.LINE, InfillPattern.RECTILINEAR, InfillPattern.ALIGNED_RECTILINEAR, InfillPattern.CONCENTRIC,
-        )
 
         fun safeFileName(model: String, v: com.filatune.k2.backend.model.ProfileValues): String {
             val base = "${model}_${v.filament.name}_${v.option.name.lowercase()}_${"%.1f".format(Locale.US, v.nozzle)}"
