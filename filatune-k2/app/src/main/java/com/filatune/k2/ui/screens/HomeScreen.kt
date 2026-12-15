@@ -38,6 +38,9 @@ import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.ui.components.AppLogo
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.SectionTitle
+import com.filatune.k2.ui.visual.SettingVisual
+import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.ui.components.StatTile
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Coral
@@ -139,6 +142,14 @@ fun HomeScreen(
                     }
                     Text("${fmt(o.layerByNozzle.getValue(0.4))} mm", color = Cyan, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+        item { SectionTitle("Pola infill", "Animasi semua pola infill seperti di Creality Print") }
+        item {
+            Panel(accent = Cyan, modifier = Modifier.clickable { onGuide(INFILL_ID) }) {
+                SettingVisual(Visual.Infill(InfillPattern.GYROID, 20), "Animasi pola infill Gyroid", height = 140.dp)
+                Spacer(Modifier.height(8.dp))
+                Text("Buka Galeri Pola Infill →", color = Cyan, fontWeight = FontWeight.SemiBold)
             }
         }
         item { SectionTitle("Batas mesin ${K2Pro.NAME}", "Semua profil dijepit ke batas ini") }

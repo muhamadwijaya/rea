@@ -6,17 +6,24 @@ import com.filatune.k2.backend.model.Advice
 import com.filatune.k2.backend.model.CfsSupport
 import com.filatune.k2.backend.model.Cooling
 import com.filatune.k2.backend.model.DataSource
+import com.filatune.k2.backend.model.ExhaustFan
 import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.model.FilamentCategory
+import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.Ironing
+import com.filatune.k2.backend.model.Jerks
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.LineWidths
+import com.filatune.k2.backend.model.OverhangSpeeds
 import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.Severity
 import com.filatune.k2.backend.model.Speeds
+import com.filatune.k2.backend.model.SupportSettings
 import com.filatune.k2.backend.model.SupportStatus
+import com.filatune.k2.backend.model.WallGenerator
+import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.backend.model.nozzleLabel
 import kotlin.math.PI
 import kotlin.math.ceil
@@ -56,13 +63,20 @@ object ProfileEngine {
     }
 
     private fun accelTargets(option: ResultOption) = when (option) {
-        ResultOption.ULTRA_DETAIL -> Accels(5000, 2000, 4000, 2000, 8000, 10000, 500)
-        ResultOption.FINE -> Accels(8000, 3000, 6000, 3000, 10000, 12000, 500)
-        ResultOption.STANDARD -> Accels(10000, 5000, 8000, 5000, 12000, 15000, 500)
-        ResultOption.DRAFT -> Accels(15000, 8000, 12000, 8000, 20000, 20000, 800)
-        ResultOption.STRONG -> Accels(8000, 4000, 6000, 4000, 10000, 12000, 500)
-        ResultOption.SURFACE -> Accels(6000, 2500, 5000, 2500, 10000, 12000, 500)
-        ResultOption.VASE -> Accels(3000, 3000, 3000, 3000, 5000, 10000, 500)
+        ResultOption.ULTRA_DETAIL -> Accels(5000, 2000, 4000, 2000, 8000, 10000, 500, 1500)
+        ResultOption.FINE -> Accels(8000, 3000, 6000, 3000, 10000, 12000, 500, 1500)
+        ResultOption.STANDARD -> Accels(10000, 5000, 8000, 5000, 12000, 15000, 500, 2000)
+        ResultOption.DRAFT -> Accels(15000, 8000, 12000, 8000, 20000, 20000, 800, 3000)
+        ResultOption.STRONG -> Accels(8000, 4000, 6000, 4000, 10000, 12000, 500, 1500)
+        ResultOption.SURFACE -> Accels(6000, 2500, 5000, 2500, 10000, 12000, 500, 1500)
+        ResultOption.VASE -> Accels(3000, 3000, 3000, 3000, 5000, 10000, 500, 1500)
+    }
+
+    /** Jerk XY: rendah untuk opsi kualitas (sudut rapi), lebih tinggi untuk opsi cepat. */
+    private fun jerkTargets(option: ResultOption) = when (option) {
+        ResultOption.ULTRA_DETAIL, ResultOption.FINE, ResultOption.SURFACE -> Jerks(9, 7, 7, 9, 7, 7, 9)
+        ResultOption.STANDARD, ResultOption.STRONG, ResultOption.VASE -> Jerks(9, 9, 9, 12, 9, 7, 12)
+        ResultOption.DRAFT -> Jerks(12, 9, 12, 12, 9, 7, 12)
     }
 
     /** MVS untuk diameter nozzle lain diturunkan dari nilai 0.4 mm dan dibatasi laju alir hotend seri K2. */
@@ -164,9 +178,10 @@ object ProfileEngine {
             t.flexible && !strong -> 20
             else -> option.infill
         }
+        // Gyroid tidak bersilang dalam satu layer, sehingga nozzle tidak menyeret PETG/TPU yang lengket.
         val pattern = when {
-            vase -> "—"
-            t.flexible -> "Gyroid"
+            vase -> null
+            t.flexible || t.category == FilamentCategory.PETG -> InfillPattern.GYROID
             else -> option.infillPattern
         }
 
@@ -187,6 +202,8 @@ object ProfileEngine {
         val top = speed("permukaan atas", s.top, widths.topSurface, layer, QUALITY_SHARE)
         val sparse = speed("infill", s.sparse, widths.sparseInfill, layer)
         val solid = speed("infill padat", s.solid, widths.solidInfill, layer)
+        val supportSpeed = speed("support", s.support, widths.support, layer)
+        val firstLayerSpeed = speed("layer pertama", s.first, widths.firstLayer, firstLayer)
         val speeds = Speeds(
             outerWall = outer,
             innerWall = inner,
@@ -194,12 +211,16 @@ object ProfileEngine {
             sparseInfill = sparse,
             solidInfill = solid,
             gapFill = max(5, floor5(solid * 0.8)),
-            support = speed("support", s.support, widths.support, layer),
+            support = supportSpeed,
+            supportInterface = max(5, floor5(supportSpeed * 0.6)),
             bridge = max(5, floor5(min(s.bridge.toDouble(), mvs / bridgeArea))),
-            firstLayer = speed("layer pertama", s.first, widths.firstLayer, firstLayer),
+            firstLayer = firstLayerSpeed,
             firstLayerInfill = speed("infill layer pertama", s.firstInfill, widths.firstLayer, firstLayer),
+            skirt = min(firstLayerSpeed, 40),
             travel = min(if (t.flexible) min(s.travel, 400) else s.travel, K2Pro.MAX_SPEED),
         )
+        // Overhang makin lebar → makin lambat agar sempat dingin; tidak pernah lebih cepat dari dinding luar.
+        val overhangSpeeds = OverhangSpeeds(min(outer, 60), min(outer, 40), min(outer, 25), min(outer, 10), min(outer, 10))
 
         // Akselerasi
         val a = accelTargets(option)
@@ -217,7 +238,11 @@ object ProfileEngine {
             sparseInfill = acc(a.sparseInfill),
             travel = acc(a.travel),
             firstLayer = if (t.flexible) 300 else a.firstLayer,
+            firstLayerTravel = if (t.flexible) 1000 else acc(a.firstLayerTravel),
         )
+        val jerks = jerkTargets(option).let { j ->
+            if (t.flexible) Jerks(5, 5, 5, 5, 5, 5, 5) else j
+        }
 
         // Pendinginan
         var fanMin = base.fanMin
@@ -245,10 +270,25 @@ object ProfileEngine {
             else -> 3
         }
 
-        // Retraksi & lain-lain
-        val ironing = if (option == ResultOption.SURFACE && !t.flexible) Ironing(10, round2(0.15 * nozzle / 0.4), 30) else null
-        val supportZ = round2(layer + if (t.category == FilamentCategory.PETG || t.flexible) 0.04 else 0.0)
+        val exhaust = when (t.cooling) {
+            Cooling.HIGH -> ExhaustFan(airFiltration = true, duringPrint = 80, completePrint = 0)
+            Cooling.MEDIUM -> ExhaustFan(airFiltration = true, duringPrint = 60, completePrint = 0)
+            // Material suhu tinggi: tahan panas chamber selama cetak, lalu buang uap (VOC) setelah selesai.
+            Cooling.LOW -> ExhaustFan(airFiltration = true, duringPrint = 0, completePrint = 80)
+        }
+
+        // Retraksi & lain-lain. PETG mudah menempel di nozzle saat ironing, jadi ironing hanya untuk material lain.
+        val sticky = t.category == FilamentCategory.PETG || t.flexible
+        val ironing = if (option == ResultOption.SURFACE && !sticky) Ironing(10, round2(0.1 * nozzle / 0.4), 30) else null
+        val topZ = round2(max(layer, 0.1) + if (t.flexible) 0.04 else 0.0)
+        val support = SupportSettings(
+            topZ = if (t.category == FilamentCategory.PETG) round2(max(topZ + 0.04, layer * 1.5)) else topZ,
+            xyDistance = if (sticky) 0.5 else 0.35,
+            topInterfaceLayers = if (option == ResultOption.DRAFT) 2 else 3,
+            bottomInterfaceLayers = if (option == ResultOption.DRAFT) 0 else 2,
+        )
         val infillFlow = round1(layer * widths.sparseInfill * speeds.sparseInfill)
+        val quality = option == ResultOption.ULTRA_DETAIL || option == ResultOption.FINE || option == ResultOption.SURFACE
 
         val values = ProfileValues(
             filament = filament,
@@ -262,35 +302,50 @@ object ProfileEngine {
             layerHeight = layer,
             firstLayerHeight = firstLayer,
             widths = widths,
+            // Arachne mengisi dinding tipis & teks kecil; Classic memberi dinding seragam yang mudah ditebak.
+            wallGenerator = if (option == ResultOption.ULTRA_DETAIL || option == ResultOption.FINE) WallGenerator.ARACHNE else WallGenerator.CLASSIC,
+            wallOrder = if (option == ResultOption.ULTRA_DETAIL) WallOrder.INNER_OUTER_INNER else WallOrder.INNER_OUTER,
             walls = walls,
+            alternateExtraWall = strong,
+            seam = option.seam,
+            seamGapPercent = if (quality) 5 else 10,
+            staggeredSeams = !vase && option != ResultOption.DRAFT,
             topLayers = topLayers,
             bottomLayers = bottomLayers,
+            topShellMm = option.topMm,
+            bottomShellMm = option.bottomMm,
             infillPercent = infill,
             infillPattern = pattern,
-            topPattern = "Monotonic line",
-            seam = option.seam,
+            infillCombination = option == ResultOption.DRAFT,
             ironing = ironing,
             spiralVase = vase,
             speeds = speeds,
+            overhangSpeeds = overhangSpeeds,
+            slowLayers = if (t.cooling == Cooling.LOW || t.flexible) 3 else 2,
             accels = accels,
+            jerks = jerks,
             maxVolumetricSpeed = mvs,
             flowRatio = base.flowRatio,
+            bridgeFlow = if (t.flexible) 1.0 else 0.95,
             pressureAdvance = scaledPressureAdvance(base.pressureAdvance, nozzle),
             fanMin = fanMin,
             fanMax = fanMax,
             fanMinLayerTime = base.fanMinLayerTime,
             slowDownLayerTime = base.slowDownLayerTime,
+            keepFanAlwaysOn = t.cooling == Cooling.HIGH,
             overhangThreshold = base.overhangThreshold,
             overhangFan = base.overhangFan,
             auxFan = auxFan,
+            exhaust = exhaust,
             noFanFirstLayers = noFanLayers,
             retractLength = base.retractLength,
             retractSpeed = base.retractSpeed,
             zHop = if (vase) 0.0 else t.zHop,
             wipe = !t.flexible,
             brimMm = t.brimMm,
+            brimObjectGap = if (sticky) 0.15 else 0.1,
             elephantFoot = t.elephantFoot,
-            supportTopZ = supportZ,
+            support = support,
             infillFlow = infillFlow,
             limitedFeatures = limited.distinct(),
         )
@@ -381,7 +436,11 @@ object ProfileEngine {
                 "Part terlemah di arah Z (antar-layer): orientasikan beban sejajar layer." +
                     if (v.chamberTemp > (f.base?.chamberTemp ?: 0)) " Chamber dinaikkan ke ${v.chamberTemp} °C untuk ikatan layer." else "",
             )
-            ResultOption.SURFACE -> add(Severity.INFO, if (v.ironing != null) "Ironing hanya di permukaan atas datar; nonaktifkan untuk model tanpa permukaan atas datar." else "Ironing dimatikan untuk material fleksibel.")
+            ResultOption.SURFACE -> add(
+                Severity.INFO,
+                if (v.ironing != null) "Ironing hanya di permukaan atas datar; nonaktifkan untuk model tanpa permukaan atas datar."
+                else "Ironing dimatikan: ${if (t.flexible) "material fleksibel" else "PETG"} mudah menempel di nozzle saat ironing. Coba \"Topmost surface\" setelah cetak uji bila atasnya datar.",
+            )
             ResultOption.VASE -> add(Severity.INFO, "Aktifkan \"Spiral vase\" di slicer; model harus satu badan tertutup tanpa atap. Retraksi & z-hop tidak dipakai.")
             ResultOption.STANDARD -> Unit
         }

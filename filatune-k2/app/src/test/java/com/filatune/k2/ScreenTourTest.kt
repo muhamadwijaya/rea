@@ -2,10 +2,12 @@ package com.filatune.k2
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -71,6 +73,8 @@ class ScreenTourTest {
         shot("01-beranda")
         scrollTo("Opsi hasil cetak")
         shot("02-beranda-opsi")
+        scrollTo("Buka Galeri Pola Infill →")
+        shot("02b-beranda-infill")
 
         rule.onNodeWithText("Filamen").performClick()
         waitFor("Cari filamen", substring = true)
@@ -83,17 +87,55 @@ class ScreenTourTest {
         shot("04-detail-petg")
         scrollTo("Catatan & peringatan")
         shot("05-petg-ringkasan")
-        scrollTo("Suhu")
-        shot("06-petg-parameter")
+        scrollTo("Setting lengkap Creality Print")
+        shot("06-petg-setting-quality")
+        scrollTo("Seam position")
+        rule.onNodeWithText("Seam position").performClick()
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Animasi Seam position"))
+        shot("07-petg-animasi-seam")
+
+        scrollTo("Strength ·", substring = true)
+        rule.onNodeWithText("Strength ·", substring = true).performClick()
+        scrollTo("Sparse infill pattern")
+        rule.onNodeWithText("Sparse infill pattern").performClick()
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Buka galeri semua pola infill →"))
+        shot("08-petg-animasi-infill")
+
+        scrollTo("Speed ·", substring = true)
+        rule.onNodeWithText("Speed ·", substring = true).performClick()
+        scrollTo("Outer wall")
+        rule.onAllNodesWithText("Outer wall").onFirst().performClick()
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Animasi Outer wall"))
+        shot("09-petg-animasi-speed")
+
+        scrollTo("Setting lengkap Creality Print")
+        search("retraction")
+        waitFor("setting cocok", substring = true)
+        scrollTo("setting cocok", substring = true)
+        shot("10-petg-cari-setting")
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.waitForIdle()
         scrollTo("Bandingkan semua opsi", substring = true)
-        shot("07-petg-bandingkan")
+        shot("11-petg-bandingkan")
+
+        scrollTo("Strength ·", substring = true)
+        rule.onNodeWithText("Strength ·", substring = true).performClick()
+        scrollTo("Sparse infill pattern")
+        rule.onNodeWithText("Sparse infill pattern").performClick()
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Buka galeri semua pola infill →"))
+        rule.onNodeWithText("Buka galeri semua pola infill →").performClick()
+        waitFor("Galeri Pola Infill")
+        shot("12-galeri-infill")
+        scrollTo("Honeycomb")
+        shot("13-galeri-infill-2")
+        back()
 
         back()
         search("TPU")
         rule.onNodeWithText("HP-TPU").performClick()
         waitFor("Pilih hasil cetak")
         scrollTo("Catatan & peringatan")
-        shot("08-tpu-peringatan")
+        shot("14-tpu-peringatan")
         back()
 
         search("PAHT")
@@ -101,29 +143,29 @@ class ScreenTourTest {
         waitFor("Pilih hasil cetak")
         rule.onNodeWithText("0.2 ✕").performClick()
         scrollTo("Kombinasi tidak disarankan")
-        shot("09-paht-0.2-diblokir")
+        shot("15-paht-0.2-diblokir")
         scrollTo("Pilih hasil cetak")
         rule.onNodeWithText("0.6").performClick()
         rule.onNodeWithText("Kuat / Fungsional").performClick()
         scrollTo("Ringkasan setting utama")
-        shot("10-paht-0.6-kuat")
+        shot("16-paht-0.6-kuat")
         back()
 
         rule.onNodeWithText("Panduan").performClick()
         waitFor("Alur Kalibrasi")
-        shot("11-panduan")
+        shot("17-panduan")
         rule.onNodeWithText("Alur Kalibrasi").performClick()
         waitFor("Urutan kalibrasi")
-        shot("12-kalibrasi")
+        shot("18-kalibrasi")
         back()
         rule.onNodeWithText("Tabel Pengeringan Filamen").performClick()
         waitFor("Tabel Pengeringan")
-        shot("13-pengeringan")
+        shot("19-pengeringan")
         back()
 
         rule.onNodeWithText("Printer").performClick()
         waitFor("Printer K2 Pro")
-        shot("14-printer")
+        shot("20-printer")
     }
 
     @Test
@@ -134,6 +176,6 @@ class ScreenTourTest {
         waitFor("Polyether Ether Ketone")
         rule.onNodeWithText("Polyether Ether Ketone").performClick()
         waitFor("Mengapa tidak didukung")
-        shot("15-peek-tidak-didukung")
+        shot("21-peek-tidak-didukung")
     }
 }

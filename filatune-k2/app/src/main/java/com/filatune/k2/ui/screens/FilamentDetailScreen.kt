@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,7 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -31,9 +35,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +58,9 @@ import kotlin.math.roundToInt
 import com.filatune.k2.backend.data.FilamentCatalog
 import com.filatune.k2.backend.engine.ProfileEngine
 import com.filatune.k2.backend.engine.ProfileSheet
+import com.filatune.k2.backend.engine.SheetRow
+import com.filatune.k2.backend.engine.SheetTab
+import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.backend.engine.fmt
 import com.filatune.k2.backend.model.Abrasive
 import com.filatune.k2.backend.model.DataSource
@@ -65,7 +75,7 @@ import com.filatune.k2.ui.components.Bullet
 import com.filatune.k2.ui.components.KeyValue
 import com.filatune.k2.ui.components.OriginLegend
 import com.filatune.k2.ui.components.Panel
-import com.filatune.k2.ui.components.ParamRow
+import com.filatune.k2.ui.components.SettingRow
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.Rating
 import com.filatune.k2.ui.components.SectionTitle
@@ -82,11 +92,14 @@ import com.filatune.k2.ui.theme.Violet
 import com.filatune.k2.ui.theme.categoryColor
 
 @Composable
-fun FilamentDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit) {
+fun FilamentDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit, onInfillGallery: () -> Unit = {}) {
     val filament = FilamentCatalog.byId(id) ?: return
     var nozzle by rememberSaveable { mutableStateOf(K2Pro.DEFAULT_NOZZLE) }
     var option by rememberSaveable { mutableStateOf(ResultOption.STANDARD) }
     val result = remember(filament, nozzle, option) { ProfileEngine.compute(filament, nozzle, option) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var expanded by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
 
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
@@ -126,17 +139,75 @@ fun FilamentDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit)
                             item { SectionTitle("Catatan & peringatan", "${r.advice.size} hal untuk kombinasi ini") }
                             items(r.advice) { AdviceBox(it) }
                         }
-                        item {
-                            Column {
-                                SectionTitle("Lembar parameter lengkap", "Nama kolom Creality Print ditulis di bawah setiap label")
+                        val sheet = ProfileSheet.build(r.values)
+                        val tab = sheet[tabIndex.coerceIn(0, sheet.lastIndex)]
+                        val needle = query.trim()
+                        item(key = "sheet-head") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionTitle(
+                                    "Setting lengkap Creality Print",
+                                    "Nama setting & nilai dalam bahasa Inggris seperti di slicer. Ketuk setting untuk animasi & penjelasan.",
+                                )
                                 OriginLegend()
+                                OutlinedTextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    placeholder = { Text("Cari setting, mis. seam, retraction…") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (query.isNotEmpty()) {
+                                            IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Hapus pencarian") }
+                                        }
+                                    },
+                                )
                             }
                         }
-                        items(ProfileSheet.build(r.values), key = { it.title }) { section ->
-                            Panel {
-                                Text(section.title, color = Cyan, style = MaterialTheme.typography.titleSmall)
-                                Spacer(Modifier.height(4.dp))
-                                section.rows.forEachIndexed { i, row -> ParamRow(row, last = i == section.rows.lastIndex) }
+                        if (needle.isEmpty()) {
+                            item(key = "sheet-tabs") {
+                                SettingTabs(sheet, tabIndex) { tabIndex = it; expanded = null }
+                            }
+                            if (tab.note.isNotEmpty()) {
+                                item(key = "sheet-note") { Text(tab.note, color = TextMid, style = MaterialTheme.typography.bodySmall) }
+                            }
+                            items(tab.groups, key = { "g/${tab.title}/${it.title}" }) { group ->
+                                SettingGroupPanel(
+                                    title = group.title,
+                                    note = group.note,
+                                    rows = group.rows,
+                                    keyPrefix = "${tab.title}/${group.title}",
+                                    expanded = expanded,
+                                    onToggle = { k -> expanded = if (expanded == k) null else k },
+                                    onInfillGallery = onInfillGallery,
+                                )
+                            }
+                        } else {
+                            val hits = sheet.flatMap { t ->
+                                t.groups.mapNotNull { g ->
+                                    val whole = g.title.contains(needle, ignoreCase = true)
+                                    val rows = if (whole) g.rows else g.rows.filter { it.matches(needle) }
+                                    if (rows.isEmpty()) null else Triple(t, g, rows)
+                                }
+                            }
+                            item(key = "sheet-hits") {
+                                Text(
+                                    if (hits.isEmpty()) "Tidak ada setting yang cocok dengan \"$needle\"."
+                                    else "${hits.sumOf { it.third.size }} setting cocok dengan \"$needle\"",
+                                    color = TextMid,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            items(hits, key = { "h/${it.first.title}/${it.second.title}" }) { (t, g, rows) ->
+                                SettingGroupPanel(
+                                    title = "${t.title} › ${g.title}",
+                                    note = "",
+                                    rows = rows,
+                                    keyPrefix = "${t.title}/${g.title}",
+                                    expanded = expanded,
+                                    onToggle = { k -> expanded = if (expanded == k) null else k },
+                                    onInfillGallery = onInfillGallery,
+                                )
                             }
                         }
                         item {
@@ -386,6 +457,61 @@ private fun CompareRow(cells: List<String>, color: androidx.compose.ui.graphics.
                 modifier = Modifier.weight(if (i == 0) 1.9f else 1f),
                 maxLines = 2,
                 lineHeight = 13.sp,
+            )
+        }
+    }
+}
+
+private fun SheetRow.matches(q: String): Boolean =
+    name.contains(q, ignoreCase = true) || value.contains(q, ignoreCase = true) ||
+        note.contains(q, ignoreCase = true) || desc.contains(q, ignoreCase = true)
+
+@Composable
+private fun SettingTabs(sheet: List<SheetTab>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        sheet.forEachIndexed { i, t ->
+            FilterChip(
+                selected = i == selected,
+                onClick = { onSelect(i) },
+                label = { Text("${t.title} · ${t.rowCount}") },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Cyan.copy(alpha = 0.2f),
+                    selectedLabelColor = Cyan,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingGroupPanel(
+    title: String,
+    note: String,
+    rows: List<SheetRow>,
+    keyPrefix: String,
+    expanded: String?,
+    onToggle: (String) -> Unit,
+    onInfillGallery: () -> Unit,
+) {
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Cyan, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("${rows.size}", color = TextLow, fontSize = 11.sp)
+        }
+        if (note.isNotEmpty()) Text(note, color = TextMid, fontSize = 11.sp, lineHeight = 14.sp)
+        Spacer(Modifier.height(2.dp))
+        rows.forEachIndexed { i, row ->
+            val key = "$keyPrefix/${row.name}"
+            SettingRow(
+                row = row,
+                expanded = expanded == key,
+                last = i == rows.lastIndex,
+                onToggle = { onToggle(key) },
+                extra = if (row.visual is Visual.Infill) {
+                    {
+                        TextButton(onClick = onInfillGallery) { Text("Buka galeri semua pola infill →", color = Cyan) }
+                    }
+                } else null,
             )
         }
     }

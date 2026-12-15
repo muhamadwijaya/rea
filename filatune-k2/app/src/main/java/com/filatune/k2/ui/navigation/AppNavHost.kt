@@ -26,6 +26,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.filatune.k2.backend.model.FilamentCategory
 import com.filatune.k2.ui.screens.FilamentDetailScreen
+import com.filatune.k2.ui.screens.INFILL_ID
 import com.filatune.k2.ui.screens.FilamentsScreen
 import com.filatune.k2.ui.screens.GuideDetailScreen
 import com.filatune.k2.ui.screens.GuidesScreen
@@ -109,7 +110,12 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                 FilamentsScreen(padding, cat) { nav.navigate("filament/$it") }
             }
             composable(Routes.FILAMENT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                FilamentDetailScreen(padding, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
+                FilamentDetailScreen(
+                    padding = padding,
+                    id = e.arguments?.getString("id").orEmpty(),
+                    onBack = { nav.popBackStack() },
+                    onInfillGallery = { nav.navigate("guide/$INFILL_ID") },
+                )
             }
             composable(Routes.GUIDES) { GuidesScreen(padding) { nav.navigate("guide/$it") } }
             composable(Routes.GUIDE, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->

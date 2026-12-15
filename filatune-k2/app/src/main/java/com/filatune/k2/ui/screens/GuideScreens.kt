@@ -49,7 +49,10 @@ const val DRYING_ID = "drying"
 
 @Composable
 fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
-    val entries = listOf(Triple(DRYING_ID, "Tabel Pengeringan Filamen", "Suhu & durasi untuk setiap material")) +
+    val entries = listOf(
+        Triple(INFILL_ID, "Galeri Pola Infill", "Animasi ${com.filatune.k2.backend.model.InfillPattern.entries.size} pola infill & kepadatan"),
+        Triple(DRYING_ID, "Tabel Pengeringan Filamen", "Suhu & durasi untuk setiap material"),
+    ) +
         Guides.all.map { Triple(it.id, it.title, it.subtitle) }
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
@@ -80,7 +83,7 @@ fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
 }
 
 @Composable
-private fun DetailHeader(title: String, onBack: () -> Unit) {
+internal fun DetailHeader(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali") }
         Text(title, style = MaterialTheme.typography.titleLarge, color = TextHigh, maxLines = 1)
@@ -90,6 +93,7 @@ private fun DetailHeader(title: String, onBack: () -> Unit) {
 @Composable
 fun GuideDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit) {
     if (id == DRYING_ID) return DryingScreen(padding, onBack)
+    if (id == INFILL_ID) return InfillGalleryScreen(padding, onBack)
     val guide = Guides.byId(id) ?: return
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader(guide.title, onBack)

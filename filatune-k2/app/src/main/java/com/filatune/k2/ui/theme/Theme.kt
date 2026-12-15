@@ -35,6 +35,7 @@ fun originColor(origin: Origin) = when (origin) {
     Origin.OFFICIAL -> Mint
     Origin.GENERIC -> Amber
     Origin.DERIVED -> Cyan
+    Origin.DEFAULT -> TextMid
 }
 
 fun severityColor(severity: Severity) = when (severity) {

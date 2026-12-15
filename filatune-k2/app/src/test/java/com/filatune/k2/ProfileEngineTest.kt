@@ -4,6 +4,7 @@ import com.filatune.k2.backend.data.FilamentCatalog
 import com.filatune.k2.backend.data.Guides
 import com.filatune.k2.backend.engine.ProfileEngine
 import com.filatune.k2.backend.engine.ProfileSheet
+import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.Abrasive
 import com.filatune.k2.backend.model.CfsSupport
 import com.filatune.k2.backend.model.Cooling
@@ -80,8 +81,8 @@ class ProfileEngineTest {
             assertEquals(f.name, b.auxFan, v.auxFan)
             assertEquals(f.name, b.retractLength, v.retractLength, eps); assertEquals(f.name, b.retractSpeed, v.retractSpeed)
             assertEquals(f.name, 0.2, v.layerHeight, eps)
-            val temp = ProfileSheet.build(v).first().rows.first()
-            assertEquals(Origin.OFFICIAL, temp.origin)
+            val temp = ProfileSheet.build(v).last().groups.flatMap { it.rows }.first { it.name == "Nozzle — Other layers" }
+            assertEquals(f.name, Origin.OFFICIAL, temp.origin)
         }
     }
 
@@ -128,7 +129,9 @@ class ProfileEngineTest {
             if (o == ResultOption.VASE) {
                 assertEquals(tag, 1, v.walls); assertEquals(tag, 0, v.infillPercent); assertTrue(v.spiralVase)
             }
-            assertTrue("$tag lembar parameter", ProfileSheet.build(v).sumOf { it.rows.size } > 60)
+            val sheet = ProfileSheet.build(v)
+            assertTrue("$tag lembar parameter", sheet.sumOf { it.rowCount } > 250)
+            assertTrue("$tag tab kosong", sheet.all { t -> t.groups.isNotEmpty() && t.groups.all { it.rows.isNotEmpty() } })
         }
         assertTrue("harus ada ratusan kombinasi siap pakai, dapat $ready", ready > 900)
     }
@@ -197,6 +200,41 @@ class ProfileEngineTest {
         assertTrue(generic.advice.any { "bukan nilai resmi" in it.text })
         val text = ProfileSheet.shareText(ready("hyper-petg"))
         assertTrue("Hyper PETG" in text && "Tidak berafiliasi dengan Creality" in text && "Max volumetric speed" in text)
+    }
+
+    @Test
+    fun settingsTreeMatchesCrealityPrintLayout() {
+        val v = ready("hyper-petg", option = ResultOption.SURFACE).values
+        val sheet = ProfileSheet.build(v)
+        assertEquals(
+            listOf("Quality", "Strength", "Speed", "Support", "Multifilament", "Others", "Filament"),
+            sheet.map { it.title },
+        )
+        val rows = sheet.flatMap { t -> t.groups.flatMap { it.rows } }
+        val names = rows.map { it.name }.toSet()
+        listOf(
+            "Layer height", "Seam position", "Scarf joint seam", "Wall generator", "Bridge flow ratio",
+            "Sparse infill density", "Sparse infill pattern", "Top surface pattern", "Ironing type",
+            "Top Z distance", "Prime volume", "Fuzzy skin", "Spiral vase", "Exclude objects",
+            "Max volumetric speed", "Pressure advance", "Elephant foot compensation",
+        ).forEach { assertTrue("setting \"$it\" harus ada", it in names) }
+        sheet.forEach { t ->
+            t.groups.forEach { g ->
+                assertEquals("nama ganda di ${t.title}/${g.title}", g.rows.size, g.rows.map { it.name }.toSet().size)
+            }
+        }
+        rows.forEach { r ->
+            assertTrue("${r.name} perlu penjelasan: ${r.desc}", r.desc.length >= 28)
+            assertTrue("${r.name} perlu nilai", r.value.isNotBlank())
+        }
+        // PETG lengket: ironing dimatikan walau opsi Permukaan Halus, Top Z dinaikkan.
+        assertEquals(null, v.ironing)
+        val petgStd = ready("hyper-petg").values
+        val fine = ready("hyper-petg", option = ResultOption.FINE).values
+        assertTrue("Top Z PETG ≥ 1.5 × layer", fine.support.topZ >= fine.layerHeight * 1.5 - eps)
+        assertEquals(InfillPattern.GYROID, petgStd.infillPattern)
+        assertEquals(null, ready("hyper-pla", option = ResultOption.VASE).values.infillPattern)
+        assertTrue(InfillPattern.sparsePatterns.size >= 15 && InfillPattern.surfacePatterns.isNotEmpty())
     }
 
     @Test

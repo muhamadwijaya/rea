@@ -35,7 +35,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
 import com.filatune.k2.backend.engine.SheetRow
+import com.filatune.k2.ui.visual.SettingVisual
 import com.filatune.k2.backend.model.Advice
 import com.filatune.k2.backend.model.Origin
 import com.filatune.k2.backend.model.Severity
@@ -171,42 +180,86 @@ fun OriginDot(origin: Origin) {
     Box(Modifier.size(8.dp).clip(CircleShape).background(originColor(origin)))
 }
 
+/**
+ * Satu baris setting: nama & nilai (bahasa Inggris seperti di slicer), catatan Indonesia di bawah nama.
+ * Ketuk untuk membuka animasi dan penjelasan fungsi setting.
+ */
 @Composable
-fun ParamRow(row: SheetRow, last: Boolean) {
+fun SettingRow(
+    row: SheetRow,
+    expanded: Boolean,
+    last: Boolean,
+    onToggle: () -> Unit,
+    extra: (@Composable () -> Unit)? = null,
+) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Text(row.label, color = TextHigh, style = MaterialTheme.typography.bodyMedium)
-                Text(row.slicerField, color = TextLow, fontSize = 11.sp, lineHeight = 13.sp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (expanded) Cyan.copy(alpha = 0.07f) else Color.Transparent)
+                .clickable(onClickLabel = "Lihat animasi & penjelasan", onClick = onToggle)
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(Modifier.weight(1.2f)) {
+                Text(row.name, color = if (row.active) TextHigh else TextLow, style = MaterialTheme.typography.bodyMedium)
+                if (row.note.isNotEmpty()) Text(row.note, color = TextLow, fontSize = 11.sp, lineHeight = 13.sp)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(row.value, color = TextHigh, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(0.8f), horizontalAlignment = Alignment.End) {
+                Text(
+                    row.value,
+                    color = when {
+                        !row.active -> TextLow
+                        row.origin == Origin.DEFAULT -> TextMid
+                        else -> Cyan
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.End,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OriginDot(row.origin)
-                    Text(" ${row.origin.label}", color = originColor(row.origin), fontSize = 10.sp)
+                    Text(
+                        " " + if (row.active) row.origin.label else "tidak aktif",
+                        color = if (row.active) originColor(row.origin) else TextLow,
+                        fontSize = 10.sp,
+                    )
                 }
+            }
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (expanded) Cyan else TextLow,
+                modifier = Modifier.padding(start = 2.dp).size(20.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)) {
+                SettingVisual(row.visual, "Animasi ${row.name}")
+                Spacer(Modifier.height(8.dp))
+                Text("Fungsi", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(row.desc, color = TextHigh, style = MaterialTheme.typography.bodySmall)
+                if (!row.active) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Tidak aktif: nilai ini baru berpengaruh bila fitur induknya dinyalakan.", color = TextLow, fontSize = 11.sp)
+                }
+                extra?.invoke()
             }
         }
         if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(Graphite700))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OriginLegend() {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Origin.entries.forEach { o ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OriginDot(o)
-                Text(
-                    " " + when (o) {
-                        Origin.OFFICIAL -> "Resmi Creality"
-                        Origin.GENERIC -> "Rekomendasi umum"
-                        Origin.DERIVED -> "Turunan aplikasi"
-                    },
-                    color = TextMid,
-                    fontSize = 11.sp,
-                )
+                Text(" " + o.legend, color = TextMid, fontSize = 11.sp)
             }
         }
     }
