@@ -1,0 +1,26 @@
+package com.filatune.k2.backend.slicer
+
+import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.model.TempOverride
+
+/**
+ * Semua pilihan pengguna yang menentukan G-code selain model itu sendiri: profil (filamen, nozzle,
+ * mode, suhu kustom), support, brim, isian, permukaan, penyesuaian, skala, dan orientasi.
+ * Dipakai untuk menandai hasil slice yang usang dan disimpan utuh di riwayat cetak agar bisa
+ * diterapkan kembali.
+ */
+data class SliceParams(
+    val filamentId: String,
+    val nozzle: Double,
+    val option: ResultOption,
+    val temps: TempOverride = TempOverride.NONE,
+    val support: SupportOptions = SupportOptions(),
+    val brim: BrimMode = BrimMode.AUTO,
+    val infill: InfillPattern? = null,
+    val infillPercent: Int? = null,
+    val surface: SurfaceOptions = SurfaceOptions(),
+    val tune: TuneOptions = TuneOptions(),
+    val scalePercent: Double = 100.0,
+    val orientation: Orientation = Orientation.NONE,
+)

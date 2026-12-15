@@ -100,7 +100,7 @@ object PatternSampler {
     }
 
     /** Lintasan permukaan atas dengan pola [p] di kotak contoh (jarak garis = [LINE]). */
-    fun surface(p: InfillPattern, angle: Double = 45.0): List<DoubleArray> = Infill.solid(geo, p, square, angle, LINE)
+    fun surface(p: InfillPattern, angle: Double = 45.0, spacing: Double = LINE): List<DoubleArray> = Infill.solid(geo, p, square, angle, spacing)
 
     /** Lintasan ironing di atas kotak contoh. */
     fun ironing(p: IroningPattern, spacing: Double, angle: Double = 135.0): List<DoubleArray> =

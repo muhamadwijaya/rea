@@ -35,6 +35,9 @@ import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceException
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
+import com.filatune.k2.backend.slicer.SliceParams
+import com.filatune.k2.backend.history.HistorySummary
+import com.filatune.k2.ui.history.HistoryDraft
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.SliceProgress
 import com.filatune.k2.backend.slicer.SliceStage
@@ -99,21 +102,7 @@ class SliceProgressState(val startedAtMs: Long, val build: BuildGeometry) {
 }
 
 /** Semua masukan yang memengaruhi G-code; dipakai untuk menandai hasil yang sudah usang. */
-data class SliceKey(
-    val model: LoadedModel?,
-    val filamentId: String,
-    val nozzle: Double,
-    val option: ResultOption,
-    val support: SupportOptions,
-    val brim: BrimMode,
-    val infill: InfillPattern?,
-    val infillPercent: Int?,
-    val surface: SurfaceOptions,
-    val tune: TuneOptions,
-    val scale: Double,
-    val orientation: Orientation,
-    val temps: TempOverride,
-)
+data class SliceKey(val model: LoadedModel?, val params: SliceParams)
 
 /** Parameter yang terakhir diubah: animasinya ditampilkan & disorot di tampilan dampak 3D. */
 enum class ParamFocus { INFILL, DENSITY, SURFACE, IRONING, LAYER, WALLS, SHELLS, SPEED, BRIM }
@@ -209,8 +198,75 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             else -> p
         }
 
-    val key: SliceKey
-        get() = SliceKey(model, filamentId, nozzle, option, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, temps)
+    /** Profil yang dipakai slicer untuk parameter [p] (dipakai untuk ringkasan riwayat hasil lama). */
+    private fun profileFor(p: SliceParams): ProfileResult =
+        when (val r = ProfileEngine.compute(FilamentCatalog.byId(p.filamentId) ?: FilamentCatalog.all.first(), p.nozzle, p.option, p.temps)) {
+            is ProfileResult.Ready -> r.copy(values = p.tune.applyTo(r.values))
+            else -> r
+        }
+
+    /** Semua pilihan saat ini (tanpa model) — disimpan di riwayat & bisa diterapkan kembali. */
+    val params: SliceParams
+        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation)
+
+    val key: SliceKey get() = SliceKey(model, params)
+
+    /**
+     * Terapkan model & parameter dari riwayat cetak: filamen, nozzle, mode, suhu kustom, support, brim,
+     * isian, permukaan, penyesuaian, skala, dan orientasi. Hasil slice lama dibuang.
+     */
+    fun applyHistory(mesh: Mesh, source: String, p: SliceParams) {
+        model = LoadedModel(mesh, source, Geometry.mesh(mesh))
+        modelError = null
+        filamentId = p.filamentId
+        nozzle = p.nozzle
+        option = p.option
+        UserTemps.set(p.filamentId, p.temps)
+        support = p.support
+        brim = p.brim
+        infillOverride = p.infill
+        infillPercent = p.infillPercent
+        surface = p.surface
+        tune = p.tune
+        scalePercent = p.scalePercent
+        orientation = p.orientation
+        focus = null
+        sliceJob?.cancel()
+        sim.clear()
+        job = SliceJob.Idle
+    }
+
+    /** Data riwayat dari hasil slice [done] (model & parameter saat slice itu dibuat). */
+    fun historyDraft(done: SliceJob.Done): HistoryDraft? {
+        val m = done.key.model ?: return null
+        val p = done.key.params
+        val v = (profileFor(p) as? ProfileResult.Ready)?.values
+        val b = m.mesh.orientedBounds(p.orientation)
+        val s = p.scalePercent / 100
+        val sx = b.sizeX * s; val sy = b.sizeY * s; val sz = b.sizeZ * s
+        val cx = K2Pro.BUILD_X / 2.0; val cy = K2Pro.BUILD_Y / 2.0
+        val st = done.result.stats
+        val pattern = done.result.infillUsed
+        return HistoryDraft(
+            mesh = m.mesh,
+            geometry = m.geometry,
+            placement = MeshPlacement.of(m.mesh.bounds, b, p.orientation, s),
+            bounds = floatArrayOf((cx - sx / 2).toFloat(), (cy - sy / 2).toFloat(), (cx + sx / 2).toFloat(), (cy + sy / 2).toFloat(), sz.toFloat()),
+            params = p,
+            summary = HistorySummary(
+                filamentName = FilamentCatalog.byId(p.filamentId)?.name ?: p.filamentId,
+                quality = p.option.label,
+                printSeconds = st.printSeconds,
+                grams = st.filamentGrams,
+                layers = st.layers,
+                layerHeight = v?.layerHeight ?: 0.0,
+                infill = if (pattern == null) "Vase" else "${p.infillPercent ?: v?.infillPercent ?: 0}% ${pattern.label}",
+                sizeX = sx, sizeY = sy, sizeZ = sz,
+            ),
+            gcode = done.result.gcode,
+            gcodeName = done.result.fileName,
+        )
+    }
 
     /** Masukan animasi dampak 3D dari nilai yang akan dipakai slicer. */
     fun impactInput(v: ProfileValues): ImpactInput = ImpactInput(

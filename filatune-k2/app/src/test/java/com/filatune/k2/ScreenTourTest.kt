@@ -41,6 +41,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -62,6 +63,10 @@ import androidx.lifecycle.ViewModelProvider
 import com.filatune.k2.backend.slicer.SliceStage
 import com.filatune.k2.backend.slicer.SupportStyle
 import com.filatune.k2.ui.slicer.SlicerViewModel
+import com.filatune.k2.ui.history.HistoryViewModel
+import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.slicer.SurfaceFinish
+import com.filatune.k2.backend.slicer.TuneOptions
 import com.filatune.k2.backend.engine.ProfileEngine
 import com.filatune.k2.backend.live.GcodeTimeline
 import com.filatune.k2.backend.model.ProfileResult
@@ -133,6 +138,21 @@ class ScreenTourTest {
                 .all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
         }
         Thread.sleep(200)
+        rule.waitForIdle()
+    }
+
+    /** Animasi dampak 3D (kotak contoh yang di-slice) dihitung di latar: tunggu sampai semua yang tampil siap. */
+    private fun waitImpact() {
+        rule.waitUntil(timeoutMillis = 60_000) {
+            rule.onAllNodesWithContentDescription("Animasi dampak parameter ke hasil slice 3D").fetchSemanticsNodes()
+                .all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
+        }
+        Thread.sleep(300)
+        rule.waitForIdle()
+    }
+
+    private fun scrollToTag(tag: String) {
+        rule.onNodeWithTag("list").performScrollToNode(androidx.compose.ui.test.hasTestTag(tag))
         rule.waitForIdle()
     }
 
@@ -304,8 +324,36 @@ class ScreenTourTest {
         waitViewers()
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
-        scrollTo("Pola infill")
-        shot("25-slicer-opsi")
+        // Sparse infill: profil PETG memakai Gyroid; pilih TPMS-D dari deretan pola (gulir horizontal)
+        // → animasi pola & dampak 3D ikut berubah.
+        scrollTo("Sparse infill (isian dalam)")
+        waitFor("Ikut profil: Gyroid")
+        rule.onNodeWithContentDescription("Pilihan pola infill").performScrollToNode(hasContentDescription("Pola TPMS-D"))
+        tap("Pola TPMS-D")
+        waitFor("Dipilih: TPMS-D")
+        scrollTo("Sparse infill density")
+        shot("25-slicer-infill")
+        scrollToTag("impact-infill")
+        waitImpact()
+        shot("25-slicer-infill-dampak")
+        // Permukaan atas/bawah: preset "Smooth" (monotonic + ironing).
+        scrollTo("Permukaan atas & bawah (Top/Bottom surface)")
+        tapText("Smooth (paling halus)")
+        scrollTo("Internal solid infill pattern")
+        shot("25-slicer-permukaan")
+        scrollTo("Ironing (menyetrika permukaan atas)")
+        scrollToTag("impact-surface")
+        waitImpact()
+        shot("25-slicer-permukaan-ironing")
+        // Parameter kustom: dinding +1 → kotak contoh di-slice ulang dengan 1 dinding lebih banyak.
+        val tvm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        scrollTo("Parameter kustom & dampaknya")
+        tap("Wall loops +1")
+        rule.waitForIdle()
+        scrollToTag("impact-tune")
+        waitImpact()
+        shot("25-slicer-parameter-kustom")
+        assertTrue("wall loops tidak berubah: ${tvm.tune}", tvm.tune.walls != null)
 
         scrollTo("Slice sekarang")
         rule.onNodeWithText("Slice sekarang").performClick()
@@ -325,12 +373,18 @@ class ScreenTourTest {
         shot("27b-pratinjau-3d-zoom")
         tapText("Per layer")
         shot("28-pratinjau-layer")
-        // Simulasi cetak: printhead 3D di 45% waktu cetak (digeser lewat slider simulasi).
+        // Print preview: tombol di panel hasil membuka simulasi & langsung memutar; untuk foto dijeda di 45%.
         val svm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
-        tapText("Simulasi")
+        scrollTo("Print preview (simulasi cetak 3D)")
+        tapText("Print preview (simulasi cetak 3D)")
         waitMain({ "simulasi belum siap: mode=${svm.previewMode} loading=${svm.sim.loading} error=${svm.sim.error}" }) { svm.sim.scene != null }
-        rule.runOnUiThread { svm.sim.seek(svm.sim.scene!!.timeline.duration * 0.45) }
-        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Simulasi cetak 3D", substring = true))
+        waitMain({ "print preview tidak otomatis berjalan" }) { svm.sim.playing }
+        rule.runOnUiThread {
+            svm.sim.chooseSpeed(50)
+            svm.sim.pause()
+            svm.sim.seek(svm.sim.scene!!.timeline.duration * 0.45)
+        }
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Print preview 3D", substring = true))
         rule.waitForIdle()
         waitViewers()
         shot("28b-simulasi-cetak")
@@ -555,6 +609,82 @@ class ScreenTourTest {
         rule.waitForIdle()
         waitViewers()
         shot("25f-slicer-tree-pratinjau")
+    }
+
+    /**
+     * Riwayat cetak: hasil slice disimpan (model + parameter), terlihat di daftar & detail 3D,
+     * parameternya diterapkan kembali ke slicer, lalu dihapus.
+     */
+    @Test
+    fun printHistorySaveApplyDelete() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Slicer K2 Pro")
+        val vm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        val history = ViewModelProvider(rule.activity)[HistoryViewModel::class.java]
+        waitMain({ "riwayat belum terbaca" }) { history.loaded }
+        assertTrue("riwayat awal tidak kosong: ${history.entries.size}", history.entries.isEmpty())
+        rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
+        waitFor("kubus-20mm")
+        rule.runOnUiThread {
+            vm.infillOverride = InfillPattern.GYROID
+            vm.infillPercent = 25
+            vm.surface = SurfaceFinish.SMOOTH.options
+            vm.tune = TuneOptions(walls = 4, speedPercent = 80)
+            vm.scalePercent = 150.0
+        }
+        rule.waitForIdle()
+        val saved = vm.params
+        scrollTo("Slice sekarang")
+        tapText("Slice sekarang")
+        rule.waitUntil(timeoutMillis = 120_000) { rule.onAllNodesWithText("Hasil slicing").fetchSemanticsNodes().isNotEmpty() }
+        scrollTo("Simpan model & parameter ke riwayat")
+        tapText("Simpan model & parameter ke riwayat")
+        waitMain({ "riwayat tidak tersimpan: ${history.entries.size} saving=${history.saving}" }) { history.entries.size == 1 && !history.saving }
+        waitFor("Tersimpan di riwayat · lihat")
+        scrollTo("Ukuran G-code", substring = true)
+        shot("36-riwayat-tersimpan")
+        assertEquals(saved, history.entries.single().params)
+
+        // Ubah pilihan di slicer, lalu buka riwayat & terapkan kembali.
+        rule.runOnUiThread {
+            vm.infillOverride = null
+            vm.infillPercent = null
+            vm.tune = TuneOptions()
+            vm.scalePercent = 100.0
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Riwayat cetak (1)"))
+        tapText("Riwayat cetak (1)")
+        waitFor("1 model · ketuk untuk melihat & menerapkan ulang")
+        Thread.sleep(300)
+        rule.waitForIdle()
+        shot("37-riwayat-daftar")
+        tap("Riwayat kubus-20mm")
+        waitFor("Parameter tersimpan")
+        waitViewers()
+        shot("38-riwayat-detail")
+        scrollTo("Orientation")
+        shot("38b-riwayat-parameter")
+        scrollTo("Hapus dari riwayat")
+        shot("38c-riwayat-aksi")
+        tapText("Terapkan parameter & buka di Slicer")
+        waitFor("Slicer K2 Pro")
+        assertEquals(saved, vm.params)
+        assertEquals("kubus-20mm", vm.model?.mesh?.name)
+        waitVisibleViewers()
+        shot("39-riwayat-diterapkan")
+
+        // Hapus: konfirmasi dulu, lalu daftar kosong.
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Riwayat cetak (1)"))
+        tapText("Riwayat cetak (1)")
+        waitFor("Riwayat cetak")
+        tap("Hapus kubus-20mm")
+        waitFor("Hapus dari riwayat?")
+        rule.onNodeWithText("Hapus").performClick()
+        waitFor("Riwayat masih kosong")
+        assertTrue(history.entries.isEmpty())
+        shot("40-riwayat-kosong")
     }
 
     /**

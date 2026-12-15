@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -99,6 +100,8 @@ import com.filatune.k2.ui.components.chipColors
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.SectionTitle
 import com.filatune.k2.ui.components.StatTile
+import com.filatune.k2.ui.history.HistoryMessages
+import com.filatune.k2.ui.history.HistoryViewModel
 import com.filatune.k2.ui.printer.FilamentSourcePicker
 import com.filatune.k2.ui.printer.PlanLine
 import com.filatune.k2.ui.printer.PrinterViewModel
@@ -146,7 +149,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @Composable
-fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterViewModel, onOpenPrinter: () -> Unit) {
+fun SlicerScreen(
+    padding: PaddingValues,
+    vm: SlicerViewModel,
+    printer: PrinterViewModel,
+    history: HistoryViewModel,
+    onOpenPrinter: () -> Unit,
+    onOpenHistory: () -> Unit,
+) {
     val context = LocalContext.current
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri) }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -159,6 +169,7 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    HistoryMessages(history)
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
         state = listState,
@@ -172,6 +183,12 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
                 color = TextMid,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(if (history.entries.isEmpty()) "Riwayat cetak" else "Riwayat cetak (${history.entries.size})")
+            }
         }
         item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }) }
         item { ProfilePanel(vm, profile, onPickFilament = { pickFilament = true }) }
@@ -202,12 +219,21 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
             }
             item(key = "preview") { PreviewPanel(vm, done) }
             item(key = "actions") {
+                val savedId = history.savedIdFor(done.result.gcode)
                 ActionsPanel(
                     result = done.result,
                     printer = printer,
                     filament = vm.filament,
                     onSave = { saveFile.launch(done.result.fileName) },
                     onSend = { sendDialog = true },
+                    savedToHistory = savedId != null,
+                    savingHistory = history.saving,
+                    onHistory = {
+                        if (savedId != null) onOpenHistory()
+                        else vm.historyDraft(done)?.let { d ->
+                            history.save(d, printed = false)
+                        }
+                    },
                 )
             }
         }
@@ -226,6 +252,8 @@ fun SlicerScreen(padding: PaddingValues, vm: SlicerViewModel, printer: PrinterVi
             result = done.result,
             vm = vm,
             printer = printer,
+            // Data riwayat diambil saat tombol ditekan; disimpan setelah printer menerima perintah cetak.
+            onPrinting = { vm.historyDraft(done)?.let { d -> { history.save(d, printed = true) } } },
             onDismiss = { sendDialog = false },
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
         )
@@ -798,7 +826,16 @@ private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolea
 }
 
 @Composable
-private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filament: Filament, onSave: () -> Unit, onSend: () -> Unit) {
+private fun ActionsPanel(
+    result: SliceResult,
+    printer: PrinterViewModel,
+    filament: Filament,
+    onSave: () -> Unit,
+    onSend: () -> Unit,
+    savedToHistory: Boolean,
+    savingHistory: Boolean,
+    onHistory: () -> Unit,
+) {
     val status by printer.status.collectAsState()
     val transfer = printer.transfer
     Panel(accent = SharxGreen) {
@@ -821,6 +858,19 @@ private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filamen
             Spacer(Modifier.width(6.dp))
             Text("Simpan G-code ke ponsel / USB")
         }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = onHistory, modifier = Modifier.fillMaxWidth(), enabled = !savingHistory) {
+            Icon(if (savedToHistory) Icons.Filled.Done else Icons.AutoMirrored.Filled.List, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                when {
+                    savingHistory -> "Menyimpan ke riwayat…"
+                    savedToHistory -> "Tersimpan di riwayat · lihat"
+                    else -> "Simpan model & parameter ke riwayat"
+                },
+            )
+        }
+        Text("Saat dicetak lewat tombol Kirim, model & parameter otomatis masuk Riwayat cetak.", color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         val target = if (status.connected) "Terhubung ke ${printer.link?.host} · ${status.state.label}"
         else if (printer.hostValid) "Printer ${printer.host} belum tersambung; akan disambungkan saat mengirim."
@@ -853,7 +903,14 @@ private fun ActionsPanel(result: SliceResult, printer: PrinterViewModel, filamen
 }
 
 @Composable
-private fun SendDialog(result: SliceResult, vm: SlicerViewModel, printer: PrinterViewModel, onDismiss: () -> Unit, onOpenPrinter: () -> Unit) {
+private fun SendDialog(
+    result: SliceResult,
+    vm: SlicerViewModel,
+    printer: PrinterViewModel,
+    onPrinting: () -> (() -> Unit)?,
+    onDismiss: () -> Unit,
+    onOpenPrinter: () -> Unit,
+) {
     val status by printer.status.collectAsState()
     @Suppress("UNUSED_VARIABLE") val cfs by printer.cfs.collectAsState() // rekomposisi saat isi CFS berubah
     AlertDialog(
@@ -893,7 +950,10 @@ private fun SendDialog(result: SliceResult, vm: SlicerViewModel, printer: Printe
         },
         confirmButton = {
             if (printer.hostValid) {
-                Button(onClick = { printer.send(result.gcode, result.fileName, print = true, filament = vm.filament); onDismiss() }) { Text("Unggah & cetak") }
+                Button(onClick = {
+                    printer.send(result.gcode, result.fileName, print = true, filament = vm.filament, onStarted = onPrinting())
+                    onDismiss()
+                }) { Text("Unggah & cetak") }
             } else {
                 Button(onClick = onOpenPrinter) { Text("Buka tab Printer") }
             }

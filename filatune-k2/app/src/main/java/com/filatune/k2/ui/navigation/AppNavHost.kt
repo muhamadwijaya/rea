@@ -34,6 +34,9 @@ import com.filatune.k2.ui.screens.HomeScreen
 import com.filatune.k2.ui.screens.PrinterScreen
 import com.filatune.k2.ui.screens.SlicerScreen
 import com.filatune.k2.ui.components.LayersIcon
+import com.filatune.k2.ui.history.HistoryDetailScreen
+import com.filatune.k2.ui.history.HistoryScreen
+import com.filatune.k2.ui.history.HistoryViewModel
 import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -50,6 +53,8 @@ private object Routes {
     const val GUIDE = "guide/{id}"
     const val PRINTER = "printer"
     const val SLICER = "slicer"
+    const val HISTORY = "history"
+    const val HISTORY_ENTRY = "history/{id}"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -67,6 +72,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
     // Satu instance per activity: hasil slicing & koneksi printer bertahan saat berpindah tab.
     val slicerVm: SlicerViewModel = viewModel()
     val printerVm: PrinterViewModel = viewModel()
+    val historyVm: HistoryViewModel = viewModel()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val currentTab = tabs.firstOrNull { tab ->
@@ -136,7 +142,29 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                 GuideDetailScreen(padding, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
             }
             composable(Routes.SLICER) {
-                SlicerScreen(padding, slicerVm, printerVm, onOpenPrinter = { openTab(Routes.PRINTER) })
+                SlicerScreen(
+                    padding,
+                    slicerVm,
+                    printerVm,
+                    historyVm,
+                    onOpenPrinter = { openTab(Routes.PRINTER) },
+                    onOpenHistory = { nav.navigate(Routes.HISTORY) },
+                )
+            }
+            composable(Routes.HISTORY) {
+                HistoryScreen(padding, historyVm, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("history/$it") })
+            }
+            composable(Routes.HISTORY_ENTRY, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                HistoryDetailScreen(
+                    padding = padding,
+                    id = e.arguments?.getString("id").orEmpty(),
+                    history = historyVm,
+                    slicer = slicerVm,
+                    printer = printerVm,
+                    onBack = { nav.popBackStack() },
+                    // Kembali ke tab Slicer yang sudah ada di tumpukan (bukan memulihkan tumpukan riwayat).
+                    onApplied = { if (!nav.popBackStack(Routes.SLICER, inclusive = false)) openTab(Routes.SLICER) },
+                )
             }
             composable(Routes.PRINTER) { PrinterScreen(padding, printerVm, filament = slicerVm.filament) }
         }

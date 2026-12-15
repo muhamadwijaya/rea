@@ -12,6 +12,11 @@ nyala otomatis saat printer tersambung). Versi 1.4.0 memakai **logo & warna SHAR
 (latar navy, tombol hijau, tombol batal/stop merah menyala, ikon peluncur baru), menambahkan
 **pilihan support lengkap** (Normal/Tree, gaya, sudut, pola, jarak, antarmuka, cabang tree, raft), dan
 **animasi progres slicing** yang menggambar model layer demi layer tanpa membuat layar tersendat.
+Versi 1.6.0 menambahkan **semua 28 pola infill Creality Print/Orca** yang benar-benar dihitung slicer,
+**pola permukaan atas/bawah/isian padat + ironing** yang bisa dipilih seperti infill, **animasi dampak 3D**
+untuk setiap parameter slicer (kotak contoh yang di-slice ulang dengan nilai yang sama), **build slice 3D
+realtime**, **print preview** dengan pilihan kecepatan 1×–500×, dan **Riwayat cetak** (model + parameter
+tersimpan, bisa dilihat dalam 3D, diterapkan ulang, dicetak ulang, atau dihapus).
 Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
@@ -27,7 +32,10 @@ Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printe
 | Suhu kustom | Nozzle, nozzle layer awal, bed, bed layer awal, dan chamber bisa diubah (±1/±5 °C) di atas preset; tersimpan per filamen dan dipakai di lembar setting, slicer, G-code, dan cetak LAN. Preset tetap terlihat, dengan peringatan bila di luar rentang anjuran material. Bila hanya suhu utama diubah, suhu layer awal ikut bergeser dengan selisih preset |
 | Setting lengkap | Pohon setting Creality Print: tab Process **Quality / Strength / Speed / Support / Multifilament / Others** dan profil **Filament** (± 330 baris per profil). Nama setting dan nilai dalam bahasa Inggris persis seperti di slicer; penjelasan dalam bahasa Indonesia. Bisa dicari lintas tab |
 | Animasi | Setiap setting bisa diketuk untuk membuka animasi fungsinya (layer, seam & scarf, urutan dinding, Classic vs Arachne, kecepatan, akselerasi, jerk, suhu, kipas, retraksi, flow, pressure advance, MVS, overhang, bridge, support, raft, brim/skirt, prime tower, fuzzy skin, vase, dll.) |
-| Galeri infill | 20 pola infill Creality Print (Grid, Gyroid, Cubic, Adaptive Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Triangles, Tri-hexagon, Rectilinear, Aligned Rectilinear, Line, Cross Hatch, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral, Monotonic, Monotonic line) dengan animasi dan kepadatan yang bisa digeser |
+| Galeri infill | 28 pola Creality Print/Orca: Monotonic, Monotonic line, Rectilinear, Aligned Rectilinear, Zig Zag, Cross Zag, Locked Zag, Line, Grid, Triangles, Tri-hexagon, Cubic, Adaptive Cubic, Quarter Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Lateral Honeycomb, Lateral Lattice, Cross Hatch, TPMS-D, TPMS-FK, Gyroid, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral. Animasi digambar dari jalur yang dihitung slicer yang sama (pola 3D berubah per layer), kepadatan bisa digeser |
+| Infill & permukaan di slicer | Deretan kartu animasi untuk memilih pola sparse infill dan pola **top surface**, **bottom surface**, **internal solid infill**; preset hasil permukaan (Smooth, Standard, Fast, Aligned, Concentric, Hilbert, Spiral, Star); **ironing** (No ironing / Top surfaces / Topmost surface / All solid layer, pola Rectilinear/Concentric, flow 5–30%, spacing 0,05–0,30 mm) |
+| Parameter kustom | Layer height, wall loops, top/bottom shell layers, dan print speed (50–150%) di atas profil; masing-masing dengan animasi setting dan **animasi dampak 3D**: kotak potong 24×24×8 mm di-slice ulang dengan nilai yang sama seperti slicer lalu dibangun layer demi layer (dinding, alas, isian, atap, ironing) |
+| Riwayat cetak | Saat dicetak lewat **Kirim ke K2 Pro**, model (STL), semua parameter (filamen, nozzle, mode, suhu kustom, support, brim, infill, permukaan, penyesuaian, skala, orientasi), ringkasan, gambar 3D kecil, dan G-code otomatis tersimpan; bisa juga disimpan manual. Detail menampilkan model 3D dan parameter; **Terapkan parameter** memuat model + semua parameter ke Slicer, **Cetak ulang** mengirim G-code yang sama, **Hapus** dengan konfirmasi |
 | Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala, putar X/Y/Z (±15°/±90°), **Rebahkan otomatis** (sisi datar terluas ke plat), **Balik 180°**; model selalu diturunkan sampai menempel di plat. Slicing di latar belakang (bisa dibatalkan), simpan G-code |
 | Viewer 3D | OpenGL ES 2.0: model dan jalur cetak diunggah sekali ke GPU, hanya digambar ulang saat disentuh. 1 jari = putar 360°, 2 jari = geser + cubit zoom, ketuk dua kali = reset, putar otomatis, preset Iso/Depan/Samping/Atas/Bawah/Plat, layar penuh, tandai overhang > 45°, layer bisa digeser, fitur bisa disembunyikan. Model > 400 ribu segitiga disederhanakan (vertex clustering). Tanpa GPU: renderer perangkat lunak |
 | CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. Kartu pilihan **Otomatis** (slot cocok bila CFS terdeteksi, spool holder bila tidak), **Spool holder**, atau slot tertentu (bisa dipilih walau printer belum tersambung). Keterangan diagnosis (printer tidak menjawab / `cfsConnect = 0` / tidak ada unit aktif) dan data mentah `boxsInfo`. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
@@ -57,8 +65,12 @@ Slicer ditulis dalam Kotlin dengan [JTS](https://github.com/locationtech/jts) un
 Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
 
 - Tinggi layer & layer awal, jumlah dinding (plus dinding ekstra bergantian), lapisan atas/bawah,
-  infill (Grid, Gyroid, Cubic, Triangles, Line, Rectilinear, Aligned Rectilinear, Concentric; pola lain
-  dipetakan ke yang terdekat dan dicatat), ironing, mode vas spiral, posisi seam, kompensasi elephant foot.
+  ke-28 pola infill (`Infill`: garis terpotong, Hilbert, Archimedean, Octagram, honeycomb 2D/3D/lateral,
+  lattice, cross hatch & quarter cubic berubah per tinggi, TPMS-D/TPMS-FK/Gyroid dari kontur medan implisit;
+  kepadatan dikalibrasi ke persen yang dipilih), pola permukaan atas/bawah/isian padat, ironing (tipe, pola,
+  flow, spacing; kecepatan 30 mm/s), mode vas spiral, posisi seam, kompensasi elephant foot.
+- Semua pilihan pola & penyesuaian tercatat di header G-code (`sparse_infill_pattern`, `top_surface_pattern`,
+  `bottom_surface_pattern`, `internal_solid_infill_pattern`, `ironing_type`, `wall_loops`, `print_speed_factor`, dst.).
 - Kecepatan per fitur dengan batas MVS, perlambatan layer awal, akselerasi per fitur (`M204`),
   dinding overhang & jembatan (arah jembatan dari tumpuan ke tumpuan, kipas overhang),
   perlambatan & kipas berdasarkan waktu layer, kipas aux, retraksi & z-hop, suhu layer awal → layer
@@ -76,11 +88,14 @@ Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
   - **Tree**: branch angle, branch distance, branch diameter, tip diameter (cabang menyatu ke batang, menghindari model).
   - **Raft** 0–6 layer dengan raft expansion (model diangkat setinggi raft + jarak kontak), brim, skirt.
   Semua pilihan tercatat di header G-code (`support_type`, `support_style`, `raft_layers`, dst.).
-- Slicing berjalan di thread latar berprioritas rendah; progres (maks. 20×/detik) hanya menggambar ulang
-  kartu progres, bukan seluruh layar. Kartu progres menampilkan tumpukan layer isometrik yang "dibangun",
-  garis pindai & nozzle di layer yang sedang diproses, langkah tahap, persen, waktu, dan tombol batal merah.
+- Slicing berjalan di thread latar berprioritas rendah. **Build 3D realtime**: kontur tiap layer (samar) lalu
+  jalur cetak tiap layer yang selesai langsung ditambahkan ke buffer GPU yang hanya bertambah (potongan 64 ribu
+  vertex, tanpa menyusun ulang layar), dengan printhead di layer yang sedang diproses. Viewer bisa diputar
+  360° selama slicing; kartu juga menampilkan tahap, persen, waktu, dan tombol batal merah.
 
-Batasan: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual / Organic),
+Batasan: Lightning, Adaptive Cubic, dan Support Cubic memakai zona kerucut 45° di bawah permukaan atas
+(lebih sederhana dari Orca); Contour Concentric dan Spiral Inset belum ada; kepadatan Rectilinear
+tersambung ±7–14% di atas nominal karena garis penyambung. Dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual / Organic),
 tree support berupa cabang lurus yang lebih sederhana dari Creality Print, tanpa seam scarf, fuzzy skin,
 prime tower, atau multi-warna. Untuk model rumit gunakan Creality Print di PC dengan setting dari aplikasi.
 
@@ -130,8 +145,9 @@ bisa diputar 360°, dibuka layar penuh, dan kamera bisa mengikuti tinggi layer.
   frame (RENDERMODE_CONTINUOUSLY hanya saat mencetak/simulasi berjalan), tanpa rekomposisi Compose.
   Aplikasi meminta mode layar dengan refresh tertinggi (`preferredDisplayModeId`) dan `Surface.setFrameRate`
   (Android 11+); meteran "LIVE · N fps" menampilkan fps nyata di perangkat.
-- **Simulasi cetak** di pratinjau slicer: putar/jeda, kecepatan 1×/10×/50×/200×, slider waktu, layer & jenis
-  jalur saat ini, dan waktu perencana dibanding perkiraan slicer.
+- **Print preview** di pratinjau slicer (tombol di panel hasil langsung memutar): putar/jeda, kecepatan
+  1×/2×/5×/10×/25×/50×/100×/200×/500× dengan perkiraan lama preview, slider waktu, layer & jenis jalur saat
+  ini, dan waktu perencana dibanding perkiraan slicer.
 
 Batasan: fps nyata bergantung GPU ponsel dan ukuran G-code (diuji hanya dengan GL tiruan & renderer
 perangkat lunak, bukan di ponsel); ketepatan posisi bergantung seberapa sering printer melapor; Z laporan
@@ -146,16 +162,18 @@ app/src/main/java/com/filatune/k2/
 │   ├── model/          # K2Pro (batas mesin), Filament, ResultOption, ProfileValues, InfillPattern, Visual
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, TempPrefs (suhu kustom), sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
-│   ├── slicer/         # MeshReader, Orientation (putar X/Y/Z, rebahkan), Contours, Fill, Slicer (support normal/tree, raft), GcodeWriter
+│   ├── slicer/         # MeshReader, Orientation, Contours, Fill, Infill (28 pola), PatternSampler, ImpactModel, SliceParams, Slicer, GcodeWriter
+│   ├── history/        # PrintHistory (format & folder riwayat cetak: model STL, parameter JSON, G-code, gambar)
 │   ├── live/           # GcodeTimeline (G-code → gerakan + waktu + offset), LiveTracker (Playhead, LiveCursor)
 │   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
 │       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
-    ├── visual/         # SettingVisual (animasi tiap setting), InfillGeometry (geometri pola infill)
-    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry (buffer GPU, printhead), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── visual/         # SettingVisual (animasi tiap setting), PatternSamples (pola dari PatternSampler)
+    ├── viewer/         # Viewer 3D: OrbitCamera, Geometry, BuildGeometry (build slice realtime), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
+    ├── history/        # HistoryViewModel (simpan + gambar kecil), HistoryScreen (daftar, detail 3D, terapkan, cetak ulang, hapus)
     ├── live/           # LiveScene (timeline + geometri + playhead), PrintSimulation
     ├── settings/       # UserTemps & TemperaturePanel (suhu kustom per filamen)
-    ├── slicer/         # SlicerViewModel, SupportPanel (pilihan support & raft), SliceProgressCard (animasi progres), tampilan layer 2D
+    ├── slicer/         # SlicerViewModel, SlicerOptions (infill, permukaan, parameter kustom), ImpactView (animasi dampak 3D), SupportPanel, SliceProgressCard (build 3D realtime), tampilan layer 2D
     ├── printer/        # PrinterViewModel, panel koneksi LAN, LivePrintController & LivePrintPanel, panel CFS, kamera
     ├── theme/          # Warna SHARX 3D Printing (navy, hijau, merah stop)
     ├── components/     # SharxLogo, StopButton, Panel, dll.
@@ -181,7 +199,11 @@ yang penting dan setiap setting punya nilai serta penjelasan. `VisualCatalogTest
 jenis animasi dan semua pola infill pada tiga fase (`visual-*.png`) untuk diperiksa secara visual.
 `SlicerTest` men-slice kubus, silinder vas, uji jembatan, dan bola, lalu memeriksa jumlah layer,
 batas koordinat plat, feedrate ≤ 600 mm/s, keseimbangan retraksi, volume ekstrusi, suhu, kipas,
-support, overhang, semua pola infill, serta pembacaan STL/OBJ/3MF.
+support, overhang, semua pola infill, pola permukaan & ironing, penyesuaian layer/dinding/atap/kecepatan
+sampai ke G-code, serta pembacaan STL/OBJ/3MF. `InfillPatternTest` memeriksa kepadatan tiap pola terhadap
+persen yang dipilih, pola 3D berubah antar layer, cakupan pola permukaan, dan zona lightning/adaptive.
+`PrintHistoryTest` memeriksa riwayat: model & semua parameter tersimpan utuh, urutan terbaru dulu, entri rusak
+dilewati tetapi bisa dihapus, tanda "dicetak", dan nilai yang tidak dikenal kembali ke bawaan.
 `CfsTest` memeriksa pembacaan `boxsInfo`, pemilihan slot otomatis, dan JSON mulai cetak; `CameraTest`
 memeriksa format sinyal WebRTC, pembacaan MJPEG (dengan/tanpa Content-Length, frame terpotong), pencarian
 kamera, urutan cadangan, sambung ulang, nyala otomatis, dan bahwa respons dibaca di luar thread pemanggil.
@@ -195,7 +217,8 @@ vs perkiraan slicer), busur, mode relatif/absolut, retraksi, waktu trapesium, se
 nozzle, tidak mundur, jeda, loncat, selesai, kalibrasi laju, lepas dari layer yang salah).
 `ViewerCoreLiveTest` menggambar tampilan live ke GL tiruan yang memeriksa setiap `drawArrays` tetap di dalam
 buffer, dan mengukur waktu CPU per frame. Tur layar memotret panel cetak live (Moonraker simulasi dengan
-unduhan G-code dan posisi nozzle) dan simulasi cetak di slicer. Semua memakai printer/kamera simulasi, bukan perangkat asli.
+unduhan G-code dan posisi nozzle), print preview di slicer, pilihan infill/permukaan/parameter kustom dengan
+animasi dampak 3D, serta alur riwayat cetak (simpan → daftar → detail 3D → terapkan → hapus). Semua memakai printer/kamera simulasi, bukan perangkat asli.
 
 ## Sumber
 

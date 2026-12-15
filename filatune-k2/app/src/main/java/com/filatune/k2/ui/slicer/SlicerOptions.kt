@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -116,8 +117,12 @@ private fun rowPhase(periodMs: Int = 3200): State<Float> =
     rememberInfiniteTransition(label = "tiles").animateFloat(0.35f, 1.35f, infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Restart), label = "t")
 
 /** Layer contoh untuk tile: pola 3D 8 layer sepanjang periode, pola 2D dua layer berselang. */
+private const val SURFACE_TILE_SPACING = 4.0
+
 private fun tileLayers(p: InfillPattern, density: Int, surface: Boolean): List<List<List<Offset>>> {
-    if (surface) return listOf(45.0, 135.0).map { PatternSamples.unit(PatternSampler.surface(p, it)) }
+    // Permukaan padat asli (jarak = lebar garis) menyatu jadi blok penuh di tile kecil; tile memakai jarak
+    // 4× agar arah & bentuk pola terlihat. Kerapatan asli tampil di animasi dampak 3D.
+    if (surface) return listOf(45.0, 135.0).map { PatternSamples.unit(PatternSampler.surface(p, it, PatternSampler.LINE * SURFACE_TILE_SPACING)) }
     val n = PatternSampler.steps(p, density)
     val ks = if (p.threeD) (0 until 8).map { it * n / 8 }.distinct() else listOf(0, min(1, n - 1)).distinct()
     return ks.map { PatternSamples.layer(p, density, it) }
@@ -194,7 +199,7 @@ private fun PatternTile(p: InfillPattern, density: Int, surface: Boolean, select
                 drawCircle(Amber, 3.5f, Offset(size.width - 4f, size.height - 3f - (size.height - 6f) * (k + 0.5f) / ls.size))
             } else {
                 val k = if (t < 0.5f || ls.size < 2) 0 else 1
-                drawLines(ls[k], map, color.copy(alpha = 0.25f), lw)
+                drawLines(ls[k], map, color.copy(alpha = if (surface) 0.45f else 0.25f), lw)
                 traceLines(ls[k], map, (t * 2f) % 1f, color, lw)?.let { drawCircle(Amber, max(3f, lw), it) }
             }
         }
@@ -299,7 +304,7 @@ fun InfillSection(vm: SlicerViewModel, v: ProfileValues) {
         Text(pattern.summary, color = TextMid, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         Text("Dampak ke model 3D", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.INFILL || it == ParamFocus.DENSITY } ?: ParamFocus.INFILL, vm, v), vm.tune.speedPercent, height = 220.dp)
+        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.INFILL || it == ParamFocus.DENSITY } ?: ParamFocus.INFILL, vm, v), vm.tune.speedPercent, Modifier.testTag("impact-infill"), height = 220.dp)
     }
 }
 
@@ -362,7 +367,7 @@ fun SurfaceSection(vm: SlicerViewModel, v: ProfileValues) {
         IroningDiagram(type, s.ironingPattern, s.ironingSpacing ?: v.ironing?.spacing ?: 0.1, Modifier.fillMaxWidth().height(150.dp).padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         Text("Dampak ke model 3D", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.SURFACE || it == ParamFocus.IRONING } ?: ParamFocus.SURFACE, vm, v), vm.tune.speedPercent, height = 220.dp)
+        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.SURFACE || it == ParamFocus.IRONING } ?: ParamFocus.SURFACE, vm, v), vm.tune.speedPercent, Modifier.testTag("impact-surface"), height = 220.dp)
     }
 }
 
@@ -458,7 +463,7 @@ fun TuneSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) 
         }
         Text("Ubah nilai di atas profil filamen; kotak contoh di bawah di-slice ulang dengan nilai yang sama seperti slicer.", color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
-        SliceImpactView(vm.impactInput(tuned), focusText(vm.focus ?: ParamFocus.LAYER, vm, tuned), tune.speedPercent, height = 240.dp)
+        SliceImpactView(vm.impactInput(tuned), focusText(vm.focus ?: ParamFocus.LAYER, vm, tuned), tune.speedPercent, Modifier.testTag("impact-tune"), height = 240.dp)
         if (tuned.spiralVase) {
             Note("Mode vas memakai satu dinding spiral; layer, dinding, dan atap tidak bisa diubah di sini.")
             return@Panel

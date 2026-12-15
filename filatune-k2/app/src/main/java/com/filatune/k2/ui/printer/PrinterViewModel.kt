@@ -191,8 +191,9 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Unggah G-code lalu (opsional) mulai cetak. Sebelum mengunggah untuk dicetak, isi CFS dibaca
      * ulang: slot yang cocok dipakai, tanpa CFS → spool holder, tidak cocok → dibatalkan dengan pesan.
+     * [onStarted] dipanggil sekali setelah perintah cetak terkirim ke printer (mis. untuk menyimpan riwayat).
      */
-    fun send(file: File, name: String, print: Boolean, filament: Filament? = null) {
+    fun send(file: File, name: String, print: Boolean, filament: Filament? = null, onStarted: (() -> Unit)? = null) {
         if (transfer.busy) return
         transferJob = viewModelScope.launch {
             try {
@@ -224,6 +225,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
                 transfer = Transfer.Starting(remote)
                 val feed = plan?.target ?: FeedTarget.SpoolHolder
                 val res = l.startPrint(remote, feed)
+                onStarted?.invoke()
                 transfer = if (res.confirmed) {
                     Transfer.Finished("Printer mulai mencetak $remote. ${plan?.summary ?: ""}".trim(), true)
                 } else {
