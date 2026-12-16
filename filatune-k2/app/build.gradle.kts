@@ -18,6 +18,34 @@ val keystoreProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+/**
+ * Akun Google (login Gmail, sinkron riwayat, live dari HP lain) memakai proyek Firebase milik pemilik aplikasi:
+ * google-services.json dari -PfirebaseConfig=<path> atau app/google-services.json (tidak di-commit). Hanya nilai
+ * yang dipakai yang dibaca ke BuildConfig; tanpa file ini fitur akun tampil sebagai "belum disiapkan".
+ */
+val firebaseConfig: Map<String, String> = run {
+    val f = file((findProperty("firebaseConfig") as String?) ?: "google-services.json")
+    if (!f.isFile) return@run emptyMap()
+    @Suppress("UNCHECKED_CAST")
+    fun obj(v: Any?) = v as? Map<String, Any?> ?: emptyMap()
+    @Suppress("UNCHECKED_CAST")
+    fun arr(v: Any?) = (v as? List<Any?>).orEmpty().map { obj(it) }
+    val root = obj(groovy.json.JsonSlurper().parse(f))
+    val project = obj(root["project_info"])
+    val client = arr(root["client"]).firstOrNull { obj(obj(it["client_info"])["android_client_info"])["package_name"] == "com.filatune.k2" }
+        ?: throw GradleException("${f.name} tidak berisi aplikasi Android com.filatune.k2")
+    val oauth = arr(client["oauth_client"]) + arr(obj(obj(client["services"])["appinvite_service"])["other_platform_oauth_client"])
+    val web = oauth.firstOrNull { (it["client_type"] as? Number)?.toInt() == 3 }?.get("client_id") as String?
+        ?: throw GradleException("${f.name} belum berisi web client: aktifkan login Google di Firebase Authentication, lalu unduh ulang file ini")
+    mapOf(
+        "FIREBASE_APP_ID" to obj(client["client_info"])["mobilesdk_app_id"] as String,
+        "FIREBASE_API_KEY" to arr(client["api_key"]).first()["current_key"] as String,
+        "FIREBASE_PROJECT_ID" to project["project_id"] as String,
+        "FIREBASE_SENDER_ID" to project["project_number"] as String,
+        "GOOGLE_WEB_CLIENT_ID" to web,
+    )
+}
+
 android {
     namespace = "com.filatune.k2"
     compileSdk = 36
@@ -26,8 +54,11 @@ android {
         applicationId = "com.filatune.k2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.9.4"
+        versionCode = 17
+        versionName = "2.0.0"
+        for (key in listOf("FIREBASE_APP_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "GOOGLE_WEB_CLIENT_ID")) {
+            buildConfigField("String", key, "\"${firebaseConfig[key].orEmpty()}\"")
+        }
     }
 
     signingConfigs {
@@ -240,6 +271,14 @@ dependencies {
     implementation(libs.jts.core)
     // Sambungan LAN ke printer (HTTP + WebSocket).
     implementation(libs.okhttp)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play)
+    implementation(libs.googleid)
+    implementation(libs.play.services.auth)
+    implementation(libs.kotlinx.coroutines.play.services)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

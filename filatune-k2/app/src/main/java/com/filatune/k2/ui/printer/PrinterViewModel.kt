@@ -87,6 +87,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         history = history,
         onSavedChange = { changed -> persist(printers.map { if (it.id == changed.id) changed else it.saved }) },
         liveShown = liveShown,
+        cloud = com.filatune.k2.ui.account.CloudAccount.get(getApplication()),
     )
 
     private fun persist(list: List<SavedPrinter>) = store.save(list)

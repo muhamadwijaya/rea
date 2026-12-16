@@ -277,4 +277,5 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         }
     }
     ProblemNotice(onOpenReports = { nav.navigate("guide/$DIAGNOSTICS_ID") })
+    com.filatune.k2.ui.account.SignInPrompt()
 }

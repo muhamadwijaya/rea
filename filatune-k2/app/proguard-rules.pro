@@ -4,3 +4,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Credential Manager (login Google) memuat penyedia Play Services lewat refleksi.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

@@ -31,7 +31,7 @@ Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K
 Versi 1.8.1 membuka **model 3D sebesar apa pun** dari file, tab 3D Models, dan Desain 3D: file dibaca bertahap dari
 penyimpanan (tanpa batas 150 MB dan tanpa batas 1 juta segitiga), dan model yang lebih detail dari kapasitas memori
 ponsel **disederhanakan otomatis** saat dibaca dengan batas pergeseran permukaan yang ditampilkan.
-Versi 1.9.4 meringankan tab Desain 3D: kanvas SolidCraft digambar maksimal 2× kepadatan piksel (bukan ±3,5× di layar 1440p) karena pekerjaan GPU WebView ikut menahan thread utama aplikasi hingga ANR. Versi 1.9.3 memperbaiki slicing yang gagal dengan "Overlay input is mixed-dimension" pada model yang bagiannya hanya bersentuhan di tepi (mis. model print-in-place). Versi 1.9.2 menghapus batas 2 juta gerakan di live print dan print preview: G-code sebesar apa pun bisa dibuka; bila melebihi memori ponsel, gerakan hampir segaris digabung khusus untuk tampilan (layer & posisi file tetap tepat, file yang dikirim ke printer tidak berubah). Versi 1.9.1 memperbaiki viewer 3D yang lambat di 1.9.0 (shader ditolak GPU sehingga jatuh ke renderer CPU) dan menjeda halaman web saat tabnya tidak dibuka. Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
+Versi 2.0.0 menambah **login Gmail**: riwayat cetak (model, parameter, G-code) tersinkron lewat Google Drive akun, dan live print 3D bisa ditonton dari HP lain lewat akun yang sama (lihat bagian Akun Google). Versi 1.9.4 meringankan tab Desain 3D: kanvas SolidCraft digambar maksimal 2× kepadatan piksel (bukan ±3,5× di layar 1440p) karena pekerjaan GPU WebView ikut menahan thread utama aplikasi hingga ANR. Versi 1.9.3 memperbaiki slicing yang gagal dengan "Overlay input is mixed-dimension" pada model yang bagiannya hanya bersentuhan di tepi (mis. model print-in-place). Versi 1.9.2 menghapus batas 2 juta gerakan di live print dan print preview: G-code sebesar apa pun bisa dibuka; bila melebihi memori ponsel, gerakan hampir segaris digabung khusus untuk tampilan (layer & posisi file tetap tepat, file yang dikirim ke printer tidak berubah). Versi 1.9.1 memperbaiki viewer 3D yang lambat di 1.9.0 (shader ditolak GPU sehingga jatuh ke renderer CPU) dan menjeda halaman web saat tabnya tidak dibuka. Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
 STL berwarna) dideteksi, tiap warna dipetakan ke slot CFS 1A–4D (disarankan dari warna filamen yang terbaca di CFS),
 warna yang diketuk **disorot di 3D**, lalu slicer membuat region per warna, ganti filamen K2, dan prime tower.
 Juga perbaikan aplikasi macet (ANR) di tab Desain 3D dan laporan diagnostik di Panduan.
@@ -209,6 +209,20 @@ perangkat lunak, bukan di ponsel); ketepatan posisi bergantung seberapa sering p
 Klipper ikut kompensasi bed mesh sehingga Z hanya dipakai sebagai petunjuk. Tidak ada batas jumlah gerakan:
 bila G-code melebihi anggaran memori ponsel, gerakan yang hampir segaris digabung khusus untuk tampilan
 (toleransi ditampilkan di pratinjau). Nomor layer dan posisi file tetap tepat; estimasi waktu jadi perkiraan.
+
+## Akun Google (login Gmail)
+
+Popup "Masuk dengan Google" muncul saat aplikasi dibuka; kartu akun ada di Beranda.
+
+- **Riwayat cetak** tersinkron dua arah: satu bundel zip per entri (`h-<id>.zip`: model + warna, parameter, gambar,
+  G-code) di folder data aplikasi Google Drive akun (scope `drive.appdata`). Hapus di satu HP ikut terhapus di HP lain.
+- **Live dari HP lain**: HP yang tersambung ke printer menerbitkan status tiap ±4 detik ke Firestore
+  `users/{uid}/live/{printer}`; HP lain menampilkannya di tab Printer memakai tampilan live 3D yang sama, dengan
+  G-code dari riwayat akun.
+- Menyiapkan: proyek Firebase milik pemilik aplikasi (Authentication Google, Firestore dengan
+  [firebase/firestore.rules](firebase/firestore.rules), Google Drive API aktif), aplikasi Android `com.filatune.k2` dengan
+  SHA-1 kunci tanda tangan APK. Taruh `google-services.json` di `app/` (tidak di-commit) atau `-PfirebaseConfig=path`.
+  Tanpa file itu APK tetap jalan dan kartu akun menjelaskan bahwa login belum disiapkan.
 
 ## Struktur
 

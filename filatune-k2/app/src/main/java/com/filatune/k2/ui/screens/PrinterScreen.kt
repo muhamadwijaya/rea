@@ -69,6 +69,7 @@ fun PrinterScreen(
             item(key = "lan-${s.id}") { PrinterLanPanel(s, onEdit = { editing = s.id }) }
         }
         item { LivePrintPanel(printer) }
+        item { com.filatune.k2.ui.account.CloudLivePanel() }
         item { CameraGridPanel(printer) }
         printer.active?.let { s ->
             item(key = "source-${s.id}") { FilamentSourcePanel(s, filament) }

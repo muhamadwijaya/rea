@@ -92,9 +92,22 @@ private fun LiveSelector(fleet: PrinterViewModel) {
 }
 
 @Composable
-fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) {
-    val live = vm.live
-    val status by vm.status.collectAsState()
+fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) =
+    LivePrintPanel(vm.name, vm.live, vm.status, remote = false, selector = selector)
+
+/**
+ * Panel live print 3D untuk [live]. [remote] = siaran dari HP lain lewat akun (printer tidak tersambung ke HP ini,
+ * G-code diambil dari riwayat yang tersinkron).
+ */
+@Composable
+fun LivePrintPanel(
+    name: String,
+    live: LivePrintController,
+    statusFlow: kotlinx.coroutines.flow.StateFlow<com.filatune.k2.backend.printer.PrinterStatus>,
+    remote: Boolean,
+    selector: @Composable () -> Unit = {},
+) {
+    val status by statusFlow.collectAsState()
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) live.loadUri(context.contentResolver, uri)
@@ -103,7 +116,7 @@ fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) {
     val printing = status.state == PrintState.PRINTING
     Panel(Modifier.testTag("live-print"), accent = if (printing) SharxGreen else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live print 3D · ${vm.name}", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (remote) "Live dari akun · $name" else "Live print 3D · $name", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             when (status.state) {
                 PrintState.PRINTING -> Pill("● LIVE", SharxGreen, filled = true)
                 PrintState.PAUSED -> Pill("Dijeda", Amber)
@@ -121,7 +134,8 @@ fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) {
         when (val src = live.source) {
             LiveSource.Idle -> {
                 Notice(
-                    if (!status.connected) "Sambungkan printer di atas. Saat printer mencetak, jalurnya tampil di sini."
+                    if (remote) "Printer ini sedang tidak mencetak."
+                    else if (!status.connected) "Sambungkan printer di atas. Saat printer mencetak, jalurnya tampil di sini."
                     else "Belum ada cetakan berjalan. Kirim G-code dari tab Slicer, atau muat file G-code untuk dipantau.",
                 )
                 OutlinedButton(onClick = pick, modifier = Modifier.fillMaxWidth()) { Text("Muat file G-code…") }
@@ -139,7 +153,9 @@ fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) {
             }
             is LiveSource.Missing -> {
                 Notice(
-                    "Printer sedang mencetak ${src.name}, tetapi file itu tidak dikirim dari aplikasi ini. " +
+                    if (remote) "Printer sedang mencetak ${src.name}, tetapi file itu tidak ada di riwayat akun " +
+                        "(tidak dikirim dari FilaTune atau belum tersinkron). Muat file yang sama dari penyimpanan HP ini."
+                    else "Printer sedang mencetak ${src.name}, tetapi file itu tidak dikirim dari aplikasi ini. " +
                         "Firmware bawaan K2 tidak menyediakan unduhan G-code, jadi muat file yang sama dari penyimpanan HP.",
                     Amber,
                 )

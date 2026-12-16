@@ -21,6 +21,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import org.json.JSONException
 import org.json.JSONObject
 import com.filatune.k2.backend.model.CalibrationValues
@@ -124,12 +127,109 @@ class PrintHistory(private val root: File) {
         f.writeText(json.put("printed", true).toString(2))
     }
 
-    /** Hapus entri beserta semua filenya; aman untuk entri yang rusak. */
-    fun delete(id: String): Boolean {
-        if (id.isBlank() || id.contains('/') || id.startsWith(".")) return false
+    /**
+     * Hapus entri beserta semua filenya; aman untuk entri yang rusak. Entri yang sudah ada di akun dicatat agar
+     * salinannya di Google Drive ikut dihapus saat sinkron berikutnya ([propagate] false = penghapusan yang
+     * datang dari akun itu sendiri).
+     */
+    fun delete(id: String, propagate: Boolean = true): Boolean {
+        if (!validId(id)) return false
         val dir = File(root, id)
+        if (propagate) cloudFileId(id)?.let { fileId -> editTombstones { it.put(id, fileId) } }
         return !dir.exists() || dir.deleteRecursively()
     }
+
+    // ---------------------------------------------------------------- akun (Google Drive)
+
+    /** Id file bundel entri [id] di Google Drive akun, null = belum diunggah. */
+    fun cloudFileId(id: String): String? {
+        if (!validId(id)) return null
+        val f = File(File(root, id), CLOUD)
+        return runCatching { JSONObject(f.readText()).optString("drive").ifBlank { null } }.getOrNull()
+    }
+
+    /** Catat entri [id] sudah ada di akun sebagai [fileId]; false = entri sudah dihapus (mis. saat diunggah). */
+    fun markUploaded(id: String, fileId: String): Boolean {
+        if (!validId(id)) return false
+        val dir = File(root, id)
+        if (!dir.isDirectory) return false
+        File(dir, CLOUD).writeText(JSONObject().put("drive", fileId).toString())
+        return true
+    }
+
+    /** Entri yang dihapus di ponsel ini sementara bundelnya masih di Drive: id entri → id file Drive. */
+    fun remoteDeletes(): Map<String, String> {
+        val j = readTombstones()
+        return j.keys().asSequence().associateWith { j.optString(it) }.filterValues { it.isNotBlank() }
+    }
+
+    fun clearRemoteDelete(id: String) = editTombstones { it.remove(id) }
+
+    /** Akun lain masuk: lupakan semua penanda unggah & penghapusan tertunda milik akun sebelumnya. */
+    fun resetCloud() {
+        root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.forEach { File(it, CLOUD).delete() }
+        File(root, TOMBSTONES).delete()
+    }
+
+    /** Satu file zip berisi seluruh entri [id] (model, warna, gambar, G-code, parameter) untuk diunggah. */
+    @Throws(IOException::class)
+    fun writeBundle(id: String, out: File) {
+        val dir = File(root, id)
+        if (!validId(id) || !File(dir, ENTRY).isFile) throw IOException("Riwayat $id tidak ditemukan")
+        ZipOutputStream(out.outputStream().buffered(1 shl 16)).use { zip ->
+            for (name in BUNDLE_FILES) {
+                val f = File(dir, name)
+                if (!f.isFile) continue
+                zip.putNextEntry(ZipEntry(name))
+                f.inputStream().use { it.copyTo(zip, 1 shl 16) }
+                zip.closeEntry()
+            }
+        }
+    }
+
+    /**
+     * Pasang bundel dari akun sebagai entri [id] (sudah diunggah sebagai [fileId]). Hanya nama file riwayat yang
+     * dikenal yang dibaca; entri baru diumumkan setelah lengkap & `entry.json`-nya valid.
+     */
+    @Throws(IOException::class)
+    fun installBundle(id: String, zip: File, fileId: String): HistoryEntry {
+        if (!validId(id)) throw IOException("Id riwayat tidak valid: $id")
+        root.mkdirs()
+        val tmp = File(root, ".$id.in")
+        tmp.deleteRecursively()
+        if (!tmp.mkdirs()) throw IOException("Folder riwayat tidak bisa dibuat")
+        try {
+            ZipInputStream(zip.inputStream().buffered(1 shl 16)).use { input ->
+                while (true) {
+                    val e = input.nextEntry ?: break
+                    if (e.isDirectory || e.name !in BUNDLE_FILES) continue
+                    File(tmp, e.name).outputStream().use { input.copyTo(it, 1 shl 16) }
+                }
+            }
+            File(tmp, CLOUD).writeText(JSONObject().put("drive", fileId).toString())
+            read(tmp) ?: throw IOException("Bundel riwayat $id rusak")
+            val dir = File(root, id)
+            if (dir.exists()) dir.deleteRecursively()
+            if (!tmp.renameTo(dir)) throw IOException("Riwayat $id tidak bisa dipasang")
+            return read(dir) ?: throw IOException("Bundel riwayat $id rusak")
+        } finally {
+            if (tmp.exists()) tmp.deleteRecursively()
+        }
+    }
+
+    private fun readTombstones(): JSONObject =
+        runCatching { JSONObject(File(root, TOMBSTONES).readText()) }.getOrElse { JSONObject() }
+
+    @Synchronized
+    private fun editTombstones(edit: (JSONObject) -> Unit) {
+        val j = readTombstones()
+        edit(j)
+        root.mkdirs()
+        val f = File(root, TOMBSTONES)
+        if (j.length() == 0) f.delete() else f.writeText(j.toString())
+    }
+
+    private fun validId(id: String) = id.isNotBlank() && !id.contains('/') && !id.contains('\\') && !id.startsWith(".") && id != ".."
 
     @Throws(IOException::class)
     fun loadMesh(e: HistoryEntry): Mesh = MeshColors.attach(MeshReader.read(e.modelFile, "${e.modelName}.stl").mesh, e.modelFile)
@@ -162,6 +262,10 @@ class PrintHistory(private val root: File) {
         const val MODEL = "model.stl"
         const val THUMB = "thumb.png"
         const val GCODE = "print.gcode"
+        /** Penanda sudah diunggah ke akun (id file Google Drive). */
+        const val CLOUD = "cloud.json"
+        private const val TOMBSTONES = ".cloud-deleted.json"
+        private val BUNDLE_FILES = listOf(ENTRY, MODEL, "$MODEL.colors", THUMB, GCODE)
 
         /** STL biner dari segitiga mesh (normal dihitung ulang saat dibaca). */
         fun writeStl(mesh: Mesh, file: File) {

@@ -66,6 +66,8 @@ class PrinterSession(
     /** Mode yang terdeteksi atau dipilih → disimpan di daftar printer. */
     private val onSavedChange: (SavedPrinter) -> Unit,
     liveShown: Boolean,
+    /** Akun Google: status printer ini disiarkan agar bisa ditonton dari HP lain (null = tidak). */
+    cloud: com.filatune.k2.ui.account.CloudAccount? = null,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
 
@@ -131,6 +133,10 @@ class PrinterSession(
         },
         shown = liveShown,
     )
+
+    init {
+        cloud?.publishLive(scope, { id }, { name }, status, motion)
+    }
 
     /** Keterangan sambung otomatis saat aplikasi dibuka (null = tidak sedang mencoba). */
     var autoNote by mutableStateOf<String?>(null)

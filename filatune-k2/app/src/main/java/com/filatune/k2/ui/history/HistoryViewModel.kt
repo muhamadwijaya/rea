@@ -22,6 +22,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,8 +55,12 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     /** G-code terakhir yang disimpan → entri (agar "Unggah & cetak" tidak menyimpan dua kali). */
     private val savedByGcode = HashMap<String, String>()
 
+    private val cloud = com.filatune.k2.ui.account.CloudAccount.get(app)
+
     init {
         refresh()
+        // Sinkron akun mengubah riwayat (entri dari HP lain masuk/terhapus) → muat ulang daftar.
+        viewModelScope.launch { cloud.historyVersion.drop(1).collect { refresh() } }
     }
 
     fun refresh() {
@@ -90,6 +95,7 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 savedByGcode[key] = e.id
                 entries = listOf(e) + entries
+                cloud.requestSync(SYNC_DELAY_MS)
                 message = if (printed) "Model & parameter disimpan ke Riwayat cetak." else "Disimpan ke Riwayat cetak."
                 onDone(e)
             } catch (e: CancellationException) {
@@ -117,6 +123,7 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val (ok, left) = withContext(Dispatchers.IO) { store.delete(id) to store.list() }
             savedByGcode.values.remove(id)
+            cloud.requestSync(SYNC_DELAY_MS)
             // Bila sebagian file gagal dihapus, entri tetap tampil agar bisa dicoba hapus lagi.
             entries = left
             message = if (ok) "Riwayat dihapus." else "Sebagian file riwayat tidak bisa dihapus. Coba lagi."
@@ -137,5 +144,10 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         bmp.recycle()
         return out.toByteArray()
+    }
+
+    private companion object {
+        /** Tunggu sebentar setelah simpan/hapus agar beberapa perubahan beruntun disinkronkan sekali. */
+        const val SYNC_DELAY_MS = 3_000L
     }
 }

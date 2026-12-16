@@ -12,3 +12,6 @@ local.properties
 .DS_Store
 captures/
 gradle/wrapper/gradle-wrapper.jar
+# Konfigurasi akun Firebase & kunci rilis milik pemilik aplikasi (tidak di-commit).
+google-services.json
+keystore.properties

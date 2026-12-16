@@ -361,7 +361,48 @@ object Guides {
         ),
     )
 
-    val all = listOf(calibration, troubleshooting, chamber, cfs, nozzle, firstLayer, jam, tpu, composite, multicolor, glossary, safety)
+    val account = Guide(
+        "account", "Akun Google & sinkron", "Riwayat di semua HP, live dari mana saja",
+        listOf(
+            GuideSection(
+                "Yang tersinkron",
+                listOf(
+                    "Riwayat cetak lengkap: model (dengan warna), parameter slicing, gambar kecil, dan G-code. Disimpan di Google Drive akun Anda sendiri, di folder data khusus aplikasi (tidak terlihat di daftar file Drive, memakai kuota akun).",
+                    "Entri baru diunggah beberapa detik setelah disimpan; entri dari HP lain diunduh saat aplikasi dibuka, setiap 10 menit, atau saat menekan Sinkronkan sekarang di Beranda.",
+                    "Menghapus riwayat di satu HP ikut menghapusnya di HP lain dan di Drive.",
+                ),
+            ),
+            GuideSection(
+                "Live dari HP lain",
+                listOf(
+                    "HP yang tersambung ke printer (satu Wi-Fi) menyiarkan status cetak ke akun tiap ±4 detik: layer, posisi nozzle, persen, suhu.",
+                    "HP lain yang masuk dengan Gmail sama membuka tab Printer → Live dari HP lain: jalur 3D dan printhead bergerak seperti live print biasa, walau beda jaringan (data seluler).",
+                    "G-code diambil dari riwayat akun, jadi cetakan yang dikirim dari FilaTune langsung tampil. Video kamera printer tetap hanya di jaringan yang sama.",
+                    "Siaran berhenti bila HP penyiar menutup aplikasi atau keluar dari Wi-Fi printer.",
+                ),
+            ),
+            GuideSection(
+                "Menyiapkan (sekali, pemilik aplikasi)",
+                listOf(
+                    "console.firebase.google.com → Add project → tambah aplikasi Android com.filatune.k2 dengan SHA-1 kunci tanda tangan APK → unduh google-services.json.",
+                    "Authentication → Sign-in method → Google → Enable.",
+                    "Firestore Database → Create database (mode production), lalu Rules: izinkan users/{uid}/** hanya untuk request.auth.uid == uid.",
+                    "console.cloud.google.com → APIs → Google Drive API → Enable (proyek yang sama).",
+                    "Bangun APK dengan google-services.json di folder app/ (atau -PfirebaseConfig=path).",
+                ),
+                numbered = true,
+            ),
+            GuideSection(
+                "Privasi",
+                listOf(
+                    "Data hanya bisa dibaca akun Anda sendiri (aturan Firestore & folder data aplikasi Drive).",
+                    "Keluar dari akun tidak menghapus riwayat di HP ini.",
+                ),
+            ),
+        ),
+    )
+
+    val all = listOf(calibration, troubleshooting, chamber, cfs, nozzle, firstLayer, jam, tpu, composite, multicolor, account, glossary, safety)
 
     fun byId(id: String) = all.firstOrNull { it.id == id }
 
