@@ -732,10 +732,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 modelError = "Gagal membaca file: ${e.message ?: e.javaClass.simpleName}"
             } finally {
-                activeLoads--
-                if (loadProgress === progress) loadProgress = null
+                // File sementara dihapus dulu: "selesai memuat" berarti tidak ada sisa file impor.
                 val drop = temps.filter { it != keep }
                 if (drop.isNotEmpty()) withContext(NonCancellable + Dispatchers.IO) { drop.forEach { it.delete() } }
+                activeLoads--
+                if (loadProgress === progress) loadProgress = null
             }
         }
     }

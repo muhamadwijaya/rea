@@ -73,6 +73,9 @@ class SolidcraftBundleTest {
         val head = patched.indexOf("<head lang=\"en\">") + "<head lang=\"en\">".length
         assertTrue(patched.startsWith("<script>try{delete Navigator.prototype.serviceWorker}", head))
         assertTrue(patched.indexOf("window.shim=1;") < patched.indexOf("app.js"))
+        // Kanvas egui/wgpu dibatasi 2× sebelum skrip halaman membaca devicePixelRatio.
+        val cap = patched.indexOf("Math.min(d.get.call(window),${SolidcraftBundle.MAX_PIXEL_RATIO})")
+        assertTrue(cap in head until patched.indexOf("app.js"))
         assertTrue(SolidcraftBundle.patchIndex("<p>x</p>", "s").startsWith("<script>"))
     }
 

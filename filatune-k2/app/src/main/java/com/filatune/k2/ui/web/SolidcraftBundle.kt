@@ -32,10 +32,22 @@ object SolidcraftBundle {
      * Baris pertama di `<head>` halaman yang dibundel:
      * - service worker dimatikan: di browser ia menyalin WASM 257 MB ke cache agar situs bisa offline, di APK
      *   semua file sudah lokal sehingga salinan itu hanya membuang memori & penyimpanan setiap kali dibuka;
+     * - kepadatan piksel kanvas dibatasi [MAX_PIXEL_RATIO]: SolidCraft (egui + wgpu) menggambar seluruh layarnya
+     *   lewat GPU di kanvas seukuran piksel asli layar (layar 1440p ≈ 3,5×). Pekerjaan GPU WebView berjalan
+     *   di thread render aplikasi, jadi kanvas sebesar itu bisa menahan thread utama sampai ANR. Pada 2× jumlah
+     *   piksel turun ±3× sementara teks tetap tajam;
      * - penangkap ekspor ([WebHolder.SHIM]) dipasang sebelum skrip halaman berjalan.
      */
     internal fun headScript(shim: String) =
-        "<script>try{delete Navigator.prototype.serviceWorker}catch(e){}\n$shim\n</script>"
+        "<script>try{delete Navigator.prototype.serviceWorker}catch(e){}\n$PIXEL_RATIO_CAP\n$shim\n</script>"
+
+    internal const val MAX_PIXEL_RATIO = 2
+
+    private const val PIXEL_RATIO_CAP =
+        "try{var d=Object.getOwnPropertyDescriptor(window,'devicePixelRatio')||" +
+            "Object.getOwnPropertyDescriptor(Window.prototype,'devicePixelRatio');" +
+            "if(d&&d.get){Object.defineProperty(window,'devicePixelRatio',{configurable:true,enumerable:true," +
+            "get:function(){return Math.min(d.get.call(window),$MAX_PIXEL_RATIO)}})}}catch(e){}"
 
     internal fun patchIndex(html: String, shim: String): String {
         val head = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(html) ?: return headScript(shim) + html
