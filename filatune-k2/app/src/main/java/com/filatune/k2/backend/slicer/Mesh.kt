@@ -105,6 +105,7 @@ object SampleModels {
         Sample("cube", "Kubus kalibrasi 20 mm", "Cek dimensi, dinding & permukaan atas") { cube() },
         Sample("vase", "Silinder Ø40 × 60 mm", "Cocok untuk mode vas (spiral)") { cylinder() },
         Sample("bridge", "Uji jembatan & overhang", "Dua pilar dengan jembatan 40 mm") { bridge() },
+        Sample("two-color", "Kubus 2 warna", "Coba cetak multi-warna CFS: bawah putih, atas merah") { twoColorCube() },
     )
 
     fun byId(id: String) = all.firstOrNull { it.id == id }
@@ -127,6 +128,15 @@ object SampleModels {
             add(0f, 0f, 0f, x1, y1, 0f, x0, y0, 0f)
         }
         return Mesh("silinder-40x60mm", out.toFloatArray())
+    }
+
+    /** Kubus [size] mm: separuh bawah warna 0 (putih), separuh atas warna 1 (merah); satu kali ganti filamen. */
+    fun twoColorCube(size: Float = 20f): Mesh {
+        val lower = box(0f, 0f, 0f, size, size, size / 2)
+        val upper = box(0f, 0f, size / 2, size, size, size)
+        val ids = ByteArray((lower.size + upper.size) / 9) { if (it < lower.size / 9) 0 else 1 }
+        val palette = listOf(ModelColor(0xFFE6E6E6.toInt(), "Putih"), ModelColor(0xFFE53935.toInt(), "Merah"))
+        return Mesh("kubus-2-warna", lower + upper, MeshColors(ids, palette))
     }
 
     fun bridge(): Mesh {

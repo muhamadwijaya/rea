@@ -19,9 +19,15 @@ class ViewerFrame(
     val placement: MeshPlacement = MeshPlacement.DEFAULT,
     val meshFits: Boolean = true,
     val showOverhang: Boolean = true,
+    /** Tampilkan warna asli model per bagian (bila mesh punya palet). */
+    val meshColors: Boolean = false,
+    /** Indeks warna model yang disorot; bagian lain diredupkan. -1 = tanpa sorotan. */
+    val highlight: Int = -1,
     val paths: ToolpathGeometry? = null,
     val layer: Int = 0,
     val hidden: Set<Feature> = emptySet(),
+    /** Warna jalur menurut filamen (indeks alat) menggantikan warna fitur; null = warna fitur. */
+    val toolColors: List<Rgba>? = null,
     /** Saat disentuh/berputar: jalur besar digambar lebih ringan agar tetap mulus. */
     val interacting: Boolean = false,
     /** Cetak live / simulasi: jalur sampai posisi playhead + printhead (menggantikan [paths]). */
@@ -89,6 +95,12 @@ object ViewerColors {
         },
     )
 
+    /** Warna kelompok jalur: warna filamen bila [ViewerFrame.toolColors] diisi, selain itu warna fitur. */
+    fun path(frame: ViewerFrame, f: FeatureLines): Rgba = frame.toolColors?.getOrNull(f.tool) ?: feature(f.feature)
+
+    /** "#RRGGBB" → warna; abu-abu bila tidak terbaca. */
+    fun hex(s: String): Rgba = com.filatune.k2.backend.slicer.MeshColors.parseHex(s)?.let { Rgba.of(it.toLong() and 0xFFFFFFFFL) } ?: Rgba(0.6f, 0.6f, 0.6f)
+
     /** Fitur yang tetap digambar saat interaksi pada jalur yang sangat besar. */
     val silhouette = setOf(Feature.OUTER_WALL, Feature.OVERHANG_WALL, Feature.SUPPORT, Feature.SKIRT, Feature.BRIM)
 
@@ -97,18 +109,33 @@ object ViewerColors {
 }
 
 object Shaders {
+    /** Jumlah warna model yang bisa digambar per mesh (= palet maksimum). */
+    const val PALETTE_SIZE = com.filatune.k2.backend.slicer.MeshColors.MAX_COLORS
+
     const val MESH_VS = """
 attribute vec3 a_pos;
 attribute vec3 a_nrm;
+attribute float a_mat;
 uniform mat4 u_mvp;
 uniform mat4 u_model;
 uniform mat3 u_nrm;
+uniform vec3 u_palette[$PALETTE_SIZE];
+uniform float u_colored;
+uniform float u_selected;
 varying vec3 v_n;
 varying vec3 v_w;
+varying vec3 v_base;
+varying float v_dim;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_w = w.xyz;
     v_n = u_nrm * a_nrm;
+    v_base = vec3(0.0);
+    v_dim = 0.0;
+    if (u_colored > 0.5) {
+        v_base = u_palette[int(min(a_mat, ${PALETTE_SIZE - 1}.0) + 0.5)];
+        if (u_selected > -0.5 && abs(a_mat - u_selected) > 0.5) v_dim = 1.0;
+    }
     gl_Position = u_mvp * vec4(a_pos, 1.0);
 }
 """
@@ -120,8 +147,11 @@ uniform vec3 u_ohColor;
 uniform vec3 u_light;
 uniform vec3 u_eye;
 uniform float u_overhang;
+uniform float u_colored;
 varying vec3 v_n;
 varying vec3 v_w;
+varying vec3 v_base;
+varying float v_dim;
 void main() {
     vec3 n0 = normalize(v_n);
     vec3 v = normalize(u_eye - v_w);
@@ -132,7 +162,14 @@ void main() {
     float spec = pow(max(dot(n, h), 0.0), 40.0) * 0.30;
     vec3 base = u_color;
     float amb = 0.22;
-    if (u_overhang > 0.5 && n0.z < -0.7071 && v_w.z > 0.25) {
+    if (u_colored > 0.5) {
+        base = v_base;
+        amb = 0.30;
+        if (v_dim > 0.5) {
+            base = mix(v_base, vec3(0.26, 0.29, 0.33), 0.80);
+            spec *= 0.3;
+        }
+    } else if (u_overhang > 0.5 && n0.z < -0.7071 && v_w.z > 0.25) {
         base = u_ohColor;
         amb = 0.55;
     }
@@ -300,7 +337,8 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
     private var bedPlate = 0
     private var meshBuf = 0
     private var meshSrc: MeshGeometry? = null
-    private val pathBufs = HashMap<Feature, Int>()
+    /** Buffer GPU per kelompok jalur, urutan sama dengan [ToolpathGeometry.features]. */
+    private val pathBufs = ArrayList<Int>()
     private var pathSrc: ToolpathGeometry? = null
 
     private var live: Program? = null
@@ -331,7 +369,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         for (u in listOf(buildOutlines, buildPaths)) { u.ids.clear(); u.counts.clear() }
         headBufs.fill(0)
         bedLines = 0; bedPlate = 0
-        mesh = program(Shaders.MESH_VS, Shaders.MESH_FS, "a_pos", "a_nrm")
+        mesh = program(Shaders.MESH_VS, Shaders.MESH_FS, "a_pos", "a_nrm", "a_mat")
         path = program(Shaders.PATH_VS, Shaders.PATH_FS, "a_pos")
         flat = program(Shaders.FLAT_VS, Shaders.FLAT_FS, "a_pos")
         live = program(Shaders.LIVE_VS, Shaders.LIVE_FS, "a_pos", "a_meta").also { p ->
@@ -561,6 +599,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniform3f(p.u("u_light"), light[0], light[1], light[2])
         gl.uniform3f(p.u("u_eye"), eye[0], eye[1], eye[2])
         gl.uniform1f(p.u("u_overhang"), 0f)
+        gl.uniform1f(p.u("u_colored"), 0f)
         gl.uniformMatrix3(p.u("u_nrm"), identity3)
         gl.enableVertexAttribArray(0)
         gl.enableVertexAttribArray(1)
@@ -637,12 +676,25 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniform3f(p.u("u_light"), light[0], light[1], light[2])
         gl.uniform3f(p.u("u_eye"), eye[0], eye[1], eye[2])
         gl.uniform1f(p.u("u_overhang"), if (frame.showOverhang) 1f else 0f)
+        val palette = g.palette?.takeIf { frame.meshColors && frame.meshFits }
+        gl.uniform1f(p.u("u_colored"), if (palette != null) 1f else 0f)
+        if (palette != null) {
+            for (k in 0 until min(palette.size / 3, Shaders.PALETTE_SIZE)) {
+                gl.uniform3f(p.u("u_palette[$k]"), palette[3 * k], palette[3 * k + 1], palette[3 * k + 2])
+            }
+            gl.uniform1f(p.u("u_selected"), frame.highlight.toFloat())
+        }
         gl.bindBuffer(GL.ARRAY_BUFFER, meshBuf)
         gl.enableVertexAttribArray(0)
         gl.vertexAttribPointer(0, 3, GL.SHORT, false, Geometry.MESH_STRIDE, 0)
         gl.enableVertexAttribArray(1)
         gl.vertexAttribPointer(1, 3, GL.BYTE, true, Geometry.MESH_STRIDE, 8)
+        if (palette != null) {
+            gl.enableVertexAttribArray(2)
+            gl.vertexAttribPointer(2, 1, GL.UNSIGNED_BYTE, false, Geometry.MESH_STRIDE, 11)
+        }
         gl.drawArrays(GL.TRIANGLES, 0, g.vertexCount)
+        if (palette != null) gl.disableVertexAttribArray(2)
         gl.disableVertexAttribArray(1)
         gl.disableVertexAttribArray(0)
     }
@@ -650,13 +702,13 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
     private fun drawPaths(frame: ViewerFrame, g: ToolpathGeometry, vp: FloatArray, light: FloatArray) {
         val p = path ?: return
         if (pathSrc !== g) {
-            pathBufs.values.forEach { gl.deleteBuffer(it) }
+            pathBufs.forEach { gl.deleteBuffer(it) }
             pathBufs.clear()
             for (f in g.features) {
                 val id = gl.genBuffer()
                 gl.bindBuffer(GL.ARRAY_BUFFER, id)
                 gl.bufferData(GL.ARRAY_BUFFER, f.vertexCount * Geometry.PATH_STRIDE, f.data.duplicate(), GL.STATIC_DRAW)
-                pathBufs[f.feature] = id
+                pathBufs += id
             }
             checkUpload()
             pathSrc = g
@@ -674,12 +726,12 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniform2f(p.u("u_zRange"), g.quantZ(g.layerZ[0]), g.quantZ(g.layerZ[layer]))
         gl.uniform3f(p.u("u_light"), light[0], light[1], light[2])
         gl.enableVertexAttribArray(0)
-        for (f in g.features) {
-            if (f.feature in frame.hidden) continue
-            val id = pathBufs[f.feature] ?: continue
+        g.features.forEachIndexed { k, f ->
+            if (f.feature in frame.hidden) return@forEachIndexed
+            val id = pathBufs.getOrNull(k) ?: return@forEachIndexed
             gl.bindBuffer(GL.ARRAY_BUFFER, id)
             gl.vertexAttribPointer(0, 4, GL.SHORT, false, Geometry.PATH_STRIDE, 0)
-            val c = ViewerColors.feature(f.feature)
+            val c = ViewerColors.path(frame, f)
             val below = f.endOf(layer - 1)
             if (below > 0 && (!lite || f.feature in ViewerColors.silhouette)) {
                 gl.uniform4f(p.u("u_color"), c.r * 0.92f, c.g * 0.92f, c.b * 0.92f, 1f)

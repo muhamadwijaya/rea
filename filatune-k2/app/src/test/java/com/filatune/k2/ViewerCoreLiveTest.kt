@@ -159,4 +159,20 @@ class ViewerCoreLiveTest {
         assertTrue("panggilan gambar per frame $drawsPerFrame", drawsPerFrame < 40)
         assertEquals(tl.moveCount * 2 * Geometry.PATH_STRIDE, gl.bufferSize.values.max())
     }
+
+    @Test
+    fun colouredModelDrawsInsideItsBufferAndLeavesNoAttributeEnabled() {
+        val gl = CheckingGl()
+        val core = ViewerCore(gl, 2f)
+        core.onSurfaceCreated()
+        core.onSurfaceChanged(800, 600)
+        val g = Geometry.mesh(com.filatune.k2.backend.slicer.SampleModels.twoColorCube())
+        val cam = OrbitCamera.framing(-10f, -10f, 0f, 10f, 10f, 20f, aspect = 1.3f)
+        // Semua warna, sorot tiap warna, lalu tampilan biasa (atribut warna tidak boleh tertinggal aktif).
+        for (hl in listOf(-1, 0, 1)) core.draw(ViewerFrame(cam, mesh = g, meshColors = true, highlight = hl), 0L)
+        core.draw(ViewerFrame(cam, mesh = g, meshFits = false, meshColors = true), 0L)
+        core.draw(ViewerFrame(cam, mesh = g), 0L)
+        assertTrue(gl.errors.joinToString("\n"), gl.errors.isEmpty())
+        assertTrue(gl.draws >= 5)
+    }
 }

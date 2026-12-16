@@ -88,6 +88,14 @@ class MultiColorSliceTest {
         val changeLayer = r.preview.indexOfFirst { l -> l.tools!!.values.any { t -> t.any { it.toInt() == 1 } } }
         assertEquals(changeLayer, lastTowerLayer)
         assertFalse(r.preview.last().lines.containsKey(Feature.PRIME_TOWER))
+        // Pratinjau 3D: jalur dikelompokkan per fitur × filamen tanpa kehilangan segmen.
+        val paths = com.filatune.k2.ui.viewer.Geometry.toolpaths(r)
+        assertEquals(setOf(0, 1), paths.features.map { it.tool }.toSet())
+        val segments = r.preview.sumOf { l -> l.lines.values.sumOf { it.size / 4 } }
+        assertEquals(segments * 2, paths.totalVertices)
+        val outerTop = paths.features.first { it.feature == Feature.OUTER_WALL && it.tool == 1 }
+        assertEquals(0, outerTop.endOf(changeLayer - 1))
+        assertTrue(outerTop.endOf(changeLayer) > 0)
     }
 
     @Test

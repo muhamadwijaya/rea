@@ -1,6 +1,8 @@
 package com.filatune.k2.ui.viewer
 
 import com.filatune.k2.backend.live.LiveCursor
+import com.filatune.k2.backend.slicer.MeshColors
+import com.filatune.k2.backend.slicer.ModelColor
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -65,7 +67,7 @@ class SoftwareRenderer {
         if (lv.showHead) {
             for (part in Geometry.printhead) {
                 val model = Mat4.mul(Mat4.translation(head[0], head[1], head[2] + part.baseZ), part.geometry.dequant)
-                meshWith(r, part.geometry, model, identity3, part.color, false, vp, eye, light)
+                meshWith(r, part.geometry, model, identity3, part.color, false, null, -1, vp, eye, light)
             }
         }
         if (lv.ghost) {
@@ -125,7 +127,7 @@ class SoftwareRenderer {
         if (head != null) {
             for (part in Geometry.printhead) {
                 val model = Mat4.mul(Mat4.translation(head.x, head.y, head.z + part.baseZ), part.geometry.dequant)
-                meshWith(r, part.geometry, model, identity3, part.color, false, vp, eye, light)
+                meshWith(r, part.geometry, model, identity3, part.color, false, null, -1, vp, eye, light)
             }
         }
     }
@@ -157,19 +159,30 @@ class SoftwareRenderer {
                 Mat4.transform(g.dequant, buf.getShort(o).toFloat(), buf.getShort(o + 2).toFloat(), buf.getShort(o + 4).toFloat(), p)
                 out[v * 3] = p[0]; out[v * 3 + 1] = p[1]; out[v * 3 + 2] = p[2]
             }
-            Geometry.mesh(com.filatune.k2.backend.slicer.Mesh("lod", out), maxTris)
+            // Warna per segitiga ikut disederhanakan agar sorotan warna tetap tampil di raster CPU.
+            val colors = g.palette?.let { pal ->
+                val ids = ByteArray(g.shownTriangles) { t -> buf.get(t * 3 * Geometry.MESH_STRIDE + 11) }
+                val list = List(pal.size / 3) { k ->
+                    val c = { i: Int -> (pal[3 * k + i] * 255f + 0.5f).toInt().coerceIn(0, 255) }
+                    ModelColor((0xFF shl 24) or (c(0) shl 16) or (c(1) shl 8) or c(2), "")
+                }
+                MeshColors(ids, list)
+            }
+            Geometry.mesh(com.filatune.k2.backend.slicer.Mesh("lod", out, colors), maxTris)
         }
     }
 
     private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) =
         meshWith(
             r, g, ViewerCore.modelMatrix(frame, g), frame.placement.normal,
-            if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang, vp, eye, light,
+            if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang,
+            g.palette?.takeIf { frame.meshColors && frame.meshFits }, frame.highlight, vp, eye, light,
         )
 
+    /** Sama dengan MESH_VS/MESH_FS: [palette] ≠ null = warna model per segitiga, [highlight] = warna disorot. */
     private fun meshWith(
         r: Raster, g: MeshGeometry, model: FloatArray, nm: FloatArray, base: Rgba, showOverhang: Boolean,
-        vp: FloatArray, eye: FloatArray, light: FloatArray,
+        palette: FloatArray?, highlight: Int, vp: FloatArray, eye: FloatArray, light: FloatArray,
     ) {
         val mvp = Mat4.mul(vp, model)
         val buf = g.data.duplicate().order(ByteOrder.nativeOrder())
@@ -198,9 +211,22 @@ class SoftwareRenderer {
                 val nx = nm[0] * nx0 + nm[3] * ny0 + nm[6] * nz0
                 val ny = nm[1] * nx0 + nm[4] * ny0 + nm[7] * nz0
                 val nz = nm[2] * nx0 + nm[5] * ny0 + nm[8] * nz0
-                Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, showOverhang, shade)
-                val c = if (shade[2] > 0f) ViewerColors.overhang else base
-                val color = rgb(c.r * shade[0] + shade[1], c.g * shade[0] + shade[1], c.b * shade[0] + shade[1])
+                val color = if (palette != null) {
+                    Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, false, shade)
+                    val id = (buf.get(o + 3).toInt() and 0xFF).coerceAtMost(palette.size / 3 - 1)
+                    var pr = palette[3 * id]; var pg = palette[3 * id + 1]; var pb = palette[3 * id + 2]
+                    var spec = shade[1]
+                    if (highlight >= 0 && id != highlight) {
+                        pr = pr * 0.2f + 0.26f * 0.8f; pg = pg * 0.2f + 0.29f * 0.8f; pb = pb * 0.2f + 0.33f * 0.8f
+                        spec *= 0.3f
+                    }
+                    val k = shade[0] + 0.08f
+                    rgb(pr * k + spec, pg * k + spec, pb * k + spec)
+                } else {
+                    Lighting.meshShade(nx, ny, nz, cx / 3, cy / 3, cz / 3, eye, light, showOverhang, shade)
+                    val c = if (shade[2] > 0f) ViewerColors.overhang else base
+                    rgb(c.r * shade[0] + shade[1], c.g * shade[0] + shade[1], c.b * shade[0] + shade[1])
+                }
                 r.triangle(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], color, 1f, true)
             }
             t++
@@ -217,7 +243,7 @@ class SoftwareRenderer {
         val step = max(1, ceil(below / budget.toDouble()).toInt())
         for (f in visible) {
             val buf = f.data.duplicate().order(ByteOrder.nativeOrder())
-            val c = ViewerColors.feature(f.feature)
+            val c = ViewerColors.path(frame, f)
             val end0 = f.endOf(layer - 1)
             val end1 = f.endOf(layer)
             var s = 0

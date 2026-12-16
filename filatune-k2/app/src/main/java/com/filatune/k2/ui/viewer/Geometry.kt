@@ -26,7 +26,7 @@ private const val Q = 32767f
  * Koordinat lokal: pusat kotak XY di 0, dasar Z = 0, skala 100 %. Skala/rotasi pengguna
  * diterapkan lewat matriks model sehingga slider tidak membangun ulang data.
  *
- * Per vertex 12 byte: x,y,z short (+2 byte pengisi) lalu normal x,y,z byte (+1 pengisi).
+ * Per vertex 12 byte: x,y,z short (+2 byte pengisi), normal x,y,z byte, lalu indeks warna model (byte tanpa tanda).
  */
 class MeshGeometry internal constructor(
     val data: ByteBuffer,
@@ -37,13 +37,18 @@ class MeshGeometry internal constructor(
     val sizeY: Float,
     val sizeZ: Float,
     val sourceTriangles: Int,
+    /** RGB 0..1 per warna model (3 float per indeks), null bila model satu warna. */
+    val palette: FloatArray? = null,
 ) {
     val shownTriangles get() = vertexCount / 3
     val decimated get() = shownTriangles < sourceTriangles
 }
 
-/** Jalur satu fitur, urut per layer; [layerEnd]`[i]` = jumlah vertex sampai akhir layer i. */
-class FeatureLines internal constructor(val feature: Feature, val data: ByteBuffer, val layerEnd: IntArray) {
+/**
+ * Jalur satu fitur (dan satu filamen [tool] pada cetak multi-warna), urut per layer;
+ * [layerEnd]`[i]` = jumlah vertex sampai akhir layer i.
+ */
+class FeatureLines internal constructor(val feature: Feature, val data: ByteBuffer, val layerEnd: IntArray, val tool: Int = 0) {
     val vertexCount get() = if (layerEnd.isEmpty()) 0 else layerEnd.last()
     fun endOf(layer: Int) = if (layer < 0) 0 else layerEnd[min(layer, layerEnd.lastIndex)]
 }
@@ -124,8 +129,13 @@ object Geometry {
 
     fun mesh(mesh: Mesh, maxTris: Int = MESH_GPU_MAX_TRIS): MeshGeometry {
         val b = mesh.bounds
+        val colors = mesh.colors
         // Dinding tipis dipertahankan di tampilan (cancelOpposite = false); slicing tetap memakai mesh asli.
-        val src = if (mesh.triangleCount > maxTris) MeshSimplifier.simplify(mesh.tris, maxTris, cancelOpposite = false) else mesh.tris
+        val (src, ids) = if (mesh.triangleCount > maxTris) {
+            MeshSimplifier.simplify(mesh.tris, colors?.ids, maxTris, cancelOpposite = false)
+        } else {
+            mesh.tris to colors?.ids
+        }
         val n = src.size / 9
         val cx = ((b.minX + b.maxX) / 2).toFloat()
         val cy = ((b.minY + b.maxY) / 2).toFloat()
@@ -145,27 +155,34 @@ object Geometry {
             val bnx = (nx * 127f).roundToInt().toByte()
             val bny = (ny * 127f).roundToInt().toByte()
             val bnz = (nz * 127f).roundToInt().toByte()
+            val mat: Byte = ids?.get(o / 9) ?: 0
             for (j in 0..2) {
                 val p = o + j * 3
                 buf.putShort(quant(src[p], cx, hx))
                 buf.putShort(quant(src[p + 1], cy, hy))
                 buf.putShort(quant(src[p + 2], cz, hz))
                 buf.putShort(0)
-                buf.put(bnx); buf.put(bny); buf.put(bnz); buf.put(0)
+                buf.put(bnx); buf.put(bny); buf.put(bnz); buf.put(mat)
             }
             o += 9
         }
         buf.ready()
         val dequant = Mat4.mul(Mat4.translation(0f, 0f, hz), scale3(hx / Q, hy / Q, hz / Q))
-        return MeshGeometry(buf, n * 3, dequant, 2 * hx, 2 * hy, 2 * hz, mesh.triangleCount)
+        val palette = if (ids == null) null else colors?.palette?.let { p ->
+            FloatArray(p.size * 3) { k -> ((p[k / 3].argb shr (16 - 8 * (k % 3))) and 0xFF) / 255f }
+        }
+        return MeshGeometry(buf, n * 3, dequant, 2 * hx, 2 * hy, 2 * hz, mesh.triangleCount, palette)
     }
 
     fun toolpaths(r: SliceResult): ToolpathGeometry {
         val layers = r.preview
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        val counts = IntArray(Feature.entries.size)
+        // Kelompok = fitur × filamen (alat); cetak satu warna hanya memakai alat 0.
+        val toolCount = r.tools.size.coerceAtLeast(1)
+        val counts = IntArray(Feature.entries.size * toolCount)
         for (l in layers) for ((f, a) in l.lines) {
-            counts[f.ordinal] += a.size / 2
+            val tools = l.tools?.get(f)
+            for (seg in 0 until a.size / 4) counts[f.ordinal * toolCount + segmentTool(tools, seg, toolCount)] += 2
             var k = 0
             while (k + 1 < a.size) {
                 val x = a[k]; val y = a[k + 1]
@@ -178,16 +195,20 @@ object Geometry {
         val maxZ = max(layers.maxOfOrNull { it.z.toFloat() } ?: 1f, 0.2f)
         val cx = (minX + maxX) / 2; val cy = (minY + maxY) / 2; val cz = maxZ / 2
         val hx = max((maxX - minX) / 2, 1e-3f); val hy = max((maxY - minY) / 2, 1e-3f); val hz = max(maxZ / 2, 1e-3f)
-        val features = Feature.entries.filter { counts[it.ordinal] > 0 }.map { f ->
-            val buf = direct(counts[f.ordinal] * PATH_STRIDE)
+        val groups = Feature.entries.flatMap { f -> (0 until toolCount).map { t -> f to t } }
+            .filter { (f, t) -> counts[f.ordinal * toolCount + t] > 0 }
+        val features = groups.map { (f, tool) ->
+            val buf = direct(counts[f.ordinal * toolCount + tool] * PATH_STRIDE)
             val ends = IntArray(layers.size)
             var written = 0
             layers.forEachIndexed { i, l ->
                 val a = l.lines[f]
                 if (a != null) {
                     val qz = quant(l.z.toFloat(), cz, hz)
+                    val tools = l.tools?.get(f)
                     var k = 0
                     while (k + 3 < a.size) {
+                        if (segmentTool(tools, k / 4, toolCount) != tool) { k += 4; continue }
                         val x1 = a[k]; val y1 = a[k + 1]; val x2 = a[k + 2]; val y2 = a[k + 3]
                         val ang = (atan2((y2 - y1).toDouble(), (x2 - x1).toDouble()) / PI * Q).roundToInt().toShort()
                         buf.putShort(quant(x1, cx, hx)); buf.putShort(quant(y1, cy, hy)); buf.putShort(qz); buf.putShort(ang)
@@ -199,12 +220,16 @@ object Geometry {
                 ends[i] = written
             }
             buf.ready()
-            FeatureLines(f, buf, ends)
+            FeatureLines(f, buf, ends, tool)
         }
         val dequant = Mat4.mul(Mat4.translation(cx, cy, cz), scale3(hx / Q, hy / Q, hz / Q))
         val layerZ = FloatArray(layers.size) { layers[it].z.toFloat() }
         return ToolpathGeometry(features, layerZ, dequant, minX, minY, maxX, maxY, maxZ)
     }
+
+    /** Alat segmen ke-[seg] dari [PreviewLayer.tools] (0 bila tidak ada atau di luar rentang). */
+    private fun segmentTool(tools: ByteArray?, seg: Int, toolCount: Int): Int =
+        if (tools == null || seg >= tools.size) 0 else (tools[seg].toInt() and 0xFF).coerceAtMost(toolCount - 1)
 
     /** Jalur urutan cetak untuk tampilan live (dibangun di thread latar). */
     fun live(t: GcodeTimeline): LiveGeometry {

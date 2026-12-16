@@ -211,6 +211,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var previewLayer by mutableIntStateOf(0)
     var previewMode by mutableStateOf(PreviewMode.PATHS_3D)
     var hiddenFeatures by mutableStateOf(emptySet<Feature>())
+    /** Pratinjau multi-warna: jalur diwarnai menurut filamen (true) atau menurut fitur (false). */
+    var colorByTool by mutableStateOf(true)
     /** Simulasi cetak hasil slice (printhead bergerak di sepanjang jalur). */
     val sim = PrintSimulation(viewModelScope)
     /** Kamera simulasi sendiri: zoom di mode 3D tidak terbawa, dan framing memakai batas objek (tanpa garis purge). */

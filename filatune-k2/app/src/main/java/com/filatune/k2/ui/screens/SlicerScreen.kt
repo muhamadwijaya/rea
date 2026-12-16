@@ -128,6 +128,7 @@ import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SliceProgressCard
 import com.filatune.k2.ui.slicer.SupportPanel
 import com.filatune.k2.ui.slicer.BrimSection
+import com.filatune.k2.ui.slicer.ColorMappingSection
 import com.filatune.k2.ui.slicer.InfillSection
 import com.filatune.k2.ui.slicer.SurfaceSection
 import com.filatune.k2.ui.slicer.TuneSection
@@ -135,6 +136,7 @@ import com.filatune.k2.ui.slicer.SlicerViewModel
 import com.filatune.k2.ui.slicer.featureColor
 import com.filatune.k2.ui.viewer.FullscreenViewer
 import com.filatune.k2.ui.viewer.Viewer3D
+import com.filatune.k2.ui.viewer.ViewerColors
 import com.filatune.k2.ui.viewer.ViewerFrame
 import com.filatune.k2.ui.viewer.ViewerPlaceholder
 import com.filatune.k2.ui.settings.TemperatureEditor
@@ -180,6 +182,11 @@ fun SlicerScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(vm, vm.model) { vm.onScreenShown() }
+    // Isi CFS printer aktif → saran slot warna model & warna alat di G-code.
+    val activePrinter = printer.active
+    LaunchedEffect(activePrinter) {
+        if (activePrinter == null) vm.updateCfs(null) else activePrinter.cfs.collect { vm.updateCfs(it) }
+    }
     HistoryMessages(history)
     // Selama slicing animasi hiasan dihentikan agar UI & build 3D tetap mulus.
     CompositionLocalProvider(LocalMotionPaused provides (job is SliceJob.Running)) {
@@ -303,7 +310,13 @@ fun SlicerScreen(
             checklist = {
                 Text("Sebelum mencetak, pastikan:", color = TextHigh, fontSize = 13.sp)
                 Bullet("Plat bersih, terpasang rata, dan tidak ada sisa cetakan.")
-                Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
+                val tools = done.result.tools
+                if (tools.size > 1) {
+                    Bullet("Filamen untuk ${tools.joinToString { "${it.slot} (${it.color})" }} sudah dimuat di CFS dan tidak kusut.")
+                    Bullet("Prime tower di plat tidak terhalang; cetak multi-warna hanya lewat CFS, bukan spool holder.")
+                } else {
+                    Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
+                }
                 Bullet("Nozzle terpasang ${nozzleLabel(vm.nozzle)} mm sesuai profil.")
                 Bullet("Area printer aman dan Anda bisa memantau layer pertama.")
             },
@@ -391,6 +404,7 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         ModelControls(vm, maxScale, fits)
+        ColorMappingSection(vm, m)
     }
 }
 
@@ -443,6 +457,8 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
             placement = placement,
             meshFits = fits,
             showOverhang = vm.showOverhang,
+            meshColors = vm.colorSlots.isNotEmpty(),
+            highlight = vm.selectedColor ?: -1,
             interacting = viewer.interacting,
         )
     }
@@ -692,6 +708,7 @@ private fun ResultPanel(r: SliceResult, stale: Boolean, onPrintPreview: () -> Un
             StatTile("${fmt1(st.filamentMm / 1000)} m", "Panjang filamen", Violet, Modifier.weight(1f))
             StatTile("${st.layers}", "Layer · tinggi ${fmt1(st.maxZ)} mm", Mint, Modifier.weight(1f))
         }
+        if (r.tools.size > 1) ToolUsage(r)
         Spacer(Modifier.height(6.dp))
         Text(r.fileName, color = TextMid, fontSize = 12.sp)
         Text("Waktu adalah perkiraan slicer (akselerasi disederhanakan); printer bisa sedikit berbeda.", color = TextLow, fontSize = 11.sp)
@@ -705,18 +722,52 @@ private fun ResultPanel(r: SliceResult, stale: Boolean, onPrintPreview: () -> Un
     }
 }
 
+/** Multi-warna: filamen per slot CFS (gram & meter) dan jumlah ganti filamen. */
+@Composable
+private fun ToolUsage(r: SliceResult) {
+    val st = r.stats
+    Spacer(Modifier.height(8.dp))
+    Text(
+        "Multi-warna ${r.tools.size} filamen · ganti filamen ${st.toolChanges}×",
+        color = TextHigh,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    r.tools.forEachIndexed { i, t ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(ViewerColors.hex(t.color).let { Color(it.r, it.g, it.b) }))
+            Text(
+                "  Slot ${t.slot} · ${t.color}${t.type.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
+                color = TextMid,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f),
+            )
+            val g = st.toolFilamentGrams.getOrNull(i) ?: 0.0
+            val m = st.toolFilamentMm.getOrNull(i) ?: 0.0
+            Text("${fmt1(g)} g · ${fmt1(m / 1000)} m", color = TextHigh, fontSize = 12.sp)
+        }
+    }
+    Text(
+        "Termasuk filamen yang dibuang ke prime tower saat berganti warna.",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
+}
+
 @Composable
 private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     val r = done.result
     val viewer = vm.pathView
     val paths = done.paths
     LaunchedEffect(paths) { viewer.frame(paths, paths.minX, paths.minY, 0f, paths.maxX, paths.maxY, paths.maxZ) }
+    val toolColors = remember(r) { r.tools.takeIf { it.size > 1 }?.map { ViewerColors.hex(it.color) } }
     val frame = {
         ViewerFrame(
             camera = viewer.camera,
             paths = paths,
             layer = vm.previewLayer,
             hidden = vm.hiddenFeatures,
+            toolColors = toolColors?.takeIf { vm.colorByTool },
             interacting = viewer.interacting,
         )
     }
@@ -734,6 +785,13 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
                     label = { Text(m.label) },
                     colors = chipColors(SharxGreen),
                 )
+            }
+        }
+        if (toolColors != null && vm.previewMode == PreviewMode.PATHS_3D) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Warna jalur:", color = TextMid, fontSize = 12.sp)
+                FilterChip(selected = vm.colorByTool, onClick = { vm.colorByTool = true }, label = { Text("Filamen") }, colors = chipColors(SharxGreen))
+                FilterChip(selected = !vm.colorByTool, onClick = { vm.colorByTool = false }, label = { Text("Fitur") }, colors = chipColors(SharxGreen))
             }
         }
         val box = Modifier.fillMaxWidth().height(320.dp)

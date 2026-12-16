@@ -67,6 +67,7 @@ object GL {
     const val DEPTH_TEST = 0x0B71
     const val BLEND = 0x0BE2
     const val BYTE = 0x1400
+    const val UNSIGNED_BYTE = 0x1401
     const val SHORT = 0x1402
     const val UNSIGNED_SHORT = 0x1403
     const val FLOAT = 0x1406
