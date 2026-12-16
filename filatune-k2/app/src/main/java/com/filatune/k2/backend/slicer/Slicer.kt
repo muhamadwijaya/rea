@@ -226,7 +226,7 @@ class Slicer(
         // 6. Gabungkan header (butuh total waktu & filamen) + isi.
         val gcode = File(outDir, "$safeName.gcode")
         gcode.bufferedWriter(bufferSize = 1 shl 16).use { out ->
-            out.write(writer.header(stats, firstLayerBounds, mesh.name, supportHeader(raftCount)))
+            out.write(writer.header(stats, firstLayerBounds, mesh.name, supportHeader(raftCount) + settings.calibration?.header.orEmpty()))
             body.bufferedReader(bufferSize = 1 shl 16).use { it.copyTo(out) }
             out.write(writer.footer(stats))
         }
@@ -235,6 +235,40 @@ class Slicer(
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
         return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern)
+    }
+
+    /**
+     * G-code dari jalur yang sudah jadi (mis. uji pressure advance garis), dengan awal/akhir cetak,
+     * statistik, dan pratinjau yang sama seperti hasil slice mesh.
+     */
+    fun writePaths(name: String, layers: List<PathLayer>, outDir: File): SliceResult {
+        require(layers.isNotEmpty()) { "Tidak ada jalur." }
+        outDir.mkdirs()
+        val safeName = safeFileName(name, v)
+        val body = File(outDir, "$safeName.body.tmp")
+        val writer = GcodeWriter(settings, layers.size)
+        val preview = PreviewBuilder()
+        val first = doubleArrayOf(Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE)
+        for (p in layers[0].paths) for (k in 0 until p.xy.size / 2) {
+            first[0] = min(first[0], p.xy[2 * k]); first[1] = min(first[1], p.xy[2 * k + 1])
+            first[2] = max(first[2], p.xy[2 * k]); first[3] = max(first[3], p.xy[2 * k + 1])
+        }
+        body.bufferedWriter(bufferSize = 1 shl 16).use { out ->
+            writer.attach(out)
+            layers.forEachIndexed { i, l ->
+                writer.writeLayer(i, l.z, l.h, l.paths, null)
+                preview.add(l.z, l.h, l.paths)
+            }
+        }
+        val stats = writer.stats()
+        val gcode = File(outDir, "$safeName.gcode")
+        gcode.bufferedWriter(bufferSize = 1 shl 16).use { out ->
+            out.write(writer.header(stats, first, name, settings.calibration?.header.orEmpty()))
+            body.bufferedReader(bufferSize = 1 shl 16).use { it.copyTo(out) }
+            out.write(writer.footer(stats))
+        }
+        body.delete()
+        return SliceResult(gcode, gcode.name, stats, preview.layers, emptyList(), null)
     }
 
     /** Garis satu fitur sebelum diurutkan; [order] = urutkan mengikuti posisi nozzle saat ditulis. */

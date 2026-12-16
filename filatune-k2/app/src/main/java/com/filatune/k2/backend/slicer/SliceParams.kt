@@ -1,5 +1,6 @@
 package com.filatune.k2.backend.slicer
 
+import com.filatune.k2.backend.model.CalibrationValues
 import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.TempOverride
@@ -23,4 +24,6 @@ data class SliceParams(
     val tune: TuneOptions = TuneOptions(),
     val scalePercent: Double = 100.0,
     val orientation: Orientation = Orientation.NONE,
+    /** Hasil kalibrasi yang diterapkan untuk filamen ini (flow, PA, retraksi, MVS, batas kecepatan dinding). */
+    val calibration: CalibrationValues = CalibrationValues.NONE,
 )

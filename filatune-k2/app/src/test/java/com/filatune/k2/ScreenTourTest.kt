@@ -787,6 +787,56 @@ class ScreenTourTest {
         dir.deleteRecursively()
     }
 
+    /**
+     * Menu kalibrasi opsional: daftar uji bergambar, menara Temperature, lalu Pressure advance tower dibuat,
+     * dipratinjau 3D, dan nilai terbaik diterapkan ke filamen (slicer menampilkan hasil yang dipakai).
+     */
+    @Test
+    fun calibrationMenuGeneratesAndApplies() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Slicer K2 Pro")
+        tapText("Kalibrasi (opsional)")
+        waitFor("Temperature tower")
+        Thread.sleep(300)
+        shot("50a-kalibrasi-menu")
+        scrollTo("VFA speed tower")
+        shot("50b-kalibrasi-menu-bawah")
+        scrollTo("Temperature tower")
+        tapText("Temperature tower")
+        waitFor("Rentang uji")
+        shot("51a-kalibrasi-temperature")
+        rule.onNodeWithContentDescription("Kembali").performClick()
+        waitFor("Pressure advance · Tower")
+        scrollTo("Pressure advance · Tower")
+        tapText("Pressure advance · Tower")
+        waitFor("Rentang uji")
+        shot("51b-kalibrasi-pa-tower")
+        scrollTo("Buat G-code kalibrasi")
+        tapText("Buat G-code kalibrasi")
+        rule.waitUntil(timeoutMillis = 120_000) { rule.onAllNodesWithText("G-code kalibrasi siap").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D G-code kalibrasi", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("52-kalibrasi-pa-hasil")
+        scrollTo("Pilih hasil terbaik")
+        rule.onAllNodesWithText("0.040").onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.waitForIdle()
+        scrollTo("Terapkan ke", substring = true)
+        shot("53a-kalibrasi-pilih")
+        rule.onNodeWithText("Terapkan ke", substring = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(0.04, com.filatune.k2.ui.settings.UserCalibration.of("hyper-pla").pressureAdvance!!, 1e-9)
+        rule.onNodeWithTag("list").performScrollToNode(androidx.compose.ui.test.hasTestTag("calibration-applied"))
+        shot("53b-kalibrasi-diterapkan")
+        rule.onNodeWithContentDescription("Kembali").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Kembali").performClick()
+        waitFor("Hasil kalibrasi dipakai", substring = true)
+        shot("54-slicer-kalibrasi-dipakai")
+        rule.runOnUiThread { com.filatune.k2.ui.settings.UserCalibration.set("hyper-pla", com.filatune.k2.backend.model.CalibrationValues.NONE) }
+    }
+
     /** Tunggu kerja latar yang melanjutkan di thread utama (looper Robolectric dijalankan manual). */
     private fun waitMain(message: () -> String, timeoutMs: Long = 60_000, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs

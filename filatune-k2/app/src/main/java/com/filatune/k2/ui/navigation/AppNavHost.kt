@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import com.filatune.k2.ui.calibration.CalibrationScreen
+import com.filatune.k2.ui.calibration.CalibrationViewModel
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -77,6 +79,7 @@ private object Routes {
     const val HISTORY_ENTRY = "history/{id}"
     const val DESIGN = "design"
     const val MODELS = "models"
+    const val CALIBRATION = "calibration"
 }
 
 private sealed interface TabIcon {
@@ -106,6 +109,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
     val slicerVm: SlicerViewModel = viewModel()
     val printerVm: PrinterViewModel = viewModel()
     val historyVm: HistoryViewModel = viewModel()
+    val calibrationVm: CalibrationViewModel = viewModel()
     // WebView situs bertahan selama activity hidup (pindah tab tidak memuat ulang halaman/desain).
     val design = remember { WebHolder(WebSite.DESIGN) }
     val models = remember { WebHolder(WebSite.MODELS) }
@@ -225,6 +229,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     historyVm,
                     onOpenPrinter = { openTab(Routes.PRINTER) },
                     onOpenHistory = { nav.navigate(Routes.HISTORY) },
+                    onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
                 )
             }
             composable(Routes.HISTORY) {
@@ -241,6 +246,16 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     // Kembali ke tab Slicer yang sudah ada di tumpukan (bukan memulihkan tumpukan riwayat).
                     onApplied = { if (!nav.popBackStack(Routes.SLICER, inclusive = false)) openTab(Routes.SLICER) },
                     onPrinting = { openTab(Routes.PRINTER) },
+                )
+            }
+            composable(Routes.CALIBRATION) {
+                CalibrationScreen(
+                    padding = padding,
+                    vm = calibrationVm,
+                    slicer = slicerVm,
+                    printer = printerVm,
+                    onBack = { nav.popBackStack() },
+                    onOpenPrinter = { openTab(Routes.PRINTER) },
                 )
             }
             composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer) }

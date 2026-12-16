@@ -26,6 +26,13 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
     private var z = 1.0
     private var layerZ = 0.0
     private var retracted = false
+    private val plan = s.calibration
+    /** Panjang retraksi saat ini (bisa berubah per layer pada uji retraksi) & yang sedang ditarik. */
+    private var retractLen = v.retractLength
+    private var retractedBy = 0.0
+    private var nozzleTemp = v.nozzleTempFirstLayer
+    /** PA terakhir yang dikirim lewat jalur/rencana kalibrasi (NaN = belum; nilai pertama selalu ditulis). */
+    private var pressureAdvance = Double.NaN
     private var hopped = false
     private var fan = -1
     private var accel = -1
@@ -160,7 +167,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     fun writeLayer(i: Int, layerTop: Double, h: Double, paths: List<ExtrusionPath>, safe: TravelGuard?) {
         val base = estimateLayer(i, h, paths)
-        val factor = if (base > 0 && base < v.slowDownLayerTime && i > 0) {
+        val factor = if (base > 0 && base < v.slowDownLayerTime && i > 0 && plan?.speedAt == null) {
             slowedLayers++
             max(base / v.slowDownLayerTime, 0.15)
         } else 1.0
@@ -170,6 +177,17 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         if (i == 1) {
             if (v.nozzleTemp != v.nozzleTempFirstLayer) sb.append("M104 S").append(v.nozzleTemp).append('\n')
             if (v.bedTemp != v.bedTempFirstLayer) sb.append("M140 S").append(v.bedTemp).append('\n')
+            nozzleTemp = v.nozzleTemp
+        }
+        if (plan != null) {
+            plan.temperatureAt?.let { f ->
+                val t = f(layerTop)
+                if (i > 0 && t != nozzleTemp) {
+                    sb.append("M104 S").append(t).append(" ; calibration\n")
+                    nozzleTemp = t
+                }
+            }
+            plan.retractionAt?.let { retractLen = it(layerTop).coerceAtLeast(0.0) }
         }
         if (i == v.noFanFirstLayers && v.auxFan > 0) sb.append("M106 P2 S").append(pwm(v.auxFan)).append(" ; auxiliary fan\n")
         setFan(sb, fanFor(i, base))
@@ -211,7 +229,13 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             setAccel(sb, accelFor(p.feature, i))
             val boost = (p.feature == Feature.OVERHANG_WALL || p.feature == Feature.BRIDGE) && i >= v.noFanFirstLayers
             if (boost && v.overhangFan > layerFan) setFan(sb, v.overhangFan) else if (fan != layerFan) setFan(sb, layerFan)
-            val sp = max(speed(p.feature, i, p.width, h) * factor, if (factor < 1) 10.0 else 5.0)
+            val pa = p.pressureAdvance ?: plan?.pressureAdvanceAt?.invoke(sx, sy, layerTop)
+            if (pa != null && (pressureAdvance.isNaN() || abs(pa - pressureAdvance) > 1e-9)) {
+                sb.append("SET_PRESSURE_ADVANCE ADVANCE=").append(num(pa, 4)).append('\n')
+                pressureAdvance = pa
+            }
+            val forced = p.speed ?: if (i > 0) plan?.speedAt?.invoke(sx, sy, layerTop) else null
+            val sp = forced?.coerceIn(5.0, K2Pro.MAX_SPEED.toDouble()) ?: max(speed(p.feature, i, p.width, h) * factor, if (factor < 1) 10.0 else 5.0)
             extrude(sb, p, h, sp, layerTop)
             time += pathTime(p, sp, accelFor(p.feature, i))
         }
@@ -238,6 +262,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     private fun extrude(sb: StringBuilder, p: ExtrusionPath, h: Double, sp: Double, layerTop: Double) {
         val perMm = area(p.width, h) * flowFor(p.feature) / filamentArea
+        val flowAt = plan?.flowAt
         val n = p.xy.size / 2
         var total = 0.0
         if (p.spiral) for (k in 1 until n) total += hypot(p.xy[2 * k] - p.xy[2 * k - 2], p.xy[2 * k + 1] - p.xy[2 * k - 1])
@@ -248,7 +273,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             val nx = p.xy[2 * k]; val ny = p.xy[2 * k + 1]
             val len = hypot(nx - x, ny - y)
             if (len < 1e-4) continue
-            val e = len * perMm
+            val e = len * perMm * (flowAt?.invoke((x + nx) / 2, (y + ny) / 2) ?: 1.0)
             sb.append("G1 X").append(num(nx, 3)).append(" Y").append(num(ny, 3))
             if (p.spiral && total > 0) {
                 run += len
@@ -266,14 +291,15 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
     }
 
     private fun retract(sb: StringBuilder) {
-        if (retracted || v.retractLength <= 0) return
-        sb.append("G1 E-").append(num(v.retractLength, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+        if (retracted || retractLen <= 0) return
+        sb.append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
         retracted = true
+        retractedBy = retractLen
     }
 
     private fun unretractIfNeeded(sb: StringBuilder) {
         if (!retracted) return
-        sb.append("G1 E").append(num(v.retractLength, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+        sb.append("G1 E").append(num(retractedBy, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
         retracted = false
     }
 
@@ -356,7 +382,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     fun footer(st: SliceStats): String = buildString {
         append(";TYPE:Custom\n")
-        if (!retracted && v.retractLength > 0) append("G1 E-").append(num(v.retractLength, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+        if (!retracted && retractLen > 0) append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
         append("M106 S0\n")
         append("END_PRINT\n")
         append("; filament used [mm] = ").append(num(st.filamentMm, 2)).append('\n')

@@ -314,6 +314,24 @@ data class SliceSettings(
     val surface: SurfaceOptions = SurfaceOptions(),
     val tune: TuneOptions = TuneOptions(),
     val appVersion: String = "",
+    /** Uji kalibrasi: nilai yang berubah selama cetakan (null = cetakan biasa). */
+    val calibration: CalibrationPlan? = null,
+)
+
+/**
+ * Nilai yang berubah selama satu cetakan uji kalibrasi (menara suhu, flow per petak, PA per tinggi, dst.).
+ * [z] = tinggi atas layer di atas plat (mm); [x]/[y] = titik awal jalur. Fungsi null = nilai profil.
+ */
+class CalibrationPlan(
+    val temperatureAt: ((z: Double) -> Int)? = null,
+    val pressureAdvanceAt: ((x: Double, y: Double, z: Double) -> Double)? = null,
+    val retractionAt: ((z: Double) -> Double)? = null,
+    /** Kecepatan semua garis (mm/s) mulai layer kedua; perlambatan waktu-layer diabaikan agar ujinya bermakna. */
+    val speedAt: ((x: Double, y: Double, z: Double) -> Double)? = null,
+    /** Pengali flow per titik (1.0 = profil). */
+    val flowAt: ((x: Double, y: Double) -> Double)? = null,
+    /** Baris tambahan di header G-code. */
+    val header: List<String> = emptyList(),
 )
 
 /** Satu jalur ekstrusi: titik xy berurutan (mm). */
@@ -323,7 +341,14 @@ class ExtrusionPath(
     val width: Double,
     /** Z naik bertahap sepanjang jalur (mode vas). */
     val spiral: Boolean = false,
+    /** Kecepatan tetap (mm/s) untuk jalur ini, mis. garis uji PA; null = dihitung dari profil. */
+    val speed: Double? = null,
+    /** Pressure advance untuk jalur ini (uji PA garis); null = profil/rencana kalibrasi. */
+    val pressureAdvance: Double? = null,
 )
+
+/** Satu layer jalur yang sudah jadi (untuk G-code yang tidak berasal dari mesh). */
+class PathLayer(val z: Double, val h: Double, val paths: List<ExtrusionPath>)
 
 data class SliceStats(
     val layers: Int,

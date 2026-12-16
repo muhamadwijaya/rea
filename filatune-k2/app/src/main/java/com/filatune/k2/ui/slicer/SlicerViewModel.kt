@@ -56,6 +56,8 @@ import com.filatune.k2.backend.slicer.ImpactInput
 import com.filatune.k2.backend.slicer.bottomShellCount
 import com.filatune.k2.backend.slicer.topShellCount
 import com.filatune.k2.ui.settings.UserTemps
+import com.filatune.k2.ui.settings.UserCalibration
+import com.filatune.k2.backend.model.CalibrationValues
 import com.filatune.k2.ui.viewer.BuildGeometry
 import com.filatune.k2.ui.viewer.Geometry
 import com.filatune.k2.ui.viewer.MeshGeometry
@@ -125,6 +127,7 @@ enum class PreviewMode(val label: String) {
 class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         UserTemps.attach(app)
+        UserCalibration.attach(app)
     }
 
     var filamentId by mutableStateOf("hyper-pla")
@@ -308,26 +311,28 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
     /** Suhu kustom pengguna untuk filamen terpilih (kosong = preset). */
     val temps: TempOverride get() = UserTemps.of(filamentId)
+    /** Hasil kalibrasi yang diterapkan untuk filamen terpilih (kosong = profil apa adanya). */
+    val calibration: CalibrationValues get() = UserCalibration.of(filamentId)
     /** Profil filamen tanpa penyesuaian pengguna (untuk "nilai profil" di samping pengaturan). */
     val baseProfile: ProfileResult get() = ProfileEngine.compute(filament, nozzle, option, temps)
 
-    /** Profil filamen + penyesuaian pengguna ([tune]); inilah nilai yang dipakai slicer. */
+    /** Profil filamen + penyesuaian pengguna ([tune]) + hasil kalibrasi; inilah nilai yang dipakai slicer. */
     val profile: ProfileResult
         get() = when (val p = baseProfile) {
-            is ProfileResult.Ready -> p.copy(values = tune.applyTo(p.values))
+            is ProfileResult.Ready -> p.copy(values = calibration.applyTo(tune.applyTo(p.values)))
             else -> p
         }
 
     /** Profil yang dipakai slicer untuk parameter [p] (dipakai untuk ringkasan riwayat hasil lama). */
     private fun profileFor(p: SliceParams): ProfileResult =
         when (val r = ProfileEngine.compute(FilamentCatalog.byId(p.filamentId) ?: FilamentCatalog.all.first(), p.nozzle, p.option, p.temps)) {
-            is ProfileResult.Ready -> r.copy(values = p.tune.applyTo(r.values))
+            is ProfileResult.Ready -> r.copy(values = p.calibration.applyTo(p.tune.applyTo(r.values)))
             else -> r
         }
 
     /** Semua pilihan saat ini (tanpa model) — disimpan di riwayat & bisa diterapkan kembali. */
     val params: SliceParams
-        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation)
+        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration)
 
     val key: SliceKey get() = SliceKey(model, params)
 
@@ -342,6 +347,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         nozzle = p.nozzle
         option = p.option
         UserTemps.set(p.filamentId, p.temps)
+        // Riwayat lama tanpa data kalibrasi tidak menghapus kalibrasi yang sudah diterapkan.
+        if (!p.calibration.isEmpty) UserCalibration.set(p.filamentId, p.calibration)
         support = p.support
         brim = p.brim
         infillOverride = p.infill

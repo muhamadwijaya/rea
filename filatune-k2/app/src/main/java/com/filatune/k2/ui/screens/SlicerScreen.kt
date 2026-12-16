@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
@@ -159,6 +160,7 @@ fun SlicerScreen(
     history: HistoryViewModel,
     onOpenPrinter: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenCalibration: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri) }
@@ -193,6 +195,15 @@ fun SlicerScreen(
                 Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text(if (history.entries.isEmpty()) "Riwayat cetak" else "Riwayat cetak (${history.entries.size})")
+            }
+            OutlinedButton(onClick = onOpenCalibration, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Build, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Kalibrasi (opsional)")
+            }
+            val cal = vm.calibration
+            if (!cal.isEmpty) {
+                Text("Hasil kalibrasi dipakai: ${cal.summary}", color = Mint, fontSize = 12.sp)
             }
         }
         item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }) }
