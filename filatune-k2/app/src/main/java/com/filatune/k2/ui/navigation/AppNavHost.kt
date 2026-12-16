@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +81,9 @@ private sealed interface TabIcon {
     data class Drawable(val id: Int) : TabIcon
 }
 
+private const val UI_PREFS = "ui_session"
+private const val LAST_TAB = "last_tab"
+
 private data class Tab(val route: String, val label: String, val icon: TabIcon)
 
 /** Urutan tab: Printer di samping Slicer, 3D Models di kiri Panduan, Panduan paling kanan. */
@@ -108,6 +116,21 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+
+    // Tab terakhir disimpan; aplikasi yang dibuka lagi kembali ke tab itu (sekali per activity baru).
+    val context = LocalContext.current
+    val uiPrefs = remember { context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE) }
+    var tabRestored by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!tabRestored) {
+            tabRestored = true
+            val last = uiPrefs.getString(LAST_TAB, null)
+            if (incoming == null && last != null && last != Routes.HOME && tabs.any { it.route == last }) openTab(last)
+        }
+    }
+    LaunchedEffect(currentTab) {
+        currentTab?.let { uiPrefs.edit().putString(LAST_TAB, it.route).apply() }
     }
 
     // File model yang dibuka dari aplikasi lain (mis. unduhan Chrome) → Slicer.

@@ -38,6 +38,13 @@ import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.SliceParams
 import com.filatune.k2.backend.history.HistorySummary
+import com.filatune.k2.backend.history.SlicerSession
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONObject
 import com.filatune.k2.ui.history.HistoryDraft
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.SliceProgress
@@ -157,8 +164,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     var model by mutableStateOf<LoadedModel?>(null)
         private set
-    var loadingModel by mutableStateOf(false)
-        private set
+    /** Jumlah pembacaan model yang sedang berjalan (file, unduhan, atau pemulihan sesi). */
+    private var activeLoads by mutableIntStateOf(0)
+    val loadingModel: Boolean get() = activeLoads > 0
     var modelError by mutableStateOf<String?>(null)
         private set
     var job by mutableStateOf<SliceJob>(SliceJob.Idle)
@@ -185,6 +193,116 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         sliceJob?.cancel()
         slicerDispatcher.close()
+    }
+
+    // ---------------------------------------------------------------- sesi tersimpan
+
+    private val session = SlicerSession(File(app.filesDir, "slicer-session"))
+    /** Semua baca/tulis sesi berurutan di satu jalur IO. */
+    private val sessionIo = Dispatchers.IO.limitedParallelism(1)
+    /** Mesh yang sudah tersimpan di file sesi (hanya diakses di [sessionIo]); mesh sama tidak ditulis ulang. */
+    private var sessionMesh: Pair<Mesh, SlicerSession.ModelRef>? = null
+
+    /** Keadaan yang disimpan: semua parameter, model, apakah hasil slice masih berlaku, dan pilihan tampilan. */
+    private data class SessionState(
+        val params: SliceParams,
+        val model: LoadedModel?,
+        val sliced: Boolean,
+        val previewMode: PreviewMode,
+        val showOverhang: Boolean,
+        val simGhost: Boolean,
+        val simSpeed: Int,
+    )
+
+    init {
+        // Pulihkan sesi terakhir dulu, baru mulai menyimpan (agar state default tidak menimpa sesi lama).
+        viewModelScope.launch {
+            restoreSession()
+            snapshotFlow {
+                val j = job
+                SessionState(
+                    params = params,
+                    model = model,
+                    sliced = j is SliceJob.Running || (j is SliceJob.Done && j.key == key),
+                    previewMode = previewMode,
+                    showOverhang = showOverhang,
+                    simGhost = simGhost,
+                    simSpeed = sim.speed,
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { s ->
+                    delay(SESSION_SAVE_DELAY_MS)
+                    withContext(sessionIo + NonCancellable) { persist(s) }
+                }
+        }
+    }
+
+    private suspend fun restoreSession() {
+        val saved = withContext(sessionIo) { session.read() } ?: return
+        val p = saved.params
+        // Suhu kustom sudah tersimpan sendiri di UserTemps; nilai sesi tidak menimpanya.
+        if (FilamentCatalog.byId(p.filamentId) != null) filamentId = p.filamentId
+        nozzle = p.nozzle
+        option = p.option
+        support = p.support
+        brim = p.brim
+        infillOverride = p.infill
+        infillPercent = p.infillPercent
+        surface = p.surface
+        tune = p.tune
+        val v = saved.view
+        previewMode = PreviewMode.entries.firstOrNull { it.name == v.optString("previewMode") } ?: previewMode
+        showOverhang = v.optBoolean("showOverhang", showOverhang)
+        simGhost = v.optBoolean("simGhost", simGhost)
+        sim.chooseSpeed(v.optInt("simSpeed", sim.speed).coerceIn(1, 500))
+        val ref = saved.model ?: return
+        if (model != null) return
+        activeLoads++
+        try {
+            val loaded = withContext(sessionIo) {
+                val mesh = session.readMesh(ref)
+                sessionMesh = mesh to ref
+                LoadedModel(mesh, ref.source, Geometry.mesh(mesh))
+            }
+            // Pengguna sudah membuka model lain selama pemulihan: model itu yang dipakai.
+            if (model == null) {
+                model = loaded
+                scalePercent = p.scalePercent
+                orientation = p.orientation
+                if (saved.sliced) slice()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            modelError = "Model sesi terakhir tidak bisa dibuka: memori ponsel tidak cukup."
+        } catch (e: Exception) {
+            modelError = "Model sesi terakhir tidak bisa dibuka (${e.message ?: e.javaClass.simpleName})."
+        } finally {
+            activeLoads--
+        }
+    }
+
+    private fun persist(s: SessionState) {
+        try {
+            val m = s.model
+            val ref = when {
+                m == null -> null.also { sessionMesh = null }
+                sessionMesh?.first === m.mesh -> sessionMesh!!.second.let {
+                    if (it.source == m.source) it else SlicerSession.ModelRef(it.file, it.meshName, m.source)
+                }
+                else -> session.writeMesh(m.mesh, m.source).also { sessionMesh = m.mesh to it }
+            }
+            val view = JSONObject()
+                .put("previewMode", s.previewMode.name)
+                .put("showOverhang", s.showOverhang)
+                .put("simGhost", s.simGhost)
+                .put("simSpeed", s.simSpeed)
+            session.write(s.params, ref, s.sliced, view)
+        } catch (e: Exception) {
+            // Penyimpanan penuh/gagal: dicoba lagi pada perubahan berikutnya.
+        } catch (e: OutOfMemoryError) {
+        }
     }
 
     val filament: Filament get() = FilamentCatalog.byId(filamentId) ?: FilamentCatalog.all.first()
@@ -354,7 +472,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun load(read: suspend () -> Pair<String, ByteArray>) {
-        loadingModel = true
+        activeLoads++
         modelError = null
         archiveChoices = null
         viewModelScope.launch {
@@ -386,7 +504,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 modelError = "Gagal membaca file: ${e.message ?: e.javaClass.simpleName}"
             } finally {
-                loadingModel = false
+                activeLoads--
             }
         }
     }
@@ -554,6 +672,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_FILE_BYTES = 150L shl 20
     }
 }
+
+/** Jeda setelah perubahan terakhir sebelum sesi slicer ditulis (menggeser slider tidak menulis tiap langkah). */
+private const val SESSION_SAVE_DELAY_MS = 400L
 
 /** Nice thread slicer: di bawah UI (0) & render, tetap di grup CPU depan. */
 private const val SLICER_NICE = 4
