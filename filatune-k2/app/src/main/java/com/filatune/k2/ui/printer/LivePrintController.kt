@@ -68,6 +68,8 @@ class LivePrintController(
     private val status: StateFlow<PrinterStatus>,
     private val motion: StateFlow<MotionSample?>,
     private val link: () -> PrinterLink?,
+    /** G-code yang tersimpan di aplikasi untuk nama file di printer (mis. dari riwayat cetak), bila ada. */
+    private val local: (name: String) -> File? = { null },
 ) {
     var source by mutableStateOf<LiveSource>(LiveSource.Idle)
         private set
@@ -182,6 +184,27 @@ class LivePrintController(
             val file = cached(name)
             if (file.isFile) {
                 load(name, file)
+                return@launch
+            }
+            // Aplikasi dibuka ulang & cache tidak ada: pakai G-code dari riwayat cetak (disalin, riwayat tidak diubah).
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    local(name)?.takeIf { it.isFile }?.let { src ->
+                        dir.mkdirs()
+                        val tmp = File(dir, file.name + ".part")
+                        try {
+                            src.copyTo(tmp, overwrite = true)
+                            if (!tmp.renameTo(file)) null else file.also { prune(keep = it) }
+                        } finally {
+                            if (tmp.exists()) tmp.delete()
+                        }
+                    }
+                } catch (e: IOException) {
+                    null
+                }
+            }
+            if (saved != null) {
+                load(name, saved)
                 return@launch
             }
             val l = link()

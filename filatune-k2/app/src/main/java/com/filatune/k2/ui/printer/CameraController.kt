@@ -38,8 +38,18 @@ class CameraController(
 ) {
     var mode by mutableStateOf(CameraMode.decode(prefs.cameraMode))
         private set
-    var state by mutableStateOf<CameraState>(CameraState.Off)
-        private set
+    private var current by mutableStateOf<CameraState>(CameraState.Off)
+    var state: CameraState
+        get() = current
+        private set(value) {
+            current = value
+            // Stream video milik sesi lama dilepas begitu sesi berganti / kamera mati.
+            val s = stream
+            if (s != null && (value as? CameraState.Live)?.session != s.session) {
+                stream = null
+                s.release()
+            }
+        }
     /** Keterangan tampilan aktif, mis. "1280×720 · 15 fps". */
     var detail by mutableStateOf<String?>(null)
     var fullscreen by mutableStateOf(false)
@@ -58,6 +68,54 @@ class CameraController(
     private var lastHost = ""
     private var reconnects = 0
     private var manuallyStopped = false
+    /** Video sesi Live saat ini; dibuat saat pertama kali ditampilkan, lalu tetap hidup walau tidak terlihat. */
+    private var stream: CameraStream? = null
+    private var backgroundJob: Job? = null
+    private var releasedInBackground = false
+
+    /** Stream untuk sesi [live] (dibuat sekali per sesi; tampilan hanya memasang/melepasnya). */
+    internal fun streamFor(live: CameraState.Live): CameraStream? {
+        if ((state as? CameraState.Live)?.session != live.session) return null
+        stream?.let { if (it.session == live.session) return it }
+        val s = when (val e = live.endpoint) {
+            is CameraEndpoint.WebRtc -> WebRtcStream(e, this, live.session, scope)
+            is CameraEndpoint.Mjpeg -> MjpegStream(e, this, live.session, scope)
+        }
+        stream = s
+        return s
+    }
+
+    /**
+     * Aplikasi terlihat / ke latar belakang. Video tetap tersambung saat di latar sebentar (pindah aplikasi),
+     * dan baru dilepas setelah [BACKGROUND_KEEP_MS] agar baterai & data tidak terkuras; kembali ke aplikasi
+     * setelahnya menyambung ulang otomatis.
+     */
+    fun onAppVisible(visible: Boolean) {
+        if (!visible) {
+            if (backgroundJob?.isActive == true) return
+            backgroundJob = scope.launch {
+                delay(BACKGROUND_KEEP_MS)
+                val s = stream ?: return@launch
+                stream = null
+                s.release()
+                releasedInBackground = true
+            }
+        } else {
+            backgroundJob?.cancel()
+            backgroundJob = null
+            if (releasedInBackground) {
+                releasedInBackground = false
+                val live = state as? CameraState.Live ?: return
+                detail = null
+                state = CameraState.Live(live.endpoint, ++session)
+            }
+        }
+    }
+
+    /** Activity ditutup (mis. layar diputar): video tetap jalan, hanya referensi ke activity lama dilepas. */
+    fun onActivityGone(app: android.content.Context) {
+        stream?.detachActivity(app)
+    }
 
     fun chooseMode(m: CameraMode, host: String) {
         if (m == mode) return
@@ -181,5 +239,7 @@ class CameraController(
 
     companion object {
         const val MAX_RECONNECTS = 3
+        /** Lama video dipertahankan saat aplikasi di latar belakang. */
+        const val BACKGROUND_KEEP_MS = 3 * 60_000L
     }
 }

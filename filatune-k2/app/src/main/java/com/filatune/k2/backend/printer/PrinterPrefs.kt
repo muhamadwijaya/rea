@@ -20,6 +20,14 @@ class PrinterPrefs(context: Context) {
         get() = FilamentSource.decode(sp.getString("source", null))
         set(value) = sp.edit().putString("source", value.encode()).remove("cfsSlot").apply()
 
+    /**
+     * Sambung otomatis ke [host] saat aplikasi dibuka (benar setelah pengguna menekan Hubungkan,
+     * salah setelah menekan Putuskan).
+     */
+    var autoConnect: Boolean
+        get() = sp.getBoolean("autoConnect", true)
+        set(value) = sp.edit().putBoolean("autoConnect", value).apply()
+
     /** Mode kamera terakhir yang berhasil (lihat CameraMode); null = coba otomatis. */
     var cameraMode: String?
         get() = sp.getString("cameraMode", null)

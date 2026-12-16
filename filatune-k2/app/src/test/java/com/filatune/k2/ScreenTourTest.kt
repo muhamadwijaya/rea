@@ -79,6 +79,8 @@ import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.ui.printer.LiveSource
 import com.filatune.k2.ui.printer.PrinterViewModel
 import org.junit.Assert.assertEquals
+import com.filatune.k2.ui.printer.CameraState
+import androidx.compose.material3.Text
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -421,7 +423,8 @@ class ScreenTourTest {
         waitFor("FilaTune K2")
         val frames = Buffer()
         val boundary = "boundarydonotcross"
-        for (i in 0 until 40) {
+        for (n in 0 until 120) {
+            val i = n % 40
             val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
             Canvas(bmp).apply {
                 drawColor(android.graphics.Color.rgb(18, 24, 32))
@@ -446,7 +449,7 @@ class ScreenTourTest {
                 "/?action=stream" -> MockResponse()
                     .setHeader("Content-Type", "multipart/x-mixed-replace;boundary=$boundary")
                     .setBody(frames.clone())
-                    .throttleBody(frames.size / 40, 120, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .throttleBody(frames.size / 120, 120, java.util.concurrent.TimeUnit.MILLISECONDS)
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -476,6 +479,29 @@ class ScreenTourTest {
         }
         rule.waitForIdle()
         shot("33-kamera-mjpeg")
+
+        // Panel kamera tidak terlihat (pindah tab / digulir) lalu dibuka lagi: video tidak disambung ulang.
+        val live = cam.state as CameraState.Live
+        val streamRequests = server.requestCount
+        rule.runOnUiThread { rule.activity.setContent { FilaTuneTheme { Text("Tab lain") } } }
+        waitFor("Tab lain")
+        repeat(10) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(50)
+        }
+        assertEquals(live, cam.state)
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                FilaTuneTheme {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                        CameraPanel(cam, "127.0.0.1")
+                    }
+                }
+            }
+        }
+        rule.waitUntil(timeoutMillis = 10_000) { rule.onAllNodesWithContentDescription("Video kamera printer").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("sesi kamera sama (tidak menyambung ulang)", live, cam.state)
+        assertEquals("tidak ada permintaan stream baru", streamRequests, server.requestCount)
         rule.runOnUiThread { cam.stop() }
         scope.cancel()
         server.shutdown()

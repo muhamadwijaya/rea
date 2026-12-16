@@ -105,6 +105,10 @@ fun PrinterLanPanel(vm: PrinterViewModel) {
                 }
             }
         }
+        vm.autoNote?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = TextMid, fontSize = 12.sp)
+        }
         vm.error?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, color = Coral, style = MaterialTheme.typography.bodySmall)

@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,6 +120,13 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         launchSingleTop = true
         restoreState = true
     }
+
+    // Printer & kamera tahu kapan aplikasi terlihat: video tetap tersambung saat panel tidak terlihat atau
+    // aplikasi sebentar di latar, dan sambung otomatis tidak berjalan terus di latar.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { printerVm.onAppVisible(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { printerVm.onAppVisible(false) }
+    val appContext = LocalContext.current.applicationContext
+    DisposableEffect(printerVm) { onDispose { printerVm.camera.onActivityGone(appContext) } }
 
     // Tab terakhir disimpan; aplikasi yang dibuka lagi kembali ke tab itu (sekali per activity baru).
     val context = LocalContext.current

@@ -20,6 +20,10 @@ import com.filatune.k2.backend.printer.PrinterLinks
 import com.filatune.k2.backend.printer.PrinterPrefs
 import com.filatune.k2.backend.printer.PrinterProtocol
 import com.filatune.k2.backend.printer.PrinterStatus
+import com.filatune.k2.backend.printer.remoteGcodeName
+import com.filatune.k2.backend.history.PrintHistory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -88,8 +92,29 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { it?.motion ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** Tampilan cetak live 3D (jalur + printhead mengikuti printer). */
-    val live = LivePrintController(viewModelScope, File(app.cacheDir, "live-gcode"), status, motion) { linkFlow.value }
+    private val history = PrintHistory(File(app.filesDir, "history"))
+
+    /**
+     * Tampilan cetak live 3D (jalur + printhead mengikuti printer). G-code disimpan di penyimpanan aplikasi
+     * (bukan cache) agar cetakan yang sedang berjalan langsung tampil lagi setelah aplikasi dibuka ulang.
+     */
+    val live = LivePrintController(
+        viewModelScope,
+        File(app.filesDir, "live-gcode"),
+        status,
+        motion,
+        link = { linkFlow.value },
+        local = { name ->
+            val want = remoteGcodeName(name).lowercase()
+            history.findGcode { remoteGcodeName(it).lowercase() == want }
+        },
+    )
+
+    /** Keterangan sambung otomatis saat aplikasi dibuka (null = tidak sedang mencoba). */
+    var autoNote by mutableStateOf<String?>(null)
+        private set
+    private var autoJob: Job? = null
+    private var appVisible = true
 
     init {
         // Printer tersambung → kamera langsung dinyalakan (bisa dimatikan di panel kamera).
@@ -98,6 +123,52 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
                 val l = linkFlow.value
                 if (connected && l != null) camera.onPrinterConnected(l.host)
             }
+        }
+        // Printer terakhir disambung lagi otomatis: status, live 3D, dan kamera langsung tersedia.
+        if (prefs.autoConnect && hostValid) startAutoConnect()
+    }
+
+    /** Aplikasi terlihat / ke latar belakang (dari activity). */
+    fun onAppVisible(visible: Boolean) {
+        appVisible = visible
+        camera.onAppVisible(visible)
+        if (!visible) {
+            // Tidak mencoba menyambung terus-menerus di latar belakang.
+            if (linkFlow.value == null) {
+                autoJob?.cancel()
+                autoNote = null
+            }
+        } else if (prefs.autoConnect && hostValid && linkFlow.value == null && autoJob?.isActive != true && !connecting) {
+            startAutoConnect()
+        }
+    }
+
+    private fun startAutoConnect() {
+        autoJob?.cancel()
+        autoJob = viewModelScope.launch {
+            var wait = AUTO_RETRY_FIRST_MS
+            while (isActive && appVisible) {
+                val h = host.trim()
+                if (HostInput.parse(h) == null) break
+                if (connecting) {
+                    delay(1_000)
+                    continue
+                }
+                autoNote = "Menyambung otomatis ke $h…"
+                connecting = true
+                try {
+                    ensureConnected(h)
+                    error = null
+                    break
+                } catch (e: PrinterException) {
+                    autoNote = "Printer di $h belum menjawab. Mencoba lagi dalam ${wait / 1000} detik…"
+                } finally {
+                    connecting = false
+                }
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(AUTO_RETRY_MAX_MS)
+            }
+            autoNote = null
         }
     }
 
@@ -139,6 +210,9 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.host = h
         prefs.protocol = protocolChoice
+        prefs.autoConnect = true
+        autoJob?.cancel()
+        autoNote = null
         connecting = true
         error = null
         viewModelScope.launch {
@@ -173,7 +247,15 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         return l
     }
 
+    /** Diputus pengguna: aplikasi tidak lagi menyambung otomatis saat dibuka. */
     fun disconnect() {
+        prefs.autoConnect = false
+        drop()
+    }
+
+    private fun drop() {
+        autoJob?.cancel()
+        autoNote = null
         transferJob?.cancel()
         linkFlow.value?.close()
         linkFlow.value = null
@@ -185,7 +267,7 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         if (p == protocolChoice) return
         protocolChoice = p
         prefs.protocol = p
-        disconnect()
+        drop()
     }
 
     /**
@@ -270,5 +352,10 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         camera.stop()
         linkFlow.value?.close()
+    }
+
+    private companion object {
+        const val AUTO_RETRY_FIRST_MS = 5_000L
+        const val AUTO_RETRY_MAX_MS = 60_000L
     }
 }

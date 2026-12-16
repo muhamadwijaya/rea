@@ -110,6 +110,10 @@ class PrintHistory(private val root: File) {
 
     fun get(id: String): HistoryEntry? = read(File(root, id))
 
+    /** G-code tersimpan terbaru yang nama filenya cocok dengan [matches] (mis. file yang sedang dicetak printer). */
+    fun findGcode(matches: (gcodeName: String) -> Boolean): File? =
+        list().firstOrNull { matches(it.gcodeName) && it.gcodeFile.isFile }?.gcodeFile
+
     /** Tandai entri sudah dicetak (mis. disimpan dulu lalu dikirim ulang). */
     fun markPrinted(id: String) {
         val f = File(File(root, id), ENTRY)
