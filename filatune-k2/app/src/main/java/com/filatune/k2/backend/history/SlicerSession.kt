@@ -16,8 +16,21 @@ import org.json.JSONObject
  * harus berurutan (satu thread/dispatcher).
  */
 class SlicerSession(private val dir: File) {
-    /** File model sesi; [meshName] menjadi nama file G-code, [source] label yang ditampilkan. */
-    class ModelRef(val file: String, val meshName: String, val source: String)
+    /**
+     * File model sesi; [meshName] menjadi nama file G-code, [source] label yang ditampilkan. [sourceTriangles],
+     * [deviation] & [meanError]: ukuran file asli, batas & rata-rata pergeseran titik bila model disederhanakan
+     * otomatis saat dibuka (0/null = utuh).
+     */
+    class ModelRef(
+        val file: String,
+        val meshName: String,
+        val source: String,
+        val sourceTriangles: Long = 0,
+        val deviation: Double? = null,
+        val meanError: Double? = null,
+    ) {
+        fun withSource(source: String) = ModelRef(file, meshName, source, sourceTriangles, deviation, meanError)
+    }
 
     class Saved(val params: SliceParams, val model: ModelRef?, val sliced: Boolean, val view: JSONObject)
 
@@ -34,7 +47,14 @@ class SlicerSession(private val dir: File) {
                 null
             } else {
                 val model = j.optJSONObject("model")?.let {
-                    ModelRef(it.getString("file"), it.optString("meshName", "model"), it.optString("source", ""))
+                    ModelRef(
+                        it.getString("file"),
+                        it.optString("meshName", "model"),
+                        it.optString("source", ""),
+                        it.optLong("sourceTriangles", 0),
+                        it.optDouble("deviation").takeIf { d -> d.isFinite() && d > 0 },
+                        it.optDouble("meanError").takeIf { d -> d.isFinite() && d >= 0 },
+                    )
                 }?.takeIf { isModelFile(it.file) && File(dir, it.file).isFile }
                 Saved(
                     params = PrintHistory.decodeParams(j.getJSONObject("params")),
@@ -48,10 +68,10 @@ class SlicerSession(private val dir: File) {
         null
     }
 
-    fun readMesh(m: ModelRef): Mesh = MeshReader.read("${m.meshName}.stl", File(dir, m.file).readBytes())
+    fun readMesh(m: ModelRef): Mesh = MeshReader.read(File(dir, m.file), "${m.meshName}.stl").mesh
 
     /** Tulis [mesh] ke file model baru. File lama dihapus oleh [write] berikutnya yang tidak lagi menunjuknya. */
-    fun writeMesh(mesh: Mesh, source: String): ModelRef {
+    fun writeMesh(mesh: Mesh, source: String, sourceTriangles: Long = 0, deviation: Double? = null, meanError: Double? = null): ModelRef {
         dir.mkdirs()
         val name = "model-${System.currentTimeMillis()}-${counter++}.stl"
         val tmp = File(dir, "$name.tmp")
@@ -61,7 +81,7 @@ class SlicerSession(private val dir: File) {
         } finally {
             tmp.delete()
         }
-        return ModelRef(name, mesh.name, source)
+        return ModelRef(name, mesh.name, source, sourceTriangles, deviation, meanError)
     }
 
     /** Simpan state sesi (ditulis ke file sementara lalu diganti sekaligus) dan buang file model yang tidak dipakai. */
@@ -72,7 +92,13 @@ class SlicerSession(private val dir: File) {
             .put("params", PrintHistory.encode(params))
             .put("sliced", sliced && model != null)
             .put("view", view)
-        model?.let { j.put("model", JSONObject().put("file", it.file).put("meshName", it.meshName).put("source", it.source)) }
+        model?.let {
+            val m = JSONObject().put("file", it.file).put("meshName", it.meshName).put("source", it.source)
+            if (it.sourceTriangles > 0) m.put("sourceTriangles", it.sourceTriangles)
+            it.deviation?.let { d -> m.put("deviation", d) }
+            it.meanError?.let { d -> m.put("meanError", d) }
+            j.put("model", m)
+        }
         val tmp = File(dir, "$STATE.tmp")
         tmp.writeText(j.toString())
         if (!tmp.renameTo(File(dir, STATE))) {

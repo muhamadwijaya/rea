@@ -1,6 +1,8 @@
 package com.filatune.k2.ui.slicer
 
+import com.filatune.k2.backend.slicer.LoadPhase
 import com.filatune.k2.backend.slicer.ModelArchive
+import com.filatune.k2.backend.slicer.ModelFormat
 import android.app.Application
 import android.net.Uri
 import android.os.Process
@@ -66,17 +68,57 @@ import com.filatune.k2.ui.viewer.ToolpathGeometry
 import com.filatune.k2.ui.live.PrintSimulation
 import com.filatune.k2.ui.viewer.ViewerController
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Model yang sudah dibaca (belum diskalakan/diletakkan) + data GPU-nya, disiapkan sekali di thread latar. */
-class LoadedModel(val mesh: Mesh, val source: String, val geometry: MeshGeometry)
+/**
+ * Model yang sudah dibaca (belum diskalakan/diletakkan) + data GPU-nya, disiapkan sekali di thread latar.
+ * [sourceTriangles] = segitiga di file asli; [deviation] = batas pergeseran titik (mm) bila model yang terlalu
+ * detail untuk memori ponsel disederhanakan otomatis saat dibaca, null bila mesh utuh; [meanError] = jarak rata-rata
+ * titik baru ke permukaan asli (mm).
+ */
+class LoadedModel(
+    val mesh: Mesh,
+    val source: String,
+    val geometry: MeshGeometry,
+    val sourceTriangles: Long = mesh.triangleCount.toLong(),
+    val deviation: Double? = null,
+    val meanError: Double? = null,
+) {
+    val simplified: Boolean get() = deviation != null
+}
+
+/** Tahap membuka model (ditampilkan di bawah tombol Buka file). */
+enum class ModelLoadStage(val label: String) {
+    COPY("Menyalin file"),
+    EXTRACT("Mengekstrak dari arsip"),
+    READ("Membaca model"),
+    SIMPLIFY("Menyederhanakan model besar"),
+    DISPLAY("Menyiapkan tampilan 3D"),
+}
+
+/** Progres membuka model; diperbarui dari thread latar lewat snapshot. [fraction] < 0 = belum diketahui. */
+class ModelLoadProgress {
+    var stage by mutableStateOf(ModelLoadStage.READ)
+    var fraction by mutableFloatStateOf(-1f)
+
+    internal fun set(stage: ModelLoadStage, fraction: Float) {
+        // Dari thread latar: tulis di snapshot sendiri lalu terapkan, seperti progres slicing.
+        Snapshot.withMutableSnapshot {
+            this.stage = stage
+            this.fraction = fraction
+        }
+    }
+}
 
 sealed interface SliceJob {
     data object Idle : SliceJob
@@ -196,6 +238,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         sliceJob?.cancel()
         slicerDispatcher.close()
+        pendingArchive?.delete()
     }
 
     // ---------------------------------------------------------------- sesi tersimpan
@@ -266,7 +309,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             val loaded = withContext(sessionIo) {
                 val mesh = session.readMesh(ref)
                 sessionMesh = mesh to ref
-                LoadedModel(mesh, ref.source, Geometry.mesh(mesh))
+                val source = if (ref.sourceTriangles > mesh.triangleCount) ref.sourceTriangles else mesh.triangleCount.toLong()
+                LoadedModel(mesh, ref.source, Geometry.mesh(mesh), source, ref.deviation, ref.meanError)
             }
             // Pengguna sudah membuka model lain selama pemulihan: model itu yang dipakai.
             if (model == null) {
@@ -291,10 +335,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             val m = s.model
             val ref = when {
                 m == null -> null.also { sessionMesh = null }
-                sessionMesh?.first === m.mesh -> sessionMesh!!.second.let {
-                    if (it.source == m.source) it else SlicerSession.ModelRef(it.file, it.meshName, m.source)
-                }
-                else -> session.writeMesh(m.mesh, m.source).also { sessionMesh = m.mesh to it }
+                sessionMesh?.first === m.mesh -> sessionMesh!!.second.let { if (it.source == m.source) it else it.withSource(m.source) }
+                else -> session.writeMesh(m.mesh, m.source, m.sourceTriangles, m.deviation, m.meanError).also { sessionMesh = m.mesh to it }
             }
             val view = JSONObject()
                 .put("previewMode", s.previewMode.name)
@@ -443,69 +485,144 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var archiveChoices by mutableStateOf<List<ModelArchive.Entry>?>(null)
         private set
 
+    /** Progres model yang sedang dibuka pengguna (null = tidak ada). */
+    var loadProgress by mutableStateOf<ModelLoadProgress?>(null)
+        private set
+
+    private var loadJob: Job? = null
+
+    /** Arsip yang isinya sedang ditawarkan di [archiveChoices]; dihapus setelah dipilih/dibatalkan. */
+    private var pendingArchive: File? = null
+
+    /**
+     * File sementara model yang sedang dibuka (salinan file pilihan, unduhan, isi arsip). Folder per proses;
+     * sisa dari proses sebelumnya (mis. aplikasi ditutup paksa saat membaca) dibersihkan di latar.
+     */
+    private val importRoot = File(app.cacheDir, "import")
+    private val importDir = File(importRoot, IMPORT_DIR)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            importRoot.listFiles()?.forEach { if (it != importDir) it.deleteRecursively() }
+        }
+    }
+
+    private fun importFile(name: String): File {
+        importDir.mkdirs()
+        val ext = name.substringAfterLast('.', "bin").lowercase().filter { it.isLetterOrDigit() }.take(8).ifEmpty { "bin" }
+        return File(importDir, "m${importCounter.incrementAndGet()}.$ext")
+    }
+
+    /** File dari pemilih file / aplikasi lain: disalin dulu ke penyimpanan aplikasi (tanpa batas ukuran). */
     fun loadFile(uri: Uri) {
         val ctx = getApplication<Application>()
-        load {
-            withContext(Dispatchers.IO) {
-                val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val size = c.getLong(1)
-                        if (size > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar (${size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB.")
-                        c.getString(0)
-                    } else null
-                } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.stl"
-                val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
+        startLoad { progress, temps ->
+            var size = -1L
+            val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    if (!c.isNull(1)) size = c.getLong(1)
+                    c.getString(0)
+                } else {
+                    null
+                }
+            } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.stl"
+            val dest = importFile(name).also { temps += it }
+            val free = importDir.usableSpace
+            if (size > 0 && free < size + SPARE_BYTES) throw MeshFormatException(ModelArchive.noSpace(size, free))
+            progress.set(ModelLoadStage.COPY, if (size > 0) 0f else -1f)
+            val worker = currentCoroutineContext()[Job]
+            (ctx.contentResolver.openInputStream(uri) ?: throw MeshFormatException("File tidak bisa dibuka.")).use { input ->
+                FileOutputStream(dest).use { out ->
                     val buf = ByteArray(256 * 1024)
-                    var total = 0L
+                    var done = 0L
+                    var shown = 0L
                     while (true) {
+                        worker?.ensureActive()
                         val n = input.read(buf)
                         if (n < 0) break
-                        total += n
-                        if (total > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar. Batas ${MAX_FILE_BYTES shr 20} MB.")
                         out.write(buf, 0, n)
-                    }
-                    out.toByteArray()
-                } ?: throw MeshFormatException("File tidak bisa dibuka.")
-                name to bytes
-            }
-        }
-    }
-
-    /** File model dari tab web (Desain 3D / 3D Models) atau unduhan: STL/3MF/OBJ, atau ZIP berisi model. */
-    fun loadBytes(name: String, bytes: ByteArray) {
-        if (bytes.size > MAX_FILE_BYTES) {
-            modelError = "File terlalu besar (${bytes.size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB."
-            return
-        }
-        load { name to bytes }
-    }
-
-    /** Pilih satu model dari arsip [archiveChoices]. */
-    fun chooseArchiveEntry(entry: ModelArchive.Entry?) {
-        archiveChoices = null
-        if (entry != null) load { entry.name to entry.bytes }
-    }
-
-    private fun load(read: suspend () -> Pair<String, ByteArray>) {
-        activeLoads++
-        modelError = null
-        archiveChoices = null
-        viewModelScope.launch {
-            try {
-                val (name, bytes) = read()
-                val entries = withContext(Dispatchers.Default) { ModelArchive.models(name, bytes) }
-                when {
-                    entries.isEmpty() -> throw MeshFormatException("Arsip \"$name\" tidak berisi file STL, 3MF, atau OBJ.")
-                    entries.size > 1 -> {
-                        archiveChoices = entries
-                        return@launch
+                        done += n
+                        if (size > 0 && done - shown > size / 100) {
+                            shown = done
+                            progress.set(ModelLoadStage.COPY, (done.toDouble() / size).toFloat().coerceIn(0f, 1f))
+                        }
                     }
                 }
-                val entry = entries.single()
+            }
+            name to dest
+        }
+    }
+
+    /**
+     * File model yang sudah diunduh ke penyimpanan aplikasi (tab Desain 3D / 3D Models): STL/3MF/OBJ, atau ZIP
+     * berisi model. [file] menjadi milik view model dan dihapus setelah dibaca.
+     */
+    fun loadDownloaded(name: String, file: File) {
+        startLoad { _, temps ->
+            val own = importFile(name)
+            val f = if (file.renameTo(own)) own else file
+            temps += f
+            name to f
+        }
+    }
+
+    /** Pilih satu model dari arsip [archiveChoices] (null = batal). */
+    fun chooseArchiveEntry(entry: ModelArchive.Entry?) {
+        archiveChoices = null
+        val archive = pendingArchive ?: return
+        pendingArchive = null
+        if (entry == null) {
+            viewModelScope.launch(Dispatchers.IO) { archive.delete() }
+            return
+        }
+        startLoad(entry) { _, temps ->
+            temps += archive
+            entry.name to archive
+        }
+    }
+
+    /**
+     * Buka model: [open] (di thread IO) menyiapkan file & namanya dan mencatat file sementara di `temps`, yang semuanya
+     * dihapus setelah selesai (kecuali arsip yang isinya masih ditawarkan). [chosen] = model yang sudah dipilih dari
+     * arsip itu. Pembacaan sebelumnya dibatalkan.
+     */
+    private fun startLoad(chosen: ModelArchive.Entry? = null, open: suspend (ModelLoadProgress, MutableList<File>) -> Pair<String, File>) {
+        loadJob?.cancel()
+        pendingArchive?.let { old -> viewModelScope.launch(Dispatchers.IO) { old.delete() } }
+        pendingArchive = null
+        archiveChoices = null
+        modelError = null
+        val progress = ModelLoadProgress()
+        loadProgress = progress
+        activeLoads++
+        loadJob = viewModelScope.launch {
+            val temps = ArrayList<File>()
+            var keep: File? = null
+            try {
+                val (name, file) = withContext(Dispatchers.IO) { open(progress, temps) }
+                val entry = chosen ?: run {
+                    val entries = withContext(Dispatchers.IO) { ModelArchive.models(file, name) }
+                    when {
+                        entries.isEmpty() -> throw MeshFormatException("Arsip \"$name\" tidak berisi file STL, 3MF, atau OBJ.")
+                        entries.size > 1 -> {
+                            keep = file
+                            pendingArchive = file
+                            archiveChoices = entries
+                            return@launch
+                        }
+                    }
+                    entries.single()
+                }
                 val loaded = withContext(Dispatchers.Default) {
-                    val mesh = MeshReader.read(entry.name, entry.bytes)
-                    LoadedModel(mesh, entry.name, Geometry.mesh(mesh))
+                    val worker = coroutineContext[Job]
+                    val src = if (entry.zipName == null) file else {
+                        progress.set(ModelLoadStage.EXTRACT, 0f)
+                        ModelArchive.extract(file, entry, importFile(entry.name).also { temps += it }) { f ->
+                            worker?.ensureActive()
+                            progress.set(ModelLoadStage.EXTRACT, f)
+                        }
+                    }
+                    readModel(entry.name, src, progress, worker)
                 }
                 model = loaded
                 scalePercent = 100.0
@@ -514,15 +631,40 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: MeshFormatException) {
                 modelError = e.message
             } catch (e: OutOfMemoryError) {
-                modelError = "Memori ponsel tidak cukup untuk model ini. Sederhanakan mesh atau perkecil file."
+                modelError = "Memori ponsel tidak cukup untuk model ini, bahkan setelah disederhanakan. Tutup aplikasi lain lalu coba lagi."
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: java.io.IOException) {
+                val free = importDir.usableSpace
+                modelError = if (free < SPARE_BYTES) "Ruang penyimpanan ponsel penuh (tersisa ${free shr 20} MB). Kosongkan sebagian lalu coba lagi."
+                else "Gagal membaca file: ${e.message ?: e.javaClass.simpleName}"
             } catch (e: Exception) {
                 modelError = "Gagal membaca file: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 activeLoads--
+                if (loadProgress === progress) loadProgress = null
+                val drop = temps.filter { it != keep }
+                if (drop.isNotEmpty()) withContext(NonCancellable + Dispatchers.IO) { drop.forEach { it.delete() } }
             }
         }
+    }
+
+    /** Baca file model (di thread latar) beserta tampilan GPU-nya; model terlalu detail disederhanakan otomatis. */
+    private fun readModel(name: String, file: File, progress: ModelLoadProgress, worker: Job?): LoadedModel {
+        val load = MeshReader.read(file, name) { phase, f ->
+            worker?.ensureActive()
+            progress.set(if (phase == LoadPhase.READ) ModelLoadStage.READ else ModelLoadStage.SIMPLIFY, f)
+        }
+        progress.set(ModelLoadStage.DISPLAY, -1f)
+        return LoadedModel(load.mesh, sourceName(name, load.format), Geometry.mesh(load.mesh), load.sourceTriangles, load.deviation, load.meanError)
+    }
+
+    /** Nama sumber dengan ekstensi format sebenarnya (unduhan sering bernama .bin atau tanpa ekstensi). */
+    private fun sourceName(name: String, format: ModelFormat): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext == format.ext) return name
+        val base = if (ext.isNotEmpty() && ext.length <= 5 && ext.all { it.isLetterOrDigit() }) name.substringBeforeLast('.') else name
+        return "$base.${format.ext}"
     }
 
     fun rotate(axis: Axis, deg: Double) {
@@ -685,7 +827,12 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        const val MAX_FILE_BYTES = 150L shl 20
+        /** Ruang kosong yang disisakan saat menyalin file model ke penyimpanan aplikasi. */
+        private const val SPARE_BYTES = 32L shl 20
+
+        /** Folder impor proses ini (semua view model di proses yang sama memakainya bersama). */
+        private val IMPORT_DIR = "p${System.currentTimeMillis()}"
+        private val importCounter = java.util.concurrent.atomic.AtomicInteger()
     }
 }
 

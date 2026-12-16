@@ -42,7 +42,14 @@ internal class MeshSlicer(private val mesh: Mesh) {
             minZ[t] = minOf(tris[b + 2], tris[b + 5], tris[b + 8])
             maxZ[t] = maxOf(tris[b + 2], tris[b + 5], tris[b + 8])
         }
-        order = (0 until count).sortedBy { minZ[it] }.toIntArray()
+        // Urut menurut minZ tanpa boxing: kunci = bit float yang bisa diurutkan (32 bit atas) + indeks (32 bit bawah).
+        val keys = LongArray(count) { i ->
+            val bits = java.lang.Float.floatToIntBits(minZ[i])
+            val sortable = bits xor ((bits shr 31) and 0x7fffffff)
+            (sortable.toLong() shl 32) or i.toLong()
+        }
+        keys.sort()
+        order = IntArray(count) { keys[it].toInt() }
     }
 
     private var cursor = 0

@@ -122,6 +122,8 @@ import com.filatune.k2.ui.live.PrintSimulation
 import com.filatune.k2.ui.slicer.PreviewMode
 import com.filatune.k2.ui.viewer.LiveView
 import com.filatune.k2.ui.slicer.LoadedModel
+import com.filatune.k2.ui.slicer.ModelLoadProgress
+import com.filatune.k2.ui.slicer.ModelLoadStage
 import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SliceProgressCard
 import com.filatune.k2.ui.slicer.SupportPanel
@@ -260,7 +262,7 @@ fun SlicerScreen(
                     items(choices.size) { i ->
                         val c = choices[i]
                         TextButton(onClick = { vm.chooseArchiveEntry(c) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("${c.name}  ·  ${c.bytes.size / 1024} KB", color = TextHigh, modifier = Modifier.fillMaxWidth())
+                            Text(if (c.size >= 0) "${c.name}  ·  ${fileSize(c.size)}" else c.name, color = TextHigh, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -340,7 +342,10 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
                 )
             }
         }
-        if (vm.loadingModel) {
+        val loading = vm.loadProgress
+        if (loading != null) {
+            ModelLoadRow(loading)
+        } else if (vm.loadingModel) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 CircularProgressIndicator(Modifier.size(20.dp), color = SharxGreen, strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
@@ -356,17 +361,28 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Text(m.mesh.name, color = TextHigh, fontWeight = FontWeight.SemiBold)
         Text(
-            "${fmt1(size.first)} × ${fmt1(size.second)} × ${fmt1(size.third)} mm · ${"%,d".format(m.mesh.triangleCount).replace(',', '.')} segitiga · ${m.source}",
+            "${fmt1(size.first)} × ${fmt1(size.second)} × ${fmt1(size.third)} mm · ${count(m.mesh.triangleCount.toLong())} segitiga · ${m.source}",
             color = TextMid,
             fontSize = 12.sp,
         )
+        m.deviation?.let { dev ->
+            Spacer(Modifier.height(4.dp))
+            val mean = m.meanError?.let { "rata-rata ${fmtMm(it)} mm, " } ?: ""
+            Text(
+                "Model asli ${count(m.sourceTriangles)} segitiga, terlalu detail untuk memori ponsel, jadi disederhanakan otomatis " +
+                    "menjadi ${count(m.mesh.triangleCount.toLong())} segitiga. Permukaan bergeser ${mean}paling jauh ${fmtMm(dev)} mm " +
+                    "(skala 100%); detail atau dinding yang lebih tipis dari batas itu bisa hilang.",
+                color = Amber,
+                fontSize = 11.sp,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         val maxScale = vm.maxScale()
         val fits = vm.scalePercent <= maxScale + 1e-6
         ModelViewer(vm, m, size, fits)
         if (m.geometry.decimated) {
             Text(
-                "Tampilan memakai ${"%,d".format(m.geometry.shownTriangles).replace(',', '.')} segitiga agar tetap mulus; slicing tetap memakai mesh asli.",
+                "Tampilan memakai ${count(m.geometry.shownTriangles.toLong())} segitiga agar tetap mulus; slicing memakai ${count(m.mesh.triangleCount.toLong())} segitiga.",
                 color = TextLow,
                 fontSize = 11.sp,
             )
@@ -374,6 +390,38 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
         Spacer(Modifier.height(4.dp))
         ModelControls(vm, maxScale, fits)
     }
+}
+
+/** Tahap & progres membuka model (menyalin, membaca, menyederhanakan, menyiapkan tampilan). */
+@Composable
+private fun ModelLoadRow(p: ModelLoadProgress) {
+    Column(Modifier.padding(top = 8.dp).semantics(mergeDescendants = true) {}) {
+        val f = p.fraction
+        Text(
+            if (f >= 0f) "${p.stage.label}… ${(f * 100).roundToInt()}%" else "${p.stage.label}…",
+            color = TextMid,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(4.dp))
+        if (f >= 0f) {
+            LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy700)
+        } else {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy700)
+        }
+        if (p.stage == ModelLoadStage.SIMPLIFY) {
+            Text("Model melebihi kapasitas memori ponsel; dibaca ulang sambil disederhanakan.", color = TextLow, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun count(n: Long) = "%,d".format(n).replace(',', '.')
+
+private fun fileSize(b: Long) = if (b >= 1L shl 20) "${"%.1f".format(b / 1048576.0).replace('.', ',')} MB" else "${(b + 1023) / 1024} KB"
+
+private fun fmtMm(v: Double) = when {
+    v < 0.001 -> "< 0,001"
+    v < 0.1 -> "%.3f".format(v).replace('.', ',')
+    else -> "%.2f".format(v).replace('.', ',')
 }
 
 @Composable

@@ -28,6 +28,9 @@ geser ke atas dari tepi bawah untuk memunculkannya), menambahkan **daftar printe
 **cetak ke beberapa printer sekaligus**, **grid kamera 1/2/3/4** dengan printer pilihan per kotak, **live print 3D** yang
 bisa memilih printer, dan **strip riwayat cetak** bergambar 3D di bawah hasil slice dengan **Restore** dan **Reprint**.
 Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K2 Pro pindah ke tab Panduan.
+Versi 1.8.1 membuka **model 3D sebesar apa pun** dari file, tab 3D Models, dan Desain 3D: file dibaca bertahap dari
+penyimpanan (tanpa batas 150 MB dan tanpa batas 1 juta segitiga), dan model yang lebih detail dari kapasitas memori
+ponsel **disederhanakan otomatis** saat dibaca dengan batas pergeseran permukaan yang ditampilkan.
 Profil, panduan, slicer, kalibrasi, dan SolidCraft (APK rilis) bekerja offline; jaringan dipakai untuk printer di LAN
 dan tab 3D Models.
 
@@ -48,6 +51,7 @@ dan tab 3D Models.
 | Infill & permukaan di slicer | Deretan kartu animasi untuk memilih pola sparse infill dan pola **top surface**, **bottom surface**, **internal solid infill**; preset hasil permukaan (Smooth, Standard, Fast, Aligned, Concentric, Hilbert, Spiral, Star); **ironing** (No ironing / Top surfaces / Topmost surface / All solid layer, pola Rectilinear/Concentric, flow 5–30%, spacing 0,05–0,30 mm) |
 | Parameter kustom | Layer height, wall loops, top/bottom shell layers, dan print speed (50–150%) di atas profil; masing-masing dengan animasi setting dan **animasi dampak 3D**: kotak potong 24×24×8 mm di-slice ulang dengan nilai yang sama seperti slicer lalu dibangun layer demi layer (dinding, alas, isian, atap, ironing) |
 | Riwayat cetak | Saat dicetak lewat **Kirim ke printer**, model (STL), semua parameter (filamen, nozzle, mode, suhu kustom, support, brim, infill, permukaan, penyesuaian, skala, orientasi), ringkasan, gambar 3D kecil, dan G-code otomatis tersimpan; bisa juga disimpan manual. Tampil sebagai **kartu bergambar 3D yang digeser ke samping** di bawah hasil slice; ketuk kartu → **Lihat** atau **Hapus** (dengan konfirmasi). Detail menampilkan model 3D, **hasil slice** (jalur G-code tersimpan), dan semua parameter; **Restore** memakai preset itu di Slicer untuk model yang sedang dibuka, **Reprint** mengirim G-code tersimpan yang sama ke printer pilihan, **Buka model ini + parameternya** memuat model dan semuanya |
+| Model besar | File dari pemilih file, unduhan Printables (termasuk ZIP), dan ekspor SolidCraft disalin/diunduh ke cache aplikasi lalu dibaca **bertahap** (STL biner & ASCII, OBJ, 3MF lewat SAX per objek), dengan progres per tahap (menyalin, mengekstrak, membaca, menyederhanakan, menyiapkan tampilan). Tidak ada batas ukuran file selain ruang penyimpanan. Model hingga ± 2 juta segitiga (sesuai memori aplikasi; `largeHeap`) dibaca utuh; yang lebih detail dibaca ulang sambil **disederhanakan otomatis** (vertex clustering satu lintasan dengan posisi titik berbasis quadric, sel dipipihkan pada sumbu yang tipis): sudut tajam tetap tajam, mesh tertutup tetap tertutup. Panel Model menampilkan jumlah segitiga asli dan hasil, jarak rata-rata ke permukaan asli, dan batas pergeseran terburuk. Bila memori tetap habis, pembacaan diulang dengan anggaran setengahnya |
 | Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala, putar X/Y/Z (±15°/±90°), **Rebahkan otomatis** (sisi datar terluas ke plat), **Balik 180°**; model selalu diturunkan sampai menempel di plat. Slicing di latar belakang (bisa dibatalkan), simpan G-code |
 | Viewer 3D | OpenGL ES 2.0: model dan jalur cetak diunggah sekali ke GPU, hanya digambar ulang saat disentuh. 1 jari = putar 360°, 2 jari = geser + cubit zoom, ketuk dua kali = reset, putar otomatis, preset Iso/Depan/Samping/Atas/Bawah/Plat, layar penuh, tandai overhang > 45°, layer bisa digeser, fitur bisa disembunyikan. Model > 400 ribu segitiga disederhanakan (vertex clustering). Tanpa GPU: renderer perangkat lunak |
 | CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. Kartu pilihan **Otomatis** (slot cocok bila CFS terdeteksi, spool holder bila tidak), **Spool holder**, atau slot tertentu (bisa dipilih walau printer belum tersambung). Keterangan diagnosis (printer tidak menjawab / `cfsConnect = 0` / tidak ada unit aktif) dan data mentah `boxsInfo`. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
@@ -198,7 +202,7 @@ app/src/main/java/com/filatune/k2/
 │   ├── model/          # K2Pro (batas mesin), Filament, ResultOption, ProfileValues, InfillPattern, Visual
 │   ├── data/           # FilamentCatalog, MaterialTraits, Guides, TempPrefs (suhu kustom), sumber
 │   ├── engine/         # ProfileEngine (perhitungan), ProfileSheet (pohon setting & teks bagikan)
-│   ├── slicer/         # MeshReader, Orientation, Contours, Fill, Infill (28 pola), PatternSampler, ImpactModel, SliceParams, Slicer, GcodeWriter
+│   ├── slicer/         # MeshReader (streaming), MeshSimplifier, ModelArchive, Orientation, Contours, Fill, Infill (28 pola), PatternSampler, ImpactModel, SliceParams, Slicer, GcodeWriter
 │   ├── calibration/    # Calibration (uji kalibrasi → mesh/jalur + rencana per Z/XY untuk GcodeWriter)
 │   ├── history/        # PrintHistory (format & folder riwayat cetak), SlicerSession (sesi slicer tersimpan)
 │   ├── live/           # GcodeTimeline (G-code → gerakan + waktu + offset), LiveTracker (Playhead, LiveCursor)
@@ -242,7 +246,12 @@ jenis animasi dan semua pola infill pada tiga fase (`visual-*.png`) untuk diperi
 `SlicerTest` men-slice kubus, silinder vas, uji jembatan, dan bola, lalu memeriksa jumlah layer,
 batas koordinat plat, feedrate ≤ 600 mm/s, keseimbangan retraksi, volume ekstrusi, suhu, kipas,
 support, overhang, semua pola infill, pola permukaan & ironing, penyesuaian layer/dinding/atap/kecepatan
-sampai ke G-code, serta pembacaan STL/OBJ/3MF. `InfillPatternTest` memeriksa kepadatan tiap pola terhadap
+sampai ke G-code, serta pembacaan STL/OBJ/3MF. `LargeModelTest` membaca model di atas anggaran memori dari file
+(STL biner & ASCII, OBJ, 3MF dengan beberapa salinan dalam cm, baik dari memori maupun dibaca ulang per objek) dan
+memeriksa jumlah segitiga, mesh tetap tertutup, volume, titik di dalam batas pergeseran, sudut kotak tetap tepat,
+pelat 0,5 mm tidak hilang, progres, dan pembatalan. `ModelArchiveTest` dan `ModelImportTest` memeriksa arsip ZIP
+(pilih model, entri STORED, arsip rusak), unduhan bernama `.bin`, salinan dari pemilih file, pembersihan file
+sementara, dan info penyederhanaan yang ikut tersimpan di sesi. `InfillPatternTest` memeriksa kepadatan tiap pola terhadap
 persen yang dipilih, pola 3D berubah antar layer, cakupan pola permukaan, dan zona lightning/adaptive.
 `PrintHistoryTest` memeriksa riwayat: model & semua parameter tersimpan utuh, urutan terbaru dulu, entri rusak
 dilewati tetapi bisa dihapus, tanda "dicetak", dan nilai yang tidak dikenal kembali ke bawaan.
@@ -264,14 +273,15 @@ animasi dampak 3D, serta alur riwayat cetak (simpan → daftar → detail 3D →
 `CalibrationGcodeTest` men-slice setiap uji kalibrasi dan memeriksa G-code-nya: suhu turun per blok, PA naik per mm
 (tower) dan per garis (line), retraksi naik per tinggi, kecepatan max flow sesuai MVS, flow per petak, pita kecepatan
 VFA, serta validasi rentang. `SlicerSessionTest` membuka ulang ViewModel dan memeriksa model, parameter, dan slice
-ulang otomatis; `LiveReopenTest` memeriksa cetak live terdeteksi lagi setelah aplikasi dibuka ulang; `ModelArchiveTest`
-memeriksa ZIP berisi model. Tur layar juga memotret menu kalibrasi (buat G-code → pilih → terapkan) dan kamera yang
+ulang otomatis; `LiveReopenTest` memeriksa cetak live terdeteksi lagi setelah aplikasi dibuka ulang. Tur layar juga memotret menu kalibrasi (buat G-code → pilih → terapkan) dan kamera yang
 tetap tersambung saat panel disembunyikan. `PrinterFleetTest` memeriksa daftar printer, grid kamera, printer live, dan
 tujuan cetak yang bertahan setelah aplikasi dibuka ulang, penghapusan printer beserta file-filenya, serta entri rusak;
 tur layar menambah/menghapus printer, memilih grid kamera, memeriksa dialog cetak multi-printer, dan menguji form
 printer (IP salah, alamat ganda, nama kosong, simpan, ubah). `SolidcraftBundleTest` memeriksa jalur aset yang ditolak,
 respons 200/404/405, tipe MIME, dan skrip penonaktif service worker. Semua memakai printer/kamera simulasi, bukan
-perangkat asli; SolidCraft offline belum dijalankan di ponsel sungguhan.
+perangkat asli; SolidCraft offline belum dijalankan di ponsel sungguhan. Model besar diukur di JVM desktop dengan heap
+dibatasi (STL 5 juta segitiga, 238 MB: ± 1,1 detik dibaca & disederhanakan di heap 256 MB; 3MF 5 juta segitiga:
+± 9 detik), belum di ponsel sungguhan; ponsel biasanya beberapa kali lebih lambat.
 
 ## Sumber
 
@@ -285,6 +295,8 @@ perangkat asli; SolidCraft offline belum dijalankan di ponsel sungguhan.
 Slicer & sambungan printer:
 
 - [OrcaSlicer — profil mesin Creality K2 Pro 0.4 nozzle](https://github.com/SoftFever/OrcaSlicer/blob/main/resources/profiles/Creality/machine/Creality%20K2%20Pro%200.4%20nozzle.json) (start/end G-code, batas mesin)
+- P. Lindstrom, *Out-of-Core Simplification of Large Polygonal Models* (SIGGRAPH 2000) dan M. Garland & P. Heckbert,
+  *Surface Simplification Using Quadric Error Metrics* (SIGGRAPH 1997): dasar penyederhanaan model besar saat dibaca
 - [Creality Wiki — K2 Plus 3rd-party slicing](https://wiki.creality.com/en/k2-flagship-series/k2-plus/3rd-party-slicing)
 - [layerstream-slicer](https://github.com/iliap669/layerstream-slicer) dan [creality-flightdeck API](https://github.com/Floriantoine/creality-flightdeck) (protokol HTTP + WebSocket 9999)
 - [PrintGuard — printers](https://github.com/oliverbravery/PrintGuard/blob/main/docs/printers.md), [HelixScreen — Creality K2](https://helixscreen.org/dev/printers/creality-k2/), [SimplyPrint — K2 Plus](https://simplyprint.io/setup-guide/creality/k2-plus)

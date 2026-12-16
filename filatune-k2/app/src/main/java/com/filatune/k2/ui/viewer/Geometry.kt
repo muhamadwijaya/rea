@@ -2,9 +2,9 @@ package com.filatune.k2.ui.viewer
 
 import com.filatune.k2.backend.live.GcodeTimeline
 import com.filatune.k2.backend.model.K2Pro
-import com.filatune.k2.backend.slicer.Bounds
 import com.filatune.k2.backend.slicer.Feature
 import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshSimplifier
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceResult
 import java.nio.Buffer
@@ -13,7 +13,6 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -125,7 +124,8 @@ object Geometry {
 
     fun mesh(mesh: Mesh, maxTris: Int = MESH_GPU_MAX_TRIS): MeshGeometry {
         val b = mesh.bounds
-        val src = if (mesh.triangleCount > maxTris) clusterDecimate(mesh.tris, b, maxTris) else mesh.tris
+        // Dinding tipis dipertahankan di tampilan (cancelOpposite = false); slicing tetap memakai mesh asli.
+        val src = if (mesh.triangleCount > maxTris) MeshSimplifier.simplify(mesh.tris, maxTris, cancelOpposite = false) else mesh.tris
         val n = src.size / 9
         val cx = ((b.minX + b.maxX) / 2).toFloat()
         val cy = ((b.minY + b.maxY) / 2).toFloat()
@@ -320,92 +320,4 @@ object Geometry {
         ((v - c) / h * Q).roundToInt().coerceIn(-32767, 32767).toShort()
 
     private fun scale3(x: Float, y: Float, z: Float) = Mat4.identity().also { it[0] = x; it[5] = y; it[10] = z }
-
-    /**
-     * Penyederhanaan vertex clustering: titik di sel grid yang sama digabung ke rata-rata posisinya,
-     * segitiga yang runtuh dibuang. Resolusi grid diturunkan sampai jumlah segitiga ≤ [target].
-     */
-    internal fun clusterDecimate(t: FloatArray, b: Bounds, target: Int): FloatArray {
-        val ext = maxOf(b.sizeX, b.sizeY, b.sizeZ, 1e-3)
-        var res = 2048
-        var cell = ext / res
-        var survivors = countSurvivors(t, b, cell)
-        var tries = 0
-        while (survivors > target && tries < 10) {
-            res = max(4, (res * sqrt(target.toDouble() / survivors) * 0.96).toInt())
-            cell = ext / res
-            survivors = countSurvivors(t, b, cell)
-            tries++
-        }
-        val keep = min(survivors, target)
-        // Kunci sel tiap vertex segitiga yang bertahan.
-        val keys = LongArray(keep * 3)
-        val src = IntArray(keep) // indeks segitiga asal
-        val c = IntArray(9)
-        var k = 0
-        var i = 0
-        while (i < t.size && k < keep) {
-            cells(t, i, b, cell, c)
-            if (distinct(c)) {
-                for (j in 0..2) keys[k * 3 + j] = key(c[j * 3], c[j * 3 + 1], c[j * 3 + 2])
-                src[k] = i
-                k++
-            }
-            i += 9
-        }
-        // Sel unik (urut) → rata-rata posisi vertex di dalamnya.
-        val sorted = keys.copyOf()
-        sorted.sort()
-        var u = 0
-        for (x in sorted.indices) if (x == 0 || sorted[x] != sorted[x - 1]) sorted[u++] = sorted[x]
-        val sum = FloatArray(u * 3)
-        val cnt = IntArray(u)
-        val slot = IntArray(keys.size)
-        for (v in keys.indices) {
-            val s = java.util.Arrays.binarySearch(sorted, 0, u, keys[v])
-            slot[v] = s
-            val o = src[v / 3] + (v % 3) * 3
-            sum[s * 3] += t[o]; sum[s * 3 + 1] += t[o + 1]; sum[s * 3 + 2] += t[o + 2]
-            cnt[s]++
-        }
-        val out = FloatArray(keep * 9)
-        for (v in keys.indices) {
-            val s = slot[v]
-            val n = cnt[s].toFloat()
-            out[v * 3] = sum[s * 3] / n; out[v * 3 + 1] = sum[s * 3 + 1] / n; out[v * 3 + 2] = sum[s * 3 + 2] / n
-        }
-        return out
-    }
-
-    private fun key(x: Int, y: Int, z: Int): Long =
-        (x.toLong() and 0x1FFFFF) or ((y.toLong() and 0x1FFFFF) shl 21) or ((z.toLong() and 0x1FFFFF) shl 42)
-
-    private fun cells(t: FloatArray, i: Int, b: Bounds, cell: Double, c: IntArray) {
-        for (j in 0..2) {
-            c[j * 3] = cellOf(t[i + j * 3], b.minX, cell)
-            c[j * 3 + 1] = cellOf(t[i + j * 3 + 1], b.minY, cell)
-            c[j * 3 + 2] = cellOf(t[i + j * 3 + 2], b.minZ, cell)
-        }
-    }
-
-    private fun cellOf(v: Float, min: Double, cell: Double) = floor((v - min) / cell).toInt()
-
-    private fun distinct(c: IntArray): Boolean {
-        val a = c[0] == c[3] && c[1] == c[4] && c[2] == c[5]
-        val b = c[0] == c[6] && c[1] == c[7] && c[2] == c[8]
-        val d = c[3] == c[6] && c[4] == c[7] && c[5] == c[8]
-        return !a && !b && !d
-    }
-
-    private fun countSurvivors(t: FloatArray, b: Bounds, cell: Double): Int {
-        var n = 0
-        val c = IntArray(9)
-        var i = 0
-        while (i < t.size) {
-            cells(t, i, b, cell, c)
-            if (distinct(c)) n++
-            i += 9
-        }
-        return n
-    }
 }

@@ -155,8 +155,8 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
             onIncomingHandled()
         }
     }
-    val openInSlicer: (String, ByteArray) -> Unit = { name, bytes ->
-        slicerVm.loadBytes(name, bytes)
+    val openInSlicer: (String, java.io.File) -> Unit = { name, file ->
+        slicerVm.loadDownloaded(name, file)
         openTab(Routes.SLICER)
     }
 

@@ -130,7 +130,7 @@ class PrintHistory(private val root: File) {
     }
 
     @Throws(IOException::class)
-    fun loadMesh(e: HistoryEntry): Mesh = MeshReader.read("${e.modelName}.stl", e.modelFile.readBytes())
+    fun loadMesh(e: HistoryEntry): Mesh = MeshReader.read(e.modelFile, "${e.modelName}.stl").mesh
 
     private fun read(dir: File): HistoryEntry? {
         val f = File(dir, ENTRY)

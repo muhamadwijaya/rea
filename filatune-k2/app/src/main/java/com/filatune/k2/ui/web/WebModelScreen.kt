@@ -82,11 +82,16 @@ import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
-import java.io.ByteArrayOutputStream
+import com.filatune.k2.backend.slicer.ModelArchive
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.math.max
 
 /** Situs web di dalam aplikasi; file model yang diunduh dari situs ini langsung dibuka di Slicer. */
 enum class WebSite(
@@ -135,8 +140,8 @@ class WebHolder(val site: WebSite) {
     /** Halaman yang boleh mengirim file ke Slicer: domain situs, atau bundel offline. */
     fun owns(host: String?): Boolean = site.owns(host) || (offlineVersion != null && host == SolidcraftBundle.HOST)
 
-    /** Penerima file model (diperbarui tiap komposisi). */
-    var onFile: (String, ByteArray) -> Unit = { _, _ -> }
+    /** Penerima file model yang sudah tersimpan di cache aplikasi (diperbarui tiap komposisi); file jadi miliknya. */
+    var onFile: (String, File) -> Unit = { name, file -> file.delete() }
     var onChooseFiles: ((ValueCallback<Array<Uri>>) -> Unit)? = null
     /** Dipanggil saat halaman disentuh (layar penuh: bilah aplikasi disembunyikan). */
     var onPageTouch: (() -> Unit)? = null
@@ -145,11 +150,28 @@ class WebHolder(val site: WebSite) {
     private val main = Handler(Looper.getMainLooper())
     private val pending = ConcurrentHashMap<String, Incoming>()
 
-    private class Incoming(val name: String, val out: ByteArrayOutputStream = ByteArrayOutputStream())
+    private class Incoming(val name: String, val file: File, val out: FileOutputStream)
+
+    /** Folder unduhan situs ini di cache; file dipindah/dihapus oleh penerimanya setelah dibaca. */
+    private var downloadDir: File? = null
+    private val downloadCounter = AtomicInteger()
 
     fun obtain(context: Context): WebView = web ?: run {
         if (site == WebSite.DESIGN) offlineVersion = SolidcraftBundle.version(context.assets)
+        val dir = File(context.cacheDir, "web-${site.name.lowercase()}")
+        // Sisa unduhan proses sebelumnya (aplikasi ditutup saat mengunduh).
+        thread(name = "web-cleanup", isDaemon = true) { dir.listFiles()?.forEach { it.delete() } }
+        downloadDir = dir
         create(context).also { web = it }
+    }
+
+    /** File baru untuk unduhan; null bila ruang penyimpanan tidak cukup untuk [size] byte (bila diketahui). */
+    private fun newDownload(size: Long): File {
+        val dir = downloadDir ?: throw IOException("tab belum siap")
+        dir.mkdirs()
+        val free = dir.usableSpace
+        if (size > 0 && free < size + SPARE_BYTES) throw IOException(ModelArchive.noSpace(size, free))
+        return File(dir, "d${System.currentTimeMillis()}-${downloadCounter.incrementAndGet()}.part")
     }
 
     fun goBack() { web?.goBack() }
@@ -297,36 +319,42 @@ class WebHolder(val site: WebSite) {
                 val code = conn.responseCode
                 if (code !in 200..299) throw IllegalStateException("server menjawab HTTP $code")
                 val finalName = conn.getHeaderField("Content-Disposition")?.let { URLUtil.guessFileName(url, it, conn.contentType) } ?: name
-                val bytes = conn.inputStream.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(128 * 1024)
-                    var total = 0L
-                    val length = conn.contentLengthLong
-                    var lastShown = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > MAX_BYTES) throw IllegalStateException("file lebih dari ${MAX_BYTES shr 20} MB")
-                        out.write(buf, 0, n)
-                        if (length > 0 && total - lastShown > length / 20) {
-                            lastShown = total
-                            val pct = total * 100 / length
-                            main.post { status = "Mengunduh $finalName… $pct%" }
+                val length = conn.contentLengthLong
+                val file = newDownload(length)
+                try {
+                    conn.inputStream.use { input ->
+                        FileOutputStream(file).use { out ->
+                            val buf = ByteArray(256 * 1024)
+                            var total = 0L
+                            var lastShown = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                total += n
+                                if (total - lastShown > max(length / 50, 1L shl 20)) {
+                                    lastShown = total
+                                    val text = if (length > 0) "${total * 100 / length}% dari ${mb(length)} MB" else "${mb(total)} MB"
+                                    main.post { status = "Mengunduh $finalName… $text" }
+                                }
+                            }
                         }
                     }
-                    out.toByteArray()
+                } catch (e: Exception) {
+                    file.delete()
+                    throw e
                 }
-                main.post { deliver(finalName, bytes) }
+                main.post { deliver(finalName, file) }
             } catch (e: Exception) {
                 main.post { status = "Unduhan gagal: ${e.message ?: e.javaClass.simpleName}" }
             }
         }
     }
 
-    private fun deliver(name: String, bytes: ByteArray) {
-        status = "$name diterima (${bytes.size / 1024} KB) → dibuka di Slicer"
-        onFile(name, bytes)
+    private fun deliver(name: String, file: File) {
+        val size = file.length()
+        status = "$name diterima (${if (size >= 1L shl 20) "${mb(size)} MB" else "${size / 1024} KB"}) → dibuka di Slicer"
+        onFile(name, file)
     }
 
     /** Jembatan JS → aplikasi untuk file blob/data yang dibuat halaman (ekspor SolidCraft). Data dikirim per potongan base64. */
@@ -336,36 +364,61 @@ class WebHolder(val site: WebSite) {
         @JavascriptInterface
         fun begin(id: String, name: String, size: Double) {
             if (!allowed()) return
-            if (size > MAX_BYTES) { main.post { status = "File $name terlalu besar (${(size / (1 shl 20)).toInt()} MB)." }; return }
-            pending[id] = Incoming(name.ifBlank { "model.stl" })
+            val incoming = try {
+                val file = newDownload(size.toLong())
+                Incoming(name.ifBlank { "model.stl" }, file, FileOutputStream(file))
+            } catch (e: IOException) {
+                main.post { status = "File $name tidak bisa diterima: ${e.message}" }
+                return
+            }
+            pending[id] = incoming
             main.post { status = "Menerima $name…" }
         }
 
         @JavascriptInterface
         fun chunk(id: String, base64: String) {
             val p = pending[id] ?: return
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            if (p.out.size() + bytes.size > MAX_BYTES) { pending.remove(id); return }
-            p.out.write(bytes)
+            try {
+                p.out.write(Base64.decode(base64, Base64.DEFAULT))
+            } catch (e: Exception) {
+                drop(id)
+                main.post { status = "File ${p.name} gagal diterima: ${e.message ?: e.javaClass.simpleName}" }
+            }
         }
 
         @JavascriptInterface
         fun end(id: String) {
             val p = pending.remove(id) ?: return
-            val bytes = p.out.toByteArray()
-            main.post { deliver(p.name, bytes) }
+            try {
+                p.out.close()
+            } catch (e: IOException) {
+                p.file.delete()
+                main.post { status = "File ${p.name} gagal diterima: ${e.message}" }
+                return
+            }
+            main.post { deliver(p.name, p.file) }
         }
 
         @JavascriptInterface
         fun fail(id: String, message: String) {
-            pending.remove(id)
+            drop(id)
             main.post { status = "Ekspor gagal diterima: $message" }
+        }
+
+        private fun drop(id: String) {
+            val p = pending.remove(id) ?: return
+            runCatching { p.out.close() }
+            p.file.delete()
         }
     }
 
     companion object {
         const val BRIDGE = "FilaTuneBridge"
-        const val MAX_BYTES = 150L shl 20
+
+        /** Ruang kosong yang disisakan saat mengunduh. */
+        private const val SPARE_BYTES = 32L shl 20
+
+        private fun mb(b: Long) = (b + (1 shl 19)) shr 20
 
         private fun js(s: String) = org.json.JSONObject.quote(s)
 
@@ -440,7 +493,7 @@ private const val REVEAL_SWIPE_DP = 10
 fun WebModelScreen(
     padding: PaddingValues,
     holder: WebHolder,
-    onModel: (String, ByteArray) -> Unit,
+    onModel: (String, File) -> Unit,
     navBar: (@Composable () -> Unit)? = null,
 ) {
     holder.onFile = onModel
