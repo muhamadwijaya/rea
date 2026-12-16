@@ -330,7 +330,10 @@ class WebHolder(val site: WebSite) {
             allowFileAccess = false
             allowContentAccess = false
             mediaPlaybackRequiresUserGesture = true
-            builtInZoomControls = true
+            // SolidCraft menangani cubit & geser sendiri di kanvasnya; zoom WebView hanya untuk situs biasa.
+            val pageZoom = site != WebSite.DESIGN
+            setSupportZoom(pageZoom)
+            builtInZoomControls = pageZoom
             displayZoomControls = false
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW

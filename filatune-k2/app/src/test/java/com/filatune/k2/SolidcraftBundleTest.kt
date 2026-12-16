@@ -76,6 +76,9 @@ class SolidcraftBundleTest {
         // Kanvas egui/wgpu dibatasi 2× sebelum skrip halaman membaca devicePixelRatio.
         val cap = patched.indexOf("Math.min(d.get.call(window),${SolidcraftBundle.MAX_PIXEL_RATIO})")
         assertTrue(cap in head until patched.indexOf("app.js"))
+        // Ukuran kanvas memakai devicePixelRatio yang sama dengan egui, agar sentuhan jatuh di tempat yang terlihat.
+        val size = patched.indexOf(SolidcraftBundle.CANVAS_SIZE_FROM_CAP)
+        assertTrue(size in cap until patched.indexOf("app.js"))
         assertTrue(SolidcraftBundle.patchIndex("<p>x</p>", "s").startsWith("<script>"))
     }
 

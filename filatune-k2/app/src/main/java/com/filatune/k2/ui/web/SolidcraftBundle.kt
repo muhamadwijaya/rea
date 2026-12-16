@@ -36,10 +36,16 @@ object SolidcraftBundle {
      *   lewat GPU di kanvas seukuran piksel asli layar (layar 1440p ≈ 3,5×). Pekerjaan GPU WebView berjalan
      *   di thread render aplikasi, jadi kanvas sebesar itu bisa menahan thread utama sampai ANR. Pada 2× jumlah
      *   piksel turun ±3× sementara teks tetap tajam;
+     * - ukuran kanvas mengikuti batas itu juga: eframe mengukur kanvas dari
+     *   `ResizeObserverEntry.devicePixelContentBoxSize` (piksel asli layar, 3,5×) tetapi membagi dengan
+     *   `devicePixelRatio` yang sudah dibatasi (2×). Hasilnya egui mengira layar 1,75× lebih lebar: UI mengecil ke
+     *   tata letak desktop dan setiap sentuhan jatuh di tempat lain. Tanpa properti itu eframe memakai
+     *   `contentBoxSize × devicePixelRatio`, jadi kanvas, tata letak, dan sentuhan memakai skala yang sama;
      * - penangkap ekspor ([WebHolder.SHIM]) dipasang sebelum skrip halaman berjalan.
      */
     internal fun headScript(shim: String) =
-        "<script>try{delete Navigator.prototype.serviceWorker}catch(e){}\n$PIXEL_RATIO_CAP\n$shim\n</script>"
+        "<script>try{delete Navigator.prototype.serviceWorker}catch(e){}\n$PIXEL_RATIO_CAP\n$CANVAS_SIZE_FROM_CAP\n" +
+            "$shim\n</script>"
 
     internal const val MAX_PIXEL_RATIO = 2
 
@@ -48,6 +54,9 @@ object SolidcraftBundle {
             "Object.getOwnPropertyDescriptor(Window.prototype,'devicePixelRatio');" +
             "if(d&&d.get){Object.defineProperty(window,'devicePixelRatio',{configurable:true,enumerable:true," +
             "get:function(){return Math.min(d.get.call(window),$MAX_PIXEL_RATIO)}})}}catch(e){}"
+
+    internal const val CANVAS_SIZE_FROM_CAP =
+        "try{delete ResizeObserverEntry.prototype.devicePixelContentBoxSize}catch(e){}"
 
     internal fun patchIndex(html: String, shim: String): String {
         val head = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(html) ?: return headScript(shim) + html
