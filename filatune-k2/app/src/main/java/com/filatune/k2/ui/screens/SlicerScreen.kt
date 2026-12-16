@@ -1,5 +1,8 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.LocalMotionPaused
+import androidx.compose.runtime.CompositionLocalProvider
+import com.filatune.k2.ui.components.loopPhase
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -170,6 +173,8 @@ fun SlicerScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     HistoryMessages(history)
+    // Selama slicing animasi hiasan dihentikan agar UI & build 3D tetap mulus.
+    CompositionLocalProvider(LocalMotionPaused provides (job is SliceJob.Running)) {
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
         state = listState,
@@ -238,6 +243,7 @@ fun SlicerScreen(
             }
         }
         item { LimitsPanel() }
+    }
     }
 
     if (pickFilament) {

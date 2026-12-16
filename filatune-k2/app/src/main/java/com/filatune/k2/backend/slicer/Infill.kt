@@ -48,6 +48,15 @@ internal object Infill {
     fun sparse(
         geo: Geo, p: InfillPattern, region: Geometry, layer: Int, z: Double, w: Double, density: Double,
         zone: Geometry? = null, start: DoubleArray? = null,
+    ): List<DoubleArray> = sparseLines(geo, p, region, layer, z, w, density, zone).let { if (ordersSparse(p)) Fill.orderPolylines(it, start) else it }
+
+    /** Pola jarang yang urutannya bebas diurutkan dari posisi nozzle (bukan Monotonic/Zig-zag). */
+    fun ordersSparse(p: InfillPattern) = !ordered(p)
+
+    /** Garis isian jarang sebelum diurutkan (tidak bergantung posisi nozzle, aman dihitung paralel). */
+    fun sparseLines(
+        geo: Geo, p: InfillPattern, region: Geometry, layer: Int, z: Double, w: Double, density: Double,
+        zone: Geometry? = null,
     ): List<DoubleArray> {
         if (region.isEmpty) return emptyList()
         val d = density.coerceIn(0.02, 1.0)
@@ -100,24 +109,31 @@ internal object Infill {
             InfillPattern.ARCHIMEDEAN -> clip(geo, region, archimedean(region, s))
             InfillPattern.OCTAGRAM -> clip(geo, region, octagram(region, s))
         }
-        return if (ordered(p)) lines else Fill.orderPolylines(lines, start)
+        return lines
     }
 
     /**
      * Permukaan padat (atas, bawah, isian padat dalam) dengan pola [p] dan jarak garis [spacing].
      * Pola yang hanya untuk isian jarang diperlakukan sebagai Rectilinear.
      */
-    fun solid(geo: Geo, p: InfillPattern, region: Geometry, angle: Double, spacing: Double, start: DoubleArray? = null): List<DoubleArray> {
+    fun solid(geo: Geo, p: InfillPattern, region: Geometry, angle: Double, spacing: Double, start: DoubleArray? = null): List<DoubleArray> =
+        solidLines(geo, p, region, angle, spacing).let { if (ordersSolid(p)) Fill.orderPolylines(it, start) else it }
+
+    /** Monotonic mempertahankan urutan garisnya sendiri; pola padat lain diurutkan dari posisi nozzle. */
+    fun ordersSolid(p: InfillPattern) = p != InfillPattern.MONOTONIC && p != InfillPattern.MONOTONIC_LINE
+
+    /** Garis permukaan padat sebelum diurutkan (aman dihitung paralel). */
+    fun solidLines(geo: Geo, p: InfillPattern, region: Geometry, angle: Double, spacing: Double): List<DoubleArray> {
         if (region.isEmpty) return emptyList()
         return when (p) {
             InfillPattern.MONOTONIC -> Fill.hatch(geo, region, angle, spacing, monotonic = true)
             InfillPattern.MONOTONIC_LINE -> Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing, monotonic = true), spacing * 2.2)
-            InfillPattern.ALIGNED_RECTILINEAR -> Fill.orderPolylines(Fill.connect(geo, region, Fill.hatch(geo, region, 45.0, spacing), spacing * 2.2), start)
-            InfillPattern.CONCENTRIC -> Fill.orderPolylines(Fill.concentric(geo, region, spacing), start)
-            InfillPattern.HILBERT -> Fill.orderPolylines(clip(geo, region, hilbert(region, spacing)), start)
-            InfillPattern.ARCHIMEDEAN -> Fill.orderPolylines(clip(geo, region, archimedean(region, spacing)), start)
-            InfillPattern.OCTAGRAM -> Fill.orderPolylines(clip(geo, region, octagram(region, spacing)), start)
-            else -> Fill.orderPolylines(Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing), spacing * 2.2), start)
+            InfillPattern.ALIGNED_RECTILINEAR -> Fill.connect(geo, region, Fill.hatch(geo, region, 45.0, spacing), spacing * 2.2)
+            InfillPattern.CONCENTRIC -> Fill.concentric(geo, region, spacing)
+            InfillPattern.HILBERT -> clip(geo, region, hilbert(region, spacing))
+            InfillPattern.ARCHIMEDEAN -> clip(geo, region, archimedean(region, spacing))
+            InfillPattern.OCTAGRAM -> clip(geo, region, octagram(region, spacing))
+            else -> Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing), spacing * 2.2)
         }
     }
 

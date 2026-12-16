@@ -1,11 +1,6 @@
 package com.filatune.k2.ui.slicer
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import com.filatune.k2.ui.components.loopPhase
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,8 +82,7 @@ fun SliceImpactView(input: ImpactInput, highlight: String?, speedPercent: Int, m
         value = withContext(Dispatchers.Default) { ImpactModel.build(input) }
     }
     val periodMs = (7600 * 100 / speedPercent.coerceIn(30, 300)).coerceIn(2500, 20000)
-    val transition = rememberInfiniteTransition(label = "impact")
-    val phase = transition.animateFloat(0.62f, 1.62f, infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Restart), label = "phase")
+    val phase = loopPhase(0.62f, 1.62f, periodMs, label = "impact")
     Column(modifier) {
         Box(
             Modifier

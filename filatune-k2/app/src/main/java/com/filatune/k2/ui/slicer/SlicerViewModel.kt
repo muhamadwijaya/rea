@@ -166,12 +166,13 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     private var sliceJob: Job? = null
 
     /**
-     * Thread slicing khusus berprioritas latar: saat CPU rebutan, thread UI & render 3D didahulukan
-     * sehingga layar tetap mulus selama slicing.
+     * Thread slicing khusus. Prioritasnya sedikit di bawah normal (nice [SLICER_NICE]) sehingga thread UI & render 3D
+     * tetap didahulukan, tetapi tidak setinggi THREAD_PRIORITY_BACKGROUND: prioritas latar memindahkan thread ke grup
+     * CPU latar (sering hanya inti kecil), yang membuat slicing jauh lebih lambat.
      */
     private val slicerDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            lowerSlicerPriority()
             r.run()
         }, "filatune-slicer").apply { isDaemon = true }
     }.asCoroutineDispatcher()
@@ -448,7 +449,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     listFiles()?.forEach { it.delete() }
                 }
                 var lastReport = 0L
-                val result = Slicer(settings).slice(
+                val result = Slicer(settings, sliceThreads(), ::lowerSlicerPriority).slice(
                     placed,
                     dir,
                     progress = { p ->
@@ -516,3 +517,13 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_FILE_BYTES = 150L shl 20
     }
 }
+
+/** Nice thread slicer: di bawah UI (0) & render, tetap di grup CPU depan. */
+private const val SLICER_NICE = 4
+
+private fun lowerSlicerPriority() {
+    runCatching { Process.setThreadPriority(SLICER_NICE) }
+}
+
+/** Jumlah thread pekerja slicer: sisakan inti untuk UI & render 3D, batasi agar memori tetap aman. */
+private fun sliceThreads(): Int = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(1, 6)

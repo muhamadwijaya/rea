@@ -36,8 +36,14 @@ class SupportOptionsTest {
     private fun profile(option: ResultOption = ResultOption.STANDARD): ProfileValues =
         (ProfileEngine.compute(FilamentCatalog.byId("hyper-pla")!!, 0.4, option) as ProfileResult.Ready).values
 
-    private fun slice(mesh: Mesh, so: SupportOptions, progress: (SliceProgress) -> Unit = {}, cancelled: () -> Boolean = { false }): SliceResult =
-        Slicer(SliceSettings(profile(), support = so)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out, progress, cancelled)
+    private fun slice(
+        mesh: Mesh,
+        so: SupportOptions,
+        progress: (SliceProgress) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+        threads: Int = 1,
+    ): SliceResult =
+        Slicer(SliceSettings(profile(), support = so), threads).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out, progress, cancelled)
 
     private fun SliceResult.mm(f: Feature) = stats.featureMm[f] ?: 0.0
     private fun SliceResult.supportMm() = mm(Feature.SUPPORT) + mm(Feature.SUPPORT_INTERFACE)
@@ -174,12 +180,29 @@ class SupportOptionsTest {
 
     @Test
     fun cancellingStopsSlicing() {
-        var seen = 0
-        try {
-            slice(SampleModels.bridge(), SupportOptions(type = SupportType.NORMAL), progress = { seen++ }, cancelled = { seen > 20 })
-            fail("slicing harus berhenti")
-        } catch (e: CancellationException) {
-            assertTrue(seen in 21..40)
+        for (threads in listOf(1, 4)) {
+            var seen = 0
+            try {
+                slice(SampleModels.bridge(), SupportOptions(type = SupportType.NORMAL), progress = { seen++ }, cancelled = { seen > 20 }, threads = threads)
+                fail("slicing harus berhenti ($threads thread)")
+            } catch (e: CancellationException) {
+                assertTrue("$threads thread: $seen", seen in 21..40)
+            }
+        }
+    }
+
+    @Test
+    fun parallelSlicingWritesTheSameGcode() {
+        // Pekerja paralel hanya menyiapkan geometri; urutan jalur tetap berurutan → file identik.
+        val cases = listOf(
+            SupportOptions().withStyle(SupportStyle.TREE_STRONG).copy(raftLayers = 2),
+            SupportOptions(type = SupportType.NORMAL, onPlateOnly = true, bottomInterfaceLayers = 2),
+        )
+        for (so in cases) {
+            val single = slice(SampleModels.bridge(), so, threads = 1)
+            val multi = slice(SampleModels.bridge(), so, threads = 4)
+            assertTrue(single.gcode.readText() == multi.gcode.readText())
+            assertEquals(single.warnings, multi.warnings)
         }
     }
 }

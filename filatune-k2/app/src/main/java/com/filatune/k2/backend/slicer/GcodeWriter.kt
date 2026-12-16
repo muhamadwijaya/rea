@@ -11,9 +11,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import org.locationtech.jts.geom.Coordinate
-import org.locationtech.jts.geom.GeometryFactory
-import org.locationtech.jts.geom.prep.PreparedGeometry
 
 /**
  * Menulis G-code Klipper untuk K2 Pro (koordinat absolut, E relatif/M83).
@@ -21,7 +18,6 @@ import org.locationtech.jts.geom.prep.PreparedGeometry
  */
 internal class GcodeWriter(private val s: SliceSettings, private val totalLayers: Int) {
     private val v = s.profile
-    private val gf = GeometryFactory()
     private lateinit var out: Writer
 
     private val filamentArea = PI * (K2Pro.FILAMENT_DIAMETER / 2) * (K2Pro.FILAMENT_DIAMETER / 2)
@@ -162,7 +158,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     // ---------- penulisan ----------
 
-    fun writeLayer(i: Int, layerTop: Double, h: Double, paths: List<ExtrusionPath>, safe: PreparedGeometry?) {
+    fun writeLayer(i: Int, layerTop: Double, h: Double, paths: List<ExtrusionPath>, safe: TravelGuard?) {
         val base = estimateLayer(i, h, paths)
         val factor = if (base > 0 && base < v.slowDownLayerTime && i > 0) {
             slowedLayers++
@@ -223,12 +219,10 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         out.write(sb.toString())
     }
 
-    private fun travel(sb: StringBuilder, tx: Double, ty: Double, i: Int, safe: PreparedGeometry?, force: Boolean) {
+    private fun travel(sb: StringBuilder, tx: Double, ty: Double, i: Int, safe: TravelGuard?, force: Boolean) {
         val d = hypot(tx - x, ty - y)
         if (d < 1e-4) return
-        val inside = !force && d <= 1.0 || (safe != null && !force && safe.covers(
-            gf.createLineString(arrayOf(Coordinate(x, y), Coordinate(tx, ty))),
-        ))
+        val inside = !force && (d <= 1.0 || safe != null && safe.inside(x, y, tx, ty))
         if (!inside) {
             retract(sb)
             if (!hopped && v.zHop > 0) {

@@ -1,11 +1,6 @@
 package com.filatune.k2.ui.visual
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import com.filatune.k2.ui.components.loopPhase
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,13 +86,7 @@ private const val START = 0.42f
 /** Ilustrasi animasi untuk satu pengaturan; nilai pengaturan ikut tergambar. */
 @Composable
 fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modifier, height: Dp = 170.dp) {
-    val transition = rememberInfiniteTransition(label = "visual")
-    val raw by transition.animateFloat(
-        initialValue = START,
-        targetValue = START + 1f,
-        animationSpec = infiniteRepeatable(tween(PERIOD_MS, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase",
-    )
+    val raw by loopPhase(START, START + 1f, PERIOD_MS, label = "visual")
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val painter = remember(measurer) { VisualPainter(measurer) }
     if (visual is Visual.Infill && PatternSamples.morphs(visual.pattern)) {

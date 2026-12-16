@@ -49,13 +49,16 @@ internal class Geo(val gf: GeometryFactory = GeometryFactory()) {
         else -> OverlayNGRobust.overlay(a, b, OverlayNG.UNION)
     }
 
+    // Kotak pembatas yang tidak bersentuhan → hasil sudah pasti, overlay (mahal) dilewati.
     fun diff(a: Geometry, b: Geometry): Geometry = when {
         a.isEmpty || b.isEmpty -> a
+        !a.envelopeInternal.intersects(b.envelopeInternal) -> a
         else -> OverlayNGRobust.overlay(a, b, OverlayNG.DIFFERENCE)
     }
 
     fun inter(a: Geometry, b: Geometry): Geometry = when {
         a.isEmpty || b.isEmpty -> empty
+        !a.envelopeInternal.intersects(b.envelopeInternal) -> empty
         else -> OverlayNGRobust.overlay(a, b, OverlayNG.INTERSECTION)
     }
 

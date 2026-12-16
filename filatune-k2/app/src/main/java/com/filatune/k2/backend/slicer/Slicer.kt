@@ -22,7 +22,6 @@ import org.locationtech.jts.algorithm.MinimumDiameter
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.Polygon
-import org.locationtech.jts.geom.prep.PreparedGeometry
 import org.locationtech.jts.geom.prep.PreparedGeometryFactory
 import org.locationtech.jts.operation.distance.DistanceOp
 import org.locationtech.jts.operation.union.UnaryUnionOp
@@ -32,7 +31,11 @@ import org.locationtech.jts.simplify.DouglasPeuckerSimplifier
  * Slicer internal FilaTune: mesh → kontur per layer → dinding, isian, support → G-code Klipper K2 Pro.
  * Semua parameter berasal dari [SliceSettings.profile] (filamen × nozzle × opsi hasil di aplikasi).
  */
-class Slicer(private val settings: SliceSettings) {
+class Slicer(
+    private val settings: SliceSettings,
+    private val threads: Int = 1,
+    private val threadInit: () -> Unit = {},
+) {
     private val v = settings.profile
     private val so = settings.support
     private val geo = Geo()
@@ -78,6 +81,14 @@ class Slicer(private val settings: SliceSettings) {
         outDir: File,
         progress: (SliceProgress) -> Unit = {},
         cancelled: () -> Boolean = { false },
+    ): SliceResult = Lanes(threads, threadInit).use { lanes -> run(lanes, mesh, outDir, progress, cancelled) }
+
+    private fun run(
+        lanes: Lanes,
+        mesh: Mesh,
+        outDir: File,
+        progress: (SliceProgress) -> Unit,
+        cancelled: () -> Boolean,
     ): SliceResult {
         val raftCount = so.raftLayers.coerceIn(SupportOptions.RAFT_RANGE)
         val raftHeights = DoubleArray(raftCount) { if (it == 0) v.firstLayerHeight else v.layerHeight }
@@ -126,9 +137,7 @@ class Slicer(private val settings: SliceSettings) {
         // 3. Dinding & area isian per layer.
         val bottomCount = v.bottomShellCount()
         val topCount = v.topShellCount()
-        val layers = ArrayList<LayerGeom>(n)
-        for (i in 0 until n) {
-            if (cancelled()) throw CancellationException()
+        val layers = lanes.map(n, cancelled, onDone = { i -> progress(SliceProgress(0.3f + 0.15f * (i + 1) / n, SliceStage.WALLS, i + 1, n)) }) { i ->
             val h = hs[i]
             val vaseBody = v.spiralVase && i >= bottomCount
             var region = slices[i]
@@ -144,9 +153,10 @@ class Slicer(private val settings: SliceSettings) {
                 islands += if (vaseBody) Island(listOf(listOf(isl.loops[0][0])), geo.empty) else isl
                 if (!vaseBody) infill = geo.union(infill, isl.infill)
             }
-            if (vaseBody && polys.size > 1 && i == bottomCount) warnings += "Mode vas hanya mencetak satu kontur; bagian lain diabaikan."
-            layers += LayerGeom(zs[i], h, slices[i], islands, infill)
-            progress(SliceProgress(0.3f + 0.15f * (i + 1) / n, SliceStage.WALLS, i + 1, n))
+            LayerGeom(zs[i], h, slices[i], islands, infill)
+        }
+        if (v.spiralVase && bottomCount < n && geo.polygons(slices[bottomCount]).size > 1) {
+            warnings += "Mode vas hanya mencetak satu kontur; bagian lain diabaikan."
         }
 
         if (infillPattern != null && Infill.usesZone(infillPattern)) {
@@ -155,7 +165,7 @@ class Slicer(private val settings: SliceSettings) {
 
         // 4. Support (normal/tree) dan raft.
         if (so.enabled && v.spiralVase) warnings += "Support tidak dibuat dalam mode vas (spiral vase)."
-        val support = if (so.enabled && !v.spiralVase) buildSupport(layers, progress, cancelled) else null
+        val support = if (so.enabled && !v.spiralVase) buildSupport(layers, lanes, progress, cancelled) else null
         val raftArea = if (raftCount > 0) raftArea(layers[0], support) else null
 
         // 5. Jalur per layer + tulis G-code.
@@ -176,6 +186,7 @@ class Slicer(private val settings: SliceSettings) {
         body.bufferedWriter(bufferSize = 1 shl 16).use { out ->
             writer.attach(out)
             var raftZ = 0.0
+            val raftGuard = raftArea?.let { TravelGuard(it) }
             for (r in 0 until raftCount) {
                 if (cancelled()) throw CancellationException()
                 val h = raftHeights[r]
@@ -186,27 +197,27 @@ class Slicer(private val settings: SliceSettings) {
                 paths += raftPaths(area, r, raftCount, h, paths.lastOrNull()?.let { endOf(it) } ?: pos)
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
                 if (r == 0) trackFirstLayer(paths)
-                writer.writeLayer(r, raftZ, h, paths, PreparedGeometryFactory.prepare(area))
+                writer.writeLayer(r, raftZ, h, paths, raftGuard)
                 preview.add(raftZ, h, paths)
                 progress(SliceProgress(0.55f + 0.43f * (r + 1) / total, SliceStage.PATHS, r + 1, total, built = preview.layers.last(), headX = pos[0].toFloat(), headY = pos[1].toFloat()))
             }
+            // Geometri tiap layer (isian, support, area travel) disiapkan paralel di depan;
+            // urutan jalur yang bergantung posisi nozzle tetap ditentukan berurutan di sini.
+            val prepared = lanes.stream(n, cancelled) { i -> prepareLayer(layers, i, support, raftCount + i, topCount, bottomCount) }
             for (i in 0 until n) {
-                if (cancelled()) throw CancellationException()
+                val prep = prepared.next()
                 val wi = raftCount + i
                 val lg = layers[i]
                 val top = lg.z + zShift
                 val paths = ArrayList<ExtrusionPath>()
                 if (wi == 0) paths += adhesion(lg.slice, lg.h, allowBrim = true)
-                support?.let { paths += supportPaths(it, i, lg.h, wi, lg.z, paths.lastOrNull()?.let { p -> endOf(p) } ?: pos) }
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                val lowerPrep = if (i > 0) PreparedGeometryFactory.prepare(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
-                paths += wallPaths(lg, i, lowerPrep, pos)
+                pos = emit(prep.support, pos, paths)
+                paths += wallPaths(lg, i, prep.lower, pos)
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                if (!(v.spiralVase && i >= bottomCount)) paths += infillPaths(layers, i, topCount, bottomCount, pos)
-                pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
+                pos = emit(prep.infill, pos, paths)
                 if (wi == 0) trackFirstLayer(paths)
-                val travelSafe = PreparedGeometryFactory.prepare(support?.area?.get(i)?.let { geo.union(lg.slice, it) } ?: lg.slice)
-                writer.writeLayer(wi, top, lg.h, paths, travelSafe)
+                writer.writeLayer(wi, top, lg.h, paths, prep.travel)
                 preview.add(top, lg.h, paths)
                 progress(SliceProgress(0.55f + 0.43f * (wi + 1) / total, SliceStage.PATHS, wi + 1, total, built = preview.layers.last(), headX = pos[0].toFloat(), headY = pos[1].toFloat()))
             }
@@ -224,6 +235,35 @@ class Slicer(private val settings: SliceSettings) {
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
         return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern)
+    }
+
+    /** Garis satu fitur sebelum diurutkan; [order] = urutkan mengikuti posisi nozzle saat ditulis. */
+    private class Batch(val lines: List<DoubleArray>, val feature: Feature, val width: Double, val order: Boolean = true)
+
+    /** Bagian layer yang tidak bergantung posisi nozzle, jadi bisa dihitung di thread pekerja. */
+    private class LayerPrep(val support: List<Batch>, val lower: AreaLocator?, val infill: List<Batch>, val travel: TravelGuard)
+
+    private fun prepareLayer(layers: List<LayerGeom>, i: Int, support: SupportPlan?, wi: Int, topCount: Int, bottomCount: Int): LayerPrep {
+        val lg = layers[i]
+        val sup = support?.let { supportBatches(it, i, lg.h, wi, lg.z) } ?: emptyList()
+        val lower = if (i > 0) AreaLocator(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
+        val infill = if (v.spiralVase && i >= bottomCount) emptyList() else infillBatches(layers, i, topCount, bottomCount)
+        val travel = TravelGuard(support?.area?.get(i)?.let { geo.union(lg.slice, it) } ?: lg.slice)
+        return LayerPrep(sup, lower, infill, travel)
+    }
+
+    /** Tambahkan [batches] ke [out] berurutan mulai dari [start]; mengembalikan posisi nozzle terakhir. */
+    private fun emit(batches: List<Batch>, start: DoubleArray, out: MutableList<ExtrusionPath>): DoubleArray {
+        var pos = start
+        for (b in batches) {
+            if (b.lines.isEmpty()) continue
+            var last: ExtrusionPath? = null
+            for (l in if (b.order) Fill.orderPolylines(b.lines, pos) else b.lines) {
+                if (l.size >= 4) last = ExtrusionPath(b.feature, l, b.width).also { out += it }
+            }
+            if (last != null) pos = endOf(last)
+        }
+        return pos
     }
 
     /** Kontur layer yang disederhanakan untuk animasi progres (jumlah titik dibatasi). */
@@ -291,7 +331,7 @@ class Slicer(private val settings: SliceSettings) {
         return out
     }
 
-    private fun wallPaths(lg: LayerGeom, layer: Int, lower: PreparedGeometry?, start: DoubleArray): List<ExtrusionPath> {
+    private fun wallPaths(lg: LayerGeom, layer: Int, lower: AreaLocator?, start: DoubleArray): List<ExtrusionPath> {
         val out = ArrayList<ExtrusionPath>()
         var pos = start
         val vase = v.spiralVase && layer >= max(v.bottomLayers, 1)
@@ -344,7 +384,7 @@ class Slicer(private val settings: SliceSettings) {
     }
 
     /** Bagian dinding yang tidak bertumpu pada layer bawah menjadi "Overhang wall" (lebih lambat, kipas penuh). */
-    private fun splitOverhang(path: DoubleArray, feature: Feature, width: Double, lower: PreparedGeometry?): List<ExtrusionPath> {
+    private fun splitOverhang(path: DoubleArray, feature: Feature, width: Double, lower: AreaLocator?): List<ExtrusionPath> {
         if (lower == null) return listOf(ExtrusionPath(feature, path, width))
         val dense = densify(path, 1.5)
         val n = dense.size / 2
@@ -354,7 +394,7 @@ class Slicer(private val settings: SliceSettings) {
         for (k in 1 until n) {
             val mx = (dense[2 * k - 2] + dense[2 * k]) / 2
             val my = (dense[2 * k - 1] + dense[2 * k + 1]) / 2
-            val supported = lower.covers(geo.gf.createPoint(Coordinate(mx, my)))
+            val supported = lower.covers(mx, my)
             if (curSupported != null && supported != curSupported) {
                 runs += ExtrusionPath(if (curSupported) feature else Feature.OVERHANG_WALL, dropCollinear(cur.toArray()), width)
                 cur.clear(); cur.add(dense[2 * k - 2]); cur.add(dense[2 * k - 1])
@@ -422,7 +462,7 @@ class Slicer(private val settings: SliceSettings) {
         return acc ?: geo.empty
     }
 
-    private fun infillPaths(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int, start: DoubleArray): List<ExtrusionPath> {
+    private fun infillBatches(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int): List<Batch> {
         val lg = layers[i]
         val a = lg.infill
         if (a.isEmpty) return emptyList()
@@ -445,25 +485,25 @@ class Slicer(private val settings: SliceSettings) {
         val internal = geo.diff(geo.diff(solid, topSurface), bridge)
         val sparse = geo.clean(geo.diff(geo.diff(a, solid), bridge), minArea = 0.5)
 
-        val out = ArrayList<ExtrusionPath>()
-        var pos = start
-        fun addAll(lines: List<DoubleArray>, f: Feature, w: Double) {
-            for (l in lines) if (l.size >= 4) out += ExtrusionPath(f, l, w)
-            out.lastOrNull()?.let { pos = endOf(it) }
-        }
+        val out = ArrayList<Batch>()
         // Jembatan: garis membentang dari tumpuan ke tumpuan.
         for (p in geo.polygons(bridge)) {
-            addAll(Fill.orderPolylines(Fill.hatch(geo, p, bridgeAngle(p, lower!!, angle), spacing(v.nozzle, h)), pos), Feature.BRIDGE, v.nozzle)
+            out += Batch(Fill.hatch(geo, p, bridgeAngle(p, lower!!, angle), spacing(v.nozzle, h)), Feature.BRIDGE, v.nozzle)
         }
         // Layer pertama memakai pola permukaan bawah; layer lain pola isian padat dalam.
         val solidFeature = if (first) Feature.BOTTOM else Feature.SOLID
-        addAll(Infill.solid(geo, if (first) surf.bottom else surf.internal, internal, angle, spacing(solidW, h), pos), solidFeature, solidW)
+        val solidPattern = if (first) surf.bottom else surf.internal
+        out += Batch(Infill.solidLines(geo, solidPattern, internal, angle, spacing(solidW, h)), solidFeature, solidW, Infill.ordersSolid(solidPattern))
         if (!sparse.isEmpty && density > 0.001 && infillPattern != null) {
-            addAll(Infill.sparse(geo, infillPattern, sparse, i, lg.z, sparseW, density, zones?.get(i), pos), Feature.SPARSE, sparseW)
+            out += Batch(
+                Infill.sparseLines(geo, infillPattern, sparse, i, lg.z, sparseW, density, zones?.get(i)),
+                Feature.SPARSE, sparseW, Infill.ordersSparse(infillPattern),
+            )
         }
         val tw = if (first) v.widths.firstLayer else topW
         if (!topSurface.isEmpty) {
-            addAll(Infill.solid(geo, if (first) surf.bottom else surf.top, topSurface, angle, spacing(tw, h), pos), if (first) Feature.BOTTOM else Feature.TOP, tw)
+            val topPattern = if (first) surf.bottom else surf.top
+            out += Batch(Infill.solidLines(geo, topPattern, topSurface, angle, spacing(tw, h)), if (first) Feature.BOTTOM else Feature.TOP, tw, Infill.ordersSolid(topPattern))
         }
         if (!first) {
             val ironRegion = when (ironType) {
@@ -473,7 +513,7 @@ class Slicer(private val settings: SliceSettings) {
                 IroningType.ALL_SOLID -> geo.union(topSurface, internal)
             }
             if (!ironRegion.isEmpty) {
-                addAll(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw)
+                out += Batch(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw, order = false)
             }
         }
         return out
@@ -580,57 +620,73 @@ class Slicer(private val settings: SliceSettings) {
 
     private class TreeNode(var x: Double, var y: Double, var depth: Double)
 
-    private fun buildSupport(layers: List<LayerGeom>, progress: (SliceProgress) -> Unit, cancelled: () -> Boolean): SupportPlan {
+    private fun buildSupport(layers: List<LayerGeom>, lanes: Lanes, progress: (SliceProgress) -> Unit, cancelled: () -> Boolean): SupportPlan {
         val n = layers.size
         val lh = v.layerHeight
         val threshold = so.thresholdAngle.coerceIn(SupportOptions.THRESHOLD_RANGE)
         val minOverhang = if (so.removeSmallOverhangs) 1.5 else 0.3
-        var bridgesSkipped = 0
-        // Overhang: bagian layer yang menjorok lebih dari h / tan(threshold) dari layer bawahnya.
-        val overhang = Array(n) { geo.empty }
-        for (i in 1 until n) {
-            if (cancelled()) throw CancellationException()
+        val treeMode = so.type == SupportType.TREE
+        val hybrid = treeMode && so.style == SupportStyle.TREE_HYBRID
+        fun report(f: Float, done: Int) = progress(SliceProgress(0.45f + 0.1f * f, SliceStage.SUPPORT, done, n))
+
+        // 1. Overhang (paralel per layer): bagian layer yang menjorok lebih dari h / tan(threshold) dari layer bawahnya,
+        //    langsung dipecah menjadi area support normal dan ujung tree.
+        class Over(val any: Boolean, val normal: Geometry, val tree: Geometry, val skippedBridges: Int)
+        val none = Over(false, geo.empty, geo.empty, 0)
+        val over = lanes.map(n, cancelled, onDone = { if (it % 8 == 0) report(0.3f * it / n, it) }) { i ->
+            if (i == 0) return@map none
             val d = layers[i].h / tan(threshold * PI / 180)
             var o = geo.clean(geo.diff(layers[i].slice, geo.offsetRound(layers[i - 1].slice, d)), minArea = minOverhang)
+            var skipped = 0
             if (!so.supportBridges && !o.isEmpty) {
                 val parts = geo.polygons(o)
                 val kept = parts.filterNot { isShortBridge(it, layers[i - 1].slice, d) }
-                bridgesSkipped += parts.size - kept.size
+                skipped = parts.size - kept.size
                 o = multi(kept)
             }
-            overhang[i] = o
-        }
-        val treeMode = so.type == SupportType.TREE
-        val hybrid = treeMode && so.style == SupportStyle.TREE_HYBRID
-        val normalOver = Array(n) { geo.empty }
-        val treeOver = Array(n) { geo.empty }
-        for (i in 1 until n) {
-            val o = overhang[i]
-            if (o.isEmpty) continue
             when {
-                !treeMode -> normalOver[i] = normalShape(o)
-                !hybrid -> treeOver[i] = o
+                o.isEmpty -> Over(false, geo.empty, geo.empty, skipped)
+                !treeMode -> Over(true, normalShape(o), geo.empty, skipped)
+                !hybrid -> Over(true, geo.empty, o, skipped)
                 else -> {
                     // Hybrid: overhang datar yang luas → support normal; sisanya → cabang tree.
                     val (big, small) = geo.polygons(o).partition { it.area >= HYBRID_AREA && MinimumDiameter(it).length >= HYBRID_WIDTH }
-                    normalOver[i] = normalShape(multi(big))
-                    treeOver[i] = multi(small)
+                    Over(true, normalShape(multi(big)), multi(small), skipped)
                 }
             }
         }
+        val bridgesSkipped = over.sumOf { it.skippedBridges }
+        // Layer di atas overhang tertinggi tidak pernah butuh support.
+        val top = over.indexOfLast { it.any }.coerceAtLeast(0)
 
         val gap = if (topZ <= 1e-6) 0 else max(1, (topZ / lh).roundToInt())
         val bottomGap = (bottomZ / lh).roundToInt()
         // Jejak model dari bawah ("hanya di plat"): support tidak boleh berdiri di atas model.
-        val footprint = if (so.onPlateOnly) {
-            val acc = ArrayList<Geometry>(n)
+        val footprint = if (so.onPlateOnly && top > 0) {
+            val acc = ArrayList<Geometry>(top)
             var cur: Geometry = geo.empty
-            for (i in 0 until n) {
+            for (i in 0 until top) {
                 cur = geo.clean(geo.union(cur, layers[i].slice), tol = 0.05)
                 acc += cur
             }
             acc
         } else null
+        // 2. Area terlarang per layer (paralel): model + jarak XY + layer di bawahnya (jarak Z bawah),
+        //    atau seluruh bayangan model bila support hanya dari plat.
+        val blocked = lanes.map(top, cancelled, onDone = { if (it % 8 == 0) report(0.3f + 0.2f * it / max(1, top), it) }) { j ->
+            if (footprint != null) {
+                geo.offsetRound(footprint[j], xyGap)
+            } else {
+                var b = geo.offsetRound(layers[j].slice, xyGap)
+                for (m in 1..bottomGap) if (j - m >= 0) b = geo.union(b, layers[j - m].slice)
+                b
+            }
+        }
+        fun carve(j: Int, g: Geometry): Geometry = if (g.isEmpty) g else geo.clean(geo.diff(g, blocked[j]), minArea = 0.3, tol = 0.05)
+        // Tree: rintangan yang dihindari cabang per layer (paralel), dipakai saat simpul turun satu layer.
+        val avoid = if (so.type == SupportType.TREE) {
+            lanes.map(top, cancelled) { j -> Obstacle(footprint?.get(j) ?: layers[j].slice, xyGap + 0.5) }
+        } else emptyList()
 
         // Tree support: simpul cabang turun dari ujung di bawah overhang menuju plat.
         val tree = so.tree
@@ -639,35 +695,29 @@ class Slicer(private val settings: SliceSettings) {
         val maxMove = lh * tan(tree.branchAngle.coerceIn(10, 75) * PI / 180)
         val tipSpacing = tree.branchDistance.coerceIn(1.0, 20.0)
         val rMax = branchR * 2.5
+        val minR = v.widths.support
         fun radius(depth: Double) = min(rMax, tipR + (branchR - tipR) * min(1.0, depth / 3.0) + max(0.0, depth - 3.0) * TREE_GROWTH)
         var nodes = ArrayList<TreeNode>()
         val pendingTips = HashMap<Int, ArrayList<DoubleArray>>()
         val roofArea = Array(n) { geo.empty }
         var droppedBranches = 0
 
-        val sup = Array(n) { geo.empty }
+        // 3. Turun dari atas ke bawah (berurutan, ringan): kolom normal + gerak simpul tree.
+        //    Lingkaran cabang tiap layer hanya dicatat; penggabungannya dikerjakan paralel di langkah 4.
+        val normal = Array(n) { geo.empty }
+        val circles = arrayOfNulls<DoubleArray>(n)
         var normalPrev: Geometry = geo.empty
-        for (j in n - 2 downTo 0) {
+        for (j in top - 1 downTo 0) {
             if (cancelled()) throw CancellationException()
             val src = j + 1 + gap
-            val keepOut = geo.offsetRound(layers[j].slice, xyGap)
-            val shadow = footprint?.let { geo.offsetRound(it[j], xyGap) }
-            fun carve(g: Geometry): Geometry {
-                if (g.isEmpty) return g
-                var s = geo.diff(g, keepOut)
-                for (m in 1..bottomGap) if (j - m >= 0) s = geo.diff(s, layers[j - m].slice)
-                if (shadow != null) s = geo.diff(s, shadow)
-                return geo.clean(s, minArea = 0.3, tol = 0.05)
-            }
             // Normal: kolom turun lurus dari overhang.
             var need = normalPrev
-            if (src < n) need = geo.union(need, normalOver[src])
-            normalPrev = carve(need)
-            // Tree.
-            var treeRegion: Geometry = geo.empty
+            if (src < n) need = geo.union(need, over[src].normal)
+            normalPrev = carve(j, need)
+            normal[j] = normalPrev
             if (treeMode) {
-                if (src < n && !treeOver[src].isEmpty) {
-                    for (p in geo.polygons(treeOver[src])) {
+                if (src < n && !over[src].tree.isEmpty) {
+                    for (p in geo.polygons(over[src].tree)) {
                         for (m in 0 until topIface) if (j - m >= 0) roofArea[j - m] = geo.union(roofArea[j - m], p)
                         val start = j - topIface
                         if (start >= 0) pendingTips.getOrPut(start) { ArrayList() }.addAll(tipPoints(p, tipSpacing, tipR))
@@ -680,47 +730,55 @@ class Slicer(private val settings: SliceSettings) {
                         if (!near) nodes.add(TreeNode(t[0], t[1], 0.0))
                     }
                 }
-                val w = v.widths.support
-                val circles = nodes.map { geo.gf.createPoint(Coordinate(it.x, it.y)).buffer(max(radius(it.depth), w), 3) }
-                val branches: Geometry = if (circles.isEmpty()) geo.empty else UnaryUnionOp.union(circles)
-                treeRegion = carve(geo.union(branches, roofArea[j]))
+                if (nodes.isNotEmpty()) {
+                    circles[j] = DoubleArray(nodes.size * 3).also { c ->
+                        nodes.forEachIndexed { k, it -> c[3 * k] = it.x; c[3 * k + 1] = it.y; c[3 * k + 2] = max(radius(it.depth), minR) }
+                    }
+                }
                 if (j > 0) {
-                    val stepped = stepTree(nodes, layers[j - 1].slice, footprint?.get(j - 1), maxMove, tipSpacing, rMax, ::radius)
+                    val stepped = stepTree(nodes, avoid[j - 1], footprint != null, maxMove, tipSpacing, rMax, ::radius)
                     droppedBranches += stepped.second
                     nodes = stepped.first
                 }
             }
-            sup[j] = geo.union(normalPrev, treeRegion)
-            if (j % 4 == 0) progress(SliceProgress(0.45f + 0.1f * (n - j) / n, SliceStage.SUPPORT, n - j, n))
+            if (j % 8 == 0) report(0.5f + 0.2f * (top - j) / max(1, top), top - j)
         }
 
-        // Antarmuka: atap di bawah model (top interface) & alas di atas model (bottom interface).
-        val roof = Array(n) { geo.empty }
-        val floor = Array(n) { geo.empty }
-        val body = Array(n) { geo.empty }
-        for (j in 0 until n) {
-            if (sup[j].isEmpty) continue
+        // 4. Per layer (paralel): gabung cabang tree, lalu pecah jadi atap (top interface), alas (bottom interface) dan isi.
+        class Part(val area: Geometry, val body: Geometry, val roof: Geometry, val floor: Geometry)
+        val nothing = Part(geo.empty, geo.empty, geo.empty, geo.empty)
+        val parts = lanes.map(n, cancelled, onDone = { if (it % 8 == 0) report(0.7f + 0.3f * it / n, it) }) { j ->
+            if (j >= top) return@map nothing
+            val c = circles[j]
+            val treeRegion = if (!treeMode) geo.empty else {
+                val branches = if (c == null) geo.empty else UnaryUnionOp.union(List(c.size / 3) { k -> geo.gf.createPoint(Coordinate(c[3 * k], c[3 * k + 1])).buffer(c[3 * k + 2], 3) })
+                carve(j, geo.union(branches, roofArea[j]))
+            }
+            val sup = geo.union(normal[j], treeRegion)
+            if (sup.isEmpty) return@map nothing
+            var roof: Geometry = geo.empty
+            var floor: Geometry = geo.empty
             if (topIface > 0) {
                 var above: Geometry = geo.empty
                 for (m in 1..topIface) { val k = j + gap + m; if (k < n) above = geo.union(above, layers[k].slice) }
-                roof[j] = geo.clean(geo.inter(sup[j], geo.offsetRound(above, 0.5)), minArea = 0.5)
+                roof = geo.clean(geo.inter(sup, geo.offsetRound(above, 0.5)), minArea = 0.5)
             }
             if (bottomIface > 0 && !so.onPlateOnly) {
                 var below: Geometry = geo.empty
                 for (m in 1..bottomIface) { val k = j - bottomGap - m; if (k >= 0) below = geo.union(below, layers[k].slice) }
-                if (!below.isEmpty) floor[j] = geo.clean(geo.diff(geo.inter(sup[j], below), roof[j]), minArea = 0.5)
+                if (!below.isEmpty) floor = geo.clean(geo.diff(geo.inter(sup, below), roof), minArea = 0.5)
             }
-            body[j] = geo.clean(geo.diff(geo.diff(sup[j], roof[j]), floor[j]), minArea = 0.5)
+            Part(sup, geo.clean(geo.diff(geo.diff(sup, roof), floor), minArea = 0.5), roof, floor)
         }
         when {
-            overhang.all { it.isEmpty } -> warnings += "Tidak ada overhang yang lebih landai dari $threshold° yang butuh support."
-            so.onPlateOnly && sup.all { it.isEmpty } ->
+            over.none { it.any } -> warnings += "Tidak ada overhang yang lebih landai dari $threshold° yang butuh support."
+            so.onPlateOnly && parts.all { it.area.isEmpty } ->
                 warnings += "Overhang hanya ada di atas permukaan model, jadi tidak diberi support (On build plate only aktif)."
             so.onPlateOnly -> warnings += "Support hanya dibuat dari plat (On build plate only)."
         }
         if (bridgesSkipped > 0) warnings += "$bridgesSkipped jembatan ≤ ${MAX_BRIDGE.roundToInt()} mm dicetak tanpa support (Don't support bridges)."
         if (droppedBranches > 0) warnings += "$droppedBranches cabang tree dibuang karena tidak bisa mencapai plat tanpa menabrak model."
-        return SupportPlan(sup.toList(), body.toList(), roof.toList(), floor.toList())
+        return SupportPlan(parts.map { it.area }, parts.map { it.body }, parts.map { it.roof }, parts.map { it.floor })
     }
 
     /** Bentuk support normal: Grid = kolom cembung per pulau, Snug = persis overhang; lalu horizontal expansion. */
@@ -785,10 +843,17 @@ class Slicer(private val settings: SliceSettings) {
      * Turunkan simpul tree satu layer: gabungkan yang bersentuhan, tarik ke tetangga terdekat (≤ [maxMove] per layer),
      * dorong keluar dari model. Mengembalikan simpul baru + jumlah cabang yang dibuang.
      */
+    /** Area yang harus dihindari cabang tree di satu layer: model (atau bayangannya) diperbesar [band]. */
+    private inner class Obstacle(shape: Geometry, val band: Double) {
+        private val area: Geometry? = if (shape.isEmpty) null else geo.offsetRound(shape, band)
+        val prep = area?.let { PreparedGeometryFactory.prepare(it).also { p -> p.contains(geo.gf.createPoint(Coordinate(0.0, 0.0))) } }
+        val edge: Geometry? = area?.boundary
+    }
+
     private fun stepTree(
         nodes: List<TreeNode>,
-        lowerSlice: Geometry,
-        lowerFootprint: Geometry?,
+        obstacle: Obstacle,
+        plateOnly: Boolean,
         maxMove: Double,
         spacing: Double,
         rMax: Double,
@@ -833,11 +898,8 @@ class Slicer(private val settings: SliceSettings) {
             }
         }
         // 3. Hindari model (atau bayangannya bila hanya di plat).
-        val obstacle = lowerFootprint ?: lowerSlice
-        val band = xyGap + 0.5
-        val avoid = if (obstacle.isEmpty) null else geo.offsetRound(obstacle, band)
-        val avoidPrep = avoid?.let { PreparedGeometryFactory.prepare(it) }
-        val avoidEdge by lazy { avoid!!.boundary }
+        val band = obstacle.band
+        val avoidPrep = obstacle.prep
         val out = ArrayList<TreeNode>(byX.size)
         var dropped = 0
         for ((k, node) in byX.withIndex()) {
@@ -846,7 +908,7 @@ class Slicer(private val settings: SliceSettings) {
             if (avoidPrep != null) {
                 val pt = geo.gf.createPoint(Coordinate(x, y))
                 if (avoidPrep.contains(pt)) {
-                    val nearest = DistanceOp.nearestPoints(avoidEdge, pt)[0]
+                    val nearest = DistanceOp.nearestPoints(obstacle.edge!!, pt)[0]
                     val d = hypot(nearest.x - x, nearest.y - y)
                     if (d <= band + maxMove + 1e-6) {
                         // Di pita jarak XY: geser keluar sedikit melewati tepi.
@@ -855,7 +917,7 @@ class Slicer(private val settings: SliceSettings) {
                         x = nearest.x + ux * 0.05; y = nearest.y + uy * 0.05
                     } else {
                         // Tertutup model: cabang bertumpu di model, atau dibuang bila harus sampai plat.
-                        if (lowerFootprint != null) dropped++
+                        if (plateOnly) dropped++
                         continue
                     }
                 }
@@ -865,15 +927,11 @@ class Slicer(private val settings: SliceSettings) {
         return out to dropped
     }
 
-    private fun supportPaths(plan: SupportPlan, j: Int, h: Double, writerIndex: Int, z: Double, start: DoubleArray): List<ExtrusionPath> {
+    private fun supportBatches(plan: SupportPlan, j: Int, h: Double, writerIndex: Int, z: Double): List<Batch> {
         val w = if (writerIndex == 0) v.widths.firstLayer else v.widths.support
         val sp = spacing(w, h)
-        val out = ArrayList<ExtrusionPath>()
-        var pos = start
-        fun add(lines: List<DoubleArray>, f: Feature) {
-            for (l in Fill.orderPolylines(lines, pos)) if (l.size >= 4) out += ExtrusionPath(f, l, w)
-            out.lastOrNull()?.let { pos = endOf(it) }
-        }
+        val out = ArrayList<Batch>()
+        fun add(lines: List<DoubleArray>, f: Feature) { out += Batch(lines, f, w) }
         val a = so.patternAngle.toDouble()
         val body = plan.body[j]
         if (!body.isEmpty) {

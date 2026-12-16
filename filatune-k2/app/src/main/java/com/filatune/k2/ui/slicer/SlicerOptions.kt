@@ -1,11 +1,6 @@
 package com.filatune.k2.ui.slicer
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import com.filatune.k2.ui.components.loopPhase
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,7 +109,7 @@ fun focusText(f: ParamFocus?, vm: SlicerViewModel, v: ProfileValues): String? = 
 /** Fase animasi bersama untuk satu baris tile (satu transisi, bukan satu per tile). */
 @Composable
 private fun rowPhase(periodMs: Int = 3200): State<Float> =
-    rememberInfiniteTransition(label = "tiles").animateFloat(0.35f, 1.35f, infiniteRepeatable(tween(periodMs, easing = LinearEasing), RepeatMode.Restart), label = "t")
+    loopPhase(0.35f, 1.35f, periodMs, label = "tiles")
 
 /** Layer contoh untuk tile: pola 3D 8 layer sepanjang periode, pola 2D dua layer berselang. */
 private const val SURFACE_TILE_SPACING = 4.0
