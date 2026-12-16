@@ -83,6 +83,8 @@ import com.filatune.k2.ui.printer.CameraState
 import androidx.compose.material3.Text
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -97,14 +99,36 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w400dp-h860dp-xhdpi")
 class ScreenTourTest {
-    @get:Rule
     val rule = createAndroidComposeRule<MainActivity>()
+
+    /**
+     * Robolectric memberi tiap tes Application & folder data baru, tetapi AndroidViewModelFactory menyimpan
+     * Application pertama secara statis. Tanpa reset, ViewModel tes berikutnya memakai Application (filesDir,
+     * prefs) tes sebelumnya dan memulihkan sesi slicer/kalibrasinya. Di aplikasi asli hanya ada satu Application.
+     */
+    @get:Rule
+    val chain: RuleChain = RuleChain.outerRule(FreshViewModelFactory).around(rule)
+
+    private object FreshViewModelFactory : ExternalResource() {
+        override fun before() {
+            ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
+                .apply { isAccessible = true }.set(null, null)
+        }
+    }
 
     private val outDir = File("build/screenshots").apply { mkdirs() }
 
     private fun waitFor(text: String, substring: Boolean = false) {
-        rule.waitUntil(timeoutMillis = 20_000) {
-            rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+        try {
+            rule.waitUntil(timeoutMillis = 20_000) {
+                rule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            // Teks yang sedang tersusun membantu melihat layar saat gagal.
+            val shown = rule.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+                .flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty() }
+                .map { it.text }
+            throw AssertionError("Teks \"$text\" tidak muncul. Terlihat: ${shown.take(80)}", e)
         }
     }
 
@@ -273,6 +297,16 @@ class ScreenTourTest {
         rule.onNodeWithText("Printer").performClick()
         waitFor("Printer K2 Pro")
         shot("20-printer")
+
+        // Tab web (halaman situs tidak dimuat di JVM; yang dipotret bilah & petunjuknya).
+        rule.onNodeWithText("Desain 3D").performClick()
+        waitFor("Desain 3D · SolidCraft")
+        waitFor("Export STL/3MF/OBJ", substring = true)
+        shot("20b-desain-3d")
+        rule.onNodeWithText("3D Models").performClick()
+        waitFor("3D Models · Printables")
+        waitFor("Tekan Download", substring = true)
+        shot("20c-3d-models")
     }
 
     @Test
@@ -295,8 +329,10 @@ class ScreenTourTest {
         scrollTo("Slice model dengan profil ini")
         rule.onNodeWithText("Slice model dengan profil ini").performClick()
         waitFor("Slicer K2 Pro")
-        waitFor("Suhu (kustom)")
         shot("22-slicer")
+        // Ringkasan profil ada di bawah daftar (LazyColumn hanya menyusun baris yang terlihat).
+        scrollTo("Suhu (kustom)")
+        scrollTo("Kubus kalibrasi 20 mm")
 
         rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
         waitFor("kubus-20mm")
@@ -775,13 +811,7 @@ class ScreenTourTest {
         rule.onNodeWithTag("list").performScrollToNode(hasText("Ikuti layer"))
         rule.waitForIdle()
         shot("35b-live-print-kontrol")
-        rule.runOnUiThread {
-            pvm.disconnect()
-            // Jangan wariskan alamat printer simulasi ke tes lain (prefs bisa bertahan antar tes).
-            pvm.host = ""
-            // commit(): tulis sinkron; apply() bisa belum tersimpan saat tes berikutnya membaca file prefs.
-            rule.activity.getSharedPreferences("printer", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-        }
+        rule.runOnUiThread { pvm.disconnect() }
         waitMain({ "live belum kosong: ${pvm.live.source}" }, 10_000) { pvm.live.source is LiveSource.Idle }
         server.shutdown()
         dir.deleteRecursively()
@@ -834,7 +864,6 @@ class ScreenTourTest {
         rule.onNodeWithContentDescription("Kembali").performClick()
         waitFor("Hasil kalibrasi dipakai", substring = true)
         shot("54-slicer-kalibrasi-dipakai")
-        rule.runOnUiThread { com.filatune.k2.ui.settings.UserCalibration.set("hyper-pla", com.filatune.k2.backend.model.CalibrationValues.NONE) }
     }
 
     /** Tunggu kerja latar yang melanjutkan di thread utama (looper Robolectric dijalankan manual). */

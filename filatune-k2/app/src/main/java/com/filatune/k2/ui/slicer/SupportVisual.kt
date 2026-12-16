@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -190,7 +191,7 @@ private fun DrawScope.drawSide(o: SupportOptions, s: Shown, focus: SupportFocus?
     val colR = stemL - xyPx
     val bottomY = base - footH
     val visibleTop = bottomY - (bottomY - gapTop) * grow
-    clipRect(0f, visibleTop, w, h) {
+    val support: DrawScope.() -> Unit = {
         // Kiri: di bawah lengan datar.
         drawStyle(o, s, colL, colR, gapTop, bottomY, unit, small, focus, pulse)
         // Kanan: lereng 45° hanya disupport bila threshold > 45°.
@@ -205,6 +206,9 @@ private fun DrawScope.drawSide(o: SupportOptions, s: Shown, focus: SupportFocus?
         }
         if (footH > 0) drawFoot(o, s, colL, colR, stemR + xyPx, rightX, bottomY, footH, unit, hi(SupportFocus.FOOT), pulse)
     }
+    // Bentuk akhir tampak samar selama support "tumbuh", jadi awal siklus animasi tidak kosong.
+    if (grow < 1f) faded(GHOST_ALPHA) { clipRect(0f, 0f, w, visibleTop) { support() } }
+    clipRect(0f, visibleTop, w, h) { support() }
     if (tm == null) return
     // Ukuran & sorotan sesuai bagian yang diubah.
     when (focus) {
@@ -473,25 +477,27 @@ internal fun DrawScope.patternTile(p: SupportPattern, spacing: Float, angleDeg: 
         val loops = if (p == SupportPattern.HOLLOW) max(1, walls) else walls
         for (k in 0 until loops) drawRect(color, box.topLeft + Offset(2f + k * 3f, 2f + k * 3f), Size(box.width - 4f - 6f * k, box.height - 4f - 6f * k), style = Stroke(1.5f))
         val inner = Rect(box.left + 3f * loops + 2f, box.top + 3f * loops + 2f, box.right - 3f * loops - 2f, box.bottom - 3f * loops - 2f)
-        // Garis digambar bertahap (seperti nozzle lewat) mengikuti fase.
+        // Garis digambar bertahap (seperti nozzle lewat) mengikuti fase, di atas pola utuh yang samar.
         val reveal = (phase * 1.4f).coerceAtMost(1f)
-        when (p) {
+        fun lines(c: Color, r: Float) = when (p) {
             SupportPattern.HOLLOW -> {}
             SupportPattern.CONCENTRIC -> {
                 var inset = 0f
                 while (inset < min(inner.width, inner.height) / 2) {
-                    drawRect(color.copy(alpha = 0.85f), inner.topLeft + Offset(inset, inset), Size(inner.width - 2 * inset, inner.height - 2 * inset), style = Stroke(1.3f))
+                    drawRect(c.copy(alpha = c.alpha * 0.85f), inner.topLeft + Offset(inset, inset), Size(inner.width - 2 * inset, inner.height - 2 * inset), style = Stroke(1.3f))
                     inset += pitch
                 }
             }
-            SupportPattern.GYROID -> hatchLines(inner, angleDeg, pitch, color, reveal, wave = true)
+            SupportPattern.GYROID -> hatchLines(inner, angleDeg, pitch, c, r, wave = true)
             SupportPattern.RECTILINEAR_GRID -> {
-                hatchLines(inner, angleDeg, pitch, color, reveal)
-                hatchLines(inner, angleDeg + 90f, pitch, color.copy(alpha = 0.7f), reveal)
+                hatchLines(inner, angleDeg, pitch, c, r)
+                hatchLines(inner, angleDeg + 90f, pitch, c.copy(alpha = c.alpha * 0.7f), r)
             }
-            SupportPattern.ZIGZAG -> hatchLines(inner, angleDeg, pitch, color, reveal, zig = true)
-            SupportPattern.RECTILINEAR -> hatchLines(inner, angleDeg, pitch, color, reveal)
+            SupportPattern.ZIGZAG -> hatchLines(inner, angleDeg, pitch, c, r, zig = true)
+            SupportPattern.RECTILINEAR -> hatchLines(inner, angleDeg, pitch, c, r)
         }
+        if (reveal < 1f) lines(color.copy(alpha = GHOST_ALPHA), 1f)
+        lines(color, reveal)
     }
 }
 
@@ -501,9 +507,18 @@ internal fun DrawScope.interfaceTile(p: InterfacePattern, spacing: Float, box: R
         val pitch = 3f + spacing * 5f
         val reveal = (phase * 1.4f).coerceAtMost(1f)
         when (p) {
-            InterfacePattern.RECTILINEAR -> hatchLines(box, 90f, pitch, color, reveal)
+            InterfacePattern.RECTILINEAR -> {
+                if (reveal < 1f) hatchLines(box, 90f, pitch, color.copy(alpha = GHOST_ALPHA), 1f)
+                hatchLines(box, 90f, pitch, color, reveal)
+            }
             InterfacePattern.INTERLACED -> hatchLines(box, if (phase % 0.5f < 0.25f) 0f else 90f, pitch, color, 1f)
-            InterfacePattern.GRID -> { hatchLines(box, 0f, pitch * 2, color, reveal); hatchLines(box, 90f, pitch * 2, color, reveal) }
+            InterfacePattern.GRID -> {
+                if (reveal < 1f) {
+                    hatchLines(box, 0f, pitch * 2, color.copy(alpha = GHOST_ALPHA), 1f)
+                    hatchLines(box, 90f, pitch * 2, color.copy(alpha = GHOST_ALPHA), 1f)
+                }
+                hatchLines(box, 0f, pitch * 2, color, reveal); hatchLines(box, 90f, pitch * 2, color, reveal)
+            }
             InterfacePattern.CONCENTRIC -> {
                 var inset = 2f
                 while (inset < min(box.width, box.height) / 2) {
@@ -548,6 +563,16 @@ private fun DrawScope.hatchLines(box: Rect, angleDeg: Float, pitch: Float, color
         prevEnd = s1
         d += pitch; index++
     }
+}
+
+/** Kekuatan bayangan bentuk akhir yang tampak selama animasi "tumbuh". */
+private const val GHOST_ALPHA = 0.22f
+
+/** Gambar [block] dengan transparansi [alpha] sebagai satu lapisan (tumpang tindih tidak menebal). */
+private inline fun DrawScope.faded(alpha: Float, block: DrawScope.() -> Unit) {
+    val canvas = drawContext.canvas
+    canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { this.alpha = alpha })
+    try { block() } finally { canvas.restore() }
 }
 
 // --------------------------------------------------------------------- Teks & ukuran
