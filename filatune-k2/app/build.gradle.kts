@@ -1,4 +1,10 @@
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipInputStream
 
 plugins {
     alias(libs.plugins.android.application)
@@ -66,6 +72,148 @@ android {
     // Robolectric memakai resource dan manifest hasil merge.
     testOptions {
         unitTests.isIncludeAndroidResources = true
+    }
+}
+
+/**
+ * Build web SolidCraft (tab Desain 3D offline) untuk aset APK rilis: setiap file diperiksa ukuran & SHA-256-nya
+ * terhadap third_party/solidcraft/solidcraft-web.lock.json. Sumber: -PsolidcraftWebDir (folder lokal), lalu ZIP
+ * rilis resmi, lalu mirror situs resmi. WASM-nya ±257 MB sehingga tidak disimpan di Git.
+ */
+abstract class FetchSolidcraftWeb : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val lockFile: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val licenseFiles: ConfigurableFileCollection
+
+    @get:Input
+    @get:Optional
+    abstract val localDir: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    private class Entry(val file: String, val sha256: String, val size: Long)
+
+    @TaskAction
+    fun fetch() {
+        @Suppress("UNCHECKED_CAST")
+        val lock = groovy.json.JsonSlurper().parse(lockFile.get().asFile) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val entries = (lock["files"] as List<Map<String, Any?>>).map {
+            Entry(it["file"] as String, (it["sha256"] as String).lowercase(), (it["size"] as Number).toLong())
+        }
+        entries.forEach { e ->
+            require(e.file.split('/').none { it.isEmpty() || it == "." || it == ".." || it.contains('\\') }) { "Path tidak valid di lock: ${e.file}" }
+        }
+        val out = outputDir.get().asFile.resolve("solidcraft")
+        out.deleteRecursively()
+        out.mkdirs()
+
+        val local = localDir.orNull
+        if (local != null) {
+            // Folder yang dipilih pemanggil wajib cocok; tidak diam-diam diganti unduhan.
+            entries.forEach { e -> File(local, e.file).inputStream().use { copyVerified(it, e, out) } }
+        } else {
+            val failures = mutableListOf<String>()
+            val ok = tryFrom("ZIP rilis", failures) { fromZip(lock, entries, out) } ||
+                tryFrom("mirror", failures) { fromMirror(lock["mirror"] as String, entries, out) }
+            if (!ok) {
+                throw GradleException(
+                    "Build web SolidCraft tidak bisa diambil (${failures.joinToString("; ")}). " +
+                        "Berikan folder build-nya dengan -PsolidcraftWebDir=/path, lihat third_party/solidcraft/README.md.",
+                )
+            }
+        }
+        val manifest = linkedMapOf(
+            "version" to lock["build"],
+            "files" to entries.map { linkedMapOf("file" to it.file, "sha256" to it.sha256, "size" to it.size) },
+        )
+        out.resolve("build.json").writeText(groovy.json.JsonOutput.toJson(manifest))
+        val licenses = out.resolve("LICENSES").apply { mkdirs() }
+        licenseFiles.files.forEach { it.copyTo(licenses.resolve(it.name), overwrite = true) }
+    }
+
+    private fun tryFrom(label: String, failures: MutableList<String>, block: () -> Unit): Boolean = try {
+        block()
+        logger.lifecycle("SolidCraft web diambil dari $label")
+        true
+    } catch (e: Exception) {
+        failures += "$label: ${e.message}"
+        logger.warn("SolidCraft web dari $label gagal: ${e.message}")
+        false
+    }
+
+    private fun open(url: String) = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
+        connectTimeout = 30_000
+        readTimeout = 120_000
+        instanceFollowRedirects = true
+        if (responseCode != 200) throw IOException("HTTP $responseCode untuk $url")
+    }.inputStream
+
+    private fun fromZip(lock: Map<String, Any?>, entries: List<Entry>, out: File) {
+        @Suppress("UNCHECKED_CAST")
+        val archive = lock["archive"] as Map<String, Any?>
+        val root = archive["root"] as String
+        val zip = temporaryDir.resolve("solidcraft-web.zip")
+        try {
+            open(archive["url"] as String).use { input -> zip.outputStream().use { input.copyTo(it) } }
+            val wanted = entries.associateBy { root + it.file }
+            val seen = mutableSetOf<String>()
+            ZipInputStream(zip.inputStream().buffered()).use { z ->
+                generateSequence { z.nextEntry }.forEach { ze ->
+                    val e = wanted[ze.name]
+                    if (e != null && !ze.isDirectory) { copyVerified(z, e, out); seen += e.file }
+                }
+            }
+            val missing = entries.map { it.file } - seen
+            if (missing.isNotEmpty()) throw IOException("ZIP tidak berisi ${missing.joinToString()}")
+        } finally {
+            zip.delete()
+        }
+    }
+
+    private fun fromMirror(base: String, entries: List<Entry>, out: File) {
+        entries.forEach { e -> open(base + e.file).use { copyVerified(it, e, out) } }
+    }
+
+    private fun copyVerified(input: InputStream, e: Entry, out: File) {
+        val target = out.resolve(e.file)
+        target.parentFile.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        target.outputStream().use { o ->
+            val buf = ByteArray(1 shl 16)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+                o.write(buf, 0, n)
+                size += n
+            }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it) }
+        if (size != e.size || sha != e.sha256) {
+            target.delete()
+            throw IOException("${e.file}: ukuran/SHA-256 tidak cocok dengan lock ($size B, $sha)")
+        }
+    }
+}
+
+val solidcraftDir = rootProject.layout.projectDirectory.dir("third_party/solidcraft")
+val fetchSolidcraftWeb = tasks.register<FetchSolidcraftWeb>("fetchSolidcraftWeb") {
+    lockFile.set(solidcraftDir.file("solidcraft-web.lock.json"))
+    licenseFiles.from(solidcraftDir.asFileTree.matching { include("LICENSE-*", "NOTICE", "THIRD-PARTY-LICENSES.txt") })
+    localDir.set(providers.gradleProperty("solidcraftWebDir"))
+}
+
+// Hanya APK rilis yang membawa SolidCraft (±90 MB terkompresi); build debug & uji memakai versi online.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(fetchSolidcraftWeb, FetchSolidcraftWeb::outputDir)
     }
 }
 

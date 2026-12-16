@@ -160,34 +160,35 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         openTab(Routes.SLICER)
     }
 
+    val navBar: @Composable () -> Unit = {
+        NavigationBar(containerColor = Navy900) {
+            tabs.forEach { tab ->
+                NavigationBarItem(
+                    selected = tab == currentTab,
+                    onClick = { openTab(tab.route) },
+                    icon = {
+                        when (val i = tab.icon) {
+                            is TabIcon.Vector -> Icon(i.image, contentDescription = null)
+                            is TabIcon.Drawable -> Icon(painterResource(i.id), contentDescription = null, modifier = Modifier.size(26.dp))
+                        }
+                    },
+                    label = { Text(tab.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = SharxGreen,
+                        selectedTextColor = SharxGreen,
+                        indicatorColor = SharxGreen.copy(alpha = 0.16f),
+                        unselectedIconColor = TextMid,
+                        unselectedTextColor = TextMid,
+                    ),
+                )
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            if (currentTab != null) {
-                NavigationBar(containerColor = Navy900) {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = tab == currentTab,
-                            onClick = { openTab(tab.route) },
-                            icon = {
-                                when (val i = tab.icon) {
-                                    is TabIcon.Vector -> Icon(i.image, contentDescription = null)
-                                    is TabIcon.Drawable -> Icon(painterResource(i.id), contentDescription = null, modifier = Modifier.size(26.dp))
-                                }
-                            },
-                            label = { Text(tab.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = SharxGreen,
-                                selectedTextColor = SharxGreen,
-                                indicatorColor = SharxGreen.copy(alpha = 0.16f),
-                                unselectedIconColor = TextMid,
-                                unselectedTextColor = TextMid,
-                            ),
-                        )
-                    }
-                }
-            }
-        },
+        // Desain 3D berjalan layar penuh: menu tab melayang di dalam layarnya sendiri dan bisa disembunyikan.
+        bottomBar = { if (currentTab != null && route != Routes.DESIGN) navBar() },
     ) { padding ->
         NavHost(nav, startDestination = Routes.HOME) {
             composable(Routes.HOME) {
@@ -258,7 +259,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     onOpenPrinter = { openTab(Routes.PRINTER) },
                 )
             }
-            composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer) }
+            composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer, navBar = navBar) }
             composable(Routes.MODELS) { WebModelScreen(padding, models, openInSlicer) }
             composable(Routes.PRINTER) { PrinterScreen(padding, printerVm, filament = slicerVm.filament) }
         }

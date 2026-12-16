@@ -10,12 +10,31 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.ViewGroup
+import android.view.MotionEvent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -106,9 +125,19 @@ class WebHolder(val site: WebSite) {
     var desktop by mutableStateOf(site.desktopByDefault)
         private set
 
+    /** Versi SolidCraft yang dibundel di APK (tab Desain 3D berjalan offline), null = memakai situs online. */
+    var offlineVersion by mutableStateOf<String?>(null)
+        private set
+    val homeUrl: String get() = if (offlineVersion != null) SolidcraftBundle.HOME else site.home
+
+    /** Halaman yang boleh mengirim file ke Slicer: domain situs, atau bundel offline. */
+    fun owns(host: String?): Boolean = site.owns(host) || (offlineVersion != null && host == SolidcraftBundle.HOST)
+
     /** Penerima file model (diperbarui tiap komposisi). */
     var onFile: (String, ByteArray) -> Unit = { _, _ -> }
     var onChooseFiles: ((ValueCallback<Array<Uri>>) -> Unit)? = null
+    /** Dipanggil saat halaman disentuh (layar penuh: bilah aplikasi disembunyikan). */
+    var onPageTouch: (() -> Unit)? = null
 
     @Volatile private var pageHost: String? = null
     private val main = Handler(Looper.getMainLooper())
@@ -116,11 +145,14 @@ class WebHolder(val site: WebSite) {
 
     private class Incoming(val name: String, val out: ByteArrayOutputStream = ByteArrayOutputStream())
 
-    fun obtain(context: Context): WebView = web ?: create(context).also { web = it }
+    fun obtain(context: Context): WebView = web ?: run {
+        if (site == WebSite.DESIGN) offlineVersion = SolidcraftBundle.version(context.assets)
+        create(context).also { web = it }
+    }
 
     fun goBack() { web?.goBack() }
     fun reload() { web?.reload() }
-    fun home() { web?.loadUrl(site.home) }
+    fun home() { web?.loadUrl(homeUrl) }
 
     fun toggleDesktop(on: Boolean) {
         desktop = on
@@ -128,7 +160,8 @@ class WebHolder(val site: WebSite) {
     }
 
     fun openExternally(context: Context, url: String? = null) {
-        val target = url ?: web?.url ?: site.home
+        // Bundel offline hanya ada di dalam aplikasi: browser membuka versi online situs yang sama.
+        val target = (url ?: web?.url)?.takeIf { Uri.parse(it).host != SolidcraftBundle.HOST } ?: site.home
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: ActivityNotFoundException) {
@@ -144,7 +177,7 @@ class WebHolder(val site: WebSite) {
         w.settings.loadWithOverviewMode = desktop
     }
 
-    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface", "ClickableViewAccessibility")
     private fun create(context: Context): WebView {
         val w = WebView(context)
         w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -167,7 +200,14 @@ class WebHolder(val site: WebSite) {
             setAcceptThirdPartyCookies(w, true)
         }
         w.addJavascriptInterface(Bridge(), BRIDGE)
+        w.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) onPageTouch?.invoke()
+            false
+        }
         w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM) else null
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val scheme = uri.scheme?.lowercase()
@@ -230,13 +270,13 @@ class WebHolder(val site: WebSite) {
                 else -> download(url, contentDisposition, mimeType, userAgent, w.url)
             }
         }
-        w.loadUrl(site.home)
+        w.loadUrl(homeUrl)
         return w
     }
 
     /** Unduh file dari halaman situs (cookie login ikut dikirim), lalu teruskan ke Slicer. */
     private fun download(url: String, contentDisposition: String?, mimeType: String?, userAgent: String, referer: String?) {
-        if (!site.owns(pageHost)) {
+        if (!owns(pageHost)) {
             status = "Unduhan diabaikan: hanya file dari ${site.hosts.first()} yang dibuka otomatis."
             return
         }
@@ -289,7 +329,7 @@ class WebHolder(val site: WebSite) {
 
     /** Jembatan JS → aplikasi untuk file blob/data yang dibuat halaman (ekspor SolidCraft). Data dikirim per potongan base64. */
     private inner class Bridge {
-        private fun allowed() = site.owns(pageHost)
+        private fun allowed() = owns(pageHost)
 
         @JavascriptInterface
         fun begin(id: String, name: String, size: Double) {
@@ -381,12 +421,23 @@ class WebHolder(val site: WebSite) {
     }
 }
 
+private const val AUTO_HIDE_MS = 4_000L
+
 /**
  * Tab situs web (SolidCraft / Printables). File model yang diekspor atau diunduh dikirim ke [onModel]
  * lalu dibuka di tab Slicer.
+ *
+ * Dengan [navBar] tab berjalan layar penuh: bilah info atas dan menu tab bawah melayang di atas halaman,
+ * hilang sendiri setelah beberapa detik atau saat halaman disentuh, dan muncul lagi dengan menggeser
+ * pegangan di tepi bawah ke atas.
  */
 @Composable
-fun WebModelScreen(padding: PaddingValues, holder: WebHolder, onModel: (String, ByteArray) -> Unit) {
+fun WebModelScreen(
+    padding: PaddingValues,
+    holder: WebHolder,
+    onModel: (String, ByteArray) -> Unit,
+    navBar: (@Composable () -> Unit)? = null,
+) {
     holder.onFile = onModel
     var chooser by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val context = LocalContext.current
@@ -400,9 +451,104 @@ fun WebModelScreen(padding: PaddingValues, holder: WebHolder, onModel: (String, 
         pick.launch(arrayOf("*/*"))
     }
     BackHandler(enabled = holder.canGoBack) { holder.goBack() }
-    DisposableEffect(holder) { onDispose { holder.onChooseFiles = null } }
+    DisposableEffect(holder) { onDispose { holder.onChooseFiles = null; holder.onPageTouch = null } }
 
-    Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
+    val toolbar: @Composable () -> Unit = { WebToolbar(holder) }
+    val page: @Composable (Modifier) -> Unit = { m ->
+        AndroidView(
+            factory = { ctx -> holder.obtain(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
+            modifier = m.testTag("web-${holder.site.name.lowercase()}"),
+        )
+    }
+
+    if (navBar == null) {
+        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
+            toolbar()
+            Box(Modifier.weight(1f).fillMaxWidth()) { page(Modifier.fillMaxSize()) }
+        }
+    } else {
+        var shown by remember { mutableStateOf(true) }
+        var touched by remember { mutableIntStateOf(0) }
+        val reveal: () -> Unit = { shown = true; touched += 1 }
+        holder.onPageTouch = { if (holder.error == null) shown = false }
+        // Tampil saat tab dibuka, ada pesan baru, atau digeser; hilang sendiri bila tidak disentuh (galat tetap tampil).
+        LaunchedEffect(shown, touched, holder.error) {
+            if (shown && holder.error == null) {
+                delay(AUTO_HIDE_MS)
+                shown = false
+            }
+        }
+        LaunchedEffect(holder.status, holder.error) { if (holder.status != null || holder.error != null) reveal() }
+
+        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { page(Modifier.fillMaxSize()) }
+                RevealHandle(reveal, Modifier.padding(bottom = padding.calculateBottomPadding()))
+            }
+            AnimatedVisibility(
+                shown,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+            ) {
+                Box(
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial)
+                                touched += 1
+                            }
+                        }
+                    },
+                ) { toolbar() }
+            }
+            AnimatedVisibility(
+                shown,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) { navBar() }
+        }
+    }
+    GoogleLoginDialog(holder)
+}
+
+/** Pegangan di tepi bawah: geser ke atas (atau ketuk) untuk memunculkan bilah info dan menu tab. */
+@Composable
+private fun RevealHandle(onReveal: () -> Unit, modifier: Modifier) {
+    var travel by remember { mutableFloatStateOf(0f) }
+    var fired by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .background(Navy900)
+            .pointerInput(onReveal) {
+                detectVerticalDragGestures(
+                    onDragStart = { travel = 0f; fired = false },
+                    onVerticalDrag = { change, dy ->
+                        change.consume()
+                        travel += dy
+                        if (!fired && travel < -12.dp.toPx()) {
+                            fired = true
+                            onReveal()
+                        }
+                    },
+                )
+            }
+            .clickable(onClickLabel = "Tampilkan menu") { onReveal() }
+            .semantics { contentDescription = "Geser ke atas untuk menampilkan menu" }
+            .testTag("web-reveal"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 44.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(TextLow))
+    }
+}
+
+@Composable
+private fun WebToolbar(holder: WebHolder) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().background(Navy900).padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -412,7 +558,9 @@ fun WebModelScreen(padding: PaddingValues, holder: WebHolder, onModel: (String, 
             }
             Column(Modifier.weight(1f)) {
                 Text(holder.site.title, color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
-                Text(holder.pageTitle.ifBlank { holder.site.home }, color = TextLow, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = holder.offlineVersion?.let { "Offline di aplikasi · versi ${it.substringBefore('-')}" }
+                    ?: holder.pageTitle.ifBlank { holder.site.home }
+                Text(sub, color = TextLow, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = { holder.toggleDesktop(!holder.desktop) }) {
                 Text(if (holder.desktop) "Desktop" else "Mobile", color = SharxGreen, fontSize = 12.sp)
@@ -431,14 +579,12 @@ fun WebModelScreen(padding: PaddingValues, holder: WebHolder, onModel: (String, 
             lineHeight = 14.sp,
             modifier = Modifier.fillMaxWidth().background(Navy900).padding(horizontal = 12.dp, vertical = 4.dp).testTag("web-status"),
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { ctx -> holder.obtain(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
-                modifier = Modifier.fillMaxSize().testTag("web-${holder.site.name.lowercase()}"),
-            )
-        }
     }
+}
 
+@Composable
+private fun GoogleLoginDialog(holder: WebHolder) {
+    val context = LocalContext.current
     if (holder.googleLogin) {
         AlertDialog(
             onDismissRequest = { holder.googleLogin = false },
