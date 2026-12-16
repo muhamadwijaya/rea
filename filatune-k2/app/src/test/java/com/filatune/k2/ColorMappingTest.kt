@@ -116,6 +116,10 @@ class ColorMappingTest {
         val p = SliceParams("hyper-pla", 0.4, ResultOption.STANDARD, colorSlots = listOf("1A", "2C"))
         assertEquals(p.colorSlots, PrintHistory.decodeParams(PrintHistory.encode(p)).colorSlots)
         assertEquals(emptyList<String>(), PrintHistory.decodeParams(PrintHistory.encode(p.copy(colorSlots = emptyList()))).colorSlots)
+        // Warna filamen pilihan ikut tersimpan di riwayat; nilai rusak dibuang.
+        assertEquals("#E02424", PrintHistory.decodeParams(PrintHistory.encode(p.copy(filamentColor = "#E02424"))).filamentColor)
+        assertEquals(null, PrintHistory.decodeParams(PrintHistory.encode(p)).filamentColor)
+        assertEquals(null, PrintHistory.decodeParams(PrintHistory.encode(p.copy(filamentColor = "merah"))).filamentColor)
         // Cetak ulang dari riwayat membaca alat dari kepala G-code.
         val g = Files.createTempFile("tools", ".gcode").toFile()
         g.writeText("; generated\n; filament_colour = #FF0000;#0000FF\n; filament_type = PLA;PETG\n; filament_slot = 1A;2C\nG28\n")

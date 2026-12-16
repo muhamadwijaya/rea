@@ -20,6 +20,7 @@ import kotlin.math.tan
 import kotlin.random.Random
 import org.locationtech.jts.algorithm.MinimumDiameter
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Envelope
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.geom.prep.PreparedGeometryFactory
@@ -51,7 +52,10 @@ class Slicer(
     /** Lebar jarak antar garis untuk lebar [w] dan tinggi layer [h] (rumus Slic3r). */
     private fun spacing(w: Double, h: Double) = w - h * (1 - PI / 4)
 
-    private class Island(val loops: List<List<DoubleArray>>, val infill: Geometry, val tool: Int = 0)
+    /** Satu pulau layer: kontur dinding per kedalaman, area isian, bentuk aslinya ([shape]) dan alatnya. */
+    private class Island(val loops: List<List<DoubleArray>>, val infill: Geometry, val shape: Geometry, val tool: Int = 0) {
+        val box: Envelope = shape.envelopeInternal
+    }
 
     private class LayerGeom(
         val z: Double,
@@ -192,7 +196,7 @@ class Slicer(
                     for (p in geo.polygons(a)) {
                         val isl = walls(p, i, h, wallCount)
                         if (isl.loops.isEmpty()) continue
-                        islands += Island(isl.loops, isl.infill, t)
+                        islands += Island(isl.loops, isl.infill, isl.shape, t)
                         toolInfill[t] = geo.union(toolInfill[t], isl.infill)
                         toolArea[t] += p.area
                     }
@@ -205,7 +209,7 @@ class Slicer(
                 for (p in vasePolys) {
                     val isl = walls(p, i, h, wallCount)
                     if (isl.loops.isEmpty()) continue
-                    islands += if (vaseBody) Island(listOf(listOf(isl.loops[0][0])), geo.empty) else isl
+                    islands += if (vaseBody) Island(listOf(listOf(isl.loops[0][0])), geo.empty, p) else isl
                     if (!vaseBody) infill = geo.union(infill, isl.infill)
                 }
                 LayerGeom(zs[i], h, slices[i], islands, infill)
@@ -286,12 +290,10 @@ class Slicer(
                 val paths = ArrayList<ExtrusionPath>()
                 if (wi == 0) paths += adhesion(lg.slice, lg.h, allowBrim = true, extra = support?.area?.get(0))
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                pos = emit(prep.support, pos, paths)
+                pos = emitGroups(prep.support, pos, paths)
                 if (current != 0) retag(paths, 0, current)
                 if (schedule == null) {
-                    paths += wallPaths(lg, i, prep.lower, pos, null)
-                    pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                    pos = emit(prep.infill[0], pos, paths)
+                    pos = islandPaths(lg, i, prep, pos, null, paths)
                 } else {
                     val order = schedule.order[i]
                     var change = 0
@@ -309,9 +311,7 @@ class Slicer(
                             current = t
                         }
                         val from = paths.size
-                        paths += wallPaths(lg, i, prep.lower, pos, t)
-                        pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                        pos = emit(prep.infill.getOrElse(t) { emptyList() }, pos, paths)
+                        pos = islandPaths(lg, i, prep, pos, t, paths)
                         retag(paths, from, t)
                     }
                     if (tower != null && wi <= towerTop && !towerDone) {
@@ -404,19 +404,73 @@ class Slicer(
         return SliceResult(gcode, gcode.name, stats, preview.layers, emptyList(), null)
     }
 
-    /** Garis satu fitur sebelum diurutkan; [order] = urutkan mengikuti posisi nozzle saat ditulis. */
+    /**
+     * Garis satu fitur sebelum diurutkan. [order] = urutkan bebas mengikuti posisi nozzle saat ditulis;
+     * false = urutannya bagian dari pola (Monotonic/Zig-zag), hanya boleh dijalankan utuh dari depan atau dari belakang.
+     */
     private class Batch(val lines: List<DoubleArray>, val feature: Feature, val width: Double, val order: Boolean = true)
 
-    /** Bagian layer yang tidak bergantung posisi nozzle, jadi bisa dihitung di thread pekerja. [infill] per alat. */
-    private class LayerPrep(val support: List<Batch>, val lower: AreaLocator?, val infill: List<List<Batch>>, val travel: TravelGuard)
+    /** Batch milik satu bagian yang dicetak tuntas sebelum pindah (mis. satu kolom support); [box] = batas bagian. */
+    private class Group(val batches: List<Batch>, val box: Envelope)
+
+    /**
+     * Bagian layer yang tidak bergantung posisi nozzle, jadi bisa dihitung di thread pekerja.
+     * [islandInfill] = isian per pulau (indeks [LayerGeom.islands]); [loose] = per alat, garis yang tidak jatuh di pulau mana pun.
+     */
+    private class LayerPrep(
+        val support: List<Group>,
+        val lower: AreaLocator?,
+        val islandInfill: Array<List<Batch>>,
+        val loose: List<List<Batch>>,
+        val travel: TravelGuard,
+    )
 
     private fun prepareLayer(layers: List<LayerGeom>, i: Int, support: SupportPlan?, wi: Int, topCount: Int, bottomCount: Int): LayerPrep {
         val lg = layers[i]
+        val supArea = support?.area?.get(i)
         val sup = support?.let { supportBatches(it, i, lg.h, wi, lg.z) } ?: emptyList()
+        val supGroups = if (sup.isEmpty() || supArea == null) emptyList() else {
+            val parts = geo.polygons(supArea)
+            val split = splitByPart(sup, PartFinder(parts))
+            split.entries.map { (k, b) -> Group(b, if (k >= 0) parts[k].envelopeInternal else envelopeOf(b)) }
+        }
         val lower = if (i > 0) AreaLocator(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
         val infill = if (v.spiralVase && i >= bottomCount) listOf(emptyList()) else infillBatches(layers, i, topCount, bottomCount)
-        val travel = TravelGuard(support?.area?.get(i)?.let { geo.union(lg.slice, it) } ?: lg.slice)
-        return LayerPrep(sup, lower, infill, travel)
+        // Isian dibagi per pulau: tiap pulau dicetak tuntas (dinding lalu isian) sebelum nozzle pindah ke pulau lain.
+        val islandInfill = Array<List<Batch>>(lg.islands.size) { emptyList() }
+        val loose = infill.mapIndexed { t, batches ->
+            if (batches.all { it.lines.isEmpty() }) return@mapIndexed emptyList()
+            val own = lg.islands.indices.filter { lg.islands[it].tool == t }
+            val split = splitByPart(batches, PartFinder(own.map { lg.islands[it].shape }))
+            for ((k, b) in split) if (k >= 0) islandInfill[own[k]] = b
+            split[-1].orEmpty()
+        }
+        val travel = TravelGuard(supArea?.let { geo.union(lg.slice, it) } ?: lg.slice)
+        return LayerPrep(supGroups, lower, islandInfill, loose, travel)
+    }
+
+    /**
+     * Garis tiap batch dibagi menurut bagian tempatnya (titik tengah segmen pertama); urutan batch dan urutan garis
+     * di dalam batch tetap. Kunci = indeks bagian, -1 = di luar semua bagian.
+     */
+    private fun splitByPart(batches: List<Batch>, finder: PartFinder): Map<Int, List<Batch>> {
+        val out = LinkedHashMap<Int, ArrayList<Batch>>()
+        for (b in batches) {
+            if (b.lines.isEmpty()) continue
+            val groups = LinkedHashMap<Int, ArrayList<DoubleArray>>()
+            for (l in b.lines) {
+                val k = if (l.size < 4) -1 else finder.find((l[0] + l[2]) / 2, (l[1] + l[3]) / 2)
+                groups.getOrPut(k) { ArrayList() }.add(l)
+            }
+            for ((k, lines) in groups) out.getOrPut(k) { ArrayList() }.add(Batch(lines, b.feature, b.width, b.order))
+        }
+        return out
+    }
+
+    private fun envelopeOf(batches: List<Batch>): Envelope {
+        val e = Envelope()
+        for (b in batches) for (l in b.lines) for (k in 0 until l.size / 2) e.expandToInclude(l[2 * k], l[2 * k + 1])
+        return e
     }
 
     /** Tambahkan [batches] ke [out] berurutan mulai dari [start]; mengembalikan posisi nozzle terakhir. */
@@ -425,12 +479,47 @@ class Slicer(
         for (b in batches) {
             if (b.lines.isEmpty()) continue
             var last: ExtrusionPath? = null
-            for (l in if (b.order) Fill.orderPolylines(b.lines, pos) else b.lines) {
+            val lines = when {
+                b.order -> Fill.orderPolylines(b.lines, pos)
+                endNearer(b.lines, pos) -> b.lines.asReversed().map { Fill.reversePath(it) }
+                else -> b.lines
+            }
+            for (l in lines) {
                 if (l.size >= 4) last = ExtrusionPath(b.feature, l, b.width).also { out += it }
             }
             if (last != null) pos = endOf(last)
         }
         return pos
+    }
+
+    /** Urutan tetap [lines] lebih dekat dimulai dari ujung akhirnya (dijalankan mundur). */
+    private fun endNearer(lines: List<DoubleArray>, pos: DoubleArray): Boolean {
+        val a = lines.first(); val b = lines.last()
+        return hypot(b[b.size - 2] - pos[0], b[b.size - 1] - pos[1]) < hypot(a[0] - pos[0], a[1] - pos[1])
+    }
+
+    /** Cetak [groups] satu per satu, bagian terdekat dulu; mengembalikan posisi nozzle terakhir. */
+    private fun emitGroups(groups: List<Group>, start: DoubleArray, out: MutableList<ExtrusionPath>): DoubleArray {
+        var pos = start
+        val remaining = groups.toMutableList()
+        while (remaining.isNotEmpty()) {
+            var best = 0; var bestD = Double.MAX_VALUE
+            for (k in remaining.indices) {
+                val g = remaining[k]
+                if (boxDist(g.box, pos) >= bestD) continue
+                for (b in g.batches) for (l in b.lines) {
+                    val d = min(hypot(l[0] - pos[0], l[1] - pos[1]), hypot(l[l.size - 2] - pos[0], l[l.size - 1] - pos[1]))
+                    if (d < bestD) { bestD = d; best = k }
+                }
+            }
+            pos = emit(remaining.removeAt(best).batches, pos, out)
+        }
+        return pos
+    }
+
+    private fun boxDist(e: Envelope, p: DoubleArray): Double {
+        if (e.isNull) return Double.MAX_VALUE
+        return hypot(max(0.0, max(e.minX - p[0], p[0] - e.maxX)), max(0.0, max(e.minY - p[1], p[1] - e.maxY)))
     }
 
     /** Kontur layer yang disederhanakan untuk animasi progres (jumlah titik dibatasi). */
@@ -453,7 +542,7 @@ class Slicer(
         val wf = if (layer == 0) v.widths.firstLayer else v.widths.solidInfill
         val loops = ArrayList<List<DoubleArray>>()
         var prev = geo.offset(poly, -w0 / 2)
-        if (prev.isEmpty) return Island(emptyList(), geo.empty)
+        if (prev.isEmpty) return Island(emptyList(), geo.empty, poly)
         loops += geo.rings(prev)
         var lastW = w0
         for (k in 1 until count) {
@@ -466,7 +555,7 @@ class Slicer(
         }
         val overlap = 0.2 * wf
         val infill = geo.offset(prev, -((spacing(lastW, h) + spacing(wf, h)) / 2 - overlap))
-        return Island(loops, infill)
+        return Island(loops, infill, poly)
     }
 
     private fun seamIndex(ring: DoubleArray, pos: DoubleArray, layer: Int): Int {
@@ -498,45 +587,68 @@ class Slicer(
         return out
     }
 
-    /** Dinding semua pulau layer, atau hanya pulau alat [tool] (multi-warna). */
-    private fun wallPaths(lg: LayerGeom, layer: Int, lower: AreaLocator?, start: DoubleArray, tool: Int?): List<ExtrusionPath> {
-        val out = ArrayList<ExtrusionPath>()
+    /**
+     * Semua pulau layer, atau hanya pulau alat [tool] (multi-warna), satu per satu mulai dari yang terdekat:
+     * dinding lalu isian pulau itu, baru pindah ke pulau berikutnya (nozzle tidak bolak-balik antar pulau per fitur).
+     */
+    private fun islandPaths(lg: LayerGeom, layer: Int, prep: LayerPrep, start: DoubleArray, tool: Int?, out: MutableList<ExtrusionPath>): DoubleArray {
         var pos = start
-        val vase = v.spiralVase && layer >= max(v.bottomLayers, 1)
-        // Urutan pulau: tetangga terdekat.
-        val remaining = if (tool == null) lg.islands.toMutableList() else lg.islands.filterTo(ArrayList()) { it.tool == tool }
+        val remaining = lg.islands.indices.filterTo(ArrayList()) { tool == null || lg.islands[it].tool == tool }
         while (remaining.isNotEmpty()) {
-            val island = remaining.minBy { isl -> isl.loops[0].minOf { r -> hypot(r[0] - pos[0], r[1] - pos[1]) } }
-            remaining.remove(island)
-            val depthOrder: List<Int> = when {
-                v.wallOrder == WallOrder.OUTER_INNER -> island.loops.indices.toList()
-                v.wallOrder == WallOrder.INNER_OUTER_INNER && island.loops.size >= 3 ->
-                    (island.loops.size - 1 downTo 2).toList() + listOf(0, 1)
-                else -> (island.loops.size - 1 downTo 0).toList()
-            }
-            for (depth in depthOrder) {
-                val feature = if (depth == 0) Feature.OUTER_WALL else Feature.INNER_WALL
-                val width = when {
-                    layer == 0 -> v.widths.firstLayer
-                    depth == 0 -> v.widths.outerWall
-                    else -> v.widths.innerWall
-                }
-                val rings = island.loops[depth].toMutableList()
-                while (rings.isNotEmpty()) {
-                    val ring = rings.minBy { r -> nearestDist(r, pos) }
-                    rings.remove(ring)
-                    val idx = if (vase) nearestIndex(ring, pos) else seamIndex(ring, pos, layer)
-                    val closed = if (vase) closedFrom(ring, idx, 0.0) else closedFrom(ring, idx, width)
-                    if (vase) {
-                        out += ExtrusionPath(Feature.OUTER_WALL, closed, width, spiral = true)
-                    } else {
-                        out += splitOverhang(closed, feature, width, lower)
-                    }
-                    pos = doubleArrayOf(closed[closed.size - 2], closed[closed.size - 1])
-                }
+            val k = nearestIsland(lg.islands, remaining, pos)
+            val idx = remaining.removeAt(k)
+            pos = islandWalls(lg.islands[idx], layer, prep.lower, pos, out)
+            pos = emit(prep.islandInfill[idx], pos, out)
+        }
+        return emit(prep.loose.getOrElse(tool ?: 0) { emptyList() }, pos, out)
+    }
+
+    /** Indeks (di [candidates]) pulau yang konturnya paling dekat ke [pos]; batas pulau memangkas hitungan. */
+    private fun nearestIsland(islands: List<Island>, candidates: List<Int>, pos: DoubleArray): Int {
+        var best = 0; var bestD = Double.MAX_VALUE
+        for (k in candidates.indices) {
+            val isl = islands[candidates[k]]
+            if (boxDist(isl.box, pos) >= bestD) continue
+            for (r in isl.loops[0]) {
+                val d = nearestDist(r, pos)
+                if (d < bestD) { bestD = d; best = k }
             }
         }
-        return out
+        return best
+    }
+
+    /** Dinding satu pulau ditambahkan ke [out]; mengembalikan posisi nozzle terakhir. */
+    private fun islandWalls(island: Island, layer: Int, lower: AreaLocator?, start: DoubleArray, out: MutableList<ExtrusionPath>): DoubleArray {
+        var pos = start
+        val vase = v.spiralVase && layer >= max(v.bottomLayers, 1)
+        val depthOrder: List<Int> = when {
+            v.wallOrder == WallOrder.OUTER_INNER -> island.loops.indices.toList()
+            v.wallOrder == WallOrder.INNER_OUTER_INNER && island.loops.size >= 3 ->
+                (island.loops.size - 1 downTo 2).toList() + listOf(0, 1)
+            else -> (island.loops.size - 1 downTo 0).toList()
+        }
+        for (depth in depthOrder) {
+            val feature = if (depth == 0) Feature.OUTER_WALL else Feature.INNER_WALL
+            val width = when {
+                layer == 0 -> v.widths.firstLayer
+                depth == 0 -> v.widths.outerWall
+                else -> v.widths.innerWall
+            }
+            val rings = island.loops[depth].toMutableList()
+            while (rings.isNotEmpty()) {
+                val ring = rings.minBy { r -> nearestDist(r, pos) }
+                rings.remove(ring)
+                val idx = if (vase) nearestIndex(ring, pos) else seamIndex(ring, pos, layer)
+                val closed = if (vase) closedFrom(ring, idx, 0.0) else closedFrom(ring, idx, width)
+                if (vase) {
+                    out += ExtrusionPath(Feature.OUTER_WALL, closed, width, spiral = true)
+                } else {
+                    out += splitOverhang(closed, feature, width, lower)
+                }
+                pos = doubleArrayOf(closed[closed.size - 2], closed[closed.size - 1])
+            }
+        }
+        return pos
     }
 
     private fun nearestDist(r: DoubleArray, p: DoubleArray): Double {
@@ -690,7 +802,7 @@ class Slicer(
                 IroningType.ALL_SOLID -> geo.union(topSurface, internal)
             }
             if (!ironRegion.isEmpty) {
-                out += Batch(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw, order = false)
+                out += Batch(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw)
             }
         }
         return out

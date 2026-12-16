@@ -31,4 +31,9 @@ data class SliceParams(
      * Warna yang dipetakan ke slot sama dicetak dengan filamen yang sama.
      */
     val colorSlots: List<String> = emptyList(),
+    /**
+     * Warna filamen pilihan untuk cetak satu warna ("#RRGGBB", null = bebas): warna model di pratinjau dan slot CFS
+     * yang diutamakan saat sumber "Otomatis". Tidak mengubah G-code, jadi bukan bagian kunci slice.
+     */
+    val filamentColor: String? = null,
 )

@@ -491,12 +491,13 @@ fun HistoryDetailScreen(
             tools = tools,
             fileName = e.gcodeName,
             filament = filament,
+            color = p.filamentColor,
             onDismiss = { confirmPrint = false },
             onOpenPrinter = { confirmPrint = false; onPrinting() },
             allowUploadOnly = false,
             onSend = { ids, _ ->
                 val once = java.util.concurrent.atomic.AtomicBoolean(false)
-                printer.sendTo(ids, e.gcodeFile, e.gcodeName, print = true, filament = filament, tools = tools) {
+                printer.sendTo(ids, e.gcodeFile, e.gcodeName, print = true, filament = filament, tools = tools, color = p.filamentColor) {
                     if (once.compareAndSet(false, true)) { history.markPrinted(e.id); onPrinting() }
                 }
             },

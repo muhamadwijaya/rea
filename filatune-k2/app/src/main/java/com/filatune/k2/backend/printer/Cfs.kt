@@ -249,16 +249,24 @@ object FilamentRouting {
         return if (fb == sb && ff == sf) 2 else 0
     }
 
-    fun plan(choice: FilamentSource, info: CfsInfo?, filament: Filament?): FeedPlan {
+    /**
+     * Sumber filamen untuk cetak satu warna. [color] = warna pilihan pengguna ("#RRGGBB", null = bebas): dalam mode
+     * Otomatis slot berbahan cocok dengan warna itu diutamakan, dan colorMatch memakai warna itu bila isi slot tidak terbaca.
+     */
+    fun plan(choice: FilamentSource, info: CfsInfo?, filament: Filament?, color: String? = null): FeedPlan {
         val typeCode = filament?.let { typeOf(it.name).first } ?: ""
-        fun cfsTarget(s: CfsSlot) = FeedTarget.Cfs(s.box, s.slot, s.type.ifBlank { typeCode }, s.color ?: "#FFFFFF")
+        val wanted = FilamentColors.normalize(color)
+        fun cfsTarget(s: CfsSlot) = FeedTarget.Cfs(s.box, s.slot, s.type.ifBlank { typeCode }, s.color ?: wanted ?: "#FFFFFF")
+        fun colorNote(s: CfsSlot): String? =
+            if (wanted == null || FilamentColors.same(s.color, wanted)) null
+            else "Slot ${s.label} berwarna ${s.color?.let { FilamentColors.name(it) } ?: "tidak diketahui"}, bukan ${FilamentColors.name(wanted)} seperti pilihan warna."
         return when (choice) {
             FilamentSource.SpoolHolder -> FeedPlan.Ready(FeedTarget.SpoolHolder, "Spool holder (dipilih manual).")
             is FilamentSource.Slot -> {
                 val s = info?.slot(choice.box, choice.slot)
                 when {
                     info == null -> FeedPlan.Ready(
-                        FeedTarget.Cfs(choice.box, choice.slot, typeCode, "#FFFFFF"),
+                        FeedTarget.Cfs(choice.box, choice.slot, typeCode, wanted ?: "#FFFFFF"),
                         "Slot CFS ${choice.label} (dipilih manual).",
                         "Isi CFS belum terbaca dari printer, jadi bahan di slot ${choice.label} tidak bisa dicek.",
                     )
@@ -270,7 +278,7 @@ object FilamentRouting {
                         "Slot CFS ${s.label}: ${s.content}.",
                         "Isi slot ${s.label} (${s.content}) tidak sama dengan profil ${filament.name}. Suhu & kecepatan profil mungkin tidak cocok.",
                     )
-                    else -> FeedPlan.Ready(cfsTarget(s), "Slot CFS ${s.label}: ${s.content}.")
+                    else -> FeedPlan.Ready(cfsTarget(s), "Slot CFS ${s.label}: ${s.content}.", colorNote(s))
                 }
             }
             FilamentSource.Auto -> when {
@@ -278,13 +286,22 @@ object FilamentRouting {
                 !info.detected -> FeedPlan.Ready(FeedTarget.SpoolHolder, "Printer melaporkan tanpa CFS → memakai spool holder.")
                 filament == null -> FeedPlan.Blocked("Profil filamen tidak diketahui; pilih slot CFS secara manual.")
                 else -> {
+                    // Warna pilihan lebih dulu (bila ada), lalu kecocokan nama/jenis bahan, slot aktif, urutan slot.
                     val best = info.loaded
                         .map { it to score(it, filament) }
                         .filter { it.second > 0 }
-                        .sortedWith(compareByDescending<Pair<CfsSlot, Int>> { it.second }.thenByDescending { it.first.selected == true }.thenBy { it.first.box }.thenBy { it.first.slot })
+                        .sortedWith(
+                            compareBy<Pair<CfsSlot, Int>> { if (wanted == null || FilamentColors.same(it.first.color, wanted)) 0 else 1 }
+                                .thenByDescending { it.second }
+                                .thenBy { if (wanted == null) 0.0 else FilamentColors.distance(it.first.color, wanted) }
+                                .thenByDescending { it.first.selected == true }
+                                .thenBy { it.first.box }
+                                .thenBy { it.first.slot },
+                        )
                         .firstOrNull()?.first
                     if (best != null) {
-                        FeedPlan.Ready(cfsTarget(best), "Otomatis: slot CFS ${best.label} berisi ${best.content}.")
+                        val color = if (wanted != null && FilamentColors.same(best.color, wanted)) " warna ${FilamentColors.name(wanted)}" else ""
+                        FeedPlan.Ready(cfsTarget(best), "Otomatis: slot CFS ${best.label} berisi ${best.content}$color.", colorNote(best))
                     } else {
                         val loaded = info.loaded.joinToString { "${it.label} ${it.content}" }.ifBlank { "semua slot kosong" }
                         FeedPlan.Blocked(

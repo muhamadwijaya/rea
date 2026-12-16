@@ -183,6 +183,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     var filamentId by mutableStateOf("hyper-pla")
+    /** Warna filamen pilihan ("#RRGGBB"); null = bebas (model tampil dengan warna bawaan aplikasi). */
+    var filamentColor by mutableStateOf<String?>(null)
     var nozzle by mutableDoubleStateOf(K2Pro.DEFAULT_NOZZLE)
     var option by mutableStateOf(ResultOption.STANDARD)
     /** Semua pilihan support & raft (tipe, gaya, sudut, pola, jarak, antarmuka, cabang tree, raft). */
@@ -367,6 +369,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val p = saved.params
         // Suhu kustom sudah tersimpan sendiri di UserTemps; nilai sesi tidak menimpanya.
         if (FilamentCatalog.byId(p.filamentId) != null) filamentId = p.filamentId
+        filamentColor = p.filamentColor
         nozzle = p.nozzle
         option = p.option
         support = p.support
@@ -460,9 +463,10 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Semua pilihan saat ini (tanpa model) — disimpan di riwayat & bisa diterapkan kembali. */
     val params: SliceParams
-        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration, colorSlots)
+        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration, colorSlots, filamentColor)
 
-    val key: SliceKey get() = SliceKey(model, params)
+    /** Warna filamen tidak mengubah G-code, jadi mengganti warna tidak membuat hasil slice usang. */
+    val key: SliceKey get() = SliceKey(model, params.copy(filamentColor = null))
 
     /**
      * Terapkan model & parameter dari riwayat cetak: filamen, nozzle, mode, suhu kustom, support, brim,
@@ -484,6 +488,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             orientation = p.orientation
         }
         filamentId = p.filamentId
+        filamentColor = p.filamentColor
         nozzle = p.nozzle
         option = p.option
         UserTemps.set(p.filamentId, p.temps)
@@ -504,7 +509,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     /** Data riwayat dari hasil slice [done] (model & parameter saat slice itu dibuat). */
     fun historyDraft(done: SliceJob.Done): HistoryDraft? {
         val m = done.key.model ?: return null
-        val p = done.key.params
+        // Warna bukan bagian kunci slice: pakai warna pilihan saat ini (yang juga dipakai saat mencetak).
+        val p = done.key.params.copy(filamentColor = filamentColor)
         val v = (profileFor(p) as? ProfileResult.Ready)?.values
         val b = m.mesh.orientedBounds(p.orientation)
         val s = p.scalePercent / 100

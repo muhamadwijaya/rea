@@ -249,11 +249,13 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
         print: Boolean,
         filament: Filament?,
         tools: List<com.filatune.k2.backend.slicer.ToolSpec> = emptyList(),
+        /** Warna filamen pilihan untuk cetak satu warna ("#RRGGBB"). */
+        color: String? = null,
         onStarted: ((PrinterSession) -> Unit)? = null,
     ) {
         chooseTargets(ids.toSet())
         printers.filter { it.id in ids }.forEach { s ->
-            s.send(file, name, print, filament, tools, onStarted = onStarted?.let { cb -> { cb(s) } })
+            s.send(file, name, print, filament, tools, color, onStarted = onStarted?.let { cb -> { cb(s) } })
         }
     }
 

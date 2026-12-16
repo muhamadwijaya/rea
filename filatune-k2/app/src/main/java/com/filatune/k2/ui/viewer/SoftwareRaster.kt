@@ -175,7 +175,7 @@ class SoftwareRenderer {
     private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) =
         meshWith(
             r, g, ViewerCore.modelMatrix(frame, g), frame.placement.normal,
-            if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang,
+            if (frame.meshFits) frame.modelColor ?: ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang,
             g.palette?.takeIf { frame.meshColors && frame.meshFits }, frame.highlight, vp, eye, light,
         )
 

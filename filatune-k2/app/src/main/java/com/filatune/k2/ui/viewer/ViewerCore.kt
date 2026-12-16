@@ -18,6 +18,8 @@ class ViewerFrame(
     /** Putar, skala & letak mesh di plat (sama dengan yang dipotong slicer). */
     val placement: MeshPlacement = MeshPlacement.DEFAULT,
     val meshFits: Boolean = true,
+    /** Warna model (warna filamen pilihan); null = warna bawaan. */
+    val modelColor: Rgba? = null,
     val showOverhang: Boolean = true,
     /** Tampilkan warna asli model per bagian (bila mesh punya palet). */
     val meshColors: Boolean = false,
@@ -671,7 +673,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniformMatrix4(p.u("u_mvp"), mvp)
         gl.uniformMatrix4(p.u("u_model"), model)
         gl.uniformMatrix3(p.u("u_nrm"), frame.placement.normal)
-        val c = if (frame.meshFits) ViewerColors.model else ViewerColors.modelTooBig
+        val c = if (frame.meshFits) frame.modelColor ?: ViewerColors.model else ViewerColors.modelTooBig
         gl.uniform3f(p.u("u_color"), c.r, c.g, c.b)
         val oh = ViewerColors.overhang
         gl.uniform3f(p.u("u_ohColor"), oh.r, oh.g, oh.b)

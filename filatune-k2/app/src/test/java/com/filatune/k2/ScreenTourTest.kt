@@ -377,6 +377,16 @@ class ScreenTourTest {
         shot("23d-slicer-putar-xy")
         rule.onNodeWithText("Reset").performClick()
         waitViewers()
+        // Warna filamen: pilih merah → model di pratinjau ikut merah dan pilihan masuk parameter (riwayat & cetak).
+        scrollToTag("filament-color")
+        tap("Merah")
+        waitFor("Warna filamen: Merah")
+        assertEquals("#E02424", ViewModelProvider(rule.activity)[SlicerViewModel::class.java].filamentColor)
+        shot("23e-slicer-warna-filamen")
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D model", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("23f-slicer-model-merah")
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
         // Sparse infill: profil PETG memakai Gyroid; pilih TPMS-D dari deretan pola (gulir horizontal)
@@ -411,9 +421,12 @@ class ScreenTourTest {
         assertTrue("wall loops tidak berubah: ${tvm.tune}", tvm.tune.walls != null)
 
         scrollTo("Slice sekarang")
-        rule.onNodeWithText("Slice sekarang").performClick()
+        // Aksi semantik: tombol bisa berada di bawah bilah navigasi pada layar uji; panel hasil bisa
+        // berada di luar layar (belum tersusun), jadi tunggu slicing selesai lalu gulir ke sana.
+        rule.onNodeWithText("Slice sekarang").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         rule.waitUntil(timeoutMillis = 120_000) {
-            rule.onAllNodesWithText("Hasil slicing").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("Slice ulang").fetchSemanticsNodes() // menyinkronkan UI (looper utama)
+            tvm.job is com.filatune.k2.ui.slicer.SliceJob.Done
         }
         scrollTo("Hasil slicing")
         shot("26-slicer-hasil")

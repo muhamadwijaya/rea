@@ -553,6 +553,8 @@ fun PrintTargetsDialog(
     allowUploadOnly: Boolean = true,
     /** G-code multi-warna: alat → slot CFS (kosong = satu warna). */
     tools: List<com.filatune.k2.backend.slicer.ToolSpec> = emptyList(),
+    /** Warna filamen pilihan untuk cetak satu warna ("#RRGGBB", null = bebas). */
+    color: String? = null,
     checklist: @Composable () -> Unit = {},
 ) {
     var chosen by remember { mutableStateOf(vm.defaultTargets().filter { id -> vm.printers.any { it.id == id } }.toSet()) }
@@ -570,7 +572,7 @@ fun PrintTargetsDialog(
                 Text("Pilih printer (bisa lebih dari satu)", color = TextMid, fontSize = 12.sp)
                 vm.printers.forEach { s ->
                     key(s.id) {
-                        TargetRow(vm, s, filament, tools, checked = s.id in chosen) { on ->
+                        TargetRow(vm, s, filament, tools, color, checked = s.id in chosen) { on ->
                             chosen = if (on) chosen + s.id else chosen - s.id
                         }
                     }
@@ -606,6 +608,7 @@ private fun TargetRow(
     s: PrinterSession,
     filament: Filament?,
     tools: List<com.filatune.k2.backend.slicer.ToolSpec>,
+    color: String?,
     checked: Boolean,
     onCheck: (Boolean) -> Unit,
 ) {
@@ -634,7 +637,7 @@ private fun TargetRow(
             )
             if (status.active) Text("Sedang mencetak: mulai cetak akan ditolak printer.", color = Amber, fontSize = 11.sp)
             if (checked) {
-                PlanLine(s.plan(filament, tools), filament, pending = tools.size < 2 && !status.connected && s.source == FilamentSource.Auto)
+                PlanLine(s.plan(filament, tools, color), filament, pending = tools.size < 2 && !status.connected && s.source == FilamentSource.Auto)
             }
         }
         Checkbox(checked = checked, onCheckedChange = onCheck, colors = CheckboxDefaults.colors(checkedColor = SharxGreen))

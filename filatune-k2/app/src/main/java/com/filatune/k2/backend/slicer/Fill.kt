@@ -195,13 +195,7 @@ internal object Fill {
         }
         val out = ArrayList<DoubleArray>()
         if (monotonic) {
-            // Monotonic: urut dari satu sisi ke sisi lain, arah bolak-balik.
-            var flip = false
-            for (row in rows) {
-                val ordered = if (flip) row.reversed() else row
-                for (seg in ordered) out.add(toPath(seg, flip))
-                if (row.isNotEmpty()) flip = !flip
-            }
+            for ((seg, reverse) in monotonicOrder(rows)) out.add(toPath(seg, reverse))
             return out
         }
         // Zigzag: ikuti segmen yang bertumpang-tindih di scanline berikutnya, lalu mulai rantai baru.
@@ -229,6 +223,86 @@ internal object Fill {
                     r = nr; i = best
                 }
             }
+        }
+        return out
+    }
+
+    /**
+     * Urutan monotonic per area untuk segmen scanline [rows] (x1, x2, y; x naik per baris).
+     *
+     * Baris yang tersambung satu-satu (tanpa cabang di sekitar lubang) membentuk satu area yang dikerjakan
+     * bolak-balik sampai habis, jadi nozzle tidak menyeberangi lubang di setiap baris. Area di bawah cabang
+     * baru dikerjakan setelah semua area di atasnya yang bersentuhan selesai (garis tetap searah, sifat
+     * monotonic), dan di antara area yang sudah boleh dikerjakan dipilih yang ujungnya paling dekat.
+     * Hasil: (segmen, dibalik?) berurutan.
+     */
+    private fun monotonicOrder(rows: List<List<DoubleArray>>): List<Pair<DoubleArray, Boolean>> {
+        val nRows = rows.size
+        val area = Array(nRows) { IntArray(rows[it].size) { -1 } }
+        val downCount = Array(nRows) { IntArray(rows[it].size) }
+        val downOnly = Array(nRows) { IntArray(rows[it].size) { -1 } }
+        val upCount = Array(nRows) { IntArray(rows[it].size) }
+        val links = ArrayList<IntArray>() // (baris r, segmen i, segmen j di baris r+1) yang bertumpang-tindih
+        for (r in 0 until nRows - 1) {
+            val a = rows[r]; val b = rows[r + 1]
+            var i = 0; var j = 0
+            while (i < a.size && j < b.size) {
+                if (min(a[i][1], b[j][1]) - max(a[i][0], b[j][0]) > 0) {
+                    links += intArrayOf(r, i, j)
+                    downCount[r][i]++; downOnly[r][i] = j; upCount[r + 1][j]++
+                }
+                if (a[i][1] < b[j][1]) i++ else j++
+            }
+        }
+        val chains = ArrayList<IntArray>() // per area: (baris, segmen) berurutan
+        val cells = ArrayList<Int>()
+        for (r in 0 until nRows) for (i in rows[r].indices) {
+            if (area[r][i] >= 0) continue
+            val id = chains.size
+            cells.clear()
+            var cr = r; var ci = i
+            while (true) {
+                area[cr][ci] = id; cells += cr; cells += ci
+                if (cr + 1 >= nRows || downCount[cr][ci] != 1) break
+                val nj = downOnly[cr][ci]
+                if (upCount[cr + 1][nj] != 1) break
+                cr++; ci = nj
+            }
+            chains += cells.toIntArray()
+        }
+        val waiting = IntArray(chains.size)
+        val next = Array(chains.size) { ArrayList<Int>(2) }
+        for (l in links) {
+            val a = area[l[0]][l[1]]; val b = area[l[0] + 1][l[2]]
+            if (a != b) { next[a] += b; waiting[b]++ }
+        }
+        val ready = ArrayList<Int>()
+        for (k in chains.indices) if (waiting[k] == 0) ready += k
+        val out = ArrayList<Pair<DoubleArray, Boolean>>()
+        var px = Double.NaN; var py = 0.0
+        while (ready.isNotEmpty()) {
+            var best = 0; var bestRev = false
+            if (!px.isNaN()) {
+                var bestD = Double.MAX_VALUE
+                for (k in ready.indices) {
+                    val c = chains[ready[k]]
+                    val s = rows[c[0]][c[1]]
+                    val d1 = hypot(s[0] - px, s[2] - py); val d2 = hypot(s[1] - px, s[2] - py)
+                    if (d1 < bestD) { bestD = d1; best = k; bestRev = false }
+                    if (d2 < bestD) { bestD = d2; best = k; bestRev = true }
+                }
+            }
+            val id = ready[best]
+            ready[best] = ready[ready.size - 1]; ready.removeAt(ready.size - 1)
+            val c = chains[id]
+            var rev = bestRev
+            for (m in 0 until c.size / 2) {
+                val s = rows[c[2 * m]][c[2 * m + 1]]
+                out += s to rev
+                px = if (rev) s[0] else s[1]; py = s[2]
+                rev = !rev
+            }
+            for (n in next[id]) if (--waiting[n] == 0) ready += n
         }
         return out
     }

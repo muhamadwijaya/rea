@@ -232,8 +232,9 @@ class PrinterSession(
     /**
      * Rencana sumber filamen dengan data CFS yang sudah diketahui (pratinjau di dialog).
      * [tools] (≥ 2) = G-code multi-warna: setiap alat ke slot CFS hasil pemetaan warna di Slicer.
+     * [color] = warna filamen pilihan untuk cetak satu warna ("#RRGGBB", null = bebas).
      */
-    fun plan(filament: Filament?, tools: List<ToolSpec> = emptyList()): FeedPlan {
+    fun plan(filament: Filament?, tools: List<ToolSpec> = emptyList(), color: String? = null): FeedPlan {
         val l = linkFlow.value
         if (tools.size > 1) {
             if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
@@ -244,7 +245,7 @@ class PrinterSession(
         if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
             return FeedPlan.Ready(FeedTarget.SpoolHolder, "Mode Moonraker: filamen mengikuti pengaturan printer (alat T0).")
         }
-        return FilamentRouting.plan(source, cfs.value, filament)
+        return FilamentRouting.plan(source, cfs.value, filament, color)
     }
 
     fun connect() {
@@ -324,7 +325,15 @@ class PrinterSession(
      * ulang: slot yang cocok dipakai, tanpa CFS → spool holder, tidak cocok → dibatalkan dengan pesan.
      * [onStarted] dipanggil sekali setelah perintah cetak terkirim ke printer (mis. untuk menyimpan riwayat).
      */
-    fun send(file: File, name: String, print: Boolean, filament: Filament? = null, tools: List<ToolSpec> = emptyList(), onStarted: (() -> Unit)? = null) {
+    fun send(
+        file: File,
+        name: String,
+        print: Boolean,
+        filament: Filament? = null,
+        tools: List<ToolSpec> = emptyList(),
+        color: String? = null,
+        onStarted: (() -> Unit)? = null,
+    ) {
         if (transfer.busy) return
         transferJob = scope.launch {
             try {
@@ -338,7 +347,7 @@ class PrinterSession(
                         cfsRefreshing = true
                         try { l.refreshCfs() } finally { cfsRefreshing = false }
                     }
-                    when (val p = plan(filament, tools)) {
+                    when (val p = plan(filament, tools, color)) {
                         is FeedPlan.Blocked -> {
                             transfer = Transfer.Finished("Belum dikirim. ${p.summary}", false)
                             return@launch

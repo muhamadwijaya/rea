@@ -100,6 +100,31 @@ class CfsTest {
     }
 
     @Test
+    fun chosenFilamentColorPicksTheSlotWithThatColor() {
+        val i = info(
+            """{"boxsInfo":{"materialBoxs":[{"id":1,"state":1,"type":0,"materials":[
+                {"id":0,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#0FFFFFF"},
+                {"id":1,"state":1,"vendor":"Generic","type":"PLA","name":"PLA","color":"#0D42020"},
+                {"id":2,"state":1,"vendor":"Creality","type":"PETG","name":"Hyper PETG","color":"#02060E0"}]}]}}""",
+        )
+        // Tanpa pilihan warna: nama bahan yang sama persis (1A) menang.
+        assertEquals(FeedTarget.Cfs(1, 0, "PLA", "#FFFFFF"), (FilamentRouting.plan(FilamentSource.Auto, i, pla) as FeedPlan.Ready).target)
+        // Warna merah dipilih: slot PLA merah (1B) diutamakan walau namanya berbeda.
+        val red = FilamentRouting.plan(FilamentSource.Auto, i, pla, "#e02424") as FeedPlan.Ready
+        assertEquals(FeedTarget.Cfs(1, 1, "PLA", "#D42020"), red.target)
+        assertNull(red.warning)
+        assertTrue(red.summary.contains("Merah"))
+        // Warna biru hanya ada di slot PETG: bahan tetap harus cocok, jadi PLA dipakai dengan peringatan warna.
+        val blue = FilamentRouting.plan(FilamentSource.Auto, i, pla, "#2563EB") as FeedPlan.Ready
+        assertEquals(1, (blue.target as FeedTarget.Cfs).box)
+        assertTrue(blue.target.let { it is FeedTarget.Cfs && it.slot != 2 })
+        assertTrue(blue.warning!!.contains("Biru"))
+        // Isi CFS belum terbaca: colorMatch memakai warna pilihan.
+        val manual = FilamentRouting.plan(FilamentSource.Slot(2, 3), null, pla, "#22c55e") as FeedPlan.Ready
+        assertEquals(FeedTarget.Cfs(2, 3, "PLA", "#22C55E"), manual.target)
+    }
+
+    @Test
     fun printerWithoutCfsAndMalformedReplies() {
         val none = info("""{"boxsInfo":{"materialBoxs":[{"id":0,"state":1,"type":1,"materials":[]}]}}""")
         assertFalse(none.detected)

@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.backend.printer.FilamentColors
 import com.filatune.k2.ui.components.LocalMotionPaused
 import androidx.compose.runtime.CompositionLocalProvider
 import com.filatune.k2.ui.components.loopPhase
@@ -114,6 +115,7 @@ import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.printer.TargetsLine
 import com.filatune.k2.ui.printer.TransferSummary
 import com.filatune.k2.ui.history.HistoryStrip
+import com.filatune.k2.ui.slicer.FilamentColorPicker
 import com.filatune.k2.ui.slicer.LayerView2D
 import com.filatune.k2.ui.components.PauseIcon
 import com.filatune.k2.ui.components.PlayIcon
@@ -293,6 +295,7 @@ fun SlicerScreen(
             fileName = done.result.fileName,
             filament = vm.filament,
             tools = done.result.tools,
+            color = vm.filamentColor,
             onDismiss = { sendDialog = false },
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
             onSend = { ids, print ->
@@ -300,7 +303,7 @@ fun SlicerScreen(
                 // lalu pindah ke tab Printer (live print).
                 val draft = if (print) vm.historyDraft(done) else null
                 val once = java.util.concurrent.atomic.AtomicBoolean(false)
-                printer.sendTo(ids, done.result.gcode, done.result.fileName, print, vm.filament, done.result.tools, onStarted = if (!print) null else { _ ->
+                printer.sendTo(ids, done.result.gcode, done.result.fileName, print, vm.filament, done.result.tools, vm.filamentColor, onStarted = if (!print) null else { _ ->
                     if (once.compareAndSet(false, true)) {
                         draft?.let { history.save(it, printed = true) }
                         onOpenPrinter()
@@ -315,7 +318,8 @@ fun SlicerScreen(
                     Bullet("Filamen untuk ${tools.joinToString { "${it.slot} (${it.color})" }} sudah dimuat di CFS dan tidak kusut.")
                     Bullet("Prime tower di plat tidak terhalang; cetak multi-warna hanya lewat CFS, bukan spool holder.")
                 } else {
-                    Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
+                    val color = vm.filamentColor?.let { " warna ${FilamentColors.name(it)}" } ?: ""
+                    Bullet("Filamen ${vm.filament.name}$color sudah dimuat di CFS atau spool holder dan tidak kusut.")
                 }
                 Bullet("Nozzle terpasang ${nozzleLabel(vm.nozzle)} mm sesuai profil.")
                 Bullet("Area printer aman dan Anda bisa memantau layer pertama.")
@@ -456,6 +460,7 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
             mesh = g,
             placement = placement,
             meshFits = fits,
+            modelColor = vm.filamentColor?.let { ViewerColors.hex(it) },
             showOverhang = vm.showOverhang,
             meshColors = vm.colorSlots.isNotEmpty(),
             highlight = vm.selectedColor ?: -1,
@@ -589,6 +594,8 @@ private fun ProfilePanel(vm: SlicerViewModel, profile: ProfileResult, onPickFila
             }
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = TextMid)
         }
+        Spacer(Modifier.height(8.dp))
+        FilamentColorPicker(vm)
         Spacer(Modifier.height(8.dp))
         Text("Nozzle (mm)", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -760,7 +767,10 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     val viewer = vm.pathView
     val paths = done.paths
     LaunchedEffect(paths) { viewer.frame(paths, paths.minX, paths.minY, 0f, paths.maxX, paths.maxY, paths.maxZ) }
-    val toolColors = remember(r) { r.tools.takeIf { it.size > 1 }?.map { ViewerColors.hex(it.color) } }
+    // Multi-warna: warna tiap alat; satu warna: warna filamen pilihan (bila dipilih).
+    val toolColors = remember(r, vm.filamentColor) {
+        r.tools.takeIf { it.size > 1 }?.map { ViewerColors.hex(it.color) } ?: vm.filamentColor?.let { listOf(ViewerColors.hex(it)) }
+    }
     val frame = {
         ViewerFrame(
             camera = viewer.camera,

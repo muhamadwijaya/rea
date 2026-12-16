@@ -38,6 +38,9 @@ internal object Infill {
     const val HONEYCOMB_3D_K = 1.47
     const val LATERAL_HONEYCOMB_K = 0.82
 
+    /** Ironing: ujung baris yang berjarak ≤ ini (mm, menyusur tepi di dalam area) disambung tanpa travel. */
+    const val IRON_JOIN = 0.8
+
     /** Geser Cross Zag per layer: 1/4 jarak garis, berulang tiap 4 layer. */
     const val SHIFT_STEPS = 4
 
@@ -67,7 +70,8 @@ internal object Infill {
         val lines: List<DoubleArray> = when (p) {
             InfillPattern.GRID -> hatch(region, 45.0, 2 * s) + hatch(region, 135.0, 2 * s)
             InfillPattern.LINE -> hatch(region, alt + 8.0, s)
-            InfillPattern.RECTILINEAR, InfillPattern.MONOTONIC -> joined(region, hatch(region, alt, s), s)
+            InfillPattern.RECTILINEAR -> joined(region, hatch(region, alt, s), s)
+            InfillPattern.MONOTONIC -> joined(region, Fill.hatch(geo, region, alt, s, monotonic = true), s)
             InfillPattern.ALIGNED_RECTILINEAR -> joined(region, hatch(region, 45.0, s), s)
             InfillPattern.ZIG_ZAG, InfillPattern.MONOTONIC_LINE -> zigzag(geo, region, alt, s, 0.0)
             InfillPattern.CROSS_ZAG -> zigzag(geo, region, alt, s, (layer % SHIFT_STEPS) * s / SHIFT_STEPS)
@@ -119,7 +123,10 @@ internal object Infill {
     fun solid(geo: Geo, p: InfillPattern, region: Geometry, angle: Double, spacing: Double, start: DoubleArray? = null): List<DoubleArray> =
         solidLines(geo, p, region, angle, spacing).let { if (ordersSolid(p)) Fill.orderPolylines(it, start) else it }
 
-    /** Monotonic mempertahankan urutan garisnya sendiri; pola padat lain diurutkan dari posisi nozzle. */
+    /**
+     * Monotonic mempertahankan urutan garisnya sendiri (per area, boleh dijalankan mundur utuh);
+     * pola padat lain diurutkan dari posisi nozzle.
+     */
     fun ordersSolid(p: InfillPattern) = p != InfillPattern.MONOTONIC && p != InfillPattern.MONOTONIC_LINE
 
     /** Garis permukaan padat sebelum diurutkan (aman dihitung paralel). */
@@ -137,11 +144,14 @@ internal object Infill {
         }
     }
 
-    /** Lintasan ironing di atas [region]. */
+    /**
+     * Lintasan ironing di atas [region]. Rectilinear: zig-zag menerus per area (sekitar lubang dikerjakan
+     * sisi demi sisi, tidak menyeberang tiap baris).
+     */
     fun ironing(geo: Geo, p: IroningPattern, region: Geometry, angle: Double, spacing: Double): List<DoubleArray> {
         if (region.isEmpty) return emptyList()
         return when (p) {
-            IroningPattern.RECTILINEAR -> Fill.hatch(geo, region, angle, spacing, monotonic = true)
+            IroningPattern.RECTILINEAR -> Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing, monotonic = true), max(spacing * 2.2, IRON_JOIN))
             IroningPattern.CONCENTRIC -> Fill.concentric(geo, region, spacing)
         }
     }

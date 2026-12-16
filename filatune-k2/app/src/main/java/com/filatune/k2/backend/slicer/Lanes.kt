@@ -8,9 +8,11 @@ import java.util.concurrent.Future
 import kotlin.coroutines.cancellation.CancellationException
 import org.locationtech.jts.algorithm.locate.IndexedPointInAreaLocator
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Envelope
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.Location
 import org.locationtech.jts.geom.prep.PreparedGeometryFactory
+import org.locationtech.jts.index.strtree.STRtree
 import org.locationtech.jts.noding.BasicSegmentString
 import org.locationtech.jts.noding.FastSegmentSetIntersectionFinder
 import org.locationtech.jts.noding.SegmentStringUtil
@@ -108,4 +110,34 @@ internal class AreaLocator(area: Geometry) {
     private val locator = IndexedPointInAreaLocator(area).also { if (!empty) it.locate(Coordinate(0.0, 0.0)) }
 
     fun covers(x: Double, y: Double): Boolean = !empty && locator.locate(Coordinate(x, y)) != Location.EXTERIOR
+}
+
+/**
+ * Bagian mana (indeks [parts]) yang memuat sebuah titik. Titik di luar semua bagian (selisih pembulatan)
+ * masuk ke bagian terdekat; -1 hanya bila [parts] kosong. Pemakaiannya satu thread.
+ */
+internal class PartFinder(private val parts: List<Geometry>) {
+    private val boxes = parts.map { it.envelopeInternal }
+    private val locators = arrayOfNulls<AreaLocator>(parts.size)
+    private val tree = if (parts.size > 8) STRtree().also { t -> boxes.forEachIndexed { k, e -> t.insert(e, k) } } else null
+
+    fun find(x: Double, y: Double): Int {
+        if (parts.size <= 1) return parts.size - 1
+        val candidates: List<*> = tree?.query(Envelope(x, x, y, y)) ?: parts.indices.toList()
+        for (c in candidates) {
+            val k = c as Int
+            if (!boxes[k].contains(x, y)) continue
+            val loc = locators[k] ?: AreaLocator(parts[k]).also { locators[k] = it }
+            if (loc.covers(x, y)) return k
+        }
+        val point = parts[0].factory.createPoint(Coordinate(x, y))
+        var best = 0
+        var bestD = Double.MAX_VALUE
+        for (k in parts.indices) {
+            if (boxes[k].distance(point.envelopeInternal) >= bestD) continue
+            val d = parts[k].distance(point)
+            if (d < bestD) { bestD = d; best = k }
+        }
+        return best
+    }
 }
