@@ -237,6 +237,9 @@ class PrintHistory(private val root: File) {
                 .put("tipDiameter", s.tree.tipDiameter))
             .put("raftLayers", s.raftLayers)
             .put("raftExpansion", s.raftExpansion)
+            .put("footLayers", s.footLayers)
+            .put("footMargin", s.footMargin)
+            .put("footConnect", s.footConnect)
 
         private fun encode(s: HistorySummary): JSONObject = JSONObject()
             .put("filamentName", s.filamentName)
@@ -288,6 +291,9 @@ class PrintHistory(private val root: File) {
                 ),
                 raftLayers = s.optInt("raftLayers", d.raftLayers),
                 raftExpansion = s.optDouble("raftExpansion", d.raftExpansion),
+                footLayers = s.optInt("footLayers", d.footLayers),
+                footMargin = s.optDouble("footMargin", d.footMargin),
+                footConnect = s.optBoolean("footConnect", d.footConnect),
             )
             val t = j.optJSONObject("temps") ?: JSONObject()
             val sf = j.optJSONObject("surface") ?: JSONObject()

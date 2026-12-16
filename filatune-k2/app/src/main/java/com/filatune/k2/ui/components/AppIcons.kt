@@ -94,3 +94,38 @@ val PauseIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/** Ikon kubus isometrik dengan pensil (tab Desain 3D). */
+val DesignIcon: ImageVector by lazy {
+    ImageVector.Builder("Design3D", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+            // Kubus.
+            moveTo(10f, 2f); lineTo(18f, 6.3f); lineTo(18f, 11f); lineTo(16f, 13f); lineTo(16f, 7.6f); lineTo(10f, 4.4f)
+            lineTo(4f, 7.6f); lineTo(4f, 15.4f); lineTo(10f, 18.6f); lineTo(11.2f, 18f); lineTo(10.6f, 20.7f); lineTo(10f, 21f)
+            lineTo(2f, 16.7f); lineTo(2f, 6.3f); close()
+            moveTo(5.5f, 8.5f); lineTo(10f, 11f); lineTo(14.5f, 8.5f); lineTo(14.5f, 10.4f); lineTo(11f, 12.3f); lineTo(11f, 16.7f)
+            lineTo(9f, 15.6f); lineTo(9f, 12.3f); lineTo(5.5f, 10.4f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            // Pensil miring.
+            moveTo(19.6f, 11.6f); lineTo(22.4f, 14.4f); lineTo(15.4f, 21.4f); lineTo(12f, 22.2f); lineTo(12.6f, 18.6f); close()
+        }
+    }.build()
+}
+
+/** Ikon kubus dengan panah unduh (tab 3D Models). */
+val ModelsIcon: ImageVector by lazy {
+    ImageVector.Builder("Models3D", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+            moveTo(12f, 1.5f); lineTo(21f, 6.3f); lineTo(21f, 13f); lineTo(19f, 13f); lineTo(19f, 7.6f); lineTo(12f, 3.9f)
+            lineTo(5f, 7.6f); lineTo(5f, 16.4f); lineTo(10f, 19.1f); lineTo(10f, 21.4f); lineTo(3f, 17.7f); lineTo(3f, 6.3f); close()
+            moveTo(6.5f, 8.6f); lineTo(12f, 11.5f); lineTo(17.5f, 8.6f); lineTo(17.5f, 10.6f); lineTo(13f, 13f); lineTo(13f, 14f)
+            lineTo(11f, 14f); lineTo(11f, 13f); lineTo(6.5f, 10.6f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            // Panah unduh.
+            moveTo(15f, 13.5f); lineTo(19f, 13.5f); lineTo(19f, 17.5f); lineTo(21.5f, 17.5f); lineTo(17f, 22.5f); lineTo(12.5f, 17.5f)
+            lineTo(15f, 17.5f); close()
+        }
+    }.build()
+}

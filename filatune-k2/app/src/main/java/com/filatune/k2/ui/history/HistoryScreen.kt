@@ -243,6 +243,7 @@ fun HistoryDetailScreen(
     printer: PrinterViewModel,
     onBack: () -> Unit,
     onApplied: () -> Unit,
+    onPrinting: () -> Unit = {},
 ) {
     HistoryMessages(history)
     val e = history.entry(id)
@@ -351,7 +352,7 @@ fun HistoryDetailScreen(
     if (confirmPrint) {
         ReprintDialog(e, printer, onDismiss = { confirmPrint = false }) {
             confirmPrint = false
-            printer.send(e.gcodeFile, e.gcodeName, print = true, filament = FilamentCatalog.byId(p.filamentId), onStarted = { history.markPrinted(e.id) })
+            printer.send(e.gcodeFile, e.gcodeName, print = true, filament = FilamentCatalog.byId(p.filamentId), onStarted = { history.markPrinted(e.id); onPrinting() })
         }
     }
 }

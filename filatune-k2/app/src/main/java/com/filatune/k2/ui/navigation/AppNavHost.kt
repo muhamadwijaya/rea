@@ -1,11 +1,23 @@
 package com.filatune.k2.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
+import android.net.Uri
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.filatune.k2.R
+import com.filatune.k2.ui.components.DesignIcon
+import com.filatune.k2.ui.components.ModelsIcon
+import com.filatune.k2.ui.web.WebHolder
+import com.filatune.k2.ui.web.WebModelScreen
+import com.filatune.k2.ui.web.WebSite
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -55,24 +67,37 @@ private object Routes {
     const val SLICER = "slicer"
     const val HISTORY = "history"
     const val HISTORY_ENTRY = "history/{id}"
+    const val DESIGN = "design"
+    const val MODELS = "models"
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private sealed interface TabIcon {
+    data class Vector(val image: ImageVector) : TabIcon
+    data class Drawable(val id: Int) : TabIcon
+}
 
+private data class Tab(val route: String, val label: String, val icon: TabIcon)
+
+/** Urutan tab: Printer di samping Slicer, 3D Models di kiri Panduan, Panduan paling kanan. */
 private val tabs = listOf(
-    Tab(Routes.HOME, "Beranda", Icons.Filled.Home),
-    Tab(Routes.FILAMENTS, "Filamen", Icons.AutoMirrored.Filled.List),
-    Tab(Routes.SLICER, "Slicer", LayersIcon),
-    Tab(Routes.GUIDES, "Panduan", Icons.Filled.Build),
-    Tab(Routes.PRINTER, "Printer", Icons.Filled.Info),
+    Tab(Routes.HOME, "Beranda", TabIcon.Vector(Icons.Filled.Home)),
+    Tab(Routes.FILAMENTS, "Filamen", TabIcon.Vector(Icons.AutoMirrored.Filled.List)),
+    Tab(Routes.SLICER, "Slicer", TabIcon.Vector(LayersIcon)),
+    Tab(Routes.PRINTER, "Printer", TabIcon.Drawable(R.drawable.ic_printer_k2)),
+    Tab(Routes.DESIGN, "Desain 3D", TabIcon.Vector(DesignIcon)),
+    Tab(Routes.MODELS, "3D Models", TabIcon.Vector(ModelsIcon)),
+    Tab(Routes.GUIDES, "Panduan", TabIcon.Vector(Icons.Filled.Build)),
 )
 
 @Composable
-fun AppNavHost(nav: NavHostController = rememberNavController()) {
+fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     // Satu instance per activity: hasil slicing & koneksi printer bertahan saat berpindah tab.
     val slicerVm: SlicerViewModel = viewModel()
     val printerVm: PrinterViewModel = viewModel()
     val historyVm: HistoryViewModel = viewModel()
+    // WebView situs bertahan selama activity hidup (pindah tab tidak memuat ulang halaman/desain).
+    val design = remember { WebHolder(WebSite.DESIGN) }
+    val models = remember { WebHolder(WebSite.MODELS) }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val currentTab = tabs.firstOrNull { tab ->
@@ -85,6 +110,19 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
         restoreState = true
     }
 
+    // File model yang dibuka dari aplikasi lain (mis. unduhan Chrome) → Slicer.
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            slicerVm.loadFile(incoming)
+            openTab(Routes.SLICER)
+            onIncomingHandled()
+        }
+    }
+    val openInSlicer: (String, ByteArray) -> Unit = { name, bytes ->
+        slicerVm.loadBytes(name, bytes)
+        openTab(Routes.SLICER)
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
@@ -94,8 +132,13 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                         NavigationBarItem(
                             selected = tab == currentTab,
                             onClick = { openTab(tab.route) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
+                            icon = {
+                                when (val i = tab.icon) {
+                                    is TabIcon.Vector -> Icon(i.image, contentDescription = null)
+                                    is TabIcon.Drawable -> Icon(painterResource(i.id), contentDescription = null, modifier = Modifier.size(26.dp))
+                                }
+                            },
+                            label = { Text(tab.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = SharxGreen,
                                 selectedTextColor = SharxGreen,
@@ -164,8 +207,11 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
                     onBack = { nav.popBackStack() },
                     // Kembali ke tab Slicer yang sudah ada di tumpukan (bukan memulihkan tumpukan riwayat).
                     onApplied = { if (!nav.popBackStack(Routes.SLICER, inclusive = false)) openTab(Routes.SLICER) },
+                    onPrinting = { openTab(Routes.PRINTER) },
                 )
             }
+            composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer) }
+            composable(Routes.MODELS) { WebModelScreen(padding, models, openInSlicer) }
             composable(Routes.PRINTER) { PrinterScreen(padding, printerVm, filament = slicerVm.filament) }
         }
     }

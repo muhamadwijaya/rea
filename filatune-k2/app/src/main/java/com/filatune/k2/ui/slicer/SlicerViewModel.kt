@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.slicer
 
+import com.filatune.k2.backend.slicer.ModelArchive
 import android.app.Application
 import android.net.Uri
 import android.os.Process
@@ -304,37 +305,73 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         orientation = Orientation.NONE
     }
 
+    /** Isi arsip yang berisi beberapa model: pengguna memilih salah satu (null = tidak ada pilihan terbuka). */
+    var archiveChoices by mutableStateOf<List<ModelArchive.Entry>?>(null)
+        private set
+
     fun loadFile(uri: Uri) {
         val ctx = getApplication<Application>()
+        load {
+            withContext(Dispatchers.IO) {
+                val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val size = c.getLong(1)
+                        if (size > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar (${size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB.")
+                        c.getString(0)
+                    } else null
+                } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.stl"
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(256 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar. Batas ${MAX_FILE_BYTES shr 20} MB.")
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: throw MeshFormatException("File tidak bisa dibuka.")
+                name to bytes
+            }
+        }
+    }
+
+    /** File model dari tab web (Desain 3D / 3D Models) atau unduhan: STL/3MF/OBJ, atau ZIP berisi model. */
+    fun loadBytes(name: String, bytes: ByteArray) {
+        if (bytes.size > MAX_FILE_BYTES) {
+            modelError = "File terlalu besar (${bytes.size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB."
+            return
+        }
+        load { name to bytes }
+    }
+
+    /** Pilih satu model dari arsip [archiveChoices]. */
+    fun chooseArchiveEntry(entry: ModelArchive.Entry?) {
+        archiveChoices = null
+        if (entry != null) load { entry.name to entry.bytes }
+    }
+
+    private fun load(read: suspend () -> Pair<String, ByteArray>) {
         loadingModel = true
         modelError = null
+        archiveChoices = null
         viewModelScope.launch {
             try {
-                val loaded = withContext(Dispatchers.IO) {
-                    val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) {
-                            val size = c.getLong(1)
-                            if (size > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar (${size shr 20} MB). Batas ${MAX_FILE_BYTES shr 20} MB.")
-                            c.getString(0)
-                        } else null
-                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "model.stl"
-                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(256 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > MAX_FILE_BYTES) throw MeshFormatException("File terlalu besar. Batas ${MAX_FILE_BYTES shr 20} MB.")
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    } ?: throw MeshFormatException("File tidak bisa dibuka.")
-                    withContext(Dispatchers.Default) {
-                        val mesh = MeshReader.read(name, bytes)
-                        LoadedModel(mesh, name, Geometry.mesh(mesh))
+                val (name, bytes) = read()
+                val entries = withContext(Dispatchers.Default) { ModelArchive.models(name, bytes) }
+                when {
+                    entries.isEmpty() -> throw MeshFormatException("Arsip \"$name\" tidak berisi file STL, 3MF, atau OBJ.")
+                    entries.size > 1 -> {
+                        archiveChoices = entries
+                        return@launch
                     }
+                }
+                val entry = entries.single()
+                val loaded = withContext(Dispatchers.Default) {
+                    val mesh = MeshReader.read(entry.name, entry.bytes)
+                    LoadedModel(mesh, entry.name, Geometry.mesh(mesh))
                 }
                 model = loaded
                 scalePercent = 100.0

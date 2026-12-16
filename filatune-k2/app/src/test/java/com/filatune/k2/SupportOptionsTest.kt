@@ -192,6 +192,41 @@ class SupportOptionsTest {
     }
 
     @Test
+    fun supportFootAddsAConnectedSolidPadOnThePlate() {
+        val bridge = SampleModels.bridge()
+        fun firstLayerSupport(r: SliceResult, layer: Int = 0) = r.preview[layer].lines[Feature.SUPPORT]?.let { segLength(it) } ?: 0.0
+        val plain = slice(bridge, SupportOptions(type = SupportType.TREE, style = SupportStyle.TREE_SLIM).withStyle(SupportStyle.TREE_SLIM))
+        val foot = slice(bridge, SupportOptions().withStyle(SupportStyle.TREE_SLIM).copy(footLayers = 2, footMargin = 2.0))
+        val loose = slice(bridge, SupportOptions().withStyle(SupportStyle.TREE_SLIM).copy(footLayers = 2, footMargin = 2.0, footConnect = false))
+        // Foot = isi padat: jauh lebih banyak garis support di layer plat, hanya di layer foot.
+        assertTrue("${firstLayerSupport(foot)} vs ${firstLayerSupport(plain)}", firstLayerSupport(foot) > firstLayerSupport(plain) * 2)
+        assertTrue(firstLayerSupport(foot, 1) > firstLayerSupport(plain, 1) * 2)
+        assertEquals(firstLayerSupport(plain, 4), firstLayerSupport(foot, 4), firstLayerSupport(plain, 4) * 0.02)
+        // Disambung = alas lebih luas daripada kaki terpisah.
+        assertTrue(firstLayerSupport(foot) > firstLayerSupport(loose))
+        assertTrue(foot.header().contains("; support_foot_layers = 2"))
+        // Raft aktif → foot dilewati.
+        val raft = slice(bridge, SupportOptions().withStyle(SupportStyle.TREE_SLIM).copy(footLayers = 2, raftLayers = 2))
+        assertTrue(raft.warnings.any { it.startsWith("Support foot dilewati") })
+        assertTrue(!raft.header().contains("support_foot_layers"))
+    }
+
+    @Test
+    fun pillarAndOrganicStylesShapeSupportDifferently() {
+        val bridge = SampleModels.bridge()
+        val snug = slice(bridge, SupportOptions().withStyle(SupportStyle.SNUG))
+        val pillar = slice(bridge, SupportOptions().withStyle(SupportStyle.PILLAR))
+        val slim = slice(bridge, SupportOptions().withStyle(SupportStyle.TREE_SLIM))
+        val organic = slice(bridge, SupportOptions().withStyle(SupportStyle.ORGANIC))
+        // Di tengah ketinggian Pillar berupa banyak tiang bulat kecil (banyak segmen pendek), Snug beberapa garis panjang;
+        // Organic menebal lebih cepat dari Tree Slim.
+        fun midSegments(r: SliceResult) = (r.preview[r.preview.size / 4].lines[Feature.SUPPORT]?.size ?: 0) / 4
+        assertTrue("${midSegments(pillar)} vs ${midSegments(snug)}", midSegments(pillar) > midSegments(snug) * 5)
+        assertTrue("${organic.supportMm()} vs ${slim.supportMm()}", organic.supportMm() != slim.supportMm())
+        assertTrue(pillar.header().contains("; support_style = pillar"))
+    }
+
+    @Test
     fun parallelSlicingWritesTheSameGcode() {
         // Pekerja paralel hanya menyiapkan geometri; urutan jalur tetap berurutan → file identik.
         val cases = listOf(

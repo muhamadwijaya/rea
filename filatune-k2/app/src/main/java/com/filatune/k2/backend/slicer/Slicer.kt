@@ -210,7 +210,7 @@ class Slicer(
                 val lg = layers[i]
                 val top = lg.z + zShift
                 val paths = ArrayList<ExtrusionPath>()
-                if (wi == 0) paths += adhesion(lg.slice, lg.h, allowBrim = true)
+                if (wi == 0) paths += adhesion(lg.slice, lg.h, allowBrim = true, extra = support?.area?.get(0))
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
                 pos = emit(prep.support, pos, paths)
                 paths += wallPaths(lg, i, prep.lower, pos)
@@ -543,7 +543,7 @@ class Slicer(
     // ---------- Skirt & brim ----------
 
     /** Skirt (2 putaran) dan brim di sekeliling [base] pada layer pertama yang dicetak. */
-    private fun adhesion(base: Geometry, h: Double, allowBrim: Boolean): List<ExtrusionPath> {
+    private fun adhesion(base: Geometry, h: Double, allowBrim: Boolean, extra: Geometry? = null): List<ExtrusionPath> {
         val out = ArrayList<ExtrusionPath>()
         val w = v.widths.firstLayer
         val sp = spacing(w, h)
@@ -566,7 +566,8 @@ class Slicer(
             }
             footprint = geo.offsetRound(footprint, v.brimObjectGap + loops * sp)
         }
-        // Skirt: 2 putaran, 5 mm dari model/brim/raft (sesuai lembar setting).
+        // Skirt: 2 putaran, 5 mm dari model/brim/raft (sesuai lembar setting), juga mengelilingi support & foot di plat.
+        if (extra != null && !extra.isEmpty) footprint = geo.union(footprint, extra)
         val skirtBase = geo.offsetRound(footprint, 5.0 + w / 2)
         val env = geo.offsetRound(skirtBase, 2 * sp).envelopeInternal
         if (env.minX >= 1 && env.minY >= 1 && env.maxX <= K2Pro.BUILD_X - 1 && env.maxY <= K2Pro.BUILD_Y - 1) {
@@ -616,7 +617,14 @@ class Slicer(
     // ---------- Support ----------
 
     /** Support per layer model: [area] = seluruh support, dipecah jadi isi [body], atap [roof], alas [floor]. */
-    private class SupportPlan(val area: List<Geometry>, val body: List<Geometry>, val roof: List<Geometry>, val floor: List<Geometry>)
+    private class SupportPlan(
+        val area: List<Geometry>,
+        val body: List<Geometry>,
+        val roof: List<Geometry>,
+        val floor: List<Geometry>,
+        /** Support foot per layer (kosong di atas layer foot). */
+        val foot: List<Geometry>,
+    )
 
     private class TreeNode(var x: Double, var y: Double, var depth: Double)
 
@@ -625,7 +633,9 @@ class Slicer(
         val lh = v.layerHeight
         val threshold = so.thresholdAngle.coerceIn(SupportOptions.THRESHOLD_RANGE)
         val minOverhang = if (so.removeSmallOverhangs) 1.5 else 0.3
-        val treeMode = so.type == SupportType.TREE
+        // Tree & Pillar memakai simpul yang turun ke plat; Pillar = tiang tegak berdiameter tetap.
+        val pillar = so.type == SupportType.NORMAL && so.style == SupportStyle.PILLAR
+        val treeMode = so.type == SupportType.TREE || pillar
         val hybrid = treeMode && so.style == SupportStyle.TREE_HYBRID
         fun report(f: Float, done: Int) = progress(SliceProgress(0.45f + 0.1f * f, SliceStage.SUPPORT, done, n))
 
@@ -684,7 +694,7 @@ class Slicer(
         }
         fun carve(j: Int, g: Geometry): Geometry = if (g.isEmpty) g else geo.clean(geo.diff(g, blocked[j]), minArea = 0.3, tol = 0.05)
         // Tree: rintangan yang dihindari cabang per layer (paralel), dipakai saat simpul turun satu layer.
-        val avoid = if (so.type == SupportType.TREE) {
+        val avoid = if (treeMode) {
             lanes.map(top, cancelled) { j -> Obstacle(footprint?.get(j) ?: layers[j].slice, xyGap + 0.5) }
         } else emptyList()
 
@@ -692,11 +702,19 @@ class Slicer(
         val tree = so.tree
         val tipR = (tree.tipDiameter / 2).coerceIn(0.2, 2.0)
         val branchR = (tree.branchDiameter / 2).coerceIn(tipR, 6.0)
-        val maxMove = lh * tan(tree.branchAngle.coerceIn(10, 75) * PI / 180)
+        val maxMove = if (pillar) 0.0 else lh * tan(tree.branchAngle.coerceIn(10, 75) * PI / 180)
         val tipSpacing = tree.branchDistance.coerceIn(1.0, 20.0)
-        val rMax = branchR * 2.5
+        val rMax = if (pillar) branchR else branchR * 2.5
         val minR = v.widths.support
-        fun radius(depth: Double) = min(rMax, tipR + (branchR - tipR) * min(1.0, depth / 3.0) + max(0.0, depth - 3.0) * TREE_GROWTH)
+        // Organic menebal lebih cepat dan menarik cabang dari jarak lebih jauh sehingga menyatu jadi batang besar.
+        val growth = if (so.style == SupportStyle.ORGANIC) ORGANIC_GROWTH else TREE_GROWTH
+        val attract = when {
+            pillar -> 0.0
+            so.style == SupportStyle.ORGANIC -> tipSpacing * 5
+            else -> tipSpacing * 3
+        }
+        fun radius(depth: Double) =
+            if (pillar) branchR else min(rMax, tipR + (branchR - tipR) * min(1.0, depth / 3.0) + max(0.0, depth - 3.0) * growth)
         var nodes = ArrayList<TreeNode>()
         val pendingTips = HashMap<Int, ArrayList<DoubleArray>>()
         val roofArea = Array(n) { geo.empty }
@@ -736,7 +754,7 @@ class Slicer(
                     }
                 }
                 if (j > 0) {
-                    val stepped = stepTree(nodes, avoid[j - 1], footprint != null, maxMove, tipSpacing, rMax, ::radius)
+                    val stepped = stepTree(nodes, avoid[j - 1], footprint != null, maxMove, attract, rMax, ::radius)
                     droppedBranches += stepped.second
                     nodes = stepped.first
                 }
@@ -770,6 +788,20 @@ class Slicer(
             }
             Part(sup, geo.clean(geo.diff(geo.diff(sup, roof), floor), minArea = 0.5), roof, floor)
         }
+        // 5. Support foot: alas padat tipis di plat di bawah support. Bentuknya dari support yang menyentuh plat,
+        //    diperlebar [SupportOptions.footMargin] dan kaki yang berdekatan disambung, tetap berjarak XY dari model.
+        val footCount = if (so.raftLayers > 0) 0 else so.footLayers.coerceIn(SupportOptions.FOOT_RANGE).coerceAtMost(top)
+        val foot = Array(n) { geo.empty }
+        if (footCount > 0 && !parts[0].area.isEmpty) {
+            val margin = so.footMargin.coerceIn(SupportOptions.FOOT_MARGIN_RANGE)
+            val join = if (so.footConnect) SupportOptions.FOOT_JOIN else 0.0
+            val base = parts[0].area
+            val pad = if (join > 0) geo.offsetRound(geo.offsetRound(base, join + margin), -join) else geo.offsetRound(base, margin)
+            for (j in 0 until footCount) foot[j] = geo.clean(geo.diff(pad, blocked[j]), minArea = 1.0)
+        }
+        if (so.footLayers > 0 && so.raftLayers > 0) warnings += "Support foot dilewati karena raft aktif (raft sudah menjadi alas)."
+        val area = parts.mapIndexed { j, p -> if (foot[j].isEmpty) p.area else geo.union(p.area, foot[j]) }
+        val body = parts.mapIndexed { j, p -> if (foot[j].isEmpty) p.body else geo.clean(geo.diff(p.body, foot[j]), minArea = 0.5) }
         when {
             over.none { it.any } -> warnings += "Tidak ada overhang yang lebih landai dari $threshold° yang butuh support."
             so.onPlateOnly && parts.all { it.area.isEmpty } ->
@@ -778,7 +810,7 @@ class Slicer(
         }
         if (bridgesSkipped > 0) warnings += "$bridgesSkipped jembatan ≤ ${MAX_BRIDGE.roundToInt()} mm dicetak tanpa support (Don't support bridges)."
         if (droppedBranches > 0) warnings += "$droppedBranches cabang tree dibuang karena tidak bisa mencapai plat tanpa menabrak model."
-        return SupportPlan(parts.map { it.area }, parts.map { it.body }, parts.map { it.roof }, parts.map { it.floor })
+        return SupportPlan(area, body, parts.map { it.roof }, parts.map { it.floor }, foot.toList())
     }
 
     /** Bentuk support normal: Grid = kolom cembung per pulau, Snug = persis overhang; lalu horizontal expansion. */
@@ -855,7 +887,7 @@ class Slicer(
         obstacle: Obstacle,
         plateOnly: Boolean,
         maxMove: Double,
-        spacing: Double,
+        attract: Double,
         rMax: Double,
         radius: (Double) -> Double,
     ): Pair<ArrayList<TreeNode>, Int> {
@@ -880,8 +912,7 @@ class Slicer(
             }
         }
         val merged = sorted.filterIndexed { k, _ -> alive[k] }
-        // 2. Tarik ke tetangga terdekat agar cabang menyatu menjadi batang.
-        val attract = spacing * 3
+        // 2. Tarik ke tetangga terdekat (dalam jarak [attract]) agar cabang menyatu menjadi batang.
         val moves = DoubleArray(merged.size * 2)
         val byX = merged.sortedBy { it.x }
         for ((k, node) in byX.withIndex()) {
@@ -933,6 +964,12 @@ class Slicer(
         val out = ArrayList<Batch>()
         fun add(lines: List<DoubleArray>, f: Feature) { out += Batch(lines, f, w) }
         val a = so.patternAngle.toDouble()
+        val foot = plan.foot[j]
+        if (!foot.isEmpty) {
+            // Foot: satu keliling + isi padat bersilang per layer, menempel rapat ke plat.
+            add(geo.rings(geo.offset(foot, -w / 2)).map { r -> r + doubleArrayOf(r[0], r[1]) }, Feature.SUPPORT)
+            add(Fill.connect(geo, geo.offset(foot, -w), Fill.hatch(geo, geo.offset(foot, -w), if (j % 2 == 0) 45.0 else 135.0, sp), sp * 2.2), Feature.SUPPORT)
+        }
         val body = plan.body[j]
         if (!body.isEmpty) {
             val loops = if (so.pattern == SupportPattern.HOLLOW) max(1, so.wallLoops) else so.wallLoops.coerceIn(0, 3)
@@ -1017,6 +1054,11 @@ class Slicer(
         add("bottom_shell_layers = ${v.bottomLayers}")
         if (settings.tune.speedPercent != 100) add("print_speed_factor = ${settings.tune.speedPercent}%")
         if (raftCount > 0) add("raft_expansion = ${f2(so.raftExpansion)}")
+        if (so.enabled && raftCount == 0 && so.footLayers > 0) {
+            add("support_foot_layers = ${so.footLayers.coerceIn(SupportOptions.FOOT_RANGE)}")
+            add("support_foot_margin = ${f2(so.footMargin)}")
+            add("support_foot_connect = ${if (so.footConnect) 1 else 0}")
+        }
     }
 
     private fun endOf(p: ExtrusionPath) = doubleArrayOf(p.xy[p.xy.size - 2], p.xy[p.xy.size - 1])
@@ -1033,6 +1075,8 @@ class Slicer(
         private const val HYBRID_WIDTH = 4.0
 
         /** Pertambahan jari-jari cabang tree per mm turun (≈ tan 5°). */
+        /** Pertambahan radius cabang Organic per mm turun (lebih cepat menebal dari tree biasa). */
+        private const val ORGANIC_GROWTH = 0.16
         private const val TREE_GROWTH = 0.0875
         private const val MAX_TREE_NODES = 2500
 

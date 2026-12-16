@@ -50,6 +50,11 @@ enum class SupportStyle(
 ) {
     GRID("Grid", SupportType.NORMAL, "Kolom kotak rapi (cembung) di bawah tiap overhang: kokoh dan lepas utuh.", 0),
     SNUG("Snug", SupportType.NORMAL, "Mengikuti bentuk overhang persis: hemat filamen, rapat ke model.", 0),
+    PILLAR(
+        "Pillar", SupportType.NORMAL,
+        "Tiang-tiang tegak berjarak teratur dengan atap rapat di bawah overhang: hemat & mudah dicabut satu per satu (gaya FilaTune).", 1,
+        TreeOptions(branchAngle = 0, branchDistance = 6.0, branchDiameter = 3.0, tipDiameter = 3.0),
+    ),
     TREE_SLIM(
         "Tree Slim", SupportType.TREE, "Cabang ramping yang cepat menyatu: paling hemat, cocok untuk figur & detail kecil.", 1,
         TreeOptions(branchAngle = 45, branchDistance = 5.0, branchDiameter = 3.0, tipDiameter = 0.8),
@@ -62,7 +67,14 @@ enum class SupportStyle(
         "Tree Hybrid", SupportType.TREE, "Overhang datar yang luas memakai support normal, ujung & titik kecil memakai cabang tree.", 1,
         TreeOptions(branchAngle = 40, branchDistance = 5.0, branchDiameter = 5.0, tipDiameter = 0.8),
     ),
+    ORGANIC(
+        "Organic", SupportType.TREE, "Cabang halus yang cepat menebal dan saling menyatu menjadi batang besar: kuat untuk figur, bekas kecil.", 1,
+        TreeOptions(branchAngle = 50, branchDistance = 4.0, branchDiameter = 4.0, tipDiameter = 1.0),
+    ),
     ;
+
+    /** Gaya yang memakai simpul cabang/tiang (tree & pillar). */
+    val usesNodes: Boolean get() = type == SupportType.TREE || this == PILLAR
 
     companion object {
         fun of(type: SupportType) = entries.filter { it.type == type }
@@ -122,6 +134,12 @@ data class SupportOptions(
     val raftLayers: Int = 0,
     /** Raft expansion (mm) di luar jejak model. */
     val raftExpansion: Double = 1.5,
+    /** Support foot: layer padat tipis di plat di bawah support (0 = mati) agar support mencengkram plat. */
+    val footLayers: Int = 0,
+    /** Lebar foot di luar jejak support (mm); bentuknya otomatis mengikuti support yang menyentuh plat. */
+    val footMargin: Double = 2.0,
+    /** Sambungkan foot yang berdekatan (≤ 2 × [FOOT_JOIN] mm) menjadi satu alas agar tidak slip. */
+    val footConnect: Boolean = true,
 ) {
     val enabled: Boolean get() = type != SupportType.OFF
 
@@ -139,6 +157,10 @@ data class SupportOptions(
         val EXPANSION_RANGE = 0.0..3.0
         val IFACE_SPACING_RANGE = 0.0..1.5
         val RAFT_RANGE = 0..6
+        val FOOT_RANGE = 0..3
+        val FOOT_MARGIN_RANGE = 0.0..5.0
+        /** Radius penyambung foot: celah ≤ 8 mm antar kaki support ditutup. */
+        const val FOOT_JOIN = 4.0
     }
 }
 

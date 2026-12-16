@@ -2,8 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-      Internet hanya dipakai untuk menghubungi printer di jaringan lokal (LAN) yang alamatnya diketik pengguna.
-      Profil, slicer, dan panduan tetap berjalan sepenuhnya offline. Tautan sumber dibuka di browser.
+      Internet dipakai untuk menghubungi printer di jaringan lokal (LAN) yang alamatnya diketik pengguna,
+      dan untuk tab web Desain 3D (SolidCraft) & 3D Models (Printables) yang dibuka pengguna.
+      Profil, slicer, dan panduan tetap berjalan sepenuhnya offline.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -26,11 +27,27 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.FilaTune">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Buka file model dari aplikasi lain (mis. unduhan Chrome / file manager) langsung ke Slicer. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="model/stl" />
+                <data android:mimeType="application/sla" />
+                <data android:mimeType="application/vnd.ms-pki.stl" />
+                <data android:mimeType="model/3mf" />
+                <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
+                <data android:mimeType="model/obj" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
     </application>

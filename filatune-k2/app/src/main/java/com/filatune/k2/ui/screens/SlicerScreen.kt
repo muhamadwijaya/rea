@@ -246,6 +246,24 @@ fun SlicerScreen(
     }
     }
 
+    vm.archiveChoices?.let { choices ->
+        AlertDialog(
+            onDismissRequest = { vm.chooseArchiveEntry(null) },
+            title = { Text("Pilih model dari arsip") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(choices.size) { i ->
+                        val c = choices[i]
+                        TextButton(onClick = { vm.chooseArchiveEntry(c) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("${c.name}  ·  ${c.bytes.size / 1024} KB", color = TextHigh, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.chooseArchiveEntry(null) }) { Text("Batal") } },
+        )
+    }
     if (pickFilament) {
         FilamentPicker(current = vm.filamentId, onDismiss = { pickFilament = false }) {
             vm.filamentId = it
@@ -259,7 +277,12 @@ fun SlicerScreen(
             vm = vm,
             printer = printer,
             // Data riwayat diambil saat tombol ditekan; disimpan setelah printer menerima perintah cetak.
-            onPrinting = { vm.historyDraft(done)?.let { d -> { history.save(d, printed = true) } } },
+            // Setelah printer mulai mencetak: simpan riwayat lalu pindah ke tab Printer (live print).
+            onPrinting = {
+                val draft = vm.historyDraft(done)
+                val started: () -> Unit = { draft?.let { history.save(it, printed = true) }; onOpenPrinter() }
+                started
+            },
             onDismiss = { sendDialog = false },
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
         )
