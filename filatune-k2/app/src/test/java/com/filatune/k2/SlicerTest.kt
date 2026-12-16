@@ -99,6 +99,24 @@ class SlicerTest {
     }
 
     @Test
+    fun partsTouchingAlongAnEdgeStillSlice() {
+        // Anak tangga setinggi satu layer yang hanya bersentuhan di tepi: irisan antar-layer
+        // (atap/alas) menghasilkan area + garis, yang dulu menggagalkan slicing dengan
+        // "Overlay input is mixed-dimension".
+        val p = profile()
+        val zs = ArrayList<Float>().apply {
+            add(0f); add(p.firstLayerHeight.toFloat())
+            repeat(8) { add(last() + p.layerHeight.toFloat()) }
+        }
+        val column = SampleModels.box(0f, 0f, 0f, 4f, 4f, zs.last())
+        val steps = (0 until zs.size - 1).map { k -> SampleModels.box(6f + 2 * k, 0f, zs[k], 8f + 2 * k, 4f, zs[k + 1]) }
+        val mesh = Mesh("tangga-bersentuhan", steps.fold(column) { acc, b -> acc + b })
+        val r = slice(mesh, SliceSettings(p))
+        assertEquals(zs.size - 1, r.stats.layers)
+        assertTrue(r.gcode.readText().contains(";TYPE:Outer wall"))
+    }
+
+    @Test
     fun temperaturesFollowProfileAndPlaFanTurnsOn() {
         val p = profile("hyper-pla")
         val g = slice(SampleModels.cube(), SliceSettings(p)).gcode.readText()

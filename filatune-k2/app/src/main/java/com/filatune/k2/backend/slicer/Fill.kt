@@ -14,12 +14,32 @@ import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.LineString
 import org.locationtech.jts.geom.Polygon
+import org.locationtech.jts.geom.Polygonal
 import org.locationtech.jts.geom.prep.PreparedGeometryFactory
 import org.locationtech.jts.operation.buffer.BufferOp
 import org.locationtech.jts.operation.buffer.BufferParameters
 import org.locationtech.jts.operation.overlayng.OverlayNG
 import org.locationtech.jts.operation.overlayng.OverlayNGRobust
+import org.locationtech.jts.geom.util.PolygonExtracter
 import org.locationtech.jts.simplify.DouglasPeuckerSimplifier
+
+/**
+ * Satu-satunya pintu overlay JTS di slicer. OverlayNG (mode non-strict) mengembalikan garis/titik
+ * bila dua area hanya bersentuhan di tepi/sudut atau runtuh saat snapping, mis. irisan dua bagian
+ * yang menempel = area + garis. Koleksi campuran itu ditolak overlay berikutnya ("Overlay input is
+ * mixed-dimension"). Bila kedua masukan area, hasilnya juga area murni; memotong garis dengan area
+ * tetap menghasilkan garis.
+ */
+internal fun overlay(a: Geometry, b: Geometry, op: Int): Geometry {
+    val r = OverlayNGRobust.overlay(a, b, op)
+    if (r is Polygonal || a !is Polygonal || b !is Polygonal) return r
+    val polys = PolygonExtracter.getPolygons(r).filterIsInstance<Polygon>().filter { !it.isEmpty }
+    return when (polys.size) {
+        0 -> a.factory.createPolygon()
+        1 -> polys[0]
+        else -> a.factory.createMultiPolygon(polys.toTypedArray())
+    }
+}
 
 /** Operasi geometri bidang (mm) di atas JTS. */
 internal class Geo(val gf: GeometryFactory = GeometryFactory()) {
@@ -46,20 +66,20 @@ internal class Geo(val gf: GeometryFactory = GeometryFactory()) {
     fun union(a: Geometry, b: Geometry): Geometry = when {
         a.isEmpty -> b
         b.isEmpty -> a
-        else -> OverlayNGRobust.overlay(a, b, OverlayNG.UNION)
+        else -> overlay(a, b, OverlayNG.UNION)
     }
 
     // Kotak pembatas yang tidak bersentuhan → hasil sudah pasti, overlay (mahal) dilewati.
     fun diff(a: Geometry, b: Geometry): Geometry = when {
         a.isEmpty || b.isEmpty -> a
         !a.envelopeInternal.intersects(b.envelopeInternal) -> a
-        else -> OverlayNGRobust.overlay(a, b, OverlayNG.DIFFERENCE)
+        else -> overlay(a, b, OverlayNG.DIFFERENCE)
     }
 
     fun inter(a: Geometry, b: Geometry): Geometry = when {
         a.isEmpty || b.isEmpty -> empty
         !a.envelopeInternal.intersects(b.envelopeInternal) -> empty
-        else -> OverlayNGRobust.overlay(a, b, OverlayNG.INTERSECTION)
+        else -> overlay(a, b, OverlayNG.INTERSECTION)
     }
 
     /** Buang serpihan lebih kecil dari [minArea] mm² dan sederhanakan titik yang terlalu rapat. */

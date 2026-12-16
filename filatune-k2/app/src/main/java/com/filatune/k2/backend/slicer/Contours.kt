@@ -7,7 +7,6 @@ import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.operation.overlayng.OverlayNG
-import org.locationtech.jts.operation.overlayng.OverlayNGRobust
 
 /** Satu kontur tertutup hasil potongan: titik xy berurutan (tanpa titik penutup ganda). */
 internal class Ring(val xy: DoubleArray) {
@@ -230,7 +229,7 @@ internal object PolygonBuilder {
             acc = if (acc.isEmpty) {
                 if (positive) poly else acc
             } else {
-                OverlayNGRobust.overlay(acc, poly, if (positive) OverlayNG.UNION else OverlayNG.DIFFERENCE)
+                overlay(acc, poly, if (positive) OverlayNG.UNION else OverlayNG.DIFFERENCE)
             }
         }
         return acc

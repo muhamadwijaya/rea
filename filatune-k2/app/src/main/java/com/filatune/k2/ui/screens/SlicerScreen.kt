@@ -1053,10 +1053,10 @@ private fun LimitsPanel() {
             Spacer(Modifier.width(6.dp))
             Text("Batasan slicer internal", color = Amber, style = MaterialTheme.typography.titleSmall)
         }
-        Bullet("Slicer ponsel ini dasar: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual/Organic), tanpa seam scarf, fuzzy skin, atau multi-warna.", color = Amber)
+        Bullet("Slicer ponsel ini dasar: dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual/Organic), tanpa seam scarf atau fuzzy skin.", color = Amber)
         Bullet("Tree support versi ponsel memakai cabang lurus yang menyatu ke batang; bentuknya lebih sederhana dari tree/organic Creality Print. Cek pratinjau sebelum cetak.", color = Amber)
         Bullet("Semua ${InfillPattern.sparsePatterns.size} pola infill dibuat oleh slicer ini sendiri. Lightning, Adaptive Cubic, dan Support Cubic memakai zona \"di bawah permukaan atas\" yang disederhanakan (kerucut 45°), bukan algoritme pohon/oktree Orca. Contour Concentric & Spiral Inset belum tersedia.", color = Amber)
-        Bullet("Untuk model rumit atau multi-warna CFS, gunakan Creality Print di PC dengan setting dari tab Filamen.", color = Amber)
+        Bullet("Multi-warna CFS didukung dengan prime tower sederhana. Untuk model sangat rumit, gunakan Creality Print di PC dengan setting dari tab Filamen.", color = Amber)
         Bullet("Selalu pantau layer pertama. Hasil belum diverifikasi pada setiap model dan printer fisik.", color = Amber)
     }
 }
