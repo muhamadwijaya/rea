@@ -31,6 +31,10 @@ Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K
 Versi 1.8.1 membuka **model 3D sebesar apa pun** dari file, tab 3D Models, dan Desain 3D: file dibaca bertahap dari
 penyimpanan (tanpa batas 150 MB dan tanpa batas 1 juta segitiga), dan model yang lebih detail dari kapasitas memori
 ponsel **disederhanakan otomatis** saat dibaca dengan batas pergeseran permukaan yang ditampilkan.
+Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
+STL berwarna) dideteksi, tiap warna dipetakan ke slot CFS 1A–4D (disarankan dari warna filamen yang terbaca di CFS),
+warna yang diketuk **disorot di 3D**, lalu slicer membuat region per warna, ganti filamen K2, dan prime tower.
+Juga perbaikan aplikasi macet (ANR) di tab Desain 3D dan laporan diagnostik di Panduan.
 Profil, panduan, slicer, kalibrasi, dan SolidCraft (APK rilis) bekerja offline; jaringan dipakai untuk printer di LAN
 dan tab 3D Models.
 
@@ -122,8 +126,19 @@ Semua angka diambil dari profil aplikasi (filamen × nozzle × opsi hasil):
 Batasan: Lightning, Adaptive Cubic, dan Support Cubic memakai zona kerucut 45° di bawah permukaan atas
 (lebih sederhana dari Orca); Contour Concentric dan Spiral Inset belum ada; kepadatan Rectilinear
 tersambung ±7–14% di atas nominal karena garis penyambung. Dinding Classic (tanpa Arachne), support otomatis saja (tanpa lukis support manual),
-tree/Organic/Pillar support berupa cabang lurus yang lebih sederhana dari Creality Print, tanpa seam scarf, fuzzy skin,
-prime tower, atau multi-warna. Untuk model rumit gunakan Creality Print di PC dengan setting dari aplikasi.
+tree/Organic/Pillar support berupa cabang lurus yang lebih sederhana dari Creality Print, tanpa seam scarf atau fuzzy skin.
+Untuk model rumit gunakan Creality Print di PC dengan setting dari aplikasi.
+
+**Multi-warna.** Warna per segitiga dibaca dari file model (maksimal 16 warna = 4 unit CFS × 4 slot). Setiap layer
+dibagi per warna: permukaan atas/bawah yang dilukis (setebal shell), pita sepanjang sisi yang dilukis (setebal dinding +
+isian), lalu bagian tertutup per warna; sisanya memakai warna dominan pulau itu. Bagian yang lebih sempit dari
+satu garis digabung ke warna dominan. Urutan warna per layer dimulai dari filamen yang sedang terpasang, sehingga
+pergantian seminimal mungkin. Setiap ganti filamen memakai urutan Orca untuk K2 (angkat spiral, ke X0 Y160, `T<n>`),
+lalu membuang ±45 mm³ ke prime tower 35 mm di samping model (tower berhenti setelah pergantian terakhir). Kepala G-code
+menulis `filament_colour`/`filament_type`/`filament_slot` per alat, dan cetak dimulai dengan `colorMatch` berisi semua
+alat (`T1A`, `T1B`, …) ke slot CFS masing-masing. Estimasi waktu menambah ±86 detik per ganti filamen (perkiraan,
+belum diukur di printer). Batasan: tanpa flush ke infill/support, tanpa mode vas multi-warna, satu profil suhu untuk
+semua filamen, dan perilaku ganti filamen belum diuji di K2 Pro sungguhan.
 
 ## Sambungan printer
 
@@ -134,7 +149,7 @@ memeriksa pesan yang dikirim aplikasi; ini belum membuktikan perilaku setiap ver
 
 **CFS.** Aplikasi mengirim `{"method":"get","params":{"boxsInfo":1}}` lewat WebSocket 9999. Unit CFS aktif
 (`type` 0, `state` 1) dinomori ulang 1..n, warna `#dRRGGBB` diubah ke `#RRGGBB`. Untuk slot CFS, cetak
-dimulai dengan `colorMatch` (alat `T1A` → `boxId`/`materialId`) lalu `multiColorPrint`; untuk spool holder
+dimulai dengan `colorMatch` (alat `T1A`, `T1B`, … → `boxId`/`materialId`) lalu `multiColorPrint`; untuk spool holder
 dengan `opGcodeFile` (+ `enableSelfTest: 0`), seperti klien Creality di OrcaSlicer. Mode Moonraker tidak
 membaca CFS.
 

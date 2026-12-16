@@ -264,6 +264,17 @@ object Guides {
         "multicolor", "Multi-warna dengan CFS", "Purge, prime tower, dan kombinasi material",
         listOf(
             GuideSection(
+                "Di Slicer aplikasi ini",
+                listOf(
+                    "Buka model berwarna (3MF dari Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL, atau STL berwarna), atau coba model contoh \"Kubus 2 warna\".",
+                    "Panel \"Warna model\" menampilkan jumlah warna. Ketuk satu warna untuk menyorot bagiannya di tampilan 3D.",
+                    "Pilih slot CFS (1A–4D) untuk tiap warna. Bila printer tersambung, slot dengan warna filamen paling mirip disarankan otomatis.",
+                    "Warna yang memakai slot sama dicetak dengan filamen yang sama. Semua warna di satu slot = cetak satu warna.",
+                    "Hasil slice menampilkan filamen per slot dan jumlah ganti filamen; pratinjau jalur bisa diwarnai per filamen.",
+                    "Aplikasi belum mendukung flush ke infill/objek: sisa warna lama selalu dibuang ke prime tower.",
+                ),
+            ),
+            GuideSection(
                 "Praktik terbaik",
                 listOf(
                     "Gunakan material dengan suhu bed yang sama dalam satu cetakan (mis. PLA + PLA).",

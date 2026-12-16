@@ -65,6 +65,7 @@ import java.util.concurrent.TimeUnit
 import androidx.lifecycle.ViewModelProvider
 import com.filatune.k2.backend.slicer.SliceStage
 import com.filatune.k2.backend.slicer.SupportStyle
+import com.filatune.k2.ui.slicer.SliceJob
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import com.filatune.k2.ui.history.HistoryViewModel
 import com.filatune.k2.backend.model.InfillPattern
@@ -816,6 +817,55 @@ class ScreenTourTest {
         rule.waitForIdle()
         waitViewers()
         shot("25f-slicer-tree-pratinjau")
+    }
+
+    /** Multi-warna: warna model terdeteksi, dipetakan ke slot CFS, disorot di 3D, lalu di-slice dengan ganti filamen. */
+    @Test
+    fun multiColorMappingHighlightAndSlice() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Slicer K2 Pro")
+        rule.onNodeWithText("Kubus 2 warna").performClick()
+        waitFor("kubus-2-warna")
+        val vm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        val cfs = CfsInfo.parse(
+            JSONObject(
+                """{"boxsInfo":{"materialBoxs":[{"id":1,"state":1,"type":0,"materials":[
+                 {"id":0,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#0E53935","percent":80},
+                 {"id":1,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#0F5F5F5","percent":64},
+                 {"id":2,"state":1,"vendor":"Creality","type":"PLA","name":"Hyper PLA","color":"#01E88E5"},
+                 {"id":3,"state":0,"vendor":"","type":"","name":"","color":""}]}]}}""",
+            ),
+        )
+        rule.runOnUiThread { vm.updateCfs(cfs) }
+        waitFor("Warna model · 2 warna terdeteksi")
+        // Putih → 1B (putih), merah → 1A (merah) dari isi CFS.
+        rule.waitUntil(timeoutMillis = 10_000) { vm.colorSlots == listOf("1B", "1A") }
+        scrollToTag("color-mapping")
+        waitVisibleViewers()
+        shot("40a-multiwarna-pemetaan")
+        rule.onNodeWithText("Merah").performClick()
+        rule.waitForIdle()
+        assertEquals(1, vm.selectedColor)
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D model", substring = true))
+        rule.waitForIdle()
+        waitVisibleViewers()
+        shot("40b-multiwarna-sorot-merah")
+        scrollTo("Slice sekarang")
+        tapText("Slice sekarang")
+        rule.waitUntil(timeoutMillis = 120_000) {
+            rule.onAllNodesWithText("Hasil slicing").fetchSemanticsNodes().isNotEmpty()
+        }
+        val done = vm.job as SliceJob.Done
+        assertEquals(listOf("1A", "1B"), done.result.tools.map { it.slot })
+        assertEquals(1, done.result.stats.toolChanges)
+        waitFor("Multi-warna 2 filamen", substring = true)
+        scrollTo("Termasuk filamen yang dibuang", substring = true)
+        shot("40c-multiwarna-hasil")
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D jalur", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("40d-multiwarna-pratinjau-filamen")
     }
 
     /**
