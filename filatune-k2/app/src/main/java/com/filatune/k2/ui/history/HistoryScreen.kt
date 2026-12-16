@@ -5,6 +5,20 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.TextButton
+import com.filatune.k2.ui.live.LiveScene
+import com.filatune.k2.ui.printer.PrintTargetsDialog
+import com.filatune.k2.ui.printer.TransferSummary
+import com.filatune.k2.ui.theme.Navy600
+import com.filatune.k2.ui.theme.Navy800
+import com.filatune.k2.ui.viewer.LiveView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +50,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -68,10 +81,7 @@ import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.StatTile
 import com.filatune.k2.ui.components.StopButton
-import com.filatune.k2.ui.components.StopTextButton
 import com.filatune.k2.ui.printer.PrinterViewModel
-import com.filatune.k2.ui.printer.Transfer
-import com.filatune.k2.ui.printer.busy
 import com.filatune.k2.ui.screens.durationText
 import com.filatune.k2.ui.slicer.LoadedModel
 import com.filatune.k2.ui.slicer.SlicerViewModel
@@ -226,6 +236,90 @@ private fun DeleteDialog(e: HistoryEntry, onDismiss: () -> Unit, onConfirm: () -
     )
 }
 
+// ---------------------------------------------------------------- Strip di bawah hasil slice
+
+/**
+ * Riwayat cetak sebagai kartu bergambar 3D yang digeser ke samping (seperti kartu pola). Ketuk kartu untuk
+ * memilih Lihat atau Hapus.
+ */
+@Composable
+fun HistoryStrip(history: HistoryViewModel, onOpen: (String) -> Unit, onAll: () -> Unit) {
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<HistoryEntry?>(null) }
+    val entries = history.entries
+    Panel(Modifier.testTag("history-strip")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Riwayat cetak", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (entries.isNotEmpty()) TextButton(onClick = onAll) { Text("Lihat semua (${entries.size})", color = SharxGreen, fontSize = 12.sp) }
+        }
+        Text(
+            if (entries.isEmpty()) "Model yang dicetak (atau disimpan) beserta parameternya muncul di sini."
+            else "Ketuk kartu untuk melihat parameter, Restore ke Slicer, atau Reprint",
+            color = TextMid,
+            fontSize = 12.sp,
+        )
+        if (!history.loaded) {
+            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SharxGreen) }
+        } else if (entries.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                items(entries, key = { it.id }) { e ->
+                    Box {
+                        HistoryCard(e) { menuFor = e.id }
+                        DropdownMenu(expanded = menuFor == e.id, onDismissRequest = { menuFor = null }) {
+                            DropdownMenuItem(
+                                text = { Text("Lihat") },
+                                leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
+                                onClick = { menuFor = null; onOpen(e.id) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Hapus", color = Coral) },
+                                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = Coral) },
+                                onClick = { menuFor = null; confirm = e },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    confirm?.let { e ->
+        DeleteDialog(e, onDismiss = { confirm = null }) {
+            history.delete(e.id)
+            confirm = null
+        }
+    }
+}
+
+@Composable
+private fun HistoryCard(e: HistoryEntry, onClick: () -> Unit) {
+    val s = e.summary
+    Column(
+        Modifier
+            .width(124.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Navy800)
+            .border(1.dp, Navy600, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Riwayat ${e.modelName}" }
+            .padding(6.dp),
+    ) {
+        Box {
+            Thumbnail(e, Modifier.fillMaxWidth().height(84.dp))
+            Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                Pill(if (e.printed) "Dicetak" else "Disimpan", if (e.printed) SharxGreen else Violet, filled = true)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(e.modelName, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(shortDate.format(Date(e.createdAt)), color = TextLow, fontSize = 10.sp)
+        Text("${s.filamentName} · ${s.quality}", color = TextMid, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${durationText(s.printSeconds)} · ${"%.0f".format(Locale.US, s.grams)} g", color = TextMid, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
+private val shortDate get() = SimpleDateFormat("d MMM · HH:mm", Locale("id", "ID"))
+
 // ---------------------------------------------------------------- Detail
 
 private sealed interface MeshLoad {
@@ -272,9 +366,10 @@ fun HistoryDetailScreen(
     }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmPrint by remember { mutableStateOf(false) }
+    var showSlice by remember { mutableStateOf(false) }
+    val hasGcode = remember(e.id) { e.gcodeFile.isFile }
     val p = e.params
     val s = e.summary
-    val transfer = printer.transfer
 
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
@@ -291,12 +386,23 @@ fun HistoryDetailScreen(
             }
         }
         item {
-            when (val l = load) {
-                MeshLoad.Loading -> Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(Navy900), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = SharxGreen)
+            if (hasGcode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                    val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
+                    FilterChip(selected = !showSlice, onClick = { showSlice = false }, label = { Text("Model 3D") }, colors = colors)
+                    FilterChip(selected = showSlice, onClick = { showSlice = true }, label = { Text("Hasil slice") }, colors = colors)
                 }
-                is MeshLoad.Failed -> Panel(accent = Amber) { Text(l.message, color = Amber) }
-                is MeshLoad.Ready -> HistoryViewer(l.model, p)
+            }
+            if (showSlice && hasGcode) {
+                SlicePreview(e)
+            } else {
+                when (val l = load) {
+                    MeshLoad.Loading -> Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(Navy900), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = SharxGreen)
+                    }
+                    is MeshLoad.Failed -> Panel(accent = Amber) { Text(l.message, color = Amber) }
+                    is MeshLoad.Ready -> HistoryViewer(l.model, p)
+                }
             }
         }
         item {
@@ -308,35 +414,62 @@ fun HistoryDetailScreen(
         }
         item { ParamsPanel(p, s.layerHeight, s.infill, e) }
         item {
-            Panel(accent = SharxGreen) {
+            Panel(Modifier.testTag("history-actions"), accent = SharxGreen) {
                 Text("Gunakan lagi", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 val ready = load as? MeshLoad.Ready
                 Button(
                     onClick = {
-                        val m = ready?.model ?: return@Button
+                        // Tanpa model di Slicer, model riwayat ikut dibuka agar preset bisa langsung di-slice.
+                        if (slicer.model == null) {
+                            val m = ready?.model ?: return@Button
+                            slicer.applyHistory(m.mesh, m.source, p)
+                        } else {
+                            slicer.restoreParams(p)
+                        }
+                        onApplied()
+                    },
+                    enabled = slicer.model != null || ready != null,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore · pakai preset ini di Slicer", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (slicer.model != null) "Semua parameter di atas (filamen, nozzle, mode, suhu, infill, permukaan, support) dipakai untuk model yang " +
+                        "sedang dibuka di Slicer; skala & orientasinya tetap."
+                    else "Slicer belum membuka model: model ini ikut dibuka dengan semua parameternya.",
+                    color = TextLow,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { confirmPrint = true },
+                    enabled = hasGcode,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reprint · cetak ulang", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (hasGcode) "G-code tersimpan ${e.gcodeName} (${e.gcodeFile.length() / 1024} KB) dikirim ulang persis sama ke printer yang dipilih."
+                    else "G-code entri ini tidak tersimpan. Pakai Restore lalu slice ulang.",
+                    color = TextLow,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val m = ready?.model ?: return@OutlinedButton
                         slicer.applyHistory(m.mesh, m.source, p)
                         onApplied()
                     },
                     enabled = ready != null,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) { Text("Terapkan parameter & buka di Slicer", fontWeight = FontWeight.Bold) }
-                Text(
-                    "Model dimuat ke Slicer dengan semua parameter di atas (termasuk suhu kustom, skala, dan orientasi). " +
-                        "Anda bisa mengubah lalu slice ulang.",
-                    color = TextLow,
-                    fontSize = 11.sp,
-                )
-                if (e.gcodeFile.isFile) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { confirmPrint = true }, enabled = !transfer.busy, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Cetak ulang G-code tersimpan")
-                    }
-                    Text("G-code ${e.gcodeName} · ${e.gcodeFile.length() / 1024} KB", color = TextLow, fontSize = 11.sp)
-                }
-                TransferLine(transfer)
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Buka model ini + parameternya di Slicer") }
+                TransferSummary(printer)
                 Spacer(Modifier.height(8.dp))
                 StopButton("Hapus dari riwayat", onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth(), icon = Icons.Filled.Delete)
             }
@@ -350,10 +483,27 @@ fun HistoryDetailScreen(
         }
     }
     if (confirmPrint) {
-        ReprintDialog(e, printer, onDismiss = { confirmPrint = false }) {
-            confirmPrint = false
-            printer.send(e.gcodeFile, e.gcodeName, print = true, filament = FilamentCatalog.byId(p.filamentId), onStarted = { history.markPrinted(e.id); onPrinting() })
-        }
+        val filament = FilamentCatalog.byId(p.filamentId)
+        PrintTargetsDialog(
+            vm = printer,
+            title = "Reprint ${e.modelName}",
+            fileName = e.gcodeName,
+            filament = filament,
+            onDismiss = { confirmPrint = false },
+            onOpenPrinter = { confirmPrint = false; onPrinting() },
+            allowUploadOnly = false,
+            onSend = { ids, _ ->
+                val once = java.util.concurrent.atomic.AtomicBoolean(false)
+                printer.sendTo(ids, e.gcodeFile, e.gcodeName, print = true, filament = filament) {
+                    if (once.compareAndSet(false, true)) { history.markPrinted(e.id); onPrinting() }
+                }
+            },
+            checklist = {
+                Bullet("Plat bersih dan tidak ada sisa cetakan.")
+                Bullet("Filamen ${e.summary.filamentName} dimuat di CFS atau spool holder.")
+                Bullet("Nozzle terpasang ${nozzleLabel(e.params.nozzle)} mm.")
+            },
+        )
     }
 }
 
@@ -406,59 +556,47 @@ private fun ParamsPanel(p: SliceParams, layerHeight: Double, infill: String, e: 
     }
 }
 
-@Composable
-private fun TransferLine(transfer: Transfer) {
-    when (transfer) {
-        is Transfer.Preparing -> {
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Navy700)
-            Text(transfer.message, color = TextMid, fontSize = 12.sp)
-        }
-        is Transfer.Uploading -> {
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy700)
-            Text("Mengunggah ${transfer.name}…", color = TextMid, fontSize = 12.sp)
-        }
-        is Transfer.Starting -> {
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Amber, trackColor = Navy700)
-            Text("Memulai cetak ${transfer.name}…", color = TextMid, fontSize = 12.sp)
-        }
-        is Transfer.Finished -> {
-            Spacer(Modifier.height(6.dp))
-            Text(transfer.message, color = if (transfer.ok) Mint else Amber, fontSize = 12.sp)
-        }
-        Transfer.Idle -> Unit
-    }
+private sealed interface SliceLoad {
+    data object Loading : SliceLoad
+    class Ready(val scene: LiveScene) : SliceLoad
+    class Failed(val message: String) : SliceLoad
 }
 
+/** Jalur G-code tersimpan (hasil slice) sebagai 3D, bisa diputar 360°. */
 @Composable
-private fun ReprintDialog(e: HistoryEntry, printer: PrinterViewModel, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val status by printer.status.collectAsState()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Cetak ulang?") },
-        text = {
-            Column {
-                if (!printer.hostValid) {
-                    Text("Alamat IP printer belum diisi. Buka tab Printer dan hubungkan dulu.", color = TextHigh)
-                    return@Column
-                }
-                Text(
-                    if (status.connected) "Printer ${printer.link?.host} · ${status.state.label}" else "Printer ${printer.host} (akan disambungkan)",
-                    color = if (status.connected) Mint else TextMid,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(e.gcodeName, color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
-                Bullet("Plat bersih dan tidak ada sisa cetakan.")
-                Bullet("Filamen ${e.summary.filamentName} dimuat di CFS atau spool holder.")
-                Bullet("Nozzle terpasang ${nozzleLabel(e.params.nozzle)} mm.")
-                Text("G-code yang sama persis dengan cetakan sebelumnya dikirim ulang; isi CFS dibaca ulang sebelum mulai.", color = TextLow, fontSize = 11.sp)
+private fun SlicePreview(e: HistoryEntry) {
+    val load by produceState<SliceLoad>(SliceLoad.Loading, e.id) {
+        value = try {
+            val scene = withContext(Dispatchers.Default) { LiveScene.load(e.gcodeName, e.gcodeFile) }
+            scene.playhead.jump(System.nanoTime(), scene.timeline.duration, 0.0)
+            SliceLoad.Ready(scene)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (x: Exception) {
+            SliceLoad.Failed("G-code tersimpan tidak bisa dibaca: ${x.message ?: x.javaClass.simpleName}")
+        } catch (x: OutOfMemoryError) {
+            SliceLoad.Failed("Memori ponsel tidak cukup untuk menampilkan G-code ini.")
+        }
+    }
+    when (val l = load) {
+        SliceLoad.Loading -> Box(Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(Navy900), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = SharxGreen)
+        }
+        is SliceLoad.Failed -> Panel(accent = Amber) { Text(l.message, color = Amber) }
+        is SliceLoad.Ready -> {
+            val viewer = remember(l.scene) { ViewerController() }
+            LaunchedEffect(l.scene) {
+                val b = l.scene.timeline.objectBounds
+                viewer.frame(l.scene, b[0], b[1], 0f, b[2], b[3], b[4])
             }
-        },
-        confirmButton = { if (printer.hostValid) Button(onClick = onConfirm) { Text("Unggah & cetak") } },
-        dismissButton = { StopTextButton("Batal", onClick = onDismiss) },
-    )
+            val frame = {
+                ViewerFrame(
+                    camera = viewer.camera,
+                    interacting = viewer.interacting,
+                    live = LiveView(l.scene.geometry, l.scene.playhead, ghost = false, followLayer = false, animate = false, showHead = false),
+                )
+            }
+            Viewer3D(viewer, frame, Modifier.fillMaxWidth().height(260.dp), "Hasil slice tersimpan: jalur G-code ${e.gcodeName}, bisa diputar 360 derajat")
+        }
+    }
 }

@@ -34,6 +34,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -61,7 +64,9 @@ import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.chipColors
 import com.filatune.k2.ui.components.loopPhase
+import com.filatune.k2.ui.printer.PrintTargetsDialog
 import com.filatune.k2.ui.printer.PrinterViewModel
+import com.filatune.k2.ui.printer.TransferSummary
 import com.filatune.k2.ui.printer.Transfer
 import com.filatune.k2.ui.printer.busy
 import com.filatune.k2.ui.settings.UserCalibration
@@ -277,8 +282,7 @@ private fun ValueRow(label: String, value: Double, decimals: Int, unit: String, 
 private fun ResultPanel(vm: CalibrationViewModel, done: CalibrationJob.Done, printer: PrinterViewModel, onOpenPrinter: () -> Unit, onSave: () -> Unit) {
     val r = done.print.result
     val st = r.stats
-    val transfer = printer.transfer
-    val status by printer.status.collectAsState()
+    var choose by remember { mutableStateOf(false) }
     Panel(accent = SharxGreen) {
         Text("G-code kalibrasi siap", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Text(
@@ -299,21 +303,26 @@ private fun ResultPanel(vm: CalibrationViewModel, done: CalibrationJob.Done, pri
             Text(it, color = Amber, fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                printer.send(r.gcode, r.fileName, print = true, filament = done.values.filament) { onOpenPrinter() }
-            },
-            enabled = !transfer.busy,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (status.connected) "Kirim & cetak" else "Kirim & cetak (sambungkan printer dulu)") }
+        Button(onClick = { choose = true }, modifier = Modifier.fillMaxWidth()) { Text("Kirim & cetak…") }
         OutlinedButton(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Simpan G-code") }
-        when (transfer) {
-            is Transfer.Preparing -> Text(transfer.message, color = TextMid, fontSize = 12.sp)
-            is Transfer.Uploading -> Text("Mengunggah ${(transfer.progress * 100).roundToInt()}%…", color = TextMid, fontSize = 12.sp)
-            is Transfer.Starting -> Text("Memulai cetak…", color = TextMid, fontSize = 12.sp)
-            is Transfer.Finished -> Text(transfer.message, color = if (transfer.ok) Mint else Coral, fontSize = 12.sp)
-            Transfer.Idle -> Unit
-        }
+        TransferSummary(printer)
+    }
+    if (choose) {
+        PrintTargetsDialog(
+            vm = printer,
+            title = "Cetak ${done.print.test.label}",
+            fileName = r.fileName,
+            filament = done.values.filament,
+            onDismiss = { choose = false },
+            onOpenPrinter = { choose = false; onOpenPrinter() },
+            allowUploadOnly = false,
+            onSend = { ids, _ ->
+                val once = java.util.concurrent.atomic.AtomicBoolean(false)
+                printer.sendTo(ids, r.gcode, r.fileName, print = true, filament = done.values.filament) {
+                    if (once.compareAndSet(false, true)) onOpenPrinter()
+                }
+            },
+        )
     }
 }
 

@@ -79,6 +79,7 @@ fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
                 }
             }
         }
+        printerReferenceItems()
     }
 }
 

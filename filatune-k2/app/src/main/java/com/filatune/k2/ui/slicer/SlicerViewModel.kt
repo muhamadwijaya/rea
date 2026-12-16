@@ -340,9 +340,20 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
      * Terapkan model & parameter dari riwayat cetak: filamen, nozzle, mode, suhu kustom, support, brim,
      * isian, permukaan, penyesuaian, skala, dan orientasi. Hasil slice lama dibuang.
      */
-    fun applyHistory(mesh: Mesh, source: String, p: SliceParams) {
-        model = LoadedModel(mesh, source, Geometry.mesh(mesh))
-        modelError = null
+    /** Buka model riwayat beserta semua parameternya (termasuk skala & orientasi model itu). */
+    fun applyHistory(mesh: Mesh, source: String, p: SliceParams) = restoreParams(p, LoadedModel(mesh, source, Geometry.mesh(mesh)))
+
+    /**
+     * Pakai parameter riwayat sebagai preset slicer. Tanpa [withModel], model yang sedang dibuka tetap dipakai dan
+     * skala & orientasinya tidak diubah (keduanya milik model riwayat, bukan bagian preset).
+     */
+    fun restoreParams(p: SliceParams, withModel: LoadedModel? = null) {
+        if (withModel != null) {
+            model = withModel
+            modelError = null
+            scalePercent = p.scalePercent
+            orientation = p.orientation
+        }
         filamentId = p.filamentId
         nozzle = p.nozzle
         option = p.option
@@ -355,8 +366,6 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         infillPercent = p.infillPercent
         surface = p.surface
         tune = p.tune
-        scalePercent = p.scalePercent
-        orientation = p.orientation
         focus = null
         sliceJob?.cancel()
         sim.clear()

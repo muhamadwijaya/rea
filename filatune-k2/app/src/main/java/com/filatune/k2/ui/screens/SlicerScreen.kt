@@ -64,6 +64,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,9 +109,11 @@ import com.filatune.k2.ui.history.HistoryMessages
 import com.filatune.k2.ui.history.HistoryViewModel
 import com.filatune.k2.ui.printer.FilamentSourcePicker
 import com.filatune.k2.ui.printer.PlanLine
+import com.filatune.k2.ui.printer.PrintTargetsDialog
 import com.filatune.k2.ui.printer.PrinterViewModel
-import com.filatune.k2.ui.printer.Transfer
-import com.filatune.k2.ui.printer.busy
+import com.filatune.k2.ui.printer.TargetsLine
+import com.filatune.k2.ui.printer.TransferSummary
+import com.filatune.k2.ui.history.HistoryStrip
 import com.filatune.k2.ui.slicer.LayerView2D
 import com.filatune.k2.ui.components.PauseIcon
 import com.filatune.k2.ui.components.PlayIcon
@@ -160,7 +163,7 @@ fun SlicerScreen(
     history: HistoryViewModel,
     onOpenPrinter: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenCalibration: () -> Unit = {},
+    onOpenHistoryEntry: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri) }
@@ -190,20 +193,9 @@ fun SlicerScreen(
                 color = TextMid,
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (history.entries.isEmpty()) "Riwayat cetak" else "Riwayat cetak (${history.entries.size})")
-            }
-            OutlinedButton(onClick = onOpenCalibration, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Build, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Kalibrasi (opsional)")
-            }
             val cal = vm.calibration
             if (!cal.isEmpty) {
-                Text("Hasil kalibrasi dipakai: ${cal.summary}", color = Mint, fontSize = 12.sp)
+                Text("Hasil kalibrasi dipakai: ${cal.summary} (kalibrasi ada di tab Printer)", color = Mint, fontSize = 12.sp)
             }
         }
         item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }) }
@@ -253,6 +245,8 @@ fun SlicerScreen(
                 )
             }
         }
+        // Riwayat cetak di bawah hasil slice: kartu geser ke samping dengan gambar 3D model.
+        item(key = "history") { HistoryStrip(history, onOpen = onOpenHistoryEntry, onAll = onOpenHistory) }
         item { LimitsPanel() }
     }
     }
@@ -283,19 +277,32 @@ fun SlicerScreen(
     }
     val done = job as? SliceJob.Done
     if (sendDialog && done != null) {
-        SendDialog(
-            result = done.result,
-            vm = vm,
-            printer = printer,
-            // Data riwayat diambil saat tombol ditekan; disimpan setelah printer menerima perintah cetak.
-            // Setelah printer mulai mencetak: simpan riwayat lalu pindah ke tab Printer (live print).
-            onPrinting = {
-                val draft = vm.historyDraft(done)
-                val started: () -> Unit = { draft?.let { history.save(it, printed = true) }; onOpenPrinter() }
-                started
-            },
+        PrintTargetsDialog(
+            vm = printer,
+            title = "Kirim ke printer",
+            fileName = done.result.fileName,
+            filament = vm.filament,
             onDismiss = { sendDialog = false },
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
+            onSend = { ids, print ->
+                // Data riwayat diambil saat tombol ditekan; disimpan sekali begitu printer pertama mulai mencetak,
+                // lalu pindah ke tab Printer (live print).
+                val draft = if (print) vm.historyDraft(done) else null
+                val once = java.util.concurrent.atomic.AtomicBoolean(false)
+                printer.sendTo(ids, done.result.gcode, done.result.fileName, print, vm.filament, onStarted = if (!print) null else { _ ->
+                    if (once.compareAndSet(false, true)) {
+                        draft?.let { history.save(it, printed = true) }
+                        onOpenPrinter()
+                    }
+                })
+            },
+            checklist = {
+                Text("Sebelum mencetak, pastikan:", color = TextHigh, fontSize = 13.sp)
+                Bullet("Plat bersih, terpasang rata, dan tidak ada sisa cetakan.")
+                Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
+                Bullet("Nozzle terpasang ${nozzleLabel(vm.nozzle)} mm sesuai profil.")
+                Bullet("Area printer aman dan Anda bisa memantau layer pertama.")
+            },
         )
     }
 }
@@ -876,21 +883,20 @@ private fun ActionsPanel(
     savingHistory: Boolean,
     onHistory: () -> Unit,
 ) {
-    val status by printer.status.collectAsState()
-    val transfer = printer.transfer
     Panel(accent = SharxGreen) {
         Text("4 · Simpan atau cetak", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
-        FilamentSourcePicker(printer, filament)
-        Spacer(Modifier.height(10.dp))
+        printer.active?.let { s ->
+            key(s.id) { FilamentSourcePicker(s, filament) }
+            Spacer(Modifier.height(10.dp))
+        }
         Button(
             onClick = onSend,
             modifier = Modifier.fillMaxWidth().height(48.dp),
-            enabled = !transfer.busy,
         ) {
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("Kirim ke K2 Pro", fontWeight = FontWeight.Bold)
+            Text("Kirim ke printer", fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onSave, modifier = Modifier.fillMaxWidth()) {
@@ -912,99 +918,10 @@ private fun ActionsPanel(
         }
         Text("Saat dicetak lewat tombol Kirim, model & parameter otomatis masuk Riwayat cetak.", color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
-        val target = if (status.connected) "Terhubung ke ${printer.link?.host} · ${status.state.label}"
-        else if (printer.hostValid) "Printer ${printer.host} belum tersambung; akan disambungkan saat mengirim."
-        else "Alamat printer belum diisi (tab Printer)."
-        Text(target, color = if (status.connected) Mint else TextMid, fontSize = 12.sp)
-        when (transfer) {
-            is Transfer.Preparing -> {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Violet, trackColor = Navy700)
-                Text(transfer.message, color = TextMid, fontSize = 12.sp)
-            }
-            is Transfer.Uploading -> {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy700)
-                Text("Mengunggah ${transfer.name}… ${(transfer.progress * 100).roundToInt()}%", color = TextMid, fontSize = 12.sp)
-            }
-            is Transfer.Starting -> {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Amber, trackColor = Navy700)
-                Text("Memulai cetak ${transfer.name}… menunggu konfirmasi printer", color = TextMid, fontSize = 12.sp)
-            }
-            is Transfer.Finished -> {
-                Spacer(Modifier.height(6.dp))
-                WarningRow(transfer.message, if (transfer.ok) Mint else Amber)
-            }
-            Transfer.Idle -> Unit
-        }
+        TargetsLine(printer)
+        TransferSummary(printer)
         Text("Ukuran G-code ${result.gcode.length() / 1024} KB", color = TextLow, fontSize = 11.sp)
     }
-}
-
-@Composable
-private fun SendDialog(
-    result: SliceResult,
-    vm: SlicerViewModel,
-    printer: PrinterViewModel,
-    onPrinting: () -> (() -> Unit)?,
-    onDismiss: () -> Unit,
-    onOpenPrinter: () -> Unit,
-) {
-    val status by printer.status.collectAsState()
-    @Suppress("UNUSED_VARIABLE") val cfs by printer.cfs.collectAsState() // rekomposisi saat isi CFS berubah
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Kirim ke K2 Pro") },
-        text = {
-            Column {
-                if (!printer.hostValid) {
-                    Text("Alamat IP printer belum diisi. Buka tab Printer, isi alamat IP yang tampil di layar printer, lalu hubungkan.", color = TextHigh)
-                    return@Column
-                }
-                Text(
-                    if (status.connected) "Printer ${printer.link?.host} · ${status.state.label}" else "Printer ${printer.host} (akan disambungkan)",
-                    color = if (status.connected) Mint else TextMid,
-                    fontSize = 13.sp,
-                )
-                if (status.active) {
-                    Text("Printer sedang mencetak. Anda masih bisa mengunggah, tetapi mulai cetak akan ditolak.", color = Amber, fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(result.fileName, color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
-                Text("Sebelum mencetak, pastikan:", color = TextHigh, fontSize = 13.sp)
-                Bullet("Plat bersih, terpasang rata, dan tidak ada sisa cetakan.")
-                Bullet("Filamen ${vm.filament.name} sudah dimuat di CFS atau spool holder dan tidak kusut.")
-                Bullet("Nozzle terpasang ${nozzleLabel(vm.nozzle)} mm sesuai profil.")
-                Bullet("Area printer aman dan Anda bisa memantau layer pertama.")
-                Spacer(Modifier.height(6.dp))
-                Text("Sumber filamen", color = TextHigh, fontSize = 13.sp)
-                PlanLine(
-                    printer.plan(vm.filament),
-                    vm.filament,
-                    pending = !status.connected && printer.source == FilamentSource.Auto,
-                )
-                Text("Isi CFS dibaca ulang dari printer tepat sebelum mulai cetak; bila tidak ada slot yang cocok, cetak tidak dimulai.", color = TextLow, fontSize = 11.sp)
-            }
-        },
-        confirmButton = {
-            if (printer.hostValid) {
-                Button(onClick = {
-                    printer.send(result.gcode, result.fileName, print = true, filament = vm.filament, onStarted = onPrinting())
-                    onDismiss()
-                }) { Text("Unggah & cetak") }
-            } else {
-                Button(onClick = onOpenPrinter) { Text("Buka tab Printer") }
-            }
-        },
-        dismissButton = {
-            Row {
-                if (printer.hostValid) TextButton(onClick = { printer.send(result.gcode, result.fileName, print = false); onDismiss() }) { Text("Unggah saja") }
-                StopTextButton("Batal", onClick = onDismiss)
-            }
-        },
-    )
 }
 
 @Composable

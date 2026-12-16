@@ -37,6 +37,7 @@ import android.graphics.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -45,6 +46,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -56,6 +58,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeUp
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -293,16 +296,29 @@ class ScreenTourTest {
         waitFor("Tabel Pengeringan")
         shot("19-pengeringan")
         back()
+        // Referensi printer (keamanan koneksi, spesifikasi) sekarang di tab Panduan.
+        scrollTo("Keamanan koneksi")
+        shot("19b-panduan-keamanan-koneksi")
+        scrollTo("Sumber data")
+        shot("19c-panduan-spesifikasi")
 
         rule.onNodeWithText("Printer").performClick()
-        waitFor("Printer K2 Pro")
+        waitFor("Daftar printer")
         shot("20-printer")
+        scrollToTag("calibration-entry")
+        shot("20a-printer-kalibrasi")
 
         // Tab web (halaman situs tidak dimuat di JVM; yang dipotret bilah & petunjuknya).
         rule.onNodeWithText("Desain 3D").performClick()
         waitFor("Desain 3D · SolidCraft")
         waitFor("Export STL/3MF/OBJ", substring = true)
         shot("20b-desain-3d")
+        // Layar penuh: bilah info & menu tab hilang sendiri, lalu muncul lagi dengan geser ke atas dari tepi bawah.
+        waitGone("Desain 3D · SolidCraft")
+        shot("20d-desain-3d-layar-penuh")
+        rule.onNodeWithTag("web-reveal").performTouchInput { swipeUp() }
+        waitFor("Desain 3D · SolidCraft")
+        waitFor("3D Models")
         rule.onNodeWithText("3D Models").performClick()
         waitFor("3D Models · Printables")
         waitFor("Tekan Download", substring = true)
@@ -435,22 +451,151 @@ class ScreenTourTest {
         scrollTo("Ukuran G-code", substring = true)
         shot("29-simpan-kirim")
         val printerVm = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
-        // Prasyarat tes ini: alamat printer belum diisi (dialog mengarahkan ke tab Printer).
-        rule.runOnUiThread { printerVm.host = "" }
-        rule.waitForIdle()
-        rule.onNodeWithText("Kirim ke K2 Pro").performClick()
-        // Alamat printer belum diisi: dialog mengarahkan ke tab Printer (dialog = jendela terpisah, tidak ikut screenshot).
-        try {
-            waitFor("Buka tab Printer")
-        } catch (e: Throwable) {
-            val texts = rule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().size
-            throw AssertionError("dialog tidak muncul: roots=$texts transfer=${printerVm.transfer} host='${printerVm.host}'", e)
-        }
+        assertTrue("daftar printer awal tidak kosong", printerVm.printers.isEmpty())
+        rule.onNodeWithText("Kirim ke printer").performClick()
+        // Belum ada printer: dialog mengarahkan ke tab Printer (dialog = jendela terpisah, tidak ikut screenshot).
+        waitFor("Buka tab Printer")
         rule.onNodeWithText("Buka tab Printer").performClick()
-        waitFor("Koneksi LAN")
+        waitFor("Daftar printer")
+        shot("30-printer-daftar-kosong")
+        // Tambah printer (alamat lokal yang menolak sambungan, jadi tidak ada printer sungguhan yang dihubungi).
+        // Form tambah/ubah sendiri diuji di printerEditFormValidatesAndSaves (dialog berkolom teks tidak bisa idle di Robolectric).
+        addPrinter(printerVm, "K2 Pro Rumah", "127.0.0.1:1")
+        addPrinter(printerVm, "K2 Pro Studio", "127.0.0.1:2")
+        addPrinter(printerVm, "K2 Pro Lama", "127.0.0.1:3")
+        waitFor("Koneksi LAN · K2 Pro Rumah")
+        // Ketuk kartu: dipilih + menu Edit/Hapus. Hapus minta konfirmasi dulu.
+        scrollToTag("printer-list")
+        tap("Printer K2 Pro Lama")
+        waitFor("Edit")
+        rule.onNodeWithText("Hapus").performClick()
+        waitFor("Hapus K2 Pro Lama?")
+        rule.onAllNodesWithText("Hapus").onLast().performClick()
+        waitMain({ "printer belum terhapus: ${printerVm.printers.map { it.name }}" }) { printerVm.printers.size == 2 }
+        // Ubah nama lewat kartu → Edit sama dengan menyimpan form dengan id printer itu.
+        val rumah = printerVm.printers.first { it.name == "K2 Pro Rumah" }
+        rule.runOnUiThread {
+            printerVm.savePrinter(rumah.id, "K2 Pro Garasi", rumah.host, rumah.protocolChoice, com.filatune.k2.ui.printer.PhotoChange.Keep)
+        }
+        waitMain({ "nama tidak berubah: ${printerVm.printers.map { it.name }}" }) { printerVm.printers.any { it.name == "K2 Pro Garasi" } }
+        rule.runOnUiThread { printerVm.select(printerVm.printers.first { it.name == "K2 Pro Studio" }.id) }
+        waitFor("Koneksi LAN · K2 Pro Studio")
+        scrollToTag("printer-list")
         shot("30-printer-lan")
+        scrollToTag("camera-grid")
+        tap("Tampilan 2 kamera")
+        waitFor("2 · K2 Pro Studio ▾")
+        shot("30b-kamera-grid-2")
         scrollTo("Sumber filamen · CFS")
         shot("31-printer-cfs-belum-tersambung")
+
+        // Kembali ke slicer: dialog kirim menampilkan kedua printer untuk dipilih (multi-print).
+        rule.onNodeWithText("Slicer").performClick()
+        scrollTo("Ukuran G-code", substring = true)
+        rule.onNodeWithText("Kirim ke printer").performClick()
+        waitFor("Pilih printer (bisa lebih dari satu)")
+        rule.onNodeWithContentDescription("Cetak di K2 Pro Studio").assertExists()
+        rule.onNodeWithContentDescription("Cetak di K2 Pro Garasi").assertExists()
+        rule.onNodeWithText("Batal").performClick()
+        rule.waitForIdle()
+    }
+
+    /**
+     * Tambah printer seperti tombol Simpan di form. Printer baru langsung mencoba menyambung (spinner berputar
+     * sehingga Compose tidak idle); di tes sambungan otomatis dihentikan.
+     */
+    private fun addPrinter(vm: PrinterViewModel, name: String, host: String) {
+        val before = vm.printers.size
+        rule.runOnUiThread {
+            vm.savePrinter(null, name, host, null, com.filatune.k2.ui.printer.PhotoChange.Keep)
+            vm.printers.forEach { it.disconnect() }
+        }
+        val end = System.currentTimeMillis() + 30_000
+        while (vm.printers.size == before || vm.printers.any { it.connecting }) {
+            if (System.currentTimeMillis() > end) throw AssertionError("printer belum siap: ${vm.printers.map { it.name to it.connecting }}")
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        rule.waitForIdle()
+    }
+
+    /** Tunggu teks hilang (mis. bilah yang menyembunyikan diri); penunda di LaunchedEffect memakai jam uji Compose. */
+    private fun waitGone(text: String) {
+        repeat(80) {
+            if (rule.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()) return
+            rule.mainClock.advanceTimeBy(500)
+            rule.waitForIdle()
+        }
+        throw AssertionError("\"$text\" tidak hilang")
+    }
+
+    /**
+     * Form tambah/ubah printer (isi dialog "Tambah printer"/"Ubah …"): validasi nama, alamat, dan alamat ganda,
+     * simpan printer baru dengan mode pilihan, lalu ubah namanya. Dipasang langsung tanpa jendela dialog karena
+     * di Robolectric dialog berkolom teks tidak pernah idle.
+     */
+    @Test
+    fun printerEditFormValidatesAndSaves() {
+        waitFor("FilaTune K2")
+        val vm = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
+        var editId by mutableStateOf<String?>(null)
+        var saves by mutableStateOf(0)
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                FilaTuneTheme {
+                    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                        androidx.compose.runtime.key(editId, saves) {
+                            val editor = com.filatune.k2.ui.printer.rememberPrinterEditor(vm, editId)
+                            Text(editor.title, color = MaterialTheme.colorScheme.onBackground)
+                            com.filatune.k2.ui.printer.PrinterEditFields(vm, editor)
+                            androidx.compose.material3.Button(onClick = { if (editor.submit()) saves++ }) { Text("Simpan") }
+                        }
+                    }
+                }
+            }
+        }
+        waitFor("Tambah printer")
+        rule.onNodeWithTag("printer-name").assertTextContains("K2 Pro")
+        rule.onNodeWithTag("printer-host").performTextInput("192.168.1.50:70000")
+        rule.onNodeWithText("Simpan").performClick()
+        waitFor("Alamat IP tidak valid. Contoh: 192.168.1.50")
+        shot("30a-printer-form-salah")
+        assertTrue(vm.printers.isEmpty())
+
+        rule.onNodeWithTag("printer-host").performTextClearance()
+        rule.onNodeWithTag("printer-host").performTextInput("127.0.0.1:5")
+        assertTrue("pesan salah tidak hilang saat diketik", rule.onAllNodesWithText("Alamat IP tidak valid", substring = true).fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Moonraker", substring = true).performClick()
+        rule.onNodeWithText("Simpan").performClick()
+        waitMain({ "printer belum tersimpan" }) { vm.printers.size == 1 }
+        val first = vm.printers.single()
+        rule.runOnUiThread { first.disconnect() }
+        assertEquals("K2 Pro", first.name)
+        assertEquals("127.0.0.1:5", first.host)
+        assertEquals(PrinterProtocol.MOONRAKER, first.protocolChoice)
+
+        // Form baru: nama default bernomor; alamat yang sama ditolak; nama kosong ditolak.
+        waitFor("Tambah printer")
+        rule.onNodeWithTag("printer-name").assertTextContains("K2 Pro 2")
+        rule.onNodeWithTag("printer-host").performTextInput("127.0.0.1:5")
+        rule.onNodeWithText("Simpan").performClick()
+        waitFor("Alamat ini sudah dipakai K2 Pro.")
+        rule.onNodeWithTag("printer-name").performTextClearance()
+        rule.onNodeWithText("Simpan").performClick()
+        waitFor("Isi nama printer.")
+        assertEquals(1, vm.printers.size)
+
+        // Ubah: isi form diambil dari printer tersimpan; nama baru disimpan, alamat & mode tetap.
+        rule.runOnUiThread { editId = first.id }
+        waitFor("Ubah K2 Pro")
+        rule.onNodeWithTag("printer-host").assertTextContains("127.0.0.1:5")
+        rule.onNodeWithTag("printer-name").performTextClearance()
+        rule.onNodeWithTag("printer-name").performTextInput("K2 Pro Rumah")
+        rule.onNodeWithText("Simpan").performClick()
+        waitMain({ "nama belum berubah: ${vm.printers.map { it.name }}" }) { vm.printers.single().name == "K2 Pro Rumah" }
+        assertEquals("127.0.0.1:5", vm.printers.single().host)
+        assertEquals(PrinterProtocol.MOONRAKER, vm.printers.single().protocolChoice)
+        assertEquals(first.id, vm.active?.id)
     }
 
     /** Panel kamera menampilkan stream MJPEG simulasi (frame JPEG asli dari Bitmap.compress) lewat MockWebServer. */
@@ -716,36 +861,68 @@ class ScreenTourTest {
             vm.scalePercent = 100.0
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("list").performScrollToNode(hasText("Riwayat cetak (1)"))
-        tapText("Riwayat cetak (1)")
+        // Riwayat tampil sebagai kartu bergambar 3D di bawah hasil slice.
+        scrollToTag("history-strip")
+        Thread.sleep(300)
+        rule.waitForIdle()
+        shot("37-riwayat-strip")
+        tapText("Lihat semua (1)")
         waitFor("1 model · ketuk untuk melihat & menerapkan ulang")
         Thread.sleep(300)
         rule.waitForIdle()
-        shot("37-riwayat-daftar")
+        shot("37b-riwayat-daftar")
+        back()
+        // Daftar slicer kembali di posisi gulir sebelumnya (strip riwayat), judul bisa di luar layar.
+        waitFor("Lihat semua (1)")
+        scrollToTag("history-strip")
         tap("Riwayat kubus-20mm")
+        waitFor("Lihat")
+        rule.onNodeWithText("Lihat").performClick()
         waitFor("Parameter tersimpan")
         waitViewers()
         shot("38-riwayat-detail")
+        // Hasil slice tersimpan (jalur G-code) juga bisa dilihat 3D.
+        tapText("Hasil slice")
+        rule.waitUntil(timeoutMillis = 60_000) {
+            rule.onAllNodesWithContentDescription("Hasil slice tersimpan", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitViewers()
+        shot("38a-riwayat-hasil-slice")
         scrollTo("Orientation")
         shot("38b-riwayat-parameter")
+        scrollToTag("history-actions")
         scrollTo("Hapus dari riwayat")
         shot("38c-riwayat-aksi")
-        tapText("Terapkan parameter & buka di Slicer")
-        waitFor("Slicer K2 Pro")
+        // Restore: preset dipakai untuk model yang sedang dibuka (skala & orientasinya tetap).
+        tapText("Restore · pakai preset ini di Slicer")
+        // Kembali ke slicer di posisi gulir sebelumnya; judul di atas digulir kembali ke layar.
+        waitGone("Parameter tersimpan")
+        assertEquals(saved.copy(scalePercent = 100.0), vm.params)
+        scrollTo("Slicer K2 Pro")
+        waitVisibleViewers()
+        shot("39-riwayat-restore")
+        // Buka model + parameter: semuanya sama persis dengan saat disimpan.
+        scrollToTag("history-strip")
+        tap("Riwayat kubus-20mm")
+        rule.onNodeWithText("Lihat").performClick()
+        waitFor("Parameter tersimpan")
+        scrollTo("Buka model ini + parameternya di Slicer")
+        tapText("Buka model ini + parameternya di Slicer")
+        waitGone("Parameter tersimpan")
         assertEquals(saved, vm.params)
+        scrollTo("Slicer K2 Pro")
         assertEquals("kubus-20mm", vm.model?.mesh?.name)
         waitVisibleViewers()
-        shot("39-riwayat-diterapkan")
 
-        // Hapus: konfirmasi dulu, lalu daftar kosong.
-        rule.onNodeWithTag("list").performScrollToNode(hasText("Riwayat cetak (1)"))
-        tapText("Riwayat cetak (1)")
-        waitFor("Riwayat cetak")
-        tap("Hapus kubus-20mm")
+        // Hapus dari kartu: konfirmasi dulu, lalu riwayat kosong.
+        scrollToTag("history-strip")
+        tap("Riwayat kubus-20mm")
+        waitFor("Hapus")
+        rule.onNodeWithText("Hapus").performClick()
         waitFor("Hapus dari riwayat?")
         rule.onNodeWithText("Hapus").performClick()
-        waitFor("Riwayat masih kosong")
-        assertTrue(history.entries.isEmpty())
+        waitMain({ "riwayat belum terhapus" }) { history.entries.isEmpty() }
+        waitFor("Model yang dicetak (atau disimpan) beserta parameternya muncul di sini.")
         shot("40-riwayat-kosong")
     }
 
@@ -785,14 +962,14 @@ class ScreenTourTest {
             }
         }
         server.start()
-        val pvm = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
+        val fleet = ViewModelProvider(rule.activity)[PrinterViewModel::class.java]
         rule.onNodeWithText("Printer").performClick()
-        waitFor("Printer K2 Pro")
+        waitFor("Daftar printer")
         rule.runOnUiThread {
-            pvm.host = "127.0.0.1:${server.port}"
-            pvm.chooseProtocol(PrinterProtocol.MOONRAKER)
-            pvm.connect()
+            fleet.savePrinter(null, "K2 Pro", "127.0.0.1:${server.port}", PrinterProtocol.MOONRAKER, com.filatune.k2.ui.printer.PhotoChange.Keep)
         }
+        waitMain({ "printer belum ditambahkan" }) { fleet.printers.size == 1 }
+        val pvm = fleet.printers.single()
         waitMain({ "live belum siap: source=${pvm.live.source} status=${pvm.status.value} error=${pvm.error}" }) {
             pvm.live.source is LiveSource.Ready
         }
@@ -824,9 +1001,10 @@ class ScreenTourTest {
     @Test
     fun calibrationMenuGeneratesAndApplies() {
         waitFor("FilaTune K2")
-        rule.onNodeWithText("Slicer").performClick()
-        waitFor("Slicer K2 Pro")
-        tapText("Kalibrasi (opsional)")
+        rule.onNodeWithText("Printer").performClick()
+        waitFor("Daftar printer")
+        scrollToTag("calibration-entry")
+        tapText("Buka kalibrasi")
         waitFor("Temperature tower")
         Thread.sleep(300)
         shot("50a-kalibrasi-menu")
@@ -862,8 +1040,13 @@ class ScreenTourTest {
         rule.onNodeWithContentDescription("Kembali").performClick()
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Kembali").performClick()
+        waitFor("Daftar printer")
+        scrollToTag("calibration-entry")
         waitFor("Hasil kalibrasi dipakai", substring = true)
-        shot("54-slicer-kalibrasi-dipakai")
+        shot("54-printer-kalibrasi-dipakai")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Hasil kalibrasi dipakai", substring = true)
+        shot("54b-slicer-kalibrasi-dipakai")
     }
 
     /** Tunggu kerja latar yang melanjutkan di thread utama (looper Robolectric dijalankan manual). */

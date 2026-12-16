@@ -24,6 +24,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -70,7 +72,18 @@ class LivePrintController(
     private val link: () -> PrinterLink?,
     /** G-code yang tersimpan di aplikasi untuk nama file di printer (mis. dari riwayat cetak), bila ada. */
     private val local: (name: String) -> File? = { null },
+    shown: Boolean = true,
 ) {
+    private val enabled = MutableStateFlow(shown)
+
+    /**
+     * Tampilan ini sedang dipilih untuk dilihat. Hanya printer yang ditampilkan memuat & melacak G-code-nya,
+     * sehingga beberapa printer yang mencetak bersamaan tidak memenuhi memori.
+     */
+    var shown: Boolean
+        get() = enabled.value
+        set(value) { enabled.value = value }
+
     var source by mutableStateOf<LiveSource>(LiveSource.Idle)
         private set
     var readout by mutableStateOf<LiveReadout?>(null)
@@ -92,9 +105,9 @@ class LivePrintController(
 
     init {
         scope.launch {
-            status.map(::keyOf).distinctUntilChanged().collect { k ->
+            combine(status.map(::keyOf).distinctUntilChanged(), enabled) { k, on -> if (on) k else null }.distinctUntilChanged().collect { k ->
                 when (k) {
-                    Key.Offline -> clear()
+                    null, Key.Offline -> clear()
                     Key.Other -> Unit // tetap tampilkan cetakan terakhir
                     is Key.Printing -> ensure(k.name, force = false)
                 }
@@ -119,6 +132,7 @@ class LivePrintController(
         } catch (e: IOException) {
             return // tampilan live opsional: pengiriman tetap berjalan
         }
+        if (!enabled.value) return
         if (wanted == remoteName) ensure(remoteName, force = true)
         else (keyOf(status.value) as? Key.Printing)?.let { ensure(it.name, force = false) }
     }
@@ -171,6 +185,7 @@ class LivePrintController(
 
     /** Coba lagi (mis. setelah gagal unduh). */
     fun retry() {
+        if (!enabled.value) return
         val name = wanted ?: (keyOf(status.value) as? Key.Printing)?.name ?: return
         ensure(name, force = true)
     }

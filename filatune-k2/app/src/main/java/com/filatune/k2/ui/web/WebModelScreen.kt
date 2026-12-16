@@ -17,7 +17,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -423,6 +425,9 @@ class WebHolder(val site: WebSite) {
 
 private const val AUTO_HIDE_MS = 4_000L
 
+/** Geseran ke atas sejauh ini dari pegangan bawah memunculkan bilah lagi. */
+private const val REVEAL_SWIPE_DP = 10
+
 /**
  * Tab situs web (SolidCraft / Printables). File model yang diekspor atau diunduh dikirim ke [onModel]
  * lalu dibuka di tab Slicer.
@@ -516,25 +521,28 @@ fun WebModelScreen(
 /** Pegangan di tepi bawah: geser ke atas (atau ketuk) untuk memunculkan bilah info dan menu tab. */
 @Composable
 private fun RevealHandle(onReveal: () -> Unit, modifier: Modifier) {
-    var travel by remember { mutableFloatStateOf(0f) }
-    var fired by remember { mutableStateOf(false) }
+    val currentReveal by rememberUpdatedState(onReveal)
     Box(
         modifier
             .fillMaxWidth()
             .height(22.dp)
             .background(Navy900)
-            .pointerInput(onReveal) {
-                detectVerticalDragGestures(
-                    onDragStart = { travel = 0f; fired = false },
-                    onVerticalDrag = { change, dy ->
-                        change.consume()
-                        travel += dy
-                        if (!fired && travel < -12.dp.toPx()) {
+            .pointerInput(Unit) {
+                // Jarak diukur dari titik sentuh pertama (jari boleh terus naik melewati pegangan yang tipis ini).
+                val threshold = REVEAL_SWIPE_DP.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var fired = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        if (!fired && down.position.y - change.position.y > threshold) {
                             fired = true
-                            onReveal()
+                            currentReveal()
                         }
-                    },
-                )
+                        if (fired) change.consume()
+                    }
+                }
             }
             .clickable(onClickLabel = "Tampilkan menu") { onReveal() }
             .semantics { contentDescription = "Geser ke atas untuk menampilkan menu" }

@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,114 +74,73 @@ import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 
-/** Panel kamera di tab Printer: memakai alamat printer dan kontrol lampu dari [vm]. */
-@Composable
-fun CameraPanel(vm: PrinterViewModel) {
-    val status by vm.status.collectAsState()
-    CameraPanel(
-        cam = vm.camera,
-        host = vm.link?.host ?: vm.host,
-        light = status.light.takeIf { status.connected },
-        onLight = { vm.setLight(it) },
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
+/** Panel kamera lengkap satu printer (video + pengaturan). */
 @Composable
 fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onLight: ((Boolean) -> Unit)? = null) {
-    val state = cam.state
     Panel(accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(VideoCamIcon, contentDescription = null, tint = SharxGreen, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text("Kamera printer", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            when (state) {
-                CameraState.Off -> Pill("Mati", TextLow)
-                is CameraState.Probing -> Pill("Mencari", Amber)
-                is CameraState.Live -> Pill(if (cam.detail != null) "Live" else "Menyambung", if (cam.detail != null) Mint else Amber)
-                is CameraState.Failed -> Pill("Gagal", Coral)
-            }
+            CameraStatePill(cam)
         }
         Spacer(Modifier.height(8.dp))
-        // WebView tidak dipotong sudut membulat: pada sebagian HP isi WebView yang dipotong tampil hitam.
-        val webRtc = state is CameraState.Live && state.endpoint is CameraEndpoint.WebRtc
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .then(if (webRtc) Modifier else Modifier.clip(RoundedCornerShape(12.dp)))
-                .background(Color.Black),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                state is CameraState.Live && cam.fullscreen -> Text("Ditampilkan di layar penuh", color = TextMid, fontSize = 13.sp)
-                else -> CameraSurface(cam, Modifier.fillMaxSize(), detectCompat = true)
+        CameraView(cam, host, Modifier.fillMaxWidth())
+        CameraControls(cam, host, light, onLight)
+    }
+}
+
+@Composable
+fun CameraStatePill(cam: CameraController) {
+    when (cam.state) {
+        CameraState.Off -> Pill("Mati", TextLow)
+        is CameraState.Probing -> Pill("Mencari", Amber)
+        is CameraState.Live -> Pill(if (cam.detail != null) "Live" else "Menyambung", if (cam.detail != null) Mint else Amber)
+        is CameraState.Failed -> Pill("Gagal", Coral)
+    }
+}
+
+/**
+ * Kotak video 16:9 satu kamera dengan tombol layar penuh. [compact] = kotak kecil di grid kamera
+ * (pesan gagal diringkas, tombol nyalakan di tengah).
+ */
+@Composable
+fun CameraView(cam: CameraController, host: String, modifier: Modifier, title: String? = null, compact: Boolean = false) {
+    val state = cam.state
+    // WebView tidak dipotong sudut membulat: pada sebagian HP isi WebView yang dipotong tampil hitam.
+    val webRtc = state is CameraState.Live && state.endpoint is CameraEndpoint.WebRtc
+    Box(
+        modifier
+            .aspectRatio(16f / 9f)
+            .then(if (webRtc) Modifier else Modifier.clip(RoundedCornerShape(12.dp)))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            state is CameraState.Live && cam.fullscreen -> Text("Ditampilkan di layar penuh", color = TextMid, fontSize = 12.sp)
+            compact && (state == CameraState.Off || state is CameraState.Failed) -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (state is CameraState.Failed) "Kamera gagal" else "Kamera mati", color = if (state is CameraState.Failed) Coral else TextLow, fontSize = 12.sp)
+                TextButton(onClick = { cam.start(host) }) { Text(if (state is CameraState.Failed) "Coba lagi" else "Nyalakan", color = SharxGreen, fontSize = 12.sp) }
             }
-            if (state is CameraState.Live) {
-                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(36.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f))) {
-                    IconButton(onClick = { cam.fullscreen = true }, modifier = Modifier.fillMaxSize()) {
-                        Icon(FullscreenIcon, contentDescription = "Kamera layar penuh", tint = TextHigh, modifier = Modifier.size(20.dp))
-                    }
+            else -> CameraSurface(cam, Modifier.fillMaxSize(), detectCompat = true)
+        }
+        if (state is CameraState.Live) {
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(if (compact) 30.dp else 36.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f))) {
+                IconButton(onClick = { cam.fullscreen = true }, modifier = Modifier.fillMaxSize()) {
+                    Icon(FullscreenIcon, contentDescription = "Kamera layar penuh${title?.let { " $it" } ?: ""}", tint = TextHigh, modifier = Modifier.size(if (compact) 16.dp else 20.dp))
                 }
+            }
+            val label = if (compact) title else listOfNotNull(state.endpoint.label, cam.detail).joinToString(" · ")
+            if (!label.isNullOrEmpty()) {
                 Text(
-                    listOfNotNull(state.endpoint.label, cam.detail).joinToString(" · "),
+                    label,
                     color = TextHigh,
                     fontSize = 11.sp,
+                    maxLines = 1,
                     modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
-        val dark = state is CameraState.Live && (cam.luma ?: 255) < DARK_LUMA
-        if (dark) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Gambar dari kamera sangat gelap (kecerahan ${cam.luma}/255). Lampu ruang printer kemungkinan mati.",
-                color = Amber,
-                fontSize = 12.sp,
-            )
-            if (onLight != null && light == false) {
-                OutlinedButton(onClick = { onLight(true) }, modifier = Modifier.fillMaxWidth()) { Text("Nyalakan lampu printer") }
-            }
-        }
-        if (light != null && onLight != null) {
-            SwitchRow("Lampu printer", if (light) "Menyala" else "Mati", light) { onLight(it) }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("Sumber video", color = TextMid, fontSize = 12.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
-            CameraMode.entries.forEach { m ->
-                FilterChip(selected = cam.mode == m, onClick = { cam.chooseMode(m, host) }, label = { Text(m.label) }, colors = colors)
-            }
-        }
-        Text(cam.mode.detail, color = TextLow, fontSize = 11.sp)
-        Spacer(Modifier.height(8.dp))
-        if (state == CameraState.Off || state is CameraState.Failed) {
-            Button(onClick = { cam.start(host) }, modifier = Modifier.fillMaxWidth()) {
-                Icon(VideoCamIcon, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (state is CameraState.Failed) "Coba lagi" else "Nyalakan kamera")
-            }
-        } else {
-            StopButton("Matikan kamera", onClick = { cam.stop() }, modifier = Modifier.fillMaxWidth())
-        }
-        SwitchRow("Nyala otomatis", "Kamera langsung menyala saat printer tersambung", cam.autoStart) { cam.chooseAutoStart(it) }
-        SwitchRow(
-            "Mode kompatibilitas video",
-            when (cam.compat) {
-                null -> "Otomatis: aktif sendiri bila video WebRTC tampil hitam"
-                true -> "Aktif: gambar digambar langsung oleh aplikasi (sedikit lebih berat)"
-                false -> "Mati"
-            },
-            cam.compat == true,
-        ) { cam.chooseCompat(if (it) true else null) }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Video hanya mengalir di jaringan lokal (tanpa server luar). Kamera K2 memakai WebRTC di port 8000; " +
-                "beberapa versi firmware menutup port ini. Bila gagal, aktifkan stream MJPEG (port 8080) atau webcam Moonraker.",
-            color = TextLow,
-            fontSize = 11.sp,
-        )
     }
     if (cam.fullscreen && state is CameraState.Live) {
         Dialog(onDismissRequest = { cam.fullscreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -191,7 +151,7 @@ fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onL
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)),
                 ) { Icon(Icons.Filled.Close, contentDescription = "Tutup layar penuh", tint = TextHigh) }
                 Text(
-                    listOfNotNull(state.endpoint.label, cam.detail).joinToString(" · "),
+                    listOfNotNull(title, state.endpoint.label, cam.detail).joinToString(" · "),
                     color = TextHigh,
                     fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
@@ -199,6 +159,64 @@ fun CameraPanel(cam: CameraController, host: String, light: Boolean? = null, onL
             }
         }
     }
+}
+
+/** Pengaturan satu kamera: lampu, sumber video, nyala/mati, nyala otomatis, mode kompatibilitas. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CameraControls(cam: CameraController, host: String, light: Boolean? = null, onLight: ((Boolean) -> Unit)? = null) {
+    val state = cam.state
+    val dark = state is CameraState.Live && (cam.luma ?: 255) < DARK_LUMA
+    if (dark) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Gambar dari kamera sangat gelap (kecerahan ${cam.luma}/255). Lampu ruang printer kemungkinan mati.",
+            color = Amber,
+            fontSize = 12.sp,
+        )
+        if (onLight != null && light == false) {
+            OutlinedButton(onClick = { onLight(true) }, modifier = Modifier.fillMaxWidth()) { Text("Nyalakan lampu printer") }
+        }
+    }
+    if (light != null && onLight != null) {
+        SwitchRow("Lampu printer", if (light) "Menyala" else "Mati", light) { onLight(it) }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("Sumber video", color = TextMid, fontSize = 12.sp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
+        CameraMode.entries.forEach { m ->
+            FilterChip(selected = cam.mode == m, onClick = { cam.chooseMode(m, host) }, label = { Text(m.label) }, colors = colors)
+        }
+    }
+    Text(cam.mode.detail, color = TextLow, fontSize = 11.sp)
+    Spacer(Modifier.height(8.dp))
+    if (state == CameraState.Off || state is CameraState.Failed) {
+        Button(onClick = { cam.start(host) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(VideoCamIcon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (state is CameraState.Failed) "Coba lagi" else "Nyalakan kamera")
+        }
+    } else {
+        StopButton("Matikan kamera", onClick = { cam.stop() }, modifier = Modifier.fillMaxWidth())
+    }
+    SwitchRow("Nyala otomatis", "Kamera langsung menyala saat printer tersambung", cam.autoStart) { cam.chooseAutoStart(it) }
+    SwitchRow(
+        "Mode kompatibilitas video",
+        when (cam.compat) {
+            null -> "Otomatis: aktif sendiri bila video WebRTC tampil hitam"
+            true -> "Aktif: gambar digambar langsung oleh aplikasi (sedikit lebih berat)"
+            false -> "Mati"
+        },
+        cam.compat == true,
+    ) { cam.chooseCompat(if (it) true else null) }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Video hanya mengalir di jaringan lokal (tanpa server luar). Kamera K2 memakai WebRTC di port 8000; " +
+            "beberapa versi firmware menutup port ini. Bila gagal, aktifkan stream MJPEG (port 8080) atau webcam Moonraker.",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
 }
 
 private const val DARK_LUMA = 18

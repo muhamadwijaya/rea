@@ -112,6 +112,17 @@ class CameraController(
         }
     }
 
+    /**
+     * Kamera tidak lagi tampil di kotak kamera mana pun: video dilepas (hemat data & baterai) dan sesi baru
+     * disiapkan, sehingga video disambung lagi begitu kamera ini ditampilkan kembali.
+     */
+    fun park() {
+        val live = state as? CameraState.Live ?: return
+        if (stream == null) return
+        detail = null
+        state = CameraState.Live(live.endpoint, ++session)
+    }
+
     /** Activity ditutup (mis. layar diputar): video tetap jalan, hanya referensi ke activity lama dilepas. */
     fun onActivityGone(app: android.content.Context) {
         stream?.detachActivity(app)

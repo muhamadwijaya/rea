@@ -1,6 +1,7 @@
 package com.filatune.k2.ui.printer
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,8 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -22,7 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,9 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.printer.PrintState
@@ -59,29 +57,21 @@ import com.filatune.k2.ui.theme.TextMid
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PrinterLanPanel(vm: PrinterViewModel) {
+fun PrinterLanPanel(vm: PrinterSession, onEdit: () -> Unit) {
     val status by vm.status.collectAsState()
-    Panel(accent = SharxGreen) {
+    Panel(Modifier.testTag("printer-lan"), accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(WifiIcon, contentDescription = null, tint = SharxGreen, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Koneksi LAN", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Koneksi LAN · ${vm.name}", color = SharxGreen, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(vm.host, color = TextMid, fontSize = 12.sp)
+            }
             Pill(status.state.label, stateColor(status.state))
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = vm.host,
-            onValueChange = { vm.host = it },
-            label = { Text("Alamat IP printer") },
-            placeholder = { Text("mis. 192.168.1.50") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { vm.connect() }),
-            enabled = !status.connected && !vm.connecting,
-        )
-        Text("Lihat IP di layar sentuh printer: menu Pengaturan → Jaringan/Wi-Fi. Ponsel & printer harus di Wi-Fi yang sama.", color = TextLow, fontSize = 11.sp)
-        Spacer(Modifier.height(6.dp))
+        TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 0.dp)) {
+            Text("Ubah nama / alamat IP / foto", color = SharxGreen, fontSize = 12.sp)
+        }
         Text("Mode", color = TextMid, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
@@ -95,7 +85,7 @@ fun PrinterLanPanel(vm: PrinterViewModel) {
         if (status.connected) {
             StopButton("Putuskan", onClick = { vm.disconnect() }, modifier = Modifier.fillMaxWidth())
         } else {
-            Button(onClick = { vm.connect() }, enabled = !vm.connecting && vm.host.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { vm.connect() }, enabled = !vm.connecting && vm.hostValid, modifier = Modifier.fillMaxWidth()) {
                 if (vm.connecting) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = TextHigh)
                     Spacer(Modifier.width(8.dp))
@@ -125,7 +115,7 @@ fun PrinterLanPanel(vm: PrinterViewModel) {
 }
 
 @Composable
-private fun StatusBlock(s: PrinterStatus, vm: PrinterViewModel) {
+private fun StatusBlock(s: PrinterStatus, vm: PrinterSession) {
     var confirmStop by remember { mutableStateOf(false) }
     Column {
         s.model?.let { KeyValue("Printer", it) }

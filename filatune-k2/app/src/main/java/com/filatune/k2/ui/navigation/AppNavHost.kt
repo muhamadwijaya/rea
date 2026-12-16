@@ -130,7 +130,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
     LifecycleEventEffect(Lifecycle.Event.ON_START) { printerVm.onAppVisible(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { printerVm.onAppVisible(false) }
     val appContext = LocalContext.current.applicationContext
-    DisposableEffect(printerVm) { onDispose { printerVm.camera.onActivityGone(appContext) } }
+    DisposableEffect(printerVm) { onDispose { printerVm.onActivityGone(appContext) } }
 
     // Tab terakhir disimpan; aplikasi yang dibuka lagi kembali ke tab itu (sekali per activity baru).
     val context = LocalContext.current
@@ -230,7 +230,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     historyVm,
                     onOpenPrinter = { openTab(Routes.PRINTER) },
                     onOpenHistory = { nav.navigate(Routes.HISTORY) },
-                    onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
+                    onOpenHistoryEntry = { nav.navigate("history/$it") },
                 )
             }
             composable(Routes.HISTORY) {
@@ -261,7 +261,15 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
             }
             composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer, navBar = navBar) }
             composable(Routes.MODELS) { WebModelScreen(padding, models, openInSlicer) }
-            composable(Routes.PRINTER) { PrinterScreen(padding, printerVm, filament = slicerVm.filament) }
+            composable(Routes.PRINTER) {
+                PrinterScreen(
+                    padding,
+                    printerVm,
+                    filament = slicerVm.filament,
+                    calibration = slicerVm.calibration.takeIf { !it.isEmpty }?.summary,
+                    onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
+                )
+            }
         }
     }
 }

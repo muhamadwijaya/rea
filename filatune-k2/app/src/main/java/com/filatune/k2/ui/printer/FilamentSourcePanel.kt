@@ -71,14 +71,14 @@ import com.filatune.k2.ui.theme.Violet
 
 /** Panel sumber filamen: isi CFS (bila terdeteksi), pilihan Otomatis / Spool holder / slot, dan rencana untuk [filament]. */
 @Composable
-fun FilamentSourcePanel(vm: PrinterViewModel, filament: Filament?) {
+fun FilamentSourcePanel(vm: PrinterSession, filament: Filament?) {
     Panel(accent = Violet) {
         FilamentSourcePicker(vm, filament)
     }
 }
 
 @Composable
-fun FilamentSourcePicker(vm: PrinterViewModel, filament: Filament?) {
+fun FilamentSourcePicker(vm: PrinterSession, filament: Filament?) {
     val status by vm.status.collectAsState()
     val info by vm.cfs.collectAsState()
     FilamentSourceContent(

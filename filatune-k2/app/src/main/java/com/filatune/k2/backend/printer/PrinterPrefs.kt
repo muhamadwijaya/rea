@@ -2,18 +2,12 @@ package com.filatune.k2.backend.printer
 
 import android.content.Context
 
-/** Menyimpan alamat dan mode printer terakhir di perangkat (tidak dikirim ke mana pun). */
-class PrinterPrefs(context: Context) {
-    private val sp = context.getSharedPreferences("printer", Context.MODE_PRIVATE)
-
-    var host: String
-        get() = sp.getString("host", "").orEmpty()
-        set(value) = sp.edit().putString("host", value.trim()).apply()
-
-    /** Null = deteksi otomatis. */
-    var protocol: PrinterProtocol?
-        get() = sp.getString("protocol", null)?.let { n -> PrinterProtocol.entries.firstOrNull { it.name == n } }
-        set(value) = sp.edit().putString("protocol", value?.name).apply()
+/**
+ * Pengaturan satu printer di perangkat (tidak dikirim ke mana pun): sumber filamen, sambung otomatis, dan kamera.
+ * Nama, alamat, dan mode printer dimiliki [PrinterStore].
+ */
+class PrinterPrefs(context: Context, file: String = "printer") {
+    private val sp = context.getSharedPreferences(file, Context.MODE_PRIVATE)
 
     /** Asal filamen saat mulai cetak: otomatis (CFS bila terdeteksi), spool holder, atau slot tertentu. */
     var source: FilamentSource
@@ -21,7 +15,7 @@ class PrinterPrefs(context: Context) {
         set(value) = sp.edit().putString("source", value.encode()).remove("cfsSlot").apply()
 
     /**
-     * Sambung otomatis ke [host] saat aplikasi dibuka (benar setelah pengguna menekan Hubungkan,
+     * Sambung otomatis ke printer ini saat aplikasi dibuka (benar setelah pengguna menekan Hubungkan,
      * salah setelah menekan Putuskan).
      */
     var autoConnect: Boolean

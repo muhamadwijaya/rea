@@ -44,13 +44,55 @@ import com.filatune.k2.ui.viewer.Viewer3D
 import com.filatune.k2.ui.viewer.ViewerFrame
 import com.filatune.k2.ui.viewer.ViewerPlaceholder
 import java.util.Locale
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * Cetak live 3D: jalur yang sudah dicetak, layer aktif, sisa model samar, dan printhead yang
  * bergerak mengikuti posisi nozzle printer. Digambar terus-menerus mengikuti refresh rate layar.
  */
 @Composable
-fun LivePrintPanel(vm: PrinterViewModel) {
+fun LivePrintPanel(fleet: PrinterViewModel) {
+    val session = fleet.liveSession
+    if (session == null) {
+        Panel(Modifier.testTag("live-print")) {
+            Text("Live print 3D", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
+            Text("Tambahkan printer di daftar di atas. Saat printer mencetak, jalurnya tampil di sini secara realtime.", color = TextMid, fontSize = 12.sp)
+        }
+        return
+    }
+    LivePrintPanel(session) { if (fleet.printers.size > 1) LiveSelector(fleet) }
+}
+
+/** Pilih printer yang ditampilkan live (satu tampilan); printer yang sedang mencetak ditandai. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LiveSelector(fleet: PrinterViewModel) {
+    Text("Tampilkan printer", color = TextMid, fontSize = 12.sp)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
+        fleet.printers.forEach { s ->
+            key(s.id) {
+                val st by s.status.collectAsState()
+                val running = st.state == PrintState.PRINTING || st.state == PrintState.PAUSED
+                FilterChip(
+                    selected = s.id == fleet.liveSession?.id,
+                    onClick = { fleet.selectLive(s.id) },
+                    label = { Text(if (running) "● ${s.name}" else s.name, maxLines = 1) },
+                    colors = colors,
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+fun LivePrintPanel(vm: PrinterSession, selector: @Composable () -> Unit = {}) {
     val live = vm.live
     val status by vm.status.collectAsState()
     val context = LocalContext.current
@@ -61,7 +103,7 @@ fun LivePrintPanel(vm: PrinterViewModel) {
     val printing = status.state == PrintState.PRINTING
     Panel(Modifier.testTag("live-print"), accent = if (printing) SharxGreen else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live print 3D", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("Live print 3D · ${vm.name}", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             when (status.state) {
                 PrintState.PRINTING -> Pill("● LIVE", SharxGreen, filled = true)
                 PrintState.PAUSED -> Pill("Dijeda", Amber)
@@ -75,6 +117,7 @@ fun LivePrintPanel(vm: PrinterViewModel) {
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(8.dp))
+        selector()
         when (val src = live.source) {
             LiveSource.Idle -> {
                 Notice(

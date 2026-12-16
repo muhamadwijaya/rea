@@ -1,361 +1,307 @@
 package com.filatune.k2.ui.printer
 
 import android.app.Application
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.filatune.k2.backend.model.Filament
-import com.filatune.k2.backend.printer.CfsInfo
-import com.filatune.k2.backend.printer.FeedPlan
-import com.filatune.k2.backend.printer.FeedTarget
-import com.filatune.k2.backend.printer.FilamentRouting
-import com.filatune.k2.backend.printer.FilamentSource
-import com.filatune.k2.backend.printer.HostInput
-import com.filatune.k2.backend.printer.MotionSample
-import com.filatune.k2.backend.printer.PrinterException
-import com.filatune.k2.backend.printer.PrinterLink
-import com.filatune.k2.backend.printer.PrinterLinks
-import com.filatune.k2.backend.printer.PrinterPrefs
-import com.filatune.k2.backend.printer.PrinterProtocol
-import com.filatune.k2.backend.printer.PrinterStatus
-import com.filatune.k2.backend.printer.remoteGcodeName
 import com.filatune.k2.backend.history.PrintHistory
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.printer.HostInput
+import com.filatune.k2.backend.printer.PrinterProtocol
+import com.filatune.k2.backend.printer.PrinterStore
+import com.filatune.k2.backend.printer.SavedPrinter
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-sealed interface Transfer {
-    data object Idle : Transfer
-    /** Sebelum unggah: menyambung dan membaca isi CFS. */
-    data class Preparing(val message: String) : Transfer
-    data class Uploading(val name: String, val progress: Float) : Transfer
-    data class Starting(val name: String) : Transfer
-    data class Finished(val message: String, val ok: Boolean) : Transfer
+/** Perubahan foto printer di dialog tambah/ubah. */
+sealed interface PhotoChange {
+    data object Keep : PhotoChange
+    data object Remove : PhotoChange
+    data class New(val uri: Uri) : PhotoChange
 }
 
-val Transfer.busy: Boolean get() = this is Transfer.Preparing || this is Transfer.Uploading || this is Transfer.Starting
-
+/**
+ * Semua printer di daftar: tambah/ubah/hapus (tersimpan), printer yang detailnya tampil, kotak kamera,
+ * printer di Live print 3D, dan kirim G-code ke beberapa printer sekaligus. Satu [PrinterSession] per printer.
+ */
 class PrinterViewModel(app: Application) : AndroidViewModel(app) {
-    private val prefs = PrinterPrefs(app)
-
-    var host by mutableStateOf(prefs.host)
-    /** Null = deteksi otomatis. */
-    var protocolChoice by mutableStateOf(prefs.protocol)
-    var connecting by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-    var transfer by mutableStateOf<Transfer>(Transfer.Idle)
-        private set
-
-    private val linkFlow = MutableStateFlow<PrinterLink?>(null)
-    val link: PrinterLink? get() = linkFlow.value
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val status: StateFlow<PrinterStatus> = linkFlow
-        .flatMapLatest { it?.status ?: flowOf(PrinterStatus()) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, PrinterStatus())
-
-    /** Isi CFS dari printer yang terhubung (null = belum terbaca / tidak didukung). */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val cfs: StateFlow<CfsInfo?> = linkFlow
-        .flatMapLatest { it?.cfs ?: flowOf(null) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    var source by mutableStateOf(prefs.source)
-        private set
-    var cfsRefreshing by mutableStateOf(false)
-        private set
-
-    private var transferJob: Job? = null
-
-    /** Kamera printer (WebRTC bawaan K2 atau MJPEG), memakai alamat [host] yang sama. */
-    val camera = CameraController(viewModelScope, prefs, PrinterLinks.client)
-
-    /** Posisi nozzle & kecepatan (beberapa kali per detik saat mencetak). */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val motion: StateFlow<MotionSample?> = linkFlow
-        .flatMapLatest { it?.motion ?: flowOf(null) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
+    private val store = PrinterStore(app)
     private val history = PrintHistory(File(app.filesDir, "history"))
 
-    /**
-     * Tampilan cetak live 3D (jalur + printhead mengikuti printer). G-code disimpan di penyimpanan aplikasi
-     * (bukan cache) agar cetakan yang sedang berjalan langsung tampil lagi setelah aplikasi dibuka ulang.
-     */
-    val live = LivePrintController(
-        viewModelScope,
-        File(app.filesDir, "live-gcode"),
-        status,
-        motion,
-        link = { linkFlow.value },
-        local = { name ->
-            val want = remoteGcodeName(name).lowercase()
-            history.findGcode { remoteGcodeName(it).lowercase() == want }
-        },
-    )
-
-    /** Keterangan sambung otomatis saat aplikasi dibuka (null = tidak sedang mencoba). */
-    var autoNote by mutableStateOf<String?>(null)
+    var printers by mutableStateOf<List<PrinterSession>>(emptyList())
         private set
-    private var autoJob: Job? = null
-    private var appVisible = true
+
+    var activeId by mutableStateOf<String?>(null)
+        private set
+    /** Printer yang detailnya (koneksi, status, sumber filamen) tampil di tab Printer. */
+    val active: PrinterSession? get() = printers.firstOrNull { it.id == activeId } ?: printers.firstOrNull()
+
+    var cameraLayout by mutableIntStateOf(store.cameraLayout)
+        private set
+    /** Printer per kotak kamera (selalu 4 elemen; yang dipakai sebanyak [cameraLayout]). */
+    var cameraSlots by mutableStateOf<List<String?>>(emptyList())
+        private set
+
+    var liveId by mutableStateOf<String?>(null)
+        private set
+    /** Printer yang tampil di Live print 3D. */
+    val liveSession: PrinterSession? get() = printers.firstOrNull { it.id == liveId } ?: printers.firstOrNull()
+
+    /** Printer yang dicentang untuk dicetak (tersimpan; dipakai lagi di dialog kirim berikutnya). */
+    var targets by mutableStateOf(store.lastTargets)
+        private set
+
+    /** Pesan simpan/hapus printer untuk ditampilkan sekali. */
+    var message by mutableStateOf<String?>(null)
+    var savingPrinter by mutableStateOf(false)
+        private set
 
     init {
-        // Printer tersambung → kamera langsung dinyalakan (bisa dimatikan di panel kamera).
-        viewModelScope.launch {
-            status.map { it.connected }.distinctUntilChanged().collect { connected ->
-                val l = linkFlow.value
-                if (connected && l != null) camera.onPrinterConnected(l.host)
-            }
-        }
-        // Printer terakhir disambung lagi otomatis: status, live 3D, dan kamera langsung tersedia.
-        if (prefs.autoConnect && hostValid) startAutoConnect()
+        val list = store.load()
+        val live = store.liveId?.takeIf { id -> list.any { it.id == id } } ?: list.firstOrNull()?.id
+        liveId = live
+        printers = list.map { session(it, liveShown = it.id == live) }
+        activeId = store.activeId?.takeIf { id -> list.any { it.id == id } } ?: list.firstOrNull()?.id
+        cameraSlots = normalizedSlots(store.cameraSlots)
+        targets = targets.filter { id -> list.any { it.id == id } }.toSet()
     }
 
-    /** Aplikasi terlihat / ke latar belakang (dari activity). */
-    fun onAppVisible(visible: Boolean) {
-        appVisible = visible
-        camera.onAppVisible(visible)
-        if (!visible) {
-            // Tidak mencoba menyambung terus-menerus di latar belakang.
-            if (linkFlow.value == null) {
-                autoJob?.cancel()
-                autoNote = null
-            }
-        } else if (prefs.autoConnect && hostValid && linkFlow.value == null && autoJob?.isActive != true && !connecting) {
-            startAutoConnect()
-        }
+    private fun session(p: SavedPrinter, liveShown: Boolean) = PrinterSession(
+        parent = viewModelScope,
+        initial = p,
+        prefs = store.prefsFor(p.id),
+        liveDir = store.liveDir(p.id),
+        history = history,
+        onSavedChange = { changed -> persist(printers.map { if (it.id == changed.id) changed else it.saved }) },
+        liveShown = liveShown,
+    )
+
+    private fun persist(list: List<SavedPrinter>) = store.save(list)
+
+    fun session(id: String?): PrinterSession? = printers.firstOrNull { it.id == id }
+
+    fun select(id: String) {
+        if (printers.none { it.id == id }) return
+        activeId = id
+        store.activeId = id
     }
 
-    private fun startAutoConnect() {
-        autoJob?.cancel()
-        autoJob = viewModelScope.launch {
-            var wait = AUTO_RETRY_FIRST_MS
-            while (isActive && appVisible) {
-                val h = host.trim()
-                if (HostInput.parse(h) == null) break
-                if (connecting) {
-                    delay(1_000)
-                    continue
-                }
-                autoNote = "Menyambung otomatis ke $h…"
-                connecting = true
-                try {
-                    ensureConnected(h)
-                    error = null
-                    break
-                } catch (e: PrinterException) {
-                    autoNote = "Printer di $h belum menjawab. Mencoba lagi dalam ${wait / 1000} detik…"
-                } finally {
-                    connecting = false
-                }
-                delay(wait)
-                wait = (wait * 2).coerceAtMost(AUTO_RETRY_MAX_MS)
-            }
-            autoNote = null
-        }
-    }
-
-    fun chooseSource(s: FilamentSource) {
-        source = s
-        prefs.source = s
-    }
-
-    fun refreshCfs() {
-        val l = linkFlow.value ?: return
-        if (cfsRefreshing) return
-        cfsRefreshing = true
-        viewModelScope.launch {
-            try {
-                l.refreshCfs()
-            } finally {
-                cfsRefreshing = false
-            }
-        }
-    }
-
-    /** Rencana sumber filamen dengan data CFS yang sudah diketahui (pratinjau di dialog). */
-    fun plan(filament: Filament?): FeedPlan {
-        val l = linkFlow.value
-        if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
-            return FeedPlan.Ready(FeedTarget.SpoolHolder, "Mode Moonraker: filamen mengikuti pengaturan printer (alat T0).")
-        }
-        return FilamentRouting.plan(source, cfs.value, filament)
-    }
-
-    val hostValid: Boolean get() = HostInput.parse(host) != null
-
-    fun connect() {
-        if (connecting) return
-        val h = host.trim()
-        if (HostInput.parse(h) == null) {
-            error = "Alamat tidak valid. Contoh: 192.168.1.50"
-            return
-        }
-        prefs.host = h
-        prefs.protocol = protocolChoice
-        prefs.autoConnect = true
-        autoJob?.cancel()
-        autoNote = null
-        connecting = true
-        error = null
-        viewModelScope.launch {
-            try {
-                ensureConnected(h)
-            } catch (e: PrinterException) {
-                error = e.message
-            } finally {
-                connecting = false
-            }
-        }
-    }
-
-    private suspend fun ensureConnected(h: String = host.trim()): PrinterLink {
-        linkFlow.value?.let { l -> if (l.host == HostInput.parse(h)?.host && l.status.value.connected) return l }
-        linkFlow.value?.close()
-        linkFlow.value = null
-        val choice = protocolChoice
-        val l = if (choice == null) PrinterLinks.detect(h) else PrinterLinks.create(choice, h).also {
-            try {
-                it.connect()
-            } catch (e: PrinterException) {
-                it.close(); throw e
-            }
-        }
-        linkFlow.value = l
-        if (choice == null) {
-            // Simpan mode yang terdeteksi agar sambungan berikutnya langsung.
-            protocolChoice = l.protocol
-            prefs.protocol = l.protocol
-        }
-        return l
-    }
-
-    /** Diputus pengguna: aplikasi tidak lagi menyambung otomatis saat dibuka. */
-    fun disconnect() {
-        prefs.autoConnect = false
-        drop()
-    }
-
-    private fun drop() {
-        autoJob?.cancel()
-        autoNote = null
-        transferJob?.cancel()
-        linkFlow.value?.close()
-        linkFlow.value = null
-        transfer = Transfer.Idle
-        camera.onPrinterDisconnected()
-    }
-
-    fun chooseProtocol(p: PrinterProtocol?) {
-        if (p == protocolChoice) return
-        protocolChoice = p
-        prefs.protocol = p
-        drop()
-    }
+    // ------------------------------------------------------------ daftar printer
 
     /**
-     * Unggah G-code lalu (opsional) mulai cetak. Sebelum mengunggah untuk dicetak, isi CFS dibaca
-     * ulang: slot yang cocok dipakai, tanpa CFS → spool holder, tidak cocok → dibatalkan dengan pesan.
-     * [onStarted] dipanggil sekali setelah perintah cetak terkirim ke printer (mis. untuk menyimpan riwayat).
+     * Periksa isian dialog printer. Mengembalikan pesan kesalahan, atau null bila valid.
+     * Alamat yang sama tidak boleh dipakai dua printer (kamera, live, dan cetak akan tertukar).
      */
-    fun send(file: File, name: String, print: Boolean, filament: Filament? = null, onStarted: (() -> Unit)? = null) {
-        if (transfer.busy) return
-        transferJob = viewModelScope.launch {
-            try {
-                if (!hostValid) throw PrinterException("Isi alamat IP printer di tab Printer dulu.")
-                transfer = Transfer.Preparing("Menyambung ke printer…")
-                val l = ensureConnected()
-                var plan: FeedPlan.Ready? = null
-                if (print) {
-                    if (l.protocol == PrinterProtocol.CREALITY) {
-                        transfer = Transfer.Preparing("Membaca isi CFS…")
-                        cfsRefreshing = true
-                        try { l.refreshCfs() } finally { cfsRefreshing = false }
-                    }
-                    when (val p = plan(filament)) {
-                        is FeedPlan.Blocked -> {
-                            transfer = Transfer.Finished("Belum dikirim. ${p.summary}", false)
-                            return@launch
-                        }
-                        is FeedPlan.Ready -> plan = p
-                    }
-                }
-                transfer = Transfer.Uploading(name, 0f)
-                val remote = l.upload(file, name) { p -> transfer = Transfer.Uploading(name, p) }
-                live.remember(file, remote)
-                if (!print) {
-                    transfer = Transfer.Finished("$remote terunggah ke printer. Mulai cetak dari layar printer bila siap.", true)
-                    return@launch
-                }
-                transfer = Transfer.Starting(remote)
-                val feed = plan?.target ?: FeedTarget.SpoolHolder
-                val res = l.startPrint(remote, feed)
-                onStarted?.invoke()
-                transfer = if (res.confirmed) {
-                    Transfer.Finished("Printer mulai mencetak $remote. ${plan?.summary ?: ""}".trim(), true)
-                } else {
-                    Transfer.Finished(
-                        "$remote terunggah dan perintah cetak terkirim, tetapi printer belum melaporkan status mencetak. " +
-                            "Periksa layar printer; bila belum mulai, pilih file itu dari daftar file printer.",
-                        false,
-                    )
-                }
-            } catch (e: PrinterException) {
-                transfer = Transfer.Finished(e.message ?: "Gagal mengirim.", false)
-            } catch (e: CancellationException) {
-                transfer = Transfer.Idle
-                throw e
-            } catch (e: Exception) {
-                transfer = Transfer.Finished("Gagal mengirim: ${e.message ?: e.javaClass.simpleName}", false)
-            }
-        }
+    fun validate(id: String?, name: String, host: String): String? {
+        if (name.isBlank()) return "Isi nama printer."
+        val h = HostInput.parse(host) ?: return "Alamat IP tidak valid. Contoh: 192.168.1.50"
+        val dup = printers.firstOrNull { it.id != id && HostInput.parse(it.host) == h }
+        if (dup != null) return "Alamat ini sudah dipakai ${dup.name}."
+        return null
     }
 
-    fun clearTransfer() {
-        if (transfer is Transfer.Finished) transfer = Transfer.Idle
-    }
-
-    private fun control(action: suspend PrinterLink.() -> Unit) {
-        val l = linkFlow.value ?: return
+    /** Tambah ([id] null) atau ubah printer. Foto baru diperkecil & disimpan di aplikasi. */
+    fun savePrinter(id: String?, name: String, host: String, protocol: PrinterProtocol?, photo: PhotoChange, onSaved: (String) -> Unit = {}) {
+        validate(id, name, host)?.let { message = it; return }
+        if (savingPrinter) return
+        savingPrinter = true
         viewModelScope.launch {
             try {
-                l.action()
-                error = null
-            } catch (e: PrinterException) {
-                error = e.message
+                val newId = id ?: PrinterStore.newId()
+                val old = session(id)?.saved
+                val photoName = when (photo) {
+                    PhotoChange.Keep -> old?.photo
+                    PhotoChange.Remove -> null
+                    is PhotoChange.New -> try {
+                        importPhoto(getApplication(), photo.uri, newId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        message = "Foto tidak bisa dibaca; printer disimpan tanpa foto baru."
+                        old?.photo
+                    } catch (e: OutOfMemoryError) {
+                        message = "Foto terlalu besar; printer disimpan tanpa foto baru."
+                        old?.photo
+                    }
+                }
+                val p = SavedPrinter(newId, name.trim(), host.trim(), protocol, photoName)
+                if (old != null && old.photo != null && old.photo != photoName) {
+                    withContext(Dispatchers.IO) { store.photoFile(old.photo).delete() }
+                }
+                val existing = session(id)
+                if (existing != null) {
+                    existing.update(p)
+                    persist(printers.map { it.saved })
+                } else {
+                    val first = printers.isEmpty()
+                    printers = printers + session(p, liveShown = first)
+                    persist(printers.map { it.saved })
+                    if (first) {
+                        liveId = p.id
+                        store.liveId = p.id
+                    }
+                    if (activeId == null) select(p.id)
+                    cameraSlots = normalizedSlots(cameraSlots)
+                    store.cameraSlots = cameraSlots
+                    // Sesi baru langsung mulai menyambung otomatis (lihat PrinterSession.init).
+                }
+                onSaved(newId)
+            } finally {
+                savingPrinter = false
             }
         }
     }
 
-    fun pause() = control { pause() }
-    fun resume() = control { resume() }
-    fun stop() = control { stop() }
-    fun setLight(on: Boolean) = control { setLight(on) }
-
-    override fun onCleared() {
-        camera.stop()
-        linkFlow.value?.close()
+    /** Hapus printer: sambungan, kamera, live, dan file-filenya ikut dihapus. */
+    fun deletePrinter(id: String) {
+        val s = session(id) ?: return
+        s.close()
+        printers = printers.filter { it.id != id }
+        persist(printers.map { it.saved })
+        viewModelScope.launch(Dispatchers.IO) { store.forget(s.saved) }
+        if (activeId == id) {
+            activeId = printers.firstOrNull()?.id
+            store.activeId = activeId
+        }
+        if (liveId == id) selectLive(printers.firstOrNull()?.id)
+        cameraSlots = normalizedSlots(cameraSlots.map { if (it == id) null else it })
+        store.cameraSlots = cameraSlots
+        targets = targets - id
+        store.lastTargets = targets
+        message = "${s.name} dihapus dari daftar."
     }
 
+    // ------------------------------------------------------------ kamera & live
+
+    fun chooseCameraLayout(n: Int) {
+        cameraLayout = n.coerceIn(1, PrinterStore.MAX_CAMERAS)
+        store.cameraLayout = cameraLayout
+        cameraSlots = normalizedSlots(cameraSlots)
+        store.cameraSlots = cameraSlots
+        parkHidden()
+    }
+
+    /** Pilih printer untuk kotak kamera [slot]. Printer yang sudah tampil di kotak lain ditukar posisinya. */
+    fun setCameraSlot(slot: Int, id: String?) {
+        if (slot !in 0 until PrinterStore.MAX_CAMERAS) return
+        val list = cameraSlots.toMutableList()
+        val other = list.indexOf(id)
+        if (id != null && other >= 0 && other != slot) list[other] = list[slot]
+        list[slot] = id
+        cameraSlots = list
+        store.cameraSlots = list
+        parkHidden()
+    }
+
+    /** Video kamera yang tidak tampil di kotak mana pun dilepas (disambung lagi saat ditampilkan). */
+    private fun parkHidden() {
+        val shown = cameraSlots.take(cameraLayout).filterNotNull().toSet()
+        printers.filter { it.id !in shown }.forEach { it.camera.park() }
+    }
+
+    fun selectLive(id: String?) {
+        liveId = id
+        store.liveId = id
+        printers.forEach { it.live.shown = it.id == id }
+    }
+
+    /** Kotak kamera tanpa printer yang sudah dihapus/ganda; kotak kosong diisi printer yang belum tampil. */
+    private fun normalizedSlots(slots: List<String?>): List<String?> {
+        val ids = printers.map { it.id }
+        val seen = HashSet<String>()
+        val out = MutableList(PrinterStore.MAX_CAMERAS) { i -> slots.getOrNull(i)?.takeIf { it in ids && seen.add(it) } }
+        val unused = ids.filter { it !in seen }.iterator()
+        for (i in out.indices) if (out[i] == null && unused.hasNext()) out[i] = unused.next()
+        return out
+    }
+
+    // ------------------------------------------------------------ kirim ke beberapa printer
+
+    fun chooseTargets(ids: Set<String>) {
+        targets = ids.filter { id -> printers.any { it.id == id } }.toSet()
+        store.lastTargets = targets
+    }
+
+    /** Printer yang dicentang, atau printer aktif bila belum ada yang dicentang. */
+    fun defaultTargets(): Set<String> = targets.ifEmpty { setOfNotNull(active?.id) }
+
+    /**
+     * Kirim [file] ke setiap printer [ids] secara bersamaan. [onStarted] dipanggil per printer yang mulai mencetak.
+     */
+    fun sendTo(ids: Collection<String>, file: File, name: String, print: Boolean, filament: Filament?, onStarted: ((PrinterSession) -> Unit)? = null) {
+        chooseTargets(ids.toSet())
+        printers.filter { it.id in ids }.forEach { s ->
+            s.send(file, name, print, filament, onStarted = onStarted?.let { cb -> { cb(s) } })
+        }
+    }
+
+    /** Ada pengiriman yang sedang berjalan ke salah satu printer. */
+    val anyBusy: Boolean get() = printers.any { it.transfer.busy }
+
+    // ------------------------------------------------------------ siklus hidup
+
+    /** Aplikasi terlihat / ke latar belakang (dari activity). */
+    fun onAppVisible(visible: Boolean) = printers.forEach { it.onAppVisible(visible) }
+
+    /** Activity ditutup (mis. layar diputar): video kamera tetap jalan, referensi activity lama dilepas. */
+    fun onActivityGone(context: Context) = printers.forEach { it.camera.onActivityGone(context) }
+
+    override fun onCleared() {
+        printers.forEach { it.close() }
+    }
+
+    private suspend fun importPhoto(context: Context, uri: Uri, id: String): String = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: throw IOException("Foto tidak bisa dibuka")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Bukan file gambar")
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PHOTO_PX) sample *= 2
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+            ?: throw IOException("Foto tidak bisa dibaca")
+        val rotation = runCatching {
+            resolver.openInputStream(uri)?.use {
+                when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+        val scale = minOf(1f, PHOTO_PX.toFloat() / maxOf(decoded.width, decoded.height))
+        val m = Matrix().apply { postScale(scale, scale); postRotate(rotation) }
+        val bmp = if (scale < 1f || rotation != 0f) Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true) else decoded
+        store.photoDir.mkdirs()
+        val name = "$id-${System.currentTimeMillis()}.jpg"
+        val tmp = File(store.photoDir, ".$name.part")
+        try {
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            if (!tmp.renameTo(store.photoFile(name))) throw IOException("Foto tidak bisa disimpan")
+        } finally {
+            tmp.delete()
+            if (bmp !== decoded) bmp.recycle()
+            decoded.recycle()
+        }
+        name
+    }
+
+    fun photoFile(p: SavedPrinter): File? = p.photo?.let { store.photoFile(it) }
+
     private companion object {
-        const val AUTO_RETRY_FIRST_MS = 5_000L
-        const val AUTO_RETRY_MAX_MS = 60_000L
+        const val PHOTO_PX = 640
     }
 }

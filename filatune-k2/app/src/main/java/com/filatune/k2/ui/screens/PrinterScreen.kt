@@ -1,111 +1,114 @@
 package com.filatune.k2.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.filatune.k2.BuildConfig
-import com.filatune.k2.backend.data.Guides
 import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.model.K2Pro
-import com.filatune.k2.ui.components.Bullet
-import com.filatune.k2.ui.components.KeyValue
-import com.filatune.k2.ui.components.OriginLegend
 import com.filatune.k2.ui.components.Panel
-import com.filatune.k2.ui.printer.CameraPanel
+import com.filatune.k2.ui.printer.CameraGridPanel
 import com.filatune.k2.ui.printer.FilamentSourcePanel
 import com.filatune.k2.ui.printer.LivePrintPanel
+import com.filatune.k2.ui.printer.PrinterEditDialog
 import com.filatune.k2.ui.printer.PrinterLanPanel
-import com.filatune.k2.ui.printer.PrinterSafetyNote
+import com.filatune.k2.ui.printer.PrinterListPanel
+import com.filatune.k2.ui.printer.PrinterMessages
 import com.filatune.k2.ui.printer.PrinterViewModel
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 
 @Composable
-fun PrinterScreen(padding: PaddingValues, printer: PrinterViewModel, filament: Filament? = null) {
-    val uri = LocalUriHandler.current
+fun PrinterScreen(
+    padding: PaddingValues,
+    printer: PrinterViewModel,
+    filament: Filament? = null,
+    calibration: String? = null,
+    onOpenCalibration: () -> Unit = {},
+) {
+    PrinterMessages(printer)
+    // null = dialog tertutup; "" = tambah printer; id = ubah printer itu.
+    var editing by remember { mutableStateOf<String?>(null) }
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text("Printer ${K2Pro.NAME}", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
-            Text("Sambungan LAN untuk mengirim & memantau cetakan, plus spesifikasi yang dipakai sebagai batas perhitungan", color = TextMid, style = MaterialTheme.typography.bodyMedium)
+            Text("Printer", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
+            Text("Daftar printer di LAN, status & kontrol, live print 3D, kamera, dan sumber filamen", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
-        item { PrinterLanPanel(printer) }
+        item { PrinterListPanel(printer, onEdit = { editing = it ?: "" }) }
+        printer.active?.let { s ->
+            item(key = "lan-${s.id}") { PrinterLanPanel(s, onEdit = { editing = s.id }) }
+        }
         item { LivePrintPanel(printer) }
-        item { CameraPanel(printer) }
-        item { FilamentSourcePanel(printer, filament) }
-        item { PrinterSafetyNote() }
-        items(K2Pro.specs.groupBy { it.group }.toList()) { (group, specs) ->
-            Panel {
-                Text(group, color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-                specs.forEach { KeyValue(it.label, it.value) }
-            }
+        item { CameraGridPanel(printer) }
+        printer.active?.let { s ->
+            item(key = "source-${s.id}") { FilamentSourcePanel(s, filament) }
         }
+        item { CalibrationPanel(calibration, onOpenCalibration) }
         item {
-            Panel {
-                Text("Cara aplikasi menghitung", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-                Bullet("Nilai dasar per filamen (suhu, PA, MVS, flow, kipas, retraksi) berlaku untuk nozzle 0.4 mm profil Standar.")
-                Bullet("Opsi hasil mengatur tinggi layer, dinding, atap/alas, infill, kecepatan, akselerasi, suhu, dan kipas.")
-                Bullet("Kecepatan setiap fitur dibatasi MVS: kecepatan ≤ MVS ÷ (tinggi layer × lebar garis). Dinding luar & permukaan atas memakai 80% MVS.")
-                Bullet("Nozzle 0.2 / 0.6 / 0.8 mm: MVS dan pressure advance diturunkan dari nilai 0.4 mm dan dibatasi laju alir hotend 40 mm³/s.")
-                Bullet("Semua hasil dijepit ke batas ${K2Pro.NAME}: nozzle ${K2Pro.MAX_NOZZLE_TEMP} °C, bed ${K2Pro.MAX_BED_TEMP} °C, chamber ${K2Pro.MAX_CHAMBER_TEMP} °C, ${K2Pro.MAX_SPEED} mm/s, 20.000 mm/s².")
-                Spacer(Modifier.height(8.dp))
-                OriginLegend()
-            }
+            Text(
+                "Keamanan koneksi, spesifikasi ${K2Pro.NAME}, dan sumber data ada di tab Panduan.",
+                color = TextLow,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
-        item {
-            Panel(accent = Amber) {
-                Text("Penting", color = Amber, style = MaterialTheme.typography.titleSmall)
-                Bullet("Tabel resmi Creality diterbitkan untuk K2 Plus (seri K2 dengan sistem ekstrusi & CFS yang sama). Aplikasi menerapkannya pada K2 Pro hanya di dalam batas K2 Pro.", color = Amber)
-                Bullet("Merek, warna, dan kelembapan filamen memengaruhi hasil. Gunakan nilai ini sebagai titik awal, lalu kalibrasi.", color = Amber)
-                Bullet("Belum diuji di setiap kombinasi printer fisik; laporkan hasil kalibrasi Anda sebagai preset pribadi di Creality Print.", color = Amber)
-            }
+    }
+    editing?.let { id ->
+        PrinterEditDialog(printer, editId = id.ifEmpty { null }, onDismiss = { editing = null })
+    }
+}
+
+/** Kalibrasi opsional ala Creality Print (dibuka hanya bila ingin mengkalibrasi). */
+@Composable
+private fun CalibrationPanel(summary: String?, onOpen: () -> Unit) {
+    Panel(Modifier.testTag("calibration-entry"), accent = Amber) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Build, contentDescription = null, tint = Amber, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Kalibrasi (opsional)", color = Amber, style = MaterialTheme.typography.titleSmall)
         }
-        item {
-            Panel {
-                Text("Sumber data", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-                Guides.sources.forEach { s ->
-                    Text(
-                        s.title,
-                        color = SharxGreen,
-                        textDecoration = TextDecoration.Underline,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 5.dp).clickable { uri.openUri(s.url) },
-                    )
-                }
-            }
-        }
-        item {
-            Column(Modifier.padding(top = 4.dp)) {
-                Text("FilaTune K2 v${BuildConfig.VERSION_NAME}", color = TextMid, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                Text(
-                    "Aplikasi independen. Profil, panduan, dan slicer bekerja offline; jaringan hanya dipakai untuk printer di LAN Anda. Tidak berafiliasi dengan, disponsori, atau didukung oleh Creality. Nama produk disebut hanya untuk menunjukkan kompatibilitas.",
-                    color = TextLow,
-                    fontSize = 11.sp,
-                )
-            }
+        Text(
+            "Temperature tower, flow rate, pressure advance, retraksi, dan kecepatan volumetrik maksimum seperti di Creality Print. " +
+                "Hasilnya dipakai slicer untuk filamen yang sama.",
+            color = TextMid,
+            fontSize = 12.sp,
+        )
+        if (summary != null) Text("Hasil kalibrasi dipakai: $summary", color = Mint, fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Build, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Buka kalibrasi")
         }
     }
 }
