@@ -126,12 +126,14 @@ varying vec3 v_n;
 varying vec3 v_w;
 varying vec3 v_base;
 varying float v_dim;
+varying float v_col;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_w = w.xyz;
     v_n = u_nrm * a_nrm;
     v_base = vec3(0.0);
     v_dim = 0.0;
+    v_col = u_colored;
     if (u_colored > 0.5) {
         v_base = u_palette[int(min(a_mat, ${PALETTE_SIZE - 1}.0) + 0.5)];
         if (u_selected > -0.5 && abs(a_mat - u_selected) > 0.5) v_dim = 1.0;
@@ -147,11 +149,11 @@ uniform vec3 u_ohColor;
 uniform vec3 u_light;
 uniform vec3 u_eye;
 uniform float u_overhang;
-uniform float u_colored;
 varying vec3 v_n;
 varying vec3 v_w;
 varying vec3 v_base;
 varying float v_dim;
+varying float v_col;
 void main() {
     vec3 n0 = normalize(v_n);
     vec3 v = normalize(u_eye - v_w);
@@ -162,7 +164,7 @@ void main() {
     float spec = pow(max(dot(n, h), 0.0), 40.0) * 0.30;
     vec3 base = u_color;
     float amb = 0.22;
-    if (u_colored > 0.5) {
+    if (v_col > 0.5) {
         base = v_base;
         amb = 0.30;
         if (v_dim > 0.5) {

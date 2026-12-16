@@ -31,7 +31,7 @@ Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K
 Versi 1.8.1 membuka **model 3D sebesar apa pun** dari file, tab 3D Models, dan Desain 3D: file dibaca bertahap dari
 penyimpanan (tanpa batas 150 MB dan tanpa batas 1 juta segitiga), dan model yang lebih detail dari kapasitas memori
 ponsel **disederhanakan otomatis** saat dibaca dengan batas pergeseran permukaan yang ditampilkan.
-Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
+Versi 1.9.1 memperbaiki viewer 3D yang lambat di 1.9.0 (shader ditolak GPU sehingga jatuh ke renderer CPU) dan menjeda halaman web saat tabnya tidak dibuka. Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
 STL berwarna) dideteksi, tiap warna dipetakan ke slot CFS 1A–4D (disarankan dari warna filamen yang terbaca di CFS),
 warna yang diketuk **disorot di 3D**, lalu slicer membuat region per warna, ganti filamen K2, dan prime tower.
 Juga perbaikan aplikasi macet (ANR) di tab Desain 3D dan laporan diagnostik di Panduan.

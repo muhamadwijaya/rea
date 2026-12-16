@@ -33,6 +33,7 @@ object Diagnostics {
         CRASH("Crash"),
         KILLED("Ditutup sistem"),
         WEBVIEW("Halaman web berhenti"),
+        GPU("Viewer 3D tanpa GPU"),
     }
 
     class Report(val file: File, val kind: Kind, val time: Long) {

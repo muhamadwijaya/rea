@@ -93,6 +93,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.filatune.k2.ui.theme.Navy900
 import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.TextHigh
@@ -189,6 +192,11 @@ class WebHolder(val site: WebSite) {
     /** Folder unduhan situs ini di cache; file dipindah/dihapus oleh penerimanya setelah dibaca. */
     private var downloadDir: File? = null
     private val downloadCounter = AtomicInteger()
+
+    /** Hentikan gambar & animasi halaman (tab lain dibuka / aplikasi ke latar); halaman tetap tersimpan. */
+    fun pause() { web?.onPause() }
+
+    fun resume() { web?.onResume() }
 
     fun obtain(context: Context): WebView = web ?: run {
         if (site == WebSite.DESIGN) offlineVersion = SolidcraftBundle.version(context.assets)
@@ -651,6 +659,24 @@ fun WebModelScreen(
     }
     BackHandler(enabled = holder.canGoBack) { holder.goBack() }
     DisposableEffect(holder) { onDispose { holder.onChooseFiles = null; holder.onPageTouch = null } }
+    // Halaman tetap disimpan antar tab, tetapi berhenti menggambar & menghitung saat tab lain dibuka atau aplikasi
+    // ke latar; tanpa ini SolidCraft/Printables terus memakai CPU/GPU dan membuat viewer 3D tersendat.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(holder, lifecycle) {
+        holder.resume()
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_PAUSE -> holder.pause()
+                Lifecycle.Event.ON_RESUME -> holder.resume()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            holder.pause()
+        }
+    }
 
     val toolbar: @Composable () -> Unit = { WebToolbar(holder) }
     val page: @Composable (Modifier) -> Unit = { m -> WebPage(holder, m) }

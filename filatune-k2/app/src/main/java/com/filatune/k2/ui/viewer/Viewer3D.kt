@@ -67,6 +67,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.filatune.k2.backend.diag.Diagnostics
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.ui.components.FullscreenIcon
 import com.filatune.k2.ui.theme.SharxGreen
@@ -272,7 +273,15 @@ private fun GpuLayer(controller: ViewerController, frame: androidx.compose.runti
     var view by remember { mutableStateOf<ViewerSurfaceView?>(null) }
     AndroidView(
         factory = { ctx ->
-            ViewerSurfaceView(ctx, onFailure = { msg -> controller.gpuFailed = msg }, onFps = { fps -> controller.fps = fps })
+            ViewerSurfaceView(
+                ctx,
+                onFailure = { msg ->
+                    controller.gpuFailed = msg
+                    // Renderer cadangan jauh lebih lambat: simpan alasannya di Panduan → Laporan masalah.
+                    Diagnostics.record(Diagnostics.Kind.GPU, "Renderer GPU gagal, viewer memakai renderer CPU.\n$msg")
+                },
+                onFps = { fps -> controller.fps = fps },
+            )
                 .also { view = it }
         },
         modifier = Modifier.fillMaxSize(),
