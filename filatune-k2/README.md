@@ -23,7 +23,13 @@ Versi 1.7.0 menambahkan **support foot** (alas padat tipis yang tersambung di ba
 **tersambung lagi sendiri** saat aplikasi dibuka (cetak live langsung terdeteksi), kamera yang **tetap tersambung**
 saat panelnya tidak terlihat, serta tab **Desain 3D** (SolidCraft) dan **3D Models** (Printables) yang mengirim file
 langsung ke Slicer.
-Profil, panduan, slicer, dan kalibrasi bekerja offline; jaringan dipakai untuk printer di LAN dan kedua tab web.
+Versi 1.8.0 menjalankan **SolidCraft offline dari dalam APK rilis** (layar penuh: bilah atas & menu tab hilang sendiri,
+geser ke atas dari tepi bawah untuk memunculkannya), menambahkan **daftar printer** (nama, IP, mode, foto) dengan
+**cetak ke beberapa printer sekaligus**, **grid kamera 1/2/3/4** dengan printer pilihan per kotak, **live print 3D** yang
+bisa memilih printer, dan **strip riwayat cetak** bergambar 3D di bawah hasil slice dengan **Restore** dan **Reprint**.
+Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K2 Pro pindah ke tab Panduan.
+Profil, panduan, slicer, kalibrasi, dan SolidCraft (APK rilis) bekerja offline; jaringan dipakai untuk printer di LAN
+dan tab 3D Models.
 
 > Aplikasi independen, tidak berafiliasi dengan Creality. Nama produk disebut hanya untuk
 > menunjukkan kompatibilitas.
@@ -41,17 +47,19 @@ Profil, panduan, slicer, dan kalibrasi bekerja offline; jaringan dipakai untuk p
 | Galeri infill | 28 pola Creality Print/Orca: Monotonic, Monotonic line, Rectilinear, Aligned Rectilinear, Zig Zag, Cross Zag, Locked Zag, Line, Grid, Triangles, Tri-hexagon, Cubic, Adaptive Cubic, Quarter Cubic, Support Cubic, Lightning, Honeycomb, 3D Honeycomb, Lateral Honeycomb, Lateral Lattice, Cross Hatch, TPMS-D, TPMS-FK, Gyroid, Concentric, Hilbert Curve, Archimedean Chords, Octagram Spiral. Animasi digambar dari jalur yang dihitung slicer yang sama (pola 3D berubah per layer), kepadatan bisa digeser |
 | Infill & permukaan di slicer | Deretan kartu animasi untuk memilih pola sparse infill dan pola **top surface**, **bottom surface**, **internal solid infill**; preset hasil permukaan (Smooth, Standard, Fast, Aligned, Concentric, Hilbert, Spiral, Star); **ironing** (No ironing / Top surfaces / Topmost surface / All solid layer, pola Rectilinear/Concentric, flow 5–30%, spacing 0,05–0,30 mm) |
 | Parameter kustom | Layer height, wall loops, top/bottom shell layers, dan print speed (50–150%) di atas profil; masing-masing dengan animasi setting dan **animasi dampak 3D**: kotak potong 24×24×8 mm di-slice ulang dengan nilai yang sama seperti slicer lalu dibangun layer demi layer (dinding, alas, isian, atap, ironing) |
-| Riwayat cetak | Saat dicetak lewat **Kirim ke K2 Pro**, model (STL), semua parameter (filamen, nozzle, mode, suhu kustom, support, brim, infill, permukaan, penyesuaian, skala, orientasi), ringkasan, gambar 3D kecil, dan G-code otomatis tersimpan; bisa juga disimpan manual. Detail menampilkan model 3D dan parameter; **Terapkan parameter** memuat model + semua parameter ke Slicer, **Cetak ulang** mengirim G-code yang sama, **Hapus** dengan konfirmasi |
+| Riwayat cetak | Saat dicetak lewat **Kirim ke printer**, model (STL), semua parameter (filamen, nozzle, mode, suhu kustom, support, brim, infill, permukaan, penyesuaian, skala, orientasi), ringkasan, gambar 3D kecil, dan G-code otomatis tersimpan; bisa juga disimpan manual. Tampil sebagai **kartu bergambar 3D yang digeser ke samping** di bawah hasil slice; ketuk kartu → **Lihat** atau **Hapus** (dengan konfirmasi). Detail menampilkan model 3D, **hasil slice** (jalur G-code tersimpan), dan semua parameter; **Restore** memakai preset itu di Slicer untuk model yang sedang dibuka, **Reprint** mengirim G-code tersimpan yang sama ke printer pilihan, **Buka model ini + parameternya** memuat model dan semuanya |
 | Slicer | STL (biner/ASCII), 3MF (termasuk proyek multi-file dengan `p:path`), dan OBJ, atau model contoh. Skala, putar X/Y/Z (±15°/±90°), **Rebahkan otomatis** (sisi datar terluas ke plat), **Balik 180°**; model selalu diturunkan sampai menempel di plat. Slicing di latar belakang (bisa dibatalkan), simpan G-code |
 | Viewer 3D | OpenGL ES 2.0: model dan jalur cetak diunggah sekali ke GPU, hanya digambar ulang saat disentuh. 1 jari = putar 360°, 2 jari = geser + cubit zoom, ketuk dua kali = reset, putar otomatis, preset Iso/Depan/Samping/Atas/Bawah/Plat, layar penuh, tandai overhang > 45°, layer bisa digeser, fitur bisa disembunyikan. Model > 400 ribu segitiga disederhanakan (vertex clustering). Tanpa GPU: renderer perangkat lunak |
 | CFS | Membaca isi CFS (`boxsInfo`: jenis, nama, warna, sisa) dan memilih slot yang berisi bahan profil. Kartu pilihan **Otomatis** (slot cocok bila CFS terdeteksi, spool holder bila tidak), **Spool holder**, atau slot tertentu (bisa dipilih walau printer belum tersambung). Keterangan diagnosis (printer tidak menjawab / `cfsConnect = 0` / tidak ada unit aktif) dan data mentah `boxsInfo`. Isi dibaca ulang tepat sebelum mulai cetak; bila CFS ada tetapi tidak ada slot yang cocok, cetak tidak dimulai |
-| Kamera | WebRTC bawaan K2 (port 8000), stream MJPEG (port 8080), atau webcam Moonraker. Nyala otomatis saat printer tersambung, pencarian dengan cadangan berurutan, sambung ulang otomatis, mode kompatibilitas (frame digambar aplikasi) bila video WebRTC tampil hitam, petunjuk & sakelar lampu bila gambar gelap, layar penuh, info resolusi/fps, berhenti saat aplikasi di latar |
-| Kirim ke printer | Mode **Creality bawaan** (unggah HTTP port 80 + WebSocket 9999, sama seperti slicer PC) atau **Moonraker/Fluidd** (4408/7125, printer yang di-root). Deteksi otomatis, unggah & cetak dengan konfirmasi, status suhu/progres/layer, jeda/lanjut/hentikan |
-| Kalibrasi (opsional) | Tombol **Kalibrasi (opsional)** di Slicer. Uji ala Creality Print: Temperature tower, Flow rate Coarse & Fine, Pressure advance Tower & Line, Retraction, Max volumetric flow, VFA. Tiap uji punya animasi, rentang Start/End/Step yang bisa diubah, G-code K2 Pro dengan pratinjau 3D, Kirim & cetak, Simpan G-code, cara membaca hasil, dan **Pilih hasil terbaik → Terapkan ke filamen**. Hasil (flow ratio, PA, panjang retraksi, MVS, batas kecepatan dinding; suhu ke suhu kustom) hanya dipakai bila diterapkan, tersimpan per filamen, bisa dihapus, dan ikut tercatat di Riwayat cetak |
+| Daftar printer | Printer ditambahkan dengan nama, alamat IP, mode, dan foto (opsional, diperkecil ke 640 px) sebagai kartu yang digeser ke samping; ketuk kartu untuk memilih, lalu **Edit** atau **Hapus**. Tiap printer punya sambungan, status, sambung otomatis, kamera, live 3D, dan sumber filamen sendiri. Alamat yang sama tidak bisa dipakai dua printer. Printer dari versi 1.7 menjadi entri pertama |
+| Cetak ke beberapa printer | Setelah slice, **Kirim ke printer** membuka daftar centang: pilih satu atau beberapa printer, lalu **Unggah & cetak** atau **Unggah saja**. Rencana sumber filamen (CFS/spool) ditampilkan per printer dan progres unggah tiap printer terlihat di Slicer. Pilihan terakhir diingat. Reprint dan kalibrasi memakai dialog yang sama |
+| Kamera | **Grid 1, 2, 3, atau 4 tampilan**, printer tiap kotak dipilih sendiri; tata letak & pilihan tersimpan. WebRTC bawaan K2 (port 8000), stream MJPEG (port 8080), atau webcam Moonraker. Nyala otomatis saat printer tersambung, pencarian dengan cadangan berurutan, sambung ulang otomatis, mode kompatibilitas (frame digambar aplikasi) bila video WebRTC tampil hitam, petunjuk & sakelar lampu bila gambar gelap, layar penuh, info resolusi/fps, berhenti saat aplikasi di latar |
+| Mode printer | Mode **Creality bawaan** (unggah HTTP port 80 + WebSocket 9999, sama seperti slicer PC) atau **Moonraker/Fluidd** (4408/7125, printer yang di-root). Deteksi otomatis, unggah & cetak dengan konfirmasi, status suhu/progres/layer, jeda/lanjut/hentikan |
+| Kalibrasi (opsional) | Panel **Kalibrasi (opsional)** di bagian bawah tab Printer. Uji ala Creality Print: Temperature tower, Flow rate Coarse & Fine, Pressure advance Tower & Line, Retraction, Max volumetric flow, VFA. Tiap uji punya animasi, rentang Start/End/Step yang bisa diubah, G-code K2 Pro dengan pratinjau 3D, Kirim & cetak, Simpan G-code, cara membaca hasil, dan **Pilih hasil terbaik → Terapkan ke filamen**. Hasil (flow ratio, PA, panjang retraksi, MVS, batas kecepatan dinding; suhu ke suhu kustom) hanya dipakai bila diterapkan, tersimpan per filamen, bisa dihapus, dan ikut tercatat di Riwayat cetak |
 | Sesi tersimpan | Model, skala, orientasi, semua parameter slicer, mode pratinjau, dan tab terakhir disimpan otomatis (400 ms setelah perubahan, tulis atomik). Saat aplikasi dibuka lagi semuanya kembali sama dan model di-slice ulang bila sebelumnya sudah di-slice |
-| Desain 3D | Tab **Desain 3D** membuka [SolidCraft](https://solidcraft.io/) di dalam aplikasi (mode desktop). File STL/3MF/OBJ yang diekspor langsung terbuka di tab Slicer. Halaman tetap hidup saat berpindah tab |
+| Desain 3D | Tab **Desain 3D** menjalankan [SolidCraft](https://github.com/tangency-labs/solidcraft) 0.66.0 **offline** dari aset APK rilis (lihat [third_party/solidcraft](third_party/solidcraft/README.md)); build debug memakai versi online. Layar penuh: bilah info & menu tab hilang sendiri setelah 4 detik atau saat halaman disentuh, dan muncul lagi dengan **geser ke atas dari pegangan di tepi bawah** (atau ketuk). File STL/3MF/OBJ yang diekspor langsung terbuka di tab Slicer. Halaman tetap hidup saat berpindah tab |
 | 3D Models | Tab **3D Models** membuka [Printables](https://www.printables.com/model). Tombol Download (STL/3MF/OBJ, atau ZIP "Download all": bila berisi beberapa model, pilih satu) langsung membuka file di Slicer. Login email/kata sandi akun situs bisa di dalam aplikasi; Google memblokir login akun Google di WebView, jadi aplikasi menyediakan **Buka di Chrome** untuk login Gmail (file yang diunduh di Chrome bisa dibuka dengan FilaTune) |
-| Panduan | Alur kalibrasi, troubleshooting, suhu chamber, CFS & spool, nozzle, layer pertama, filamen macet, TPU, CF/GF, multi-warna, glosarium, keamanan, tabel pengeringan |
+| Panduan | Alur kalibrasi, troubleshooting, suhu chamber, CFS & spool, nozzle, layer pertama, filamen macet, TPU, CF/GF, multi-warna, glosarium, keamanan, tabel pengeringan; di bagian bawah **Printer K2 Pro**: keamanan koneksi LAN, spesifikasi, cara aplikasi menghitung, dan sumber data |
 
 Setiap nilai diberi label asal: **Resmi** (tabel Creality), **Umum** (rekomendasi umum),
 **Turunan** (dihitung aplikasi), atau **Bawaan** (biarkan nilai bawaan Creality Print).
@@ -138,9 +146,17 @@ Lampu: `{"method":"set","params":{"lightSw":0|1}}`. Stream kamera dimiliki `Came
 berpindah tab atau menutup panel tidak memutus sambungan; frame MJPEG tidak di-decode selama tidak ada yang
 melihat, dan stream baru dilepas setelah aplikasi 3 menit di latar.
 
-**Sambung otomatis.** Setelah sekali tersambung, aplikasi menyambung lagi sendiri saat dibuka (coba ulang 5 s → 60 s,
-berhenti saat di latar). Bila printer sedang mencetak file yang pernah dikirim dari aplikasi, G-code diambil dari
-riwayat/cache sehingga tampilan live 3D langsung muncul. Tombol Putuskan mematikan sambung otomatis.
+**Sambung otomatis.** Printer baru dan printer yang pernah tersambung disambung lagi sendiri saat aplikasi dibuka
+(coba ulang 5 s → 60 s, berhenti saat di latar). Bila printer sedang mencetak file yang pernah dikirim dari aplikasi,
+G-code diambil dari riwayat/cache sehingga tampilan live 3D langsung muncul. Tombol Putuskan mematikan sambung
+otomatis printer itu.
+
+**Beberapa printer.** Daftar printer, printer aktif, tata letak & isi grid kamera, printer live 3D, dan tujuan cetak
+terakhir disimpan di `SharedPreferences` "printers" (`PrinterStore`). Setiap printer punya file pengaturan sendiri
+(`printer-<id>`: mode kamera, sumber filamen, sambung otomatis), cache G-code live sendiri (`live-gcode-<id>`), dan
+foto di `files/printer-photos`; menghapus printer ikut menghapus ketiganya. Entri yang rusak dilewati. Kamera
+printer yang tidak sedang ditampilkan di grid melepas stream-nya (sambungan printer tetap). Hanya printer yang
+dipilih di Live print 3D yang mengunduh/menyusun G-code live, agar memori tidak berlipat.
 
 ## Cetak live 3D & simulasi
 
@@ -186,18 +202,18 @@ app/src/main/java/com/filatune/k2/
 │   ├── calibration/    # Calibration (uji kalibrasi → mesh/jalur + rencana per Z/XY untuk GcodeWriter)
 │   ├── history/        # PrintHistory (format & folder riwayat cetak), SlicerSession (sesi slicer tersimpan)
 │   ├── live/           # GcodeTimeline (G-code → gerakan + waktu + offset), LiveTracker (Playhead, LiveCursor)
-│   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterPrefs
+│   └── printer/        # PrinterLink, CrealityLink (HTTP + WebSocket), MoonrakerLink, Cfs (slot & rute filamen), PrinterStore (daftar printer), PrinterPrefs
 │       └── camera/     # CameraProbe, sinyal WebRTC K2, MjpegReader
 └── ui/                 # Kelompok UI (Jetpack Compose)
     ├── visual/         # SettingVisual (animasi tiap setting), PatternSamples (pola dari PatternSampler)
     ├── viewer/         # Viewer 3D: OrbitCamera, Geometry, BuildGeometry (build slice realtime), MeshPlacement, ViewerCore (OpenGL ES), SoftwareRaster, Viewer3D
-    ├── history/        # HistoryViewModel (simpan + gambar kecil), HistoryScreen (daftar, detail 3D, terapkan, cetak ulang, hapus)
+    ├── history/        # HistoryViewModel (simpan + gambar kecil), HistoryScreen (strip kartu, daftar, detail 3D + hasil slice, Restore, Reprint, hapus)
     ├── live/           # LiveScene (timeline + geometri + playhead), PrintSimulation
     ├── calibration/    # CalibrationViewModel & CalibrationScreen (menu Kalibrasi opsional)
-    ├── web/            # WebModelScreen (tab Desain 3D SolidCraft & 3D Models Printables → Slicer)
+    ├── web/            # WebModelScreen (tab Desain 3D & 3D Models → Slicer, layar penuh), SolidcraftBundle (SolidCraft offline dari aset)
     ├── settings/       # UserTemps & TemperaturePanel (suhu kustom per filamen), UserCalibration
     ├── slicer/         # SlicerViewModel, SlicerOptions (infill, permukaan, parameter kustom), ImpactView (animasi dampak 3D), SupportPanel, SliceProgressCard (build 3D realtime), tampilan layer 2D
-    ├── printer/        # PrinterViewModel, panel koneksi LAN, LivePrintController & LivePrintPanel, panel CFS, kamera
+    ├── printer/        # PrinterViewModel (daftar printer), PrinterSession (per printer), PrinterFleetUi (kartu, form, grid kamera, pilih tujuan cetak), panel LAN, LivePrintController & LivePrintPanel, panel CFS, kamera
     ├── theme/          # Warna SHARX 3D Printing (navy, hijau, merah stop)
     ├── components/     # SharxLogo, StopButton, Panel, dll.
     ├── screens/  navigation/
@@ -209,8 +225,11 @@ Butuh JDK 17 dan Android SDK 36 (`local.properties` berisi `sdk.dir`).
 
 ```bash
 gradle :app:testDebugUnitTest   # uji data & mesin, slicer, koneksi printer simulasi, tur layar, katalog animasi (PNG di app/build/screenshots)
-gradle :app:assembleRelease     # APK di app/build/outputs/apk/release
+gradle :app:assembleRelease     # APK di app/build/outputs/apk/release (mengunduh & memeriksa SolidCraft ±257 MB)
+gradle :app:assembleRelease -PsolidcraftWebDir=/path/ke/build-web   # SolidCraft dari folder lokal
 ```
+
+APK rilis berukuran ±90 MB karena membawa SolidCraft; build debug tidak membawanya.
 
 Tanpa `keystore.properties`, APK rilis ditandatangani dengan kunci debug agar bisa langsung dipasang.
 Untuk distribusi, buat `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
@@ -247,7 +266,12 @@ animasi dampak 3D, serta alur riwayat cetak (simpan → daftar → detail 3D →
 VFA, serta validasi rentang. `SlicerSessionTest` membuka ulang ViewModel dan memeriksa model, parameter, dan slice
 ulang otomatis; `LiveReopenTest` memeriksa cetak live terdeteksi lagi setelah aplikasi dibuka ulang; `ModelArchiveTest`
 memeriksa ZIP berisi model. Tur layar juga memotret menu kalibrasi (buat G-code → pilih → terapkan) dan kamera yang
-tetap tersambung saat panel disembunyikan. Semua memakai printer/kamera simulasi, bukan perangkat asli.
+tetap tersambung saat panel disembunyikan. `PrinterFleetTest` memeriksa daftar printer, grid kamera, printer live, dan
+tujuan cetak yang bertahan setelah aplikasi dibuka ulang, penghapusan printer beserta file-filenya, serta entri rusak;
+tur layar menambah/menghapus printer, memilih grid kamera, memeriksa dialog cetak multi-printer, dan menguji form
+printer (IP salah, alamat ganda, nama kosong, simpan, ubah). `SolidcraftBundleTest` memeriksa jalur aset yang ditolak,
+respons 200/404/405, tipe MIME, dan skrip penonaktif service worker. Semua memakai printer/kamera simulasi, bukan
+perangkat asli; SolidCraft offline belum dijalankan di ponsel sungguhan.
 
 ## Sumber
 
@@ -264,6 +288,10 @@ Slicer & sambungan printer:
 - [Creality Wiki — K2 Plus 3rd-party slicing](https://wiki.creality.com/en/k2-flagship-series/k2-plus/3rd-party-slicing)
 - [layerstream-slicer](https://github.com/iliap669/layerstream-slicer) dan [creality-flightdeck API](https://github.com/Floriantoine/creality-flightdeck) (protokol HTTP + WebSocket 9999)
 - [PrintGuard — printers](https://github.com/oliverbravery/PrintGuard/blob/main/docs/printers.md), [HelixScreen — Creality K2](https://helixscreen.org/dev/printers/creality-k2/), [SimplyPrint — K2 Plus](https://simplyprint.io/setup-guide/creality/k2-plus)
+
+SolidCraft:
+
+- [tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft) (kode MIT OR Apache-2.0; nama, logo, dan ikon di bawah SolidCraft Brand Licence) dan [NOTICE](https://raw.githubusercontent.com/tangency-labs/solidcraft/HEAD/NOTICE)
 
 CFS & kamera:
 
