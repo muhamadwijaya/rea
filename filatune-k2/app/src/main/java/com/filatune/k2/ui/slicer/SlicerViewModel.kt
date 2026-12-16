@@ -634,7 +634,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                             progress.set(ModelLoadStage.EXTRACT, f)
                         }
                     }
-                    readModel(entry.name, src, progress, worker)
+                    // Pendamping (mis. warna .mtl untuk OBJ) dibaca langsung dari arsip; file tunggal tidak punya pendamping.
+                    val resource: (String) -> java.io.InputStream? = if (entry.zipName == null) { _ -> null } else ModelArchive.resource(file, entry)
+                    readModel(entry.name, src, progress, worker, resource)
                 }
                 model = loaded
                 scalePercent = 100.0
@@ -662,8 +664,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Baca file model (di thread latar) beserta tampilan GPU-nya; model terlalu detail disederhanakan otomatis. */
-    private fun readModel(name: String, file: File, progress: ModelLoadProgress, worker: Job?): LoadedModel {
-        val load = MeshReader.read(file, name) { phase, f ->
+    private fun readModel(name: String, file: File, progress: ModelLoadProgress, worker: Job?, resource: (String) -> java.io.InputStream?): LoadedModel {
+        val load = MeshReader.read(file, name, resource = resource) { phase, f ->
             worker?.ensureActive()
             progress.set(if (phase == LoadPhase.READ) ModelLoadStage.READ else ModelLoadStage.SIMPLIFY, f)
         }

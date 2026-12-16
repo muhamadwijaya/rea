@@ -5,9 +5,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** Penerima segitiga dari pembaca model: 9 float (x, y, z tiga titik) di [t]; [t] dipakai ulang pemanggil. */
+/**
+ * Penerima segitiga dari pembaca model: 9 float (x, y, z tiga titik) di [t]; [t] dipakai ulang pemanggil.
+ * [material] = kunci warna mentah ([MaterialTable]), 0 = tanpa warna.
+ */
 internal fun interface TriangleSink {
-    fun add(t: FloatArray)
+    fun add(t: FloatArray, material: Int)
 }
 
 /** Ringkasan mesh tanpa menyimpan segitiganya: jumlah, kotak pembatas, dan luas permukaan. */
@@ -19,7 +22,7 @@ internal class MeshStats : TriangleSink {
     private var minX = Double.MAX_VALUE; private var minY = Double.MAX_VALUE; private var minZ = Double.MAX_VALUE
     private var maxX = -Double.MAX_VALUE; private var maxY = -Double.MAX_VALUE; private var maxZ = -Double.MAX_VALUE
 
-    override fun add(t: FloatArray) {
+    override fun add(t: FloatArray, material: Int) {
         for (j in 0..2) {
             val x = t[j * 3].toDouble(); val y = t[j * 3 + 1].toDouble(); val z = t[j * 3 + 2].toDouble()
             if (!x.isFinite() || !y.isFinite() || !z.isFinite()) throw MeshFormatException("Model berisi koordinat tidak valid (NaN/tak hingga).")
@@ -74,6 +77,8 @@ internal class VertexClusterer(
     val cell: Double,
     private val maxTriangles: Int,
     private val cancelOpposite: Boolean = true,
+    /** Simpan warna per segitiga hasil (warna segitiga asli pertama yang menghasilkannya). */
+    private val keepMaterials: Boolean = false,
 ) : TriangleSink {
     /** Hasil melebihi batas segitiga/titik untuk ukuran kubus ini. */
     class TooDetailed : RuntimeException("mesh terlalu detail untuk ukuran sel ini", null, false, false)
@@ -103,6 +108,7 @@ internal class VertexClusterer(
     private var quad = DoubleArray(Q shl 14)
     private var vertices = 0
     private var tri = IntArray(3 shl 14)
+    private var mat = if (keepMaterials) IntArray(1 shl 14) else IntArray(0)
     private var tris = 0
     private var removed = 0
     private val seen = LongIntMap(1 shl 16)
@@ -110,7 +116,7 @@ internal class VertexClusterer(
 
     val triangleCount get() = tris - removed
 
-    override fun add(t: FloatArray) {
+    override fun add(t: FloatArray, material: Int) {
         for (j in 0..2) ids[j] = vertex(t[j * 3].toDouble(), t[j * 3 + 1].toDouble(), t[j * 3 + 2].toDouble())
         val a = ids[0]; val b = ids[1]; val c = ids[2]
         addQuadric(t, a, b, c) // juga untuk segitiga yang runtuh: bidangnya tetap menentukan posisi titik
@@ -139,6 +145,10 @@ internal class VertexClusterer(
         if (tris >= maxTriangles) throw TooDetailed()
         if (tris * 3 + 3 > tri.size) tri = tri.copyOf(min(tri.size * 2, maxTriangles * 3 + 3).coerceAtLeast(tris * 3 + 3))
         tri[tris * 3] = a; tri[tris * 3 + 1] = b; tri[tris * 3 + 2] = c
+        if (keepMaterials) {
+            if (tris >= mat.size) mat = mat.copyOf(min(mat.size * 2, maxTriangles + 1).coerceAtLeast(tris + 1))
+            mat[tris] = material
+        }
         if (prev < 0) seen.put(key, (tris shl 1) or (if (positive) 1 else 0))
         tris++
     }
@@ -237,6 +247,15 @@ internal class VertexClusterer(
     /** Jarak rata-rata titik hasil ke bidang segitiga aslinya (mm), tersedia setelah [toArray]. */
     val meanError: Double get() = if (errorCount > 0) errorSum / errorCount else 0.0
 
+    /** Warna segitiga hasil (urutan sama dengan [toArray]); null bila tidak disimpan. */
+    fun materials(): IntArray? {
+        if (!keepMaterials) return null
+        val out = IntArray(triangleCount)
+        var o = 0
+        for (k in 0 until tris) if (tri[k * 3] >= 0) out[o++] = mat[k]
+        return out
+    }
+
     /** Segitiga hasil (9 float per segitiga); titik = wakil kubusnya (lihat [representative]). */
     fun toArray(): FloatArray {
         val pos = FloatArray(vertices * 3)
@@ -283,21 +302,24 @@ internal object MeshSimplifier {
         return max(est, minCell)
     }
 
-    /** Hasil penyederhanaan: segitiga, pergeseran titik terbesar (diagonal kubus) & jarak rata-rata ke permukaan asli (mm). */
-    class Result(val tris: FloatArray, val maxDeviation: Double, val meanError: Double)
+    /**
+     * Hasil penyederhanaan: segitiga, warna mentahnya (bila diminta), pergeseran titik terbesar (diagonal kubus) &
+     * jarak rata-rata ke permukaan asli (mm).
+     */
+    class Result(val tris: FloatArray, val maxDeviation: Double, val meanError: Double, val materials: IntArray? = null)
 
     /**
      * Sederhanakan segitiga yang dikirim [emit] menjadi paling banyak [target] segitiga. [emit] bisa dipanggil lebih
      * dari sekali (membaca file lagi) bila perkiraan pertama terlalu halus.
      */
-    fun simplify(stats: MeshStats, target: Int, cancelOpposite: Boolean = true, emit: (TriangleSink) -> Unit): Result {
+    fun simplify(stats: MeshStats, target: Int, cancelOpposite: Boolean = true, materials: Boolean = false, emit: (TriangleSink) -> Unit): Result {
         var cell = cellFor(stats, target)
         repeat(MAX_TRIES) {
-            val c = VertexClusterer(stats.bounds, cell, target, cancelOpposite)
+            val c = VertexClusterer(stats.bounds, cell, target, cancelOpposite, materials)
             try {
                 emit(c)
                 val tris = c.toArray()
-                return Result(tris, c.diagonal, c.meanError)
+                return Result(tris, c.diagonal, c.meanError, c.materials())
             } catch (_: VertexClusterer.TooDetailed) {
                 cell *= 1.5
             }
@@ -306,23 +328,27 @@ internal object MeshSimplifier {
     }
 
     /** Sederhanakan segitiga di memori (mis. untuk tampilan GPU). */
-    fun simplify(tris: FloatArray, target: Int, cancelOpposite: Boolean = true): FloatArray {
+    fun simplify(tris: FloatArray, target: Int, cancelOpposite: Boolean = true): FloatArray = simplify(tris, null, target, cancelOpposite).first
+
+    /** Seperti [simplify], dengan warna per segitiga [ids] (indeks palet) yang ikut ke hasil. */
+    fun simplify(tris: FloatArray, ids: ByteArray?, target: Int, cancelOpposite: Boolean): Pair<FloatArray, ByteArray?> {
         val stats = MeshStats()
         val t = FloatArray(9)
         var i = 0
         while (i < tris.size) {
             System.arraycopy(tris, i, t, 0, 9)
-            stats.add(t)
+            stats.add(t, 0)
             i += 9
         }
-        return simplify(stats, target, cancelOpposite) { sink ->
+        val r = simplify(stats, target, cancelOpposite, materials = ids != null) { sink ->
             var k = 0
             while (k < tris.size) {
                 System.arraycopy(tris, k, t, 0, 9)
-                sink.add(t)
+                sink.add(t, if (ids != null) ids[k / 9].toInt() and 0xFF else 0)
                 k += 9
             }
-        }.tris
+        }
+        return r.tris to r.materials?.let { m -> ByteArray(m.size) { m[it].toByte() } }
     }
 
     private const val MAX_TRIES = 12

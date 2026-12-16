@@ -19,11 +19,16 @@ data class Bounds(
 /**
  * Mesh segitiga: setiap segitiga memakai 9 float berurutan (x, y, z untuk tiga titik).
  * Arah titik mengikuti normal luar (aturan tangan kanan), seperti STL yang benar.
+ * [colors] = warna per segitiga untuk model multi-warna (null = satu warna).
  */
-class Mesh(val name: String, val tris: FloatArray) {
+class Mesh(val name: String, val tris: FloatArray, val colors: MeshColors? = null) {
     init {
         require(tris.size % 9 == 0) { "Data segitiga tidak lengkap" }
+        require(colors == null || colors.ids.size == tris.size / 9) { "Jumlah warna tidak sama dengan jumlah segitiga" }
     }
+
+    /** Mesh yang sama tanpa warna. */
+    fun withoutColors(): Mesh = if (colors == null) this else Mesh(name, tris)
 
     val triangleCount get() = tris.size / 9
 
@@ -88,7 +93,7 @@ class Mesh(val name: String, val tris: FloatArray) {
             out[i + 2] = (out[i + 2] + dz).toFloat()
             i += 3
         }
-        return Mesh(name, out)
+        return Mesh(name, out, colors)
     }
 }
 

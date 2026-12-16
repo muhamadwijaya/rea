@@ -29,6 +29,8 @@ internal class IntList(capacity: Int = 1024) {
     operator fun set(i: Int, v: Int) {
         data[i] = v
     }
+
+    fun toArray(): IntArray = data.copyOf(size)
 }
 
 /**

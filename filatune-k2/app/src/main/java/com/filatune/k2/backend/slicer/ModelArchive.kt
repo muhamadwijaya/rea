@@ -3,6 +3,8 @@ package com.filatune.k2.backend.slicer
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.FilterInputStream
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -80,6 +82,28 @@ object ModelArchive {
             }
         }
         return dest
+    }
+
+    /**
+     * File pendamping [entry] di arsip (mis. .mtl untuk OBJ) menurut nama, dicari di folder yang sama dengan entri
+     * (huruf besar/kecil diabaikan). Stream yang dikembalikan menutup arsipnya saat ditutup.
+     */
+    fun resource(archive: File, entry: Entry): (String) -> InputStream? = resolver@{ name ->
+        val zipName = entry.zipName ?: return@resolver null
+        val dir = zipName.substringBeforeLast('/', "")
+        val base = name.replace('\\', '/').trim()
+        val wanted = (if (dir.isEmpty()) base else "$dir/$base").lowercase()
+        val zip = try { ZipFile(archive) } catch (_: IOException) { return@resolver null }
+        val e = zip.entries().asSequence().firstOrNull { !it.isDirectory && (it.name.lowercase() == wanted || it.name.lowercase() == base.lowercase()) }
+        if (e == null) {
+            zip.close()
+            return@resolver null
+        }
+        object : FilterInputStream(zip.getInputStream(e)) {
+            override fun close() {
+                try { super.close() } finally { zip.close() }
+            }
+        }
     }
 
     /** Pesan ruang penyimpanan tidak cukup untuk menyalin [need] byte. */

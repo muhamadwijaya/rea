@@ -71,12 +71,14 @@ object MeshReader {
         file: File,
         fileName: String = file.name,
         budget: Int = defaultBudget(),
+        /** File pendamping (mis. .mtl untuk OBJ) menurut nama; bawaan: file di folder yang sama. */
+        resource: (String) -> InputStream? = { name -> sibling(file, name)?.let { FileInputStream(it) } },
         progress: (LoadPhase, Float) -> Unit = { _, _ -> },
     ): MeshLoad {
         var b = budget
         while (true) {
             try {
-                return read(Source(file.length(), file) { FileInputStream(file) }, fileName, b, progress)
+                return read(Source(file.length(), file, resource) { FileInputStream(file) }, fileName, b, progress)
             } catch (e: OutOfMemoryError) {
                 if (b / 2 < MIN_BUDGET) throw e
                 b /= 2
@@ -85,11 +87,23 @@ object MeshReader {
     }
 
     /** Model kecil yang sudah ada di memori (model contoh, tes). */
-    fun read(fileName: String, bytes: ByteArray): Mesh =
-        read(Source(bytes.size.toLong(), null) { ByteArrayInputStream(bytes) }, fileName, defaultBudget()) { _, _ -> }.mesh
+    fun read(fileName: String, bytes: ByteArray, resource: (String) -> InputStream? = { null }): Mesh =
+        read(Source(bytes.size.toLong(), null, resource) { ByteArrayInputStream(bytes) }, fileName, defaultBudget()) { _, _ -> }.mesh
 
-    /** Isi file model; [file] ada bila isinya di disk (3MF lalu dibaca lewat ZipFile, yang mendukung semua jenis zip). */
-    private class Source(val length: Long, val file: File?, val open: () -> InputStream)
+    /**
+     * Isi file model; [file] ada bila isinya di disk (3MF lalu dibaca lewat ZipFile, yang mendukung semua jenis zip).
+     * [resource] membuka file pendamping (MTL) menurut nama.
+     */
+    private class Source(val length: Long, val file: File?, val resource: (String) -> InputStream?, val open: () -> InputStream)
+
+    /** File bernama [name] (tanpa folder, huruf besar/kecil diabaikan) di folder yang sama dengan [file]. */
+    private fun sibling(file: File, name: String): File? {
+        val base = name.replace('\\', '/').substringAfterLast('/').trim()
+        if (base.isEmpty() || base == "." || base == "..") return null
+        val dir = file.absoluteFile.parentFile ?: return null
+        File(dir, base).takeIf { it.isFile }?.let { return it }
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.equals(base, ignoreCase = true) }
+    }
 
     private fun read(src: Source, fileName: String, budget: Int, progress: (LoadPhase, Float) -> Unit): MeshLoad {
         val name = fileName.substringAfterLast('/').substringBeforeLast('.').ifBlank { "model" }
@@ -99,27 +113,43 @@ object MeshReader {
         val format = detect(head, headLen, src.length, ext)
         if (format == ModelFormat.THREE_MF) return read3mf(src, name, budget, progress)
         val expected = if (format == ModelFormat.STL_BINARY) binaryCount(head, headLen, src.length) else -1L
+        val table = MaterialTable()
         val emit: (TriangleSink, LoadPhase) -> Unit = { sink, phase ->
             counting(src, phase, progress).use { input ->
                 when (format) {
-                    ModelFormat.STL_BINARY -> readBinaryStl(input, expected, sink)
+                    ModelFormat.STL_BINARY -> readBinaryStl(input, expected, table, sink)
                     ModelFormat.STL_ASCII -> readAsciiStl(input, sink)
-                    else -> readObj(input, sink)
+                    else -> readObj(input, table, src.resource, sink)
                 }
             }
         }
         val col = Collector(budget, expected)
         emit(col, LoadPhase.READ)
-        return finish(name, format, col.stats, budget, if (col.complete) col.toArray() else null) { emit(it, LoadPhase.SIMPLIFY) }
+        val whole = if (col.complete) col.toArray() else null
+        return finish(name, format, col.stats, budget, whole, col.materials(), table, emptyList()) { emit(it, LoadPhase.SIMPLIFY) }
     }
 
-    /** Mesh utuh bila [whole] ada; selain itu disederhanakan dari segitiga yang dikirim ulang oleh [again]. */
-    private fun finish(name: String, format: ModelFormat, stats: MeshStats, budget: Int, whole: FloatArray?, again: (TriangleSink) -> Unit): MeshLoad {
+    /**
+     * Mesh utuh bila [whole] ada (warna mentah [wholeMaterials]); selain itu disederhanakan dari segitiga yang dikirim
+     * ulang oleh [again]. Warna mentah dijadikan palet lewat [table].
+     */
+    private fun finish(
+        name: String,
+        format: ModelFormat,
+        stats: MeshStats,
+        budget: Int,
+        whole: FloatArray?,
+        wholeMaterials: IntArray?,
+        table: MaterialTable,
+        filamentColors: List<Int>,
+        again: (TriangleSink) -> Unit,
+    ): MeshLoad {
         if (stats.count == 0L) throw MeshFormatException("Model tidak berisi segitiga.")
-        if (whole != null) return MeshLoad(Mesh(name, whole), format, stats.count, null)
-        val r = MeshSimplifier.simplify(stats, budget, emit = again)
+        if (whole != null) return MeshLoad(Mesh(name, whole, table.resolve(whole, wholeMaterials, filamentColors)), format, stats.count, null)
+        val r = MeshSimplifier.simplify(stats, budget, materials = table.size > 1, emit = again)
         if (r.tris.isEmpty()) throw MeshFormatException("Model menjadi kosong setelah disederhanakan.")
-        return MeshLoad(Mesh(name, r.tris), format, stats.count, r.maxDeviation, r.meanError)
+        val colors = table.resolve(r.tris, r.materials, filamentColors)
+        return MeshLoad(Mesh(name, r.tris, colors), format, stats.count, r.maxDeviation, r.meanError)
     }
 
     private fun counting(src: Source, phase: LoadPhase, progress: (LoadPhase, Float) -> Unit): InputStream =
@@ -158,24 +188,52 @@ object MeshReader {
 
     // ---------- STL ----------
 
-    private fun readBinaryStl(input: InputStream, count: Long, sink: TriangleSink) {
-        readFully(input, ByteArray(84), 84)
+    /**
+     * STL biner. Warna per segitiga di 2 byte atribut, dua konvensi: Materialise (header berisi "COLOR=" + warna
+     * bawaan RGBA; bit 15 = 0 berarti segitiga berwarna sendiri, merah di bit 0–4) dan VisCAM/SolidView (bit 15 = 1
+     * berarti berwarna, biru di bit 0–4). Komponen 5 bit dilebarkan ke 8 bit.
+     */
+    private fun readBinaryStl(input: InputStream, count: Long, table: MaterialTable, sink: TriangleSink) {
+        val header = ByteArray(84)
+        readFully(input, header, 84)
+        val text = String(header, 0, 80, Charsets.ISO_8859_1)
+        val at = text.indexOf("COLOR=")
+        val materialise = at >= 0 && at + 10 <= 80
+        val baseKey = if (materialise) {
+            val r = header[at + 6].toInt() and 0xFF; val g = header[at + 7].toInt() and 0xFF; val b = header[at + 8].toInt() and 0xFF
+            table.color((r shl 16) or (g shl 8) or b)
+        } else 0
         val per = 4096
         val chunk = ByteArray(50 * per)
         val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
         val t = FloatArray(9)
         var left = count
+        var lastAttr = -1
+        var lastKey = 0
         while (left > 0) {
             val k = min(per.toLong(), left).toInt()
             readFully(input, chunk, k * 50)
             for (i in 0 until k) {
                 val p = i * 50 + 12 // lewati normal; arah dihitung dari urutan titik
                 for (j in 0..8) t[j] = bb.getFloat(p + j * 4)
-                sink.add(t)
+                val attr = bb.getShort(p + 36).toInt() and 0xFFFF
+                val key = if (attr == lastAttr) lastKey else {
+                    val valid = if (materialise) attr and 0x8000 == 0 else attr and 0x8000 != 0
+                    val k5 = if (!valid) -1 else if (materialise) {
+                        (x5(attr) shl 16) or (x5(attr shr 5) shl 8) or x5(attr shr 10)
+                    } else {
+                        (x5(attr shr 10) shl 16) or (x5(attr shr 5) shl 8) or x5(attr)
+                    }
+                    (if (k5 < 0) baseKey else table.color(k5)).also { lastAttr = attr; lastKey = it }
+                }
+                sink.add(t, key)
             }
             left -= k
         }
     }
+
+    /** Komponen warna 5 bit → 8 bit. */
+    private fun x5(v: Int): Int = (v and 31).let { (it shl 3) or (it shr 2) }
 
     private fun readAsciiStl(input: InputStream, sink: TriangleSink) {
         val tokens = Tokens(input)
@@ -188,7 +246,7 @@ object MeshReader {
                 t[k * 3 + j] = tokens.number().toFloat()
             }
             if (++k == 3) {
-                sink.add(t)
+                sink.add(t, 0)
                 k = 0
             }
         }
@@ -197,16 +255,36 @@ object MeshReader {
 
     // ---------- OBJ ----------
 
-    private fun readObj(input: InputStream, sink: TriangleSink) {
+    /**
+     * OBJ. Warna: material "usemtl" (warna Kd dari file MTL "mtllib" bila tersedia lewat [resource]), atau warna
+     * vertex "v x y z r g b" bila tidak ada usemtl (rata-rata tiga titik, dibulatkan ke 4 bit per komponen).
+     */
+    private fun readObj(input: InputStream, table: MaterialTable, resource: (String) -> InputStream?, sink: TriangleSink) {
         val lines = Lines(input)
         val verts = FloatChunks()
+        var vcolors: IntList? = null
         var face = IntArray(16)
         val t = FloatArray(9)
+        val mtl = HashMap<String, Int>()
+        var material = 0
+        var usesMaterials = false
         while (lines.next()) {
             val b = lines.line
             val n = lines.len
             var i = 0
             while (i < n && isBlank(b[i])) i++
+            if (startsWord(b, i, n, "usemtl")) {
+                val name = String(b, i + 6, n - i - 6, Charsets.UTF_8).trim()
+                usesMaterials = true
+                material = if (name.isEmpty()) 0 else table.named(name, mtl[name])
+                continue
+            }
+            if (startsWord(b, i, n, "mtllib")) {
+                String(b, i + 6, n - i - 6, Charsets.UTF_8).trim().split(WS).filter { it.isNotEmpty() }.forEach { f ->
+                    runCatching { resource(f)?.use { readMtl(it, mtl) } }
+                }
+                continue
+            }
             if (i + 1 >= n || !isBlank(b[i + 1])) continue
             when (b[i]) {
                 'v'.code.toByte() -> {
@@ -217,6 +295,25 @@ object MeshReader {
                         while (i < n && !isBlank(b[i])) i++
                         if (s == i) throw MeshFormatException("Baris v OBJ tidak valid: ${lines.text()}")
                         verts.add(Numbers.parse(b, s, i).toFloat())
+                    }
+                    // Warna vertex (ekstensi umum: tiga angka sesudah posisi, 0..1 atau 0..255).
+                    val rgb = DoubleArray(3)
+                    var got = 0
+                    while (got < 3) {
+                        while (i < n && isBlank(b[i])) i++
+                        if (i >= n) break
+                        val s = i
+                        while (i < n && !isBlank(b[i])) i++
+                        rgb[got++] = try { Numbers.parse(b, s, i) } catch (_: MeshFormatException) { break }
+                    }
+                    val index = verts.size / 3 - 1
+                    if (got == 3) {
+                        val list = vcolors ?: IntList(max(1024, index + 1)).also { l -> repeat(index) { l.add(-1) }; vcolors = l }
+                        val scale = if (rgb.any { it > 1.0 }) 1.0 else 255.0
+                        val c = IntArray(3) { (rgb[it] * scale).toInt().coerceIn(0, 255) }
+                        list.add((c[0] shl 16) or (c[1] shl 8) or c[2])
+                    } else {
+                        vcolors?.add(-1)
                     }
                 }
                 'f'.code.toByte() -> {
@@ -236,9 +333,52 @@ object MeshReader {
                         if (m == face.size) face = face.copyOf(m * 2)
                         face[m++] = r
                     }
+                    val vc = vcolors
                     for (k in 1 until m - 1) {
                         put(verts, face[0], t, 0); put(verts, face[k], t, 3); put(verts, face[k + 1], t, 6)
-                        sink.add(t)
+                        val key = if (!usesMaterials && vc != null) vertexColorKey(table, vc, face[0], face[k], face[k + 1]) else material
+                        sink.add(t, key)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startsWord(b: ByteArray, i: Int, n: Int, w: String): Boolean {
+        if (i + w.length >= n || !isBlank(b[i + w.length])) return false
+        for (k in w.indices) if (b[i + k] != w[k].code.toByte()) return false
+        return true
+    }
+
+    /** Rata-rata warna tiga vertex, dibulatkan ke 4 bit per komponen (warna gradasi tidak membuat ribuan kunci). */
+    private fun vertexColorKey(table: MaterialTable, vc: IntList, a: Int, b: Int, c: Int): Int {
+        var r = 0; var g = 0; var bl = 0; var k = 0
+        for (v in intArrayOf(a, b, c)) {
+            if (v >= vc.size) continue
+            val col = vc[v]
+            if (col < 0) continue
+            r += (col shr 16) and 0xFF; g += (col shr 8) and 0xFF; bl += col and 0xFF; k++
+        }
+        if (k == 0) return 0
+        fun q(x: Int) = ((x / k) shr 4).let { (it shl 4) or it }
+        return table.color((q(r) shl 16) or (q(g) shl 8) or q(bl))
+    }
+
+    /** MTL: "newmtl nama" lalu "Kd r g b" (0..1). */
+    private fun readMtl(input: InputStream, out: MutableMap<String, Int>) {
+        var current: String? = null
+        input.bufferedReader().useLines { seq ->
+            for (raw in seq.take(1_000_000)) {
+                val line = raw.trim()
+                when {
+                    line.startsWith("newmtl ") || line.startsWith("newmtl\t") -> current = line.substring(7).trim()
+                    line.startsWith("Kd ") || line.startsWith("Kd\t") -> {
+                        val name = current ?: continue
+                        val v = line.substring(3).trim().split(WS).mapNotNull { it.toDoubleOrNull() }
+                        if (v.size >= 3) {
+                            val c = IntArray(3) { (v[it].coerceIn(0.0, 1.0) * 255 + 0.5).toInt() }
+                            out[name] = (0xFF shl 24) or (c[0] shl 16) or (c[1] shl 8) or c[2]
+                        }
                     }
                 }
             }
@@ -262,15 +402,77 @@ object MeshReader {
         val components = ArrayList<Pair<String, DoubleArray>>()
         var verts: FloatChunks? = null
         var tris: IntList? = null
+        /** Warna mentah per segitiga (−1 = warna bawaan salinan); null bila tidak ada segitiga berwarna sendiri. */
+        var mats: IntList? = null
+        /** Properti bawaan objek (pid/pindex) sebagai kunci warna, 0 = tidak ada. */
+        var propKey = 0
+        var pid: String? = null
+        var pindex: String? = null
     }
+
+    /** Satu salinan objek bersegitiga: transform dunia dan warna bawaannya (filamen objek/part atau properti objek). */
+    private class Inst(val m: DoubleArray, val material: Int)
+
+    /**
+     * Pengaturan proyek di arsip 3MF yang menentukan warna: filamen per objek & part (Creality Print / Orca / Bambu:
+     * Metadata/model_settings.config), filamen per volume (PrusaSlicer: Metadata/Slic3r_PE_model.config, rentang
+     * indeks segitiga), dan warna filamen (project_settings.config / Slic3r_PE.config).
+     */
+    private class Meta3mf {
+        val objectExtruder = HashMap<String, Int>()
+        val partExtruder = HashMap<String, Int>()
+        val volumes = HashMap<String, MutableList<IntArray>>()
+        var filamentColors: List<Int> = emptyList()
+        val hasExtruders get() = objectExtruder.isNotEmpty() || partExtruder.isNotEmpty() || volumes.isNotEmpty()
+    }
+
+    /** Penentu warna segitiga 3MF yang sama untuk lintasan pertama dan kedua. */
+    private class Colorer(val table: MaterialTable, val meta: Meta3mf) {
+        /** Grup properti (basematerials / colorgroup) → kunci warna per indeks. */
+        val groups = HashMap<String, IntArray>()
+
+        fun group(path: String, pid: String?, index: String?): Int? {
+            val g = groups[key(path, pid ?: return null)] ?: return null
+            return g.getOrNull(index?.toIntOrNull() ?: 0)
+        }
+
+        /** Kunci warna segitiga sendiri, −1 = pakai warna bawaan salinan objek. */
+        fun triangle(attrs: Attributes, path: String, o: Obj3mf?, objectId: String, index: Int): Int {
+            var paint: String? = null
+            var pid: String? = null
+            var p1: String? = null
+            if (attrs.length > 3) {
+                for (i in 0 until attrs.length) {
+                    when (attrs.getQName(i).substringAfter(':')) {
+                        "paint_color", "mmu_segmentation" -> paint = attrs.getValue(i)
+                        "pid" -> pid = attrs.getValue(i)
+                        "p1" -> p1 = attrs.getValue(i)
+                    }
+                }
+            }
+            if (paint != null) {
+                val state = PaintCode.majority(paint)
+                if (state > 0) return table.extruder(state)
+            }
+            if (pid != null || p1 != null) group(path, pid ?: o?.pid, p1 ?: o?.pindex)?.let { return it }
+            if (isRoot(path)) meta.volumes[objectId]?.firstOrNull { index in it[0]..it[1] }?.let { return table.extruder(it[2]) }
+            return -1
+        }
+    }
+
+    private fun isRoot(path: String) = path.equals("/3D/3dmodel.model", ignoreCase = true)
 
     /**
      * 3MF: model utama (3D/3dmodel.model) bisa merujuk objek di file .model lain lewat atribut p:path (format proyek
      * Creality Print/Orca/Bambu). Lintasan pertama membaca struktur (objek, komponen, item, unit) dan, selama masih
      * dalam anggaran, titik & segitiganya. Model yang lebih detail dibaca lagi per objek sambil disederhanakan, jadi
-     * yang ditahan di memori hanya titik satu objek.
+     * yang ditahan di memori hanya titik satu objek. Warna per segitiga: cat MMU, material/warna 3MF inti,
+     * atau filamen objek/part/volume dari pengaturan proyek.
      */
     private fun read3mf(src: Source, name: String, budget: Int, progress: (LoadPhase, Float) -> Unit): MeshLoad {
+        val meta = readMeta(src)
+        val table = MaterialTable()
+        val colorer = Colorer(table, meta)
         val objects = LinkedHashMap<String, Obj3mf>()
         val itemsByPath = HashMap<String, MutableList<Pair<String, DoubleArray>>>()
         val unitByPath = HashMap<String, Double>()
@@ -279,23 +481,42 @@ object MeshReader {
         var stored = 0L
         fun drop() {
             keep = false
-            objects.values.forEach { it.verts = null; it.tris = null }
+            objects.values.forEach { it.verts = null; it.tris = null; it.mats = null }
         }
         forEachModel(src, LoadPhase.READ, progress) { path ->
             paths += path
             object : DefaultHandler() {
                 var cur: Obj3mf? = null
+                var curId = ""
                 var verts: FloatChunks? = null
                 var tris: IntList? = null
+                var mats: IntList? = null
+                var index = 0
+                var group: IntList? = null
+                var groupId: String? = null
                 val t = FloatArray(9)
 
                 override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
                     when (qName.substringAfter(':')) {
                         "model" -> unitByPath[path] = unitToMm(attrs.getValue("unit"))
+                        "basematerials", "colorgroup" -> {
+                            groupId = attrs.getValue("id")
+                            group = IntList(16)
+                        }
+                        "base" -> group?.add(MeshColors.parseHex(attrs.getValue("displaycolor"))?.let { table.color(it, attrs.getValue("name")) } ?: 0)
+                        "color" -> group?.add(MeshColors.parseHex(attrs.getValue("color"))?.let { table.color(it) } ?: 0)
                         "object" -> {
-                            cur = Obj3mf().also { objects[key(path, attrs.getValue("id") ?: "")] = it }
+                            curId = attrs.getValue("id") ?: ""
+                            cur = Obj3mf().also { o ->
+                                objects[key(path, curId)] = o
+                                o.pid = attrs.getValue("pid")
+                                o.pindex = attrs.getValue("pindex")
+                                o.propKey = colorer.group(path, o.pid, o.pindex) ?: 0
+                            }
                             verts = FloatChunks()
                             tris = if (keep) IntList(1024) else null
+                            mats = null
+                            index = 0
                         }
                         "vertex" -> {
                             val o = cur ?: return
@@ -310,13 +531,17 @@ object MeshReader {
                             val v = verts!!
                             val a = attrs.int("v1"); val b = attrs.int("v2"); val c = attrs.int("v3")
                             vertexAt(v, a, t, 0); vertexAt(v, b, t, 3); vertexAt(v, c, t, 6)
+                            val mat = colorer.triangle(attrs, path, o, curId, index++)
                             o.area += MeshStats.triangleArea(t)
                             o.triangles++
                             tris?.let { list ->
                                 list.add(a); list.add(b); list.add(c)
+                                if (mat >= 0 && mats == null) mats = IntList(max(1024, list.size / 3)).also { m -> repeat(list.size / 3 - 1) { m.add(-1) } }
+                                mats?.add(mat)
                                 if (++stored > budget) {
                                     drop()
                                     tris = null
+                                    mats = null
                                 }
                             }
                         }
@@ -326,43 +551,60 @@ object MeshReader {
                 }
 
                 override fun endElement(uri: String?, localName: String?, qName: String) {
-                    if (qName.substringAfter(':') != "object") return
-                    cur?.let { o ->
-                        if (keep && tris != null) {
-                            o.verts = verts
-                            o.tris = tris
+                    when (qName.substringAfter(':')) {
+                        "basematerials", "colorgroup" -> {
+                            val g = group
+                            if (g != null && groupId != null) colorer.groups[key(path, groupId!!)] = g.toArray()
+                            group = null
+                            groupId = null
+                        }
+                        "object" -> {
+                            cur?.let { o ->
+                                if (keep && tris != null) {
+                                    o.verts = verts
+                                    o.tris = tris
+                                    o.mats = mats
+                                }
+                            }
+                            cur = null; verts = null; tris = null; mats = null
                         }
                     }
-                    cur = null; verts = null; tris = null
                 }
             }
         }
-        val rootPath = paths.firstOrNull { it.equals("/3D/3dmodel.model", ignoreCase = true) }
+        val rootPath = paths.firstOrNull { isRoot(it) }
             ?: paths.firstOrNull { it.contains("3dmodel", ignoreCase = true) }
             ?: paths.firstOrNull()
             ?: throw MeshFormatException("File 3MF tidak berisi 3D/3dmodel.model.")
         val unitScale = unitByPath[rootPath] ?: 1.0
         val items = itemsByPath[rootPath].orEmpty()
-        // Setiap objek bersegitiga beserta semua transform dunianya (item × komponen bersarang × satuan).
-        val instances = LinkedHashMap<String, MutableList<DoubleArray>>()
+        // Setiap objek bersegitiga beserta semua transform dunianya (item × komponen bersarang × satuan) dan warna bawaannya.
+        val instances = LinkedHashMap<String, MutableList<Inst>>()
         var instanceCount = 0
-        fun expand(id: String, m: DoubleArray, depth: Int) {
+        fun expand(id: String, m: DoubleArray, depth: Int, root: String) {
             if (depth > 16) throw MeshFormatException("Komponen 3MF bersarang terlalu dalam.")
             val o = objects[id] ?: throw MeshFormatException("3MF menunjuk objek ${id.substringAfter('#')} yang tidak ada.")
             if (o.triangles > 0) {
                 if (++instanceCount > MAX_3MF_INSTANCES) throw MeshFormatException("3MF berisi terlalu banyak salinan objek.")
-                instances.getOrPut(id) { mutableListOf() } += m
+                val objectId = root.substringAfter('#')
+                val ext = meta.partExtruder["$objectId/${id.substringAfter('#')}"] ?: meta.objectExtruder[objectId]
+                    ?: if (meta.hasExtruders) 1 else null
+                val material = when {
+                    ext != null && ext > 0 -> table.extruder(ext)
+                    else -> o.propKey
+                }
+                instances.getOrPut(id) { mutableListOf() } += Inst(m, material)
             }
-            o.components.forEach { (cid, cm) -> expand(cid, multiply(m, cm), depth + 1) }
+            o.components.forEach { (cid, cm) -> expand(cid, multiply(m, cm), depth + 1, root) }
         }
         val roots = items.ifEmpty { objects.keys.filter { it.startsWith("$rootPath#") }.map { it to IDENTITY } }
         val unit = doubleArrayOf(unitScale, 0.0, 0.0, 0.0, unitScale, 0.0, 0.0, 0.0, unitScale, 0.0, 0.0, 0.0)
-        roots.forEach { (id, m) -> expand(id, multiply(unit, m), 0) }
+        roots.forEach { (id, m) -> expand(id, multiply(unit, m), 0, id) }
 
         val stats = MeshStats()
         for ((id, list) in instances) {
             val o = objects.getValue(id)
-            for (m in list) stats.include(transformedBounds(o, m), o.triangles, o.area * areaScale(m))
+            for (inst in list) stats.include(transformedBounds(o, inst.m), o.triangles, o.area * areaScale(inst.m))
         }
         val t = FloatArray(9)
         val fromMemory: (TriangleSink) -> Unit = { sink ->
@@ -370,47 +612,56 @@ object MeshReader {
                 val o = objects.getValue(id)
                 val v = o.verts!!
                 val tr = o.tris!!
+                val mats = o.mats
                 var k = 0
                 while (k < tr.size) {
-                    for (m in list) {
-                        for (j in 0..2) transformVertex(v, tr[k + j], m, t, j * 3)
-                        sink.add(t)
+                    val own = mats?.get(k / 3) ?: -1
+                    for (inst in list) {
+                        for (j in 0..2) transformVertex(v, tr[k + j], inst.m, t, j * 3)
+                        sink.add(t, if (own >= 0) own else inst.material)
                     }
                     k += 3
                 }
             }
         }
         val inMemory = keep && instances.keys.all { objects.getValue(it).tris != null }
-        val again: (TriangleSink) -> Unit = if (inMemory) fromMemory else { sink -> stream3mf(src, instances, sink, progress) }
+        val again: (TriangleSink) -> Unit = if (inMemory) fromMemory else { sink -> stream3mf(src, instances, colorer, sink, progress) }
         if (stats.count <= budget) {
             val col = Collector(budget, stats.count)
             again(col)
-            return finish(name, ModelFormat.THREE_MF, col.stats, budget, col.toArray()) { }
+            return finish(name, ModelFormat.THREE_MF, col.stats, budget, col.toArray(), col.materials(), table, meta.filamentColors) { }
         }
-        return finish(name, ModelFormat.THREE_MF, stats, budget, null, again)
+        return finish(name, ModelFormat.THREE_MF, stats, budget, null, null, table, meta.filamentColors, again)
     }
 
     /** Lintasan kedua 3MF: titik satu objek ditahan, setiap segitiganya dikirim untuk setiap salinan objek itu. */
-    private fun stream3mf(src: Source, instances: Map<String, List<DoubleArray>>, sink: TriangleSink, progress: (LoadPhase, Float) -> Unit) {
+    private fun stream3mf(src: Source, instances: Map<String, List<Inst>>, colorer: Colorer, sink: TriangleSink, progress: (LoadPhase, Float) -> Unit) {
         forEachModel(src, LoadPhase.SIMPLIFY, progress) { path ->
             object : DefaultHandler() {
-                var list: List<DoubleArray>? = null
+                var list: List<Inst>? = null
                 var verts: FloatChunks? = null
+                var obj: Obj3mf? = null
+                var objId = ""
+                var index = 0
                 val t = FloatArray(9)
 
                 override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
                     when (qName.substringAfter(':')) {
                         "object" -> {
-                            list = instances[key(path, attrs.getValue("id") ?: "")]
+                            objId = attrs.getValue("id") ?: ""
+                            list = instances[key(path, objId)]
                             verts = if (list != null) FloatChunks() else null
+                            obj = Obj3mf().also { it.pid = attrs.getValue("pid"); it.pindex = attrs.getValue("pindex") }
+                            index = 0
                         }
                         "vertex" -> verts?.let { v -> v.add(attrs.num("x")); v.add(attrs.num("y")); v.add(attrs.num("z")) }
                         "triangle" -> {
                             val v = verts ?: return
                             val a = attrs.int("v1"); val b = attrs.int("v2"); val c = attrs.int("v3")
-                            for (m in list!!) {
-                                transformVertex(v, a, m, t, 0); transformVertex(v, b, m, t, 3); transformVertex(v, c, m, t, 6)
-                                sink.add(t)
+                            val own = colorer.triangle(attrs, path, obj, objId, index++)
+                            for (inst in list!!) {
+                                transformVertex(v, a, inst.m, t, 0); transformVertex(v, b, inst.m, t, 3); transformVertex(v, c, inst.m, t, 6)
+                                sink.add(t, if (own >= 0) own else inst.material)
                             }
                         }
                     }
@@ -420,9 +671,151 @@ object MeshReader {
                     if (qName.substringAfter(':') == "object") {
                         list = null
                         verts = null
+                        obj = null
                     }
                 }
             }
+        }
+    }
+
+    /** Baca pengaturan proyek (kecil) sebelum model; file yang rusak/tidak dikenal diabaikan (warna saja yang hilang). */
+    private fun readMeta(src: Source): Meta3mf {
+        val meta = Meta3mf()
+        fun handle(entry: String, input: InputStream) {
+            val text = String(readBounded(input, MAX_META_BYTES), Charsets.UTF_8)
+            when (entry.lowercase().trimStart('/')) {
+                "metadata/model_settings.config" -> parseXml(text, modelSettingsHandler(meta))
+                "metadata/slic3r_pe_model.config" -> parseXml(text, prusaModelHandler(meta))
+                "metadata/project_settings.config" -> jsonColors(text).takeIf { it.isNotEmpty() }?.let { meta.filamentColors = it }
+                "metadata/slic3r_pe.config" -> if (meta.filamentColors.isEmpty()) meta.filamentColors = prusaColors(text)
+            }
+        }
+        fun wanted(name: String) = name.lowercase().trimStart('/') in META_FILES
+        try {
+            val file = src.file
+            if (file != null) {
+                ZipFile(file).use { zip ->
+                    for (e in zip.entries().toList()) if (!e.isDirectory && wanted(e.name)) runCatching { zip.getInputStream(e).use { handle(e.name, it) } }
+                }
+            } else {
+                ZipInputStream(src.open()).use { zip ->
+                    while (true) {
+                        val e = zip.nextEntry ?: break
+                        if (!e.isDirectory && wanted(e.name)) runCatching { handle(e.name, zip) }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Arsip rusak dilaporkan oleh pembacaan model sesudah ini.
+        }
+        return meta
+    }
+
+    private val META_FILES = setOf(
+        "metadata/model_settings.config", "metadata/slic3r_pe_model.config",
+        "metadata/project_settings.config", "metadata/slic3r_pe.config",
+    )
+    private const val MAX_META_BYTES = 16 shl 20
+
+    private fun readBounded(input: InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1 shl 16)
+        while (out.size() < max) {
+            val n = input.read(buf, 0, min(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun parseXml(text: String, handler: DefaultHandler) {
+        val factory = SAXParserFactory.newInstance()
+        factory.isNamespaceAware = false
+        runCatching { factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        factory.newSAXParser().parse(org.xml.sax.InputSource(java.io.StringReader(text)), handler)
+    }
+
+    /** model_settings.config: <object id> berisi metadata extruder dan <part id> (= objek komponen) dengan extruder-nya. */
+    private fun modelSettingsHandler(meta: Meta3mf) = object : DefaultHandler() {
+        var obj: String? = null
+        var part: String? = null
+        var plate = 0
+
+        override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
+            when (qName.substringAfter(':')) {
+                "plate" -> plate++
+                "object" -> if (plate == 0) obj = attrs.getValue("id")
+                "part" -> if (plate == 0 && obj != null) part = attrs.getValue("id")
+                "metadata" -> {
+                    if (plate > 0 || attrs.getValue("key") != "extruder") return
+                    val n = attrs.getValue("value")?.trim()?.toIntOrNull() ?: return
+                    val o = obj ?: return
+                    val p = part
+                    if (p != null) meta.partExtruder["$o/$p"] = n else meta.objectExtruder[o] = n
+                }
+            }
+        }
+
+        override fun endElement(uri: String?, localName: String?, qName: String) {
+            when (qName.substringAfter(':')) {
+                "plate" -> plate--
+                "part" -> part = null
+                "object" -> { obj = null; part = null }
+            }
+        }
+    }
+
+    /** Slic3r_PE_model.config: <object id> dengan <volume firstid lastid> (indeks segitiga) dan metadata extruder. */
+    private fun prusaModelHandler(meta: Meta3mf) = object : DefaultHandler() {
+        var obj: String? = null
+        var volume: IntArray? = null
+
+        override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
+            when (qName.substringAfter(':')) {
+                "object" -> obj = attrs.getValue("id")
+                "volume" -> {
+                    val first = attrs.getValue("firstid")?.toIntOrNull() ?: return
+                    val last = attrs.getValue("lastid")?.toIntOrNull() ?: return
+                    volume = intArrayOf(first, last, 0)
+                }
+                "metadata" -> {
+                    if (attrs.getValue("key") != "extruder") return
+                    val n = attrs.getValue("value")?.trim()?.toIntOrNull() ?: return
+                    val v = volume
+                    if (v != null) v[2] = n else obj?.let { meta.objectExtruder[it] = n }
+                }
+            }
+        }
+
+        override fun endElement(uri: String?, localName: String?, qName: String) {
+            when (qName.substringAfter(':')) {
+                "volume" -> {
+                    val v = volume
+                    val o = obj
+                    if (v != null && o != null && v[2] > 0) meta.volumes.getOrPut(o) { mutableListOf() } += v
+                    volume = null
+                }
+                "object" -> obj = null
+            }
+        }
+    }
+
+    /** "filament_colour": ["#RRGGBB", …] dari project_settings.config (JSON). */
+    private fun jsonColors(text: String): List<Int> {
+        val m = Regex("\"filament_colou?r\"\\s*:\\s*\\[([^\\]]*)]").find(text) ?: return emptyList()
+        return Regex("\"([^\"]*)\"").findAll(m.groupValues[1]).map { MeshColors.parseHex(it.groupValues[1]) ?: MaterialTable.BASE_COLOR }.toList()
+    }
+
+    /** "; extruder_colour = #..;#.." (dipakai bila diisi) atau "; filament_colour = …" dari Slic3r_PE.config. */
+    private fun prusaColors(text: String): List<Int> {
+        fun list(key: String): List<String> = Regex("^;\\s*$key\\s*=\\s*(.*)$", RegexOption.MULTILINE).find(text)
+            ?.groupValues?.get(1)?.split(';')?.map { it.trim().trim('"') }.orEmpty()
+        val ext = list("extruder_colour")
+        val fil = list("filament_colour")
+        return List(max(ext.size, fil.size)) { i ->
+            MeshColors.parseHex(ext.getOrNull(i)) ?: MeshColors.parseHex(fil.getOrNull(i)) ?: MeshColors.DEFAULTS[i % MeshColors.DEFAULTS.size]
         }
     }
 
@@ -600,13 +993,23 @@ internal class Collector(private val budget: Int, expected: Long) : TriangleSink
 
     val complete: Boolean get() = stats.count in 1..budget.toLong()
 
-    override fun add(t: FloatArray) {
-        stats.add(t)
+    /** Warna mentah per segitiga; dibuat saat warna pertama muncul (model satu warna tidak memakai memori ini). */
+    private var materials: IntList? = null
+
+    fun materials(): IntArray? = if (complete) materials?.toArray() else null
+
+    override fun add(t: FloatArray, material: Int) {
+        stats.add(t, material)
         if (stats.count > budget) {
             exact = null
             chunks = null
+            materials = null
             return
         }
+        if (material != 0 && materials == null) {
+            materials = IntList(max(1024, min(budget, if (exact != null) exact!!.size / 9 else 1024))).also { m -> repeat((stats.count - 1).toInt()) { m.add(0) } }
+        }
+        materials?.add(material)
         val e = exact
         if (e != null && filled + 9 <= e.size) {
             System.arraycopy(t, 0, e, filled, 9)

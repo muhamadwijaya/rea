@@ -1,6 +1,7 @@
 package com.filatune.k2.backend.history
 
 import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshReader
 import com.filatune.k2.backend.slicer.SliceParams
 import java.io.File
@@ -68,7 +69,7 @@ class SlicerSession(private val dir: File) {
         null
     }
 
-    fun readMesh(m: ModelRef): Mesh = MeshReader.read(File(dir, m.file), "${m.meshName}.stl").mesh
+    fun readMesh(m: ModelRef): Mesh = File(dir, m.file).let { f -> MeshColors.attach(MeshReader.read(f, "${m.meshName}.stl").mesh, f) }
 
     /** Tulis [mesh] ke file model baru. File lama dihapus oleh [write] berikutnya yang tidak lagi menunjuknya. */
     fun writeMesh(mesh: Mesh, source: String, sourceTriangles: Long = 0, deviation: Double? = null, meanError: Double? = null): ModelRef {
@@ -76,8 +77,13 @@ class SlicerSession(private val dir: File) {
         val name = "model-${System.currentTimeMillis()}-${counter++}.stl"
         val tmp = File(dir, "$name.tmp")
         try {
+            // Warna ditulis dulu: file model yang sudah ada selalu punya warnanya.
+            MeshColors.writeSidecar(mesh, File(dir, name))
             PrintHistory.writeStl(mesh, tmp)
             if (!tmp.renameTo(File(dir, name))) throw IOException("Gagal menyimpan model sesi.")
+        } catch (e: Exception) {
+            MeshColors.sidecar(File(dir, name)).delete()
+            throw e
         } finally {
             tmp.delete()
         }
@@ -105,13 +111,15 @@ class SlicerSession(private val dir: File) {
             tmp.delete()
             throw IOException("Gagal menyimpan sesi slicer.")
         }
-        dir.listFiles()?.forEach { if (isModelFile(it.name) && it.name != model?.file) it.delete() }
+        dir.listFiles()?.forEach { if (isModelFile(it.name) && it.name != model?.file && it.name != model?.file?.plus(COLORS)) it.delete() }
     }
 
-    private fun isModelFile(name: String) = name.startsWith("model-") && name.endsWith(".stl") && '/' !in name
+    /** File model sesi atau file warna pendampingnya. */
+    private fun isModelFile(name: String) = name.startsWith("model-") && (name.endsWith(".stl") || name.endsWith(".stl$COLORS")) && '/' !in name
 
     companion object {
         const val FORMAT = 1
         const val STATE = "session.json"
+        private const val COLORS = ".colors"
     }
 }

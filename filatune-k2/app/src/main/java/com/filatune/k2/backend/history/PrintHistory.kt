@@ -8,6 +8,7 @@ import com.filatune.k2.backend.slicer.InterfacePattern
 import com.filatune.k2.backend.slicer.IroningPattern
 import com.filatune.k2.backend.slicer.IroningType
 import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshReader
 import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SliceParams
@@ -82,6 +83,7 @@ class PrintHistory(private val root: File) {
         if (!tmp.mkdirs()) throw IOException("Folder riwayat tidak bisa dibuat")
         try {
             writeStl(mesh, File(tmp, MODEL))
+            MeshColors.writeSidecar(mesh, File(tmp, MODEL))
             if (gcode != null && gcode.isFile) gcode.copyTo(File(tmp, GCODE), overwrite = true)
             if (thumbnailPng != null) File(tmp, THUMB).writeBytes(thumbnailPng)
             val json = JSONObject()
@@ -130,7 +132,7 @@ class PrintHistory(private val root: File) {
     }
 
     @Throws(IOException::class)
-    fun loadMesh(e: HistoryEntry): Mesh = MeshReader.read(e.modelFile, "${e.modelName}.stl").mesh
+    fun loadMesh(e: HistoryEntry): Mesh = MeshColors.attach(MeshReader.read(e.modelFile, "${e.modelName}.stl").mesh, e.modelFile)
 
     private fun read(dir: File): HistoryEntry? {
         val f = File(dir, ENTRY)
