@@ -865,6 +865,19 @@ private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifi
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
     }
     SimulationControls(vm, r, scene, compact = false)
+    MergeNote(scene.timeline)
+}
+
+/** G-code melebihi kapasitas memori: gerakan hampir segaris digabung untuk tampilan (tanpa batas jumlah gerakan). */
+@Composable
+fun MergeNote(tl: com.filatune.k2.backend.live.GcodeTimeline) {
+    if (tl.mergeTolerance <= 0f) return
+    Text(
+        "G-code besar (${count(tl.sourceMoves)} gerakan): untuk tampilan, gerakan yang hampir segaris digabung menjadi " +
+            "${count(tl.moveCount.toLong())} gerakan (simpangan ≤ ${fmtMm(tl.mergeTolerance.toDouble())} mm). File yang dikirim ke printer tidak berubah.",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
 }
 
 @Composable

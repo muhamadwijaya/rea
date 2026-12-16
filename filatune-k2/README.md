@@ -31,7 +31,7 @@ Kalibrasi pindah ke bagian bawah tab Printer; keamanan koneksi dan spesifikasi K
 Versi 1.8.1 membuka **model 3D sebesar apa pun** dari file, tab 3D Models, dan Desain 3D: file dibaca bertahap dari
 penyimpanan (tanpa batas 150 MB dan tanpa batas 1 juta segitiga), dan model yang lebih detail dari kapasitas memori
 ponsel **disederhanakan otomatis** saat dibaca dengan batas pergeseran permukaan yang ditampilkan.
-Versi 1.9.1 memperbaiki viewer 3D yang lambat di 1.9.0 (shader ditolak GPU sehingga jatuh ke renderer CPU) dan menjeda halaman web saat tabnya tidak dibuka. Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
+Versi 1.9.2 menghapus batas 2 juta gerakan di live print dan print preview: G-code sebesar apa pun bisa dibuka; bila melebihi memori ponsel, gerakan hampir segaris digabung khusus untuk tampilan (layer & posisi file tetap tepat, file yang dikirim ke printer tidak berubah). Versi 1.9.1 memperbaiki viewer 3D yang lambat di 1.9.0 (shader ditolak GPU sehingga jatuh ke renderer CPU) dan menjeda halaman web saat tabnya tidak dibuka. Versi 1.9.0 menambah **cetak multi-warna dengan CFS**: warna model (3MF Creality Print/Orca/Bambu/PrusaSlicer, OBJ+MTL,
 STL berwarna) dideteksi, tiap warna dipetakan ke slot CFS 1A–4D (disarankan dari warna filamen yang terbaca di CFS),
 warna yang diketuk **disorot di 3D**, lalu slicer membuat region per warna, ganti filamen K2, dan prime tower.
 Juga perbaikan aplikasi macet (ANR) di tab Desain 3D dan laporan diagnostik di Panduan.
@@ -206,8 +206,9 @@ bisa diputar 360°, dibuka layar penuh, dan kamera bisa mengikuti tinggi layer.
 
 Batasan: fps nyata bergantung GPU ponsel dan ukuran G-code (diuji hanya dengan GL tiruan & renderer
 perangkat lunak, bukan di ponsel); ketepatan posisi bergantung seberapa sering printer melapor; Z laporan
-Klipper ikut kompensasi bed mesh sehingga Z hanya dipakai sebagai petunjuk; G-code di atas 2 juta gerakan
-ditolak agar memori aman.
+Klipper ikut kompensasi bed mesh sehingga Z hanya dipakai sebagai petunjuk. Tidak ada batas jumlah gerakan:
+bila G-code melebihi anggaran memori ponsel, gerakan yang hampir segaris digabung khusus untuk tampilan
+(toleransi ditampilkan di pratinjau). Nomor layer dan posisi file tetap tepat; estimasi waktu jadi perkiraan.
 
 ## Struktur
 

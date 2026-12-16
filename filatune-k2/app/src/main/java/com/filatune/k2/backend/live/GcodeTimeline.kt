@@ -38,6 +38,13 @@ class GcodeTimeline internal constructor(
     val extrusionMoves: Int,
     /** Kotak jalur ekstrusi (mm). */
     val minX: Float, val minY: Float, val maxX: Float, val maxY: Float, val maxZ: Float,
+    /** Jumlah gerakan di file (sebelum penggabungan). */
+    val sourceMoves: Long = 0,
+    /**
+     * 0 = setiap gerakan file disimpan apa adanya. > 0 = file melebihi kapasitas memori, jadi gerakan berurutan
+     * yang hampir segaris (simpangan ≤ nilai ini, mm) digabung menjadi satu untuk tampilan & simulasi.
+     */
+    val mergeTolerance: Float = 0f,
 ) {
     val moveCount: Int get() = kinds.size
     val layerCount: Int get() = layerFirst.size
@@ -135,18 +142,35 @@ class GcodeTimeline internal constructor(
 
     companion object {
         const val TRAVEL: Byte = 15
-        /** Batas jumlah gerakan (±40 byte/gerakan di memori termasuk buffer GPU). */
-        const val MAX_MOVES = 2_000_000
         const val MAX_FILE_BYTES = Int.MAX_VALUE.toLong()
+        /** Puncak memori heap per gerakan saat membaca (array tumbuh, perencana waktu, salinan akhir). */
+        private const val PEAK_BYTES_PER_MOVE = 80
 
-        fun parse(file: File, progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): GcodeTimeline {
+        /**
+         * Gerakan yang disimpan di memori, dari ukuran heap (512 MB → ± 2,7 juta). Tidak ada batas jumlah gerakan
+         * file: di atas angka ini gerakan yang hampir segaris digabung (lihat [mergeTolerance]).
+         */
+        fun memoryBudget(): Int =
+            (Runtime.getRuntime().maxMemory() * 0.4 / PEAK_BYTES_PER_MOVE).toLong().coerceIn(500_000L, 12_000_000L).toInt()
+
+        fun parse(
+            file: File,
+            progress: (Float) -> Unit = {},
+            cancelled: () -> Boolean = { false },
+            budget: Int = memoryBudget(),
+        ): GcodeTimeline {
             if (!file.isFile) throw GcodeException("File G-code tidak ditemukan.")
             val size = file.length()
-            return file.inputStream().use { GcodeParser(size, progress, cancelled).run(it) }
+            return file.inputStream().use { GcodeParser(size, progress, cancelled, budget).run(it) }
         }
 
-        fun parse(input: InputStream, size: Long, progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): GcodeTimeline =
-            GcodeParser(size, progress, cancelled).run(input)
+        fun parse(
+            input: InputStream,
+            size: Long,
+            progress: (Float) -> Unit = {},
+            cancelled: () -> Boolean = { false },
+            budget: Int = memoryBudget(),
+        ): GcodeTimeline = GcodeParser(size, progress, cancelled, budget).run(input)
     }
 }
 
@@ -161,6 +185,11 @@ private class IntList(cap: Int) {
     var a = IntArray(cap); var size = 0
     fun add(v: Int) { if (size == a.size) a = a.copyOf(a.size * 2); a[size++] = v }
     fun trimmed() = a.copyOf(size)
+}
+
+private class ShortList(cap: Int) {
+    var a = ShortArray(cap); var size = 0
+    fun add(v: Short) { if (size == a.size) a = a.copyOf(a.size * 2); a[size++] = v }
 }
 
 private class ByteList(cap: Int) {
@@ -180,12 +209,20 @@ private class GcodeParser(
     private val fileSize: Long,
     private val progress: (Float) -> Unit,
     private val cancelled: () -> Boolean,
+    /** Gerakan maksimum di memori; bila tercapai, gerakan hampir segaris digabung dengan toleransi yang naik. */
+    private var budget: Int,
 ) {
     private val points = FloatList(3 * 4096)
     private val kinds = ByteList(4096)
     private val offsets = IntList(4096)
     private val feeds = FloatList(4096)   // mm/s; < 0 = durasi tetap (detik) untuk gerak diam
     private val accels = FloatList(4096)
+    /**
+     * Gerakan gabungan: arah (sudut XY ter-kuantisasi) sub-segmen asli pertama & terakhir, agar kecepatan di
+     * tikungan antar gerakan dihitung dari jalur asli, bukan dari tali busur. [NO_DIR] = pakai arah gerakan.
+     */
+    private val dirIn = ShortList(4096)
+    private val dirOut = ShortList(4096)
     private val layerFirst = IntList(256)
     private val layerZ = FloatList(256)
     private val zFirst = IntList(256)
@@ -209,6 +246,15 @@ private class GcodeParser(
     private var minX = Float.MAX_VALUE; private var minY = Float.MAX_VALUE
     private var maxX = -Float.MAX_VALUE; private var maxY = -Float.MAX_VALUE; private var maxZ = 0f
     private var lineOffset = 0
+
+    // Penggabungan gerakan (hanya bila file melebihi [budget]).
+    private var tol = 0f
+    private var sourceMoves = 0L
+    /** Gerakan terakhir boleh diperpanjang oleh gerakan berikutnya. */
+    private var runOpen = false
+    /** Titik sudut (x, y) yang sudah ditelan gerakan terakhir; semuanya harus tetap ≤ [tol] dari segmen gabungan. */
+    private val runPts = FloatArray(2 * MAX_RUN)
+    private var runCount = 0
 
     // nilai parameter baris yang sedang dibaca
     private val has = BooleanArray(26)
@@ -257,6 +303,8 @@ private class GcodeParser(
             fileSize = if (fileSize > 0) fileSize else pos,
             extrusionMoves = extrusions,
             minX = minX, minY = minY, maxX = maxX, maxY = maxY, maxZ = maxZ,
+            sourceMoves = sourceMoves,
+            mergeTolerance = tol,
         )
     }
 
@@ -388,6 +436,7 @@ private class GcodeParser(
         val dxy = (tx - x) * (tx - x) + (ty - y) * (ty - y)
         val extruding = de > 1e-6 && dxy > 1e-10
         val kind = if (extruding) feature else GcodeTimeline.TRAVEL
+        val px = x; val py = y
         addMove(tx, ty, tz, kind, feed * speedFactor)
         if (extruding) {
             extrusions++
@@ -395,7 +444,6 @@ private class GcodeParser(
                 layerZ.a[layerZ.size - 1] = tz
                 layerHasZ = true
             }
-            val px = points.a[points.size - 6]; val py = points.a[points.size - 5]
             minX = min(minX, min(px, tx)); maxX = max(maxX, max(px, tx))
             minY = min(minY, min(py, ty)); maxY = max(maxY, max(py, ty))
             maxZ = max(maxZ, tz)
@@ -403,9 +451,13 @@ private class GcodeParser(
     }
 
     private fun addMove(tx: Float, ty: Float, tz: Float, kind: Byte, feedOrFixed: Float) {
-        if (kinds.size >= GcodeTimeline.MAX_MOVES) {
-            throw GcodeException("G-code terlalu besar untuk tampilan live (lebih dari ${GcodeTimeline.MAX_MOVES / 1_000_000} juta gerakan).")
+        sourceMoves++
+        val newZLayer = kind != GcodeTimeline.TRAVEL && (zFirst.size == 0 || tz > zLayerZ.a[zLayerZ.size - 1] + 1e-3f)
+        if (tol > 0f && !pendingLayer && !newZLayer && extendLast(tx, ty, tz, kind, feedOrFixed)) {
+            x = tx; y = ty; z = tz
+            return
         }
+        if (kinds.size >= budget) shrink()
         val idx = kinds.size
         if (pendingLayer) {
             pendingLayer = false
@@ -414,7 +466,7 @@ private class GcodeParser(
             layerHasZ = !pendingZ.isNaN()
             pendingZ = Float.NaN
         }
-        if (kind != GcodeTimeline.TRAVEL && (zFirst.size == 0 || tz > zLayerZ.a[zLayerZ.size - 1] + 1e-3f)) {
+        if (newZLayer) {
             // Cadangan untuk file tanpa penanda layer: layer baru saat ekstrusi pertama di Z lebih tinggi.
             zFirst.add(idx)
             zLayerZ.add(tz)
@@ -424,7 +476,99 @@ private class GcodeParser(
         offsets.add(lineOffset)
         feeds.add(feedOrFixed)
         accels.add(accel)
+        dirIn.add(NO_DIR); dirOut.add(NO_DIR)
         x = tx; y = ty; z = tz
+        runOpen = feedOrFixed >= 0f
+        runCount = 0
+    }
+
+    /** Jarak titik (px, py) ke segmen (ax, ay)–(bx, by) ≤ [t]. */
+    private fun near(ax: Float, ay: Float, bx: Float, by: Float, px: Float, py: Float, t: Float): Boolean {
+        val dx = bx - ax; val dy = by - ay
+        val l2 = dx * dx + dy * dy
+        val u = if (l2 > 1e-12f) (((px - ax) * dx + (py - ay) * dy) / l2).coerceIn(0f, 1f) else 0f
+        val ex = ax + u * dx - px; val ey = ay + u * dy - py
+        return ex * ex + ey * ey <= t * t
+    }
+
+    /**
+     * Perpanjang gerakan terakhir sampai (tx, ty) bila jenis, kecepatan, akselerasi & Z sama dan semua sudut yang
+     * ditelan tetap ≤ [tol] dari segmen baru. Titik awal & akhir tetap tepat; waktu dihitung ulang oleh perencana.
+     */
+    private fun extendLast(tx: Float, ty: Float, tz: Float, kind: Byte, f: Float): Boolean {
+        val w = kinds.size - 1
+        if (!runOpen || w < 0 || f < 0f || runCount >= MAX_RUN) return false
+        if (kinds.a[w] != kind || feeds.a[w] != f || accels.a[w] != accel) return false
+        val p = points.a
+        val s = 3 * w
+        if (p[s + 2] != tz || p[s + 5] != tz) return false
+        val jx = p[s + 3]; val jy = p[s + 4]
+        if (!near(p[s], p[s + 1], tx, ty, jx, jy, tol)) return false
+        for (q in 0 until runCount) if (!near(p[s], p[s + 1], tx, ty, runPts[2 * q], runPts[2 * q + 1], tol)) return false
+        runPts[2 * runCount] = jx; runPts[2 * runCount + 1] = jy; runCount++
+        if (dirIn.a[w] == NO_DIR) dirIn.a[w] = dir(jx - p[s], jy - p[s + 1])
+        dirOut.a[w] = dir(tx - jx, ty - jy)
+        p[s + 3] = tx; p[s + 4] = ty
+        return true
+    }
+
+    private fun dir(dx: Float, dy: Float): Short = (atan2(dy, dx) * DIR_SCALE).toInt().coerceIn(-32767, 32767).toShort()
+
+    /**
+     * Memori penuh: gabungkan gerakan yang sudah tersimpan dengan toleransi yang dinaikkan (0,02 mm, lalu ×2)
+     * sampai tersisa ≤ separuh [budget]. Awal layer tidak pernah digabung sehingga nomor layer tetap tepat.
+     */
+    private fun shrink() {
+        while (kinds.size > budget / 2) {
+            tol = if (tol == 0f) FIRST_TOLERANCE else tol * 2f
+            compact(tol)
+            if (tol >= MAX_TOLERANCE) break
+        }
+        // Sangat jarang (jalur sangat rapat yang tidak segaris): izinkan tumbuh daripada menolak file.
+        if (kinds.size > budget * 3 / 4) budget = kinds.size * 2
+        runOpen = false
+        runCount = 0
+    }
+
+    private fun compact(t: Float) {
+        val n = kinds.size
+        val p = points.a
+        val k = kinds.a; val f = feeds.a; val ac = accels.a; val off = offsets.a
+        var li = 0; var zi = 0
+        var w = -1
+        var cnt = 0
+        for (i in 0 until n) {
+            val boundary = (li < layerFirst.size && layerFirst.a[li] == i) || (zi < zFirst.size && zFirst.a[zi] == i)
+            // Titik akhir asli gerakan i dibaca sebelum ada penulisan ke indeks ≥ i + 1.
+            val ex = p[3 * i + 3]; val ey = p[3 * i + 4]; val ez = p[3 * i + 5]
+            var merged = false
+            if (!boundary && w >= 0 && cnt < MAX_RUN && f[i] >= 0f && k[i] == k[w] && f[i] == f[w] && ac[i] == ac[w]) {
+                val s = 3 * w
+                val jx = p[s + 3]; val jy = p[s + 4]
+                if (p[s + 2] == ez && p[s + 5] == ez && near(p[s], p[s + 1], ex, ey, jx, jy, t) &&
+                    (0 until cnt).all { q -> near(p[s], p[s + 1], ex, ey, runPts[2 * q], runPts[2 * q + 1], t) }
+                ) {
+                    runPts[2 * cnt] = jx; runPts[2 * cnt + 1] = jy; cnt++
+                    if (dirIn.a[w] == NO_DIR) dirIn.a[w] = dir(jx - p[s], jy - p[s + 1])
+                    dirOut.a[w] = if (dirOut.a[i] != NO_DIR) dirOut.a[i] else dir(ex - jx, ey - jy)
+                    p[s + 3] = ex; p[s + 4] = ey
+                    merged = true
+                }
+            }
+            if (!merged) {
+                // Titik awal gerakan baru (indeks w) sudah berisi akhir gerakan sebelumnya = titik awal asli gerakan i.
+                w++
+                k[w] = k[i]; f[w] = f[i]; ac[w] = ac[i]; off[w] = off[i]
+                dirIn.a[w] = dirIn.a[i]; dirOut.a[w] = dirOut.a[i]
+                p[3 * w + 3] = ex; p[3 * w + 4] = ey; p[3 * w + 5] = ez
+                cnt = 0
+            }
+            while (li < layerFirst.size && layerFirst.a[li] == i) { layerFirst.a[li] = w; li++ }
+            while (zi < zFirst.size && zFirst.a[zi] == i) { zFirst.a[zi] = w; zi++ }
+        }
+        val m = w + 1
+        kinds.size = m; feeds.size = m; accels.size = m; offsets.size = m; dirIn.size = m; dirOut.size = m
+        points.size = 3 * (m + 1)
     }
 
     /** Busur G2/G3 (format I/J) dipecah menjadi segmen ≤ 1 mm. Format R digambar lurus. */
@@ -501,7 +645,10 @@ private class GcodeParser(
             val acc = max(accels.a[i], 100f)
             var s = 0f
             if (pLen > 0f) {
-                val ux = dx / d; val uy = dy / d; val uz = dz / d
+                val din = dirIn.a[i]
+                val ux = if (din == NO_DIR) dx / d else cos(din / DIR_SCALE)
+                val uy = if (din == NO_DIR) dy / d else sin(din / DIR_SCALE)
+                val uz = if (din == NO_DIR) dz / d else 0f
                 val cosT = -(pdx * ux + pdy * uy + pdz * uz)
                 if (cosT <= 0.999999f) {
                     val ct = max(cosT, -0.999999f)
@@ -515,7 +662,9 @@ private class GcodeParser(
                 }
             }
             startMax[i] = s
-            pdx = dx / d; pdy = dy / d; pdz = dz / d; pLen = d; pV2 = v2; pA = acc; pStart = s
+            val dout = dirOut.a[i]
+            if (dout == NO_DIR) { pdx = dx / d; pdy = dy / d; pdz = dz / d } else { pdx = cos(dout / DIR_SCALE); pdy = sin(dout / DIR_SCALE); pdz = 0f }
+            pLen = d; pV2 = v2; pA = acc; pStart = s
         }
         // Mundur: kecepatan akhir dibatasi kemampuan mengerem ke gerakan berikutnya.
         val endV2 = FloatArray(n)
@@ -638,6 +787,13 @@ private class GcodeParser(
     }
 
     companion object {
+        /** Sudut yang boleh ditelan satu gerakan gabungan. */
+        const val MAX_RUN = 64
+        const val FIRST_TOLERANCE = 0.02f
+        const val MAX_TOLERANCE = 5f
+        const val NO_DIR: Short = Short.MIN_VALUE
+        /** Sudut (rad) → short: ±π ≈ ±32767. */
+        const val DIR_SCALE = 10430f
         private const val DIGIT_0 = '0'.code.toByte()
         private const val DIGIT_9 = '9'.code.toByte()
         /** square_corner_velocity bawaan Klipper (mm/s). */
