@@ -85,6 +85,7 @@ object ViewerColors {
             Feature.SUPPORT -> 0xFF34D399
             Feature.SUPPORT_INTERFACE -> 0xFF059669
             Feature.IRONING -> 0xFFF9A8D4
+            Feature.PRIME_TOWER -> 0xFF94A3B8
         },
     )
 
@@ -177,11 +178,11 @@ uniform vec2 u_zRange;
 uniform float u_layerZ;
 uniform float u_ghost;
 uniform vec4 u_ghostColor;
-uniform vec3 u_colors[13];
+uniform vec3 u_colors[14];
 varying vec4 v_color;
 void main() {
     float kind = floor(a_meta / 4096.0 + 0.0001);
-    if (kind > 12.5) {
+    if (kind > 13.5) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         v_color = vec4(0.0);
         return;

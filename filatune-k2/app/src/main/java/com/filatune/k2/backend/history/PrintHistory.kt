@@ -218,6 +218,7 @@ class PrintHistory(private val root: File) {
             .put("scalePercent", p.scalePercent)
             .put("orientation", JSONObject().put("x", p.orientation.x).put("y", p.orientation.y).put("z", p.orientation.z))
             .apply { if (!p.calibration.isEmpty) put("calibration", p.calibration.toJson()) }
+            .apply { if (p.colorSlots.isNotEmpty()) put("colorSlots", org.json.JSONArray(p.colorSlots)) }
 
         private fun encode(s: SupportOptions): JSONObject = JSONObject()
             .put("type", s.type.name)
@@ -336,6 +337,7 @@ class PrintHistory(private val root: File) {
                 scalePercent = j.optDouble("scalePercent", 100.0),
                 orientation = Orientation(o.optDouble("x", 0.0), o.optDouble("y", 0.0), o.optDouble("z", 0.0)),
                 calibration = CalibrationValues.fromJson(j.optJSONObject("calibration")),
+                colorSlots = j.optJSONArray("colorSlots")?.let { a -> (0 until a.length()).map { a.optString(it, "") }.take(MeshColors.MAX_COLORS) } ?: emptyList(),
             )
         }
 

@@ -1,5 +1,8 @@
 package com.filatune.k2.ui.slicer
 
+import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.backend.printer.ColorMapping
+import com.filatune.k2.backend.printer.CfsInfo
 import com.filatune.k2.backend.slicer.LoadPhase
 import com.filatune.k2.backend.slicer.ModelArchive
 import com.filatune.k2.backend.slicer.ModelFormat
@@ -95,6 +98,13 @@ class LoadedModel(
     val meanError: Double? = null,
 ) {
     val simplified: Boolean get() = deviation != null
+
+    /** Bagian luas permukaan setiap warna model (0..1, urutan palet); null untuk model satu warna. */
+    val colorShares: DoubleArray? = mesh.colors?.let { c ->
+        val a = c.areas(mesh.tris)
+        val total = a.sum().takeIf { it > 0 } ?: 1.0
+        DoubleArray(a.size) { a[it] / total }
+    }
 }
 
 /** Tahap membuka model (ditampilkan di bawah tombol Buka file). */
@@ -209,6 +219,67 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     var model by mutableStateOf<LoadedModel?>(null)
         private set
+
+    /** Multi-warna: slot CFS per warna model (lihat [SliceParams.colorSlots]); kosong = satu warna. */
+    var colorSlots by mutableStateOf<List<String>>(emptyList())
+        private set
+    /** Warna model yang disorot di tampilan 3D (indeks palet). */
+    var selectedColor by mutableStateOf<Int?>(null)
+    /** Pengguna sudah mengubah pemetaan warna sendiri: saran otomatis tidak menimpanya. */
+    private var colorSlotsManual = false
+    /** Isi CFS printer aktif (dari tab Printer) untuk saran slot & warna alat; bukan bagian kunci slice. */
+    var cfsInfo by mutableStateOf<CfsInfo?>(null)
+        private set
+
+    /** Isi CFS printer aktif berubah: saran slot diperbarui bila pengguna belum memetakan sendiri. */
+    fun updateCfs(info: CfsInfo?) {
+        if (info == cfsInfo) return
+        cfsInfo = info
+        if (!colorSlotsManual && colorSlots.isNotEmpty() && info?.detected == true) autoMapColors(manual = false)
+    }
+
+    /** Saran slot CFS untuk semua warna model (warna terdekat dengan isi CFS, atau berurutan 1A, 1B, …). */
+    fun autoMapColors(manual: Boolean = true) {
+        val m = model ?: return
+        val palette = m.mesh.colors?.palette ?: return
+        colorSlots = ColorMapping.suggest(palette, m.colorShares, cfsInfo, filament)
+        if (manual) colorSlotsManual = false
+    }
+
+    fun setColorSlot(index: Int, slot: String) {
+        val palette = model?.mesh?.colors?.palette ?: return
+        val base = colorSlots.takeIf { it.size == palette.size } ?: ColorMapping.suggest(palette, model?.colorShares, cfsInfo, filament)
+        colorSlots = base.toMutableList().also { it[index] = slot }
+        colorSlotsManual = true
+    }
+
+    /** Nyalakan/matikan cetak multi-warna untuk model berwarna. */
+    fun setMultiColor(on: Boolean) {
+        if (!on) {
+            colorSlots = emptyList()
+            selectedColor = null
+        } else {
+            autoMapColors()
+        }
+    }
+
+    /** Model baru dibuka: pemetaan warna dari [saved] (sesi/riwayat) bila cocok dengan palet, selain itu saran otomatis. */
+    private fun resetColors(m: LoadedModel?, saved: List<String>? = null) {
+        selectedColor = null
+        colorSlotsManual = false
+        val palette = m?.mesh?.colors?.palette
+        colorSlots = when {
+            palette == null -> emptyList()
+            saved != null && (saved.isEmpty() || saved.size == palette.size) -> saved.also { colorSlotsManual = saved.isNotEmpty() }
+            else -> ColorMapping.suggest(palette, m.colorShares, cfsInfo, filament)
+        }
+    }
+
+    /** Alat G-code dari pemetaan warna saat ini (null = satu warna). */
+    fun toolPlan(): ToolPlan? {
+        val palette = model?.mesh?.colors?.palette ?: return null
+        return ColorMapping.plan(palette, colorSlots, cfsInfo, filament)
+    }
     /** Jumlah pembacaan model yang sedang berjalan (file, unduhan, atau pemulihan sesi). */
     private var activeLoads by mutableIntStateOf(0)
     val loadingModel: Boolean get() = activeLoads > 0
@@ -320,6 +391,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             // Pengguna sudah membuka model lain selama pemulihan: model itu yang dipakai.
             if (model == null) {
                 model = loaded
+                resetColors(loaded, p.colorSlots)
                 scalePercent = p.scalePercent
                 orientation = p.orientation
                 if (saved.sliced) pendingSlice = key
@@ -386,7 +458,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Semua pilihan saat ini (tanpa model) — disimpan di riwayat & bisa diterapkan kembali. */
     val params: SliceParams
-        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration)
+        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration, colorSlots)
 
     val key: SliceKey get() = SliceKey(model, params)
 
@@ -404,6 +476,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreParams(p: SliceParams, withModel: LoadedModel? = null) {
         if (withModel != null) {
             model = withModel
+            resetColors(withModel, p.colorSlots)
             modelError = null
             scalePercent = p.scalePercent
             orientation = p.orientation
@@ -488,6 +561,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val s = SampleModels.byId(id) ?: return
         val mesh = s.build()
         model = LoadedModel(mesh, "Contoh: ${s.label}", Geometry.mesh(mesh))
+        resetColors(model)
         modelError = null
         scalePercent = 100.0
         orientation = Orientation.NONE
@@ -639,6 +713,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     readModel(entry.name, src, progress, worker, resource)
                 }
                 model = loaded
+                resetColors(loaded)
                 scalePercent = 100.0
                 orientation = Orientation.NONE
                 job = SliceJob.Idle
@@ -756,6 +831,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             surface = surface,
             tune = tune,
             appVersion = BuildConfig.VERSION_NAME,
+            tools = toolPlan(),
         )
         val k = key
         val scale = scalePercent

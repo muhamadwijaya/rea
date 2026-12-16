@@ -1,0 +1,498 @@
+package com.filatune.k2.backend.slicer
+
+import com.filatune.k2.backend.model.K2Pro
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Envelope
+import org.locationtech.jts.geom.Geometry
+import org.locationtech.jts.geom.LineString
+import org.locationtech.jts.geom.Polygon
+import org.locationtech.jts.operation.buffer.BufferOp
+import org.locationtech.jts.operation.buffer.BufferParameters
+import org.locationtech.jts.operation.union.UnaryUnionOp
+
+/** Satu alat (filamen) cetak multi-warna: [slot] = slot CFS "1A".."4D", [color] = "#RRGGBB". */
+data class ToolSpec(val slot: String, val color: String, val type: String)
+
+/**
+ * Pemetaan warna model → alat G-code (T0, T1, …). [toolOf]`[i]` = alat untuk warna palet i.
+ * Alat berurutan menurut slot CFS; satu slot = satu alat, jadi warna yang dipetakan ke slot sama digabung.
+ */
+data class ToolPlan(val toolOf: List<Int>, val tools: List<ToolSpec>) {
+    val count get() = tools.size
+
+    fun tool(paletteIndex: Int): Int = toolOf.getOrElse(paletteIndex) { 0 }.coerceIn(0, max(0, tools.size - 1))
+}
+
+/** Alat multi-warna yang tertulis di header G-code FilaTune (untuk cetak ulang dari riwayat). */
+object GcodeTools {
+    private const val MAX_LINES = 400
+
+    fun read(file: java.io.File): List<ToolSpec> = runCatching {
+        var slots: List<String>? = null
+        var colors: List<String>? = null
+        var types: List<String>? = null
+        file.bufferedReader().useLines { lines ->
+            for (line in lines.take(MAX_LINES)) {
+                fun value() = line.substringAfter('=').trim().split(';').map { it.trim() }
+                when {
+                    line.startsWith("; filament_slot =") -> slots = value()
+                    line.startsWith("; filament_colour =") -> colors = value()
+                    line.startsWith("; filament_type =") -> types = value()
+                }
+                if (slots != null && colors != null && types != null) break
+            }
+        }
+        val s = slots ?: return@runCatching emptyList()
+        if (s.size < 2) return@runCatching emptyList()
+        s.mapIndexed { i, slot -> ToolSpec(slot, colors?.getOrNull(i) ?: "#FFFFFF", types?.getOrNull(i) ?: "") }
+    }.getOrDefault(emptyList())
+}
+
+/** Kontur per alat pada satu layer: [closed] = penampang bagian tertutup, [open] = tepi area yang dilukis. */
+internal class ToolChains(val closed: List<Ring>, val open: List<DoubleArray>, val length: Double)
+
+/**
+ * Hasil potong satu layer untuk multi-warna. [single] ≥ 0 = semua segmen milik satu alat (tanpa [chains]).
+ * [all] = kontur gabungan (sama dengan [MeshSlicer.slice]).
+ */
+internal class ToolCut(val all: List<Ring>, val single: Int, val chains: Array<ToolChains?>?) {
+    /** Salinan ringkas tanpa [all] dan dengan titik yang terlalu rapat dibuang (disimpan untuk semua layer). */
+    fun compact(tol: Double): ToolCut = ToolCut(
+        emptyList(), single,
+        chains?.map { c ->
+            c?.let {
+                ToolChains(
+                    it.closed.map { r -> Ring(PolygonBuilder.simplifyRing(r.xy, tol)) }.filter { r -> r.size >= 3 },
+                    it.open.map { o -> Fill.simplifyOpen(o, tol) }.filter { o -> o.size >= 4 },
+                    it.length,
+                )
+            }
+        }?.toTypedArray(),
+    )
+}
+
+/**
+ * Membagi penampang tiap layer menjadi area per alat.
+ *
+ * - Bagian (part) yang tertutup sendiri (3MF multi-part) memakai penampangnya sendiri.
+ * - Area yang dilukis (paint) diwarnai sedalam [band] mm dari permukaan sehingga dinding luar & sedikit isi
+ *   memakai warna itu; bagian dalam pulau memakai warna yang paling banyak membentuk tepi pulau tersebut.
+ * - Permukaan hampir datar (atap/alas) mewarnai layer di bawah/atasnya sedalam tebal shell atas/bawah.
+ */
+internal class ColorRegions(
+    private val mesh: Mesh,
+    private val plan: ToolPlan,
+    private val geo: Geo,
+    /** Z atas & bawah setiap layer model (mm, sebelum digeser raft). */
+    private val tops: DoubleArray,
+    private val bottoms: DoubleArray,
+    private val topShell: Double,
+    private val bottomShell: Double,
+    private val band: Double,
+    /** Lebar garis: area alat yang lebih sempit dari ini tidak bisa diberi dinding sendiri. */
+    private val minWidth: Double,
+) {
+    private val colors = requireNotNull(mesh.colors) { "Mesh tanpa warna" }
+    private val tris = mesh.tris
+    val toolCount = plan.count
+
+    fun toolOfTri(t: Int): Int = plan.tool(colors.id(t))
+
+    /** Segitiga hampir datar per layer: t ≥ 0 = menghadap atas, −(t+1) = menghadap bawah. */
+    private val flat: Array<IntList?> = arrayOfNulls(tops.size)
+
+    init {
+        val n = tops.size
+        for (t in 0 until mesh.triangleCount) {
+            val b = t * 9
+            val ux = tris[b + 3] - tris[b]; val uy = tris[b + 4] - tris[b + 1]; val uz = tris[b + 5] - tris[b + 2]
+            val vx = tris[b + 6] - tris[b]; val vy = tris[b + 7] - tris[b + 1]; val vz = tris[b + 8] - tris[b + 2]
+            val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+            val len = sqrt(nx * nx + ny * ny + nz * nz)
+            if (len < 1e-9f) continue
+            val cz = nz / len
+            if (abs(cz) < FLAT_NZ) continue
+            val tmin = min(tris[b + 2], min(tris[b + 5], tris[b + 8])).toDouble()
+            val tmax = max(tris[b + 2], max(tris[b + 5], tris[b + 8])).toDouble()
+            val up = cz > 0
+            val i0: Int
+            val i1: Int
+            if (up) {
+                i0 = firstAtLeast(tops, tmin - topShell)
+                i1 = lastBelow(bottoms, tmax)
+            } else {
+                i0 = firstAbove(tops, tmin)
+                i1 = lastBelow(bottoms, tmax + bottomShell + 1e-9)
+            }
+            for (i in max(0, i0)..min(n - 1, i1)) {
+                val list = flat[i] ?: IntList(16).also { flat[i] = it }
+                list.add(if (up) t else -(t + 1))
+            }
+        }
+    }
+
+    /**
+     * Area per alat untuk layer [i] dengan penampang [slice] dan hasil potong [cut].
+     * Hasil: array sepanjang jumlah alat; area kosong untuk alat yang tidak dipakai di layer ini.
+     */
+    fun regions(i: Int, slice: Geometry, cut: ToolCut): Array<Geometry> {
+        val out = Array(toolCount) { geo.empty }
+        if (slice.isEmpty) return out
+        val present = BooleanArray(toolCount)
+        if (cut.single >= 0) present[cut.single] = true
+        cut.chains?.forEachIndexed { t, c -> if (c != null) present[t] = true }
+        val footprints = arrayOfNulls<ArrayList<Geometry>>(toolCount)
+        flat[i]?.let { list ->
+            for (k in 0 until list.size) {
+                val e = list[k]
+                val up = e >= 0
+                val t = if (up) e else -e - 1
+                val lo = if (up) bottoms[i] else bottoms[i] - bottomShell
+                val hi = if (up) tops[i] + topShell else tops[i]
+                val poly = clipFootprint(t, lo, hi) ?: continue
+                val tool = toolOfTri(t)
+                (footprints[tool] ?: ArrayList<Geometry>().also { footprints[tool] = it }).add(poly)
+                present[tool] = true
+            }
+        }
+        val used = present.count { it }
+        if (used <= 1) {
+            out[present.indexOfFirst { it }.coerceAtLeast(0)] = slice
+            return out
+        }
+        val parts = Array(toolCount) { ArrayList<Geometry>() }
+        var claimed: Geometry = geo.empty
+        fun claim(tool: Int, g: Geometry) {
+            val r = geo.diff(g, claimed)
+            if (r.isEmpty) return
+            parts[tool] += r
+            claimed = geo.union(claimed, r)
+        }
+        val islands = geo.polygons(slice)
+        val dominant = dominantTools(islands, cut, present)
+        val fallback = layerDominant(cut, present)
+        // 1. Atap/alas berwarna lain dari warna utama pulaunya (atap/alas berwarna utama tidak menimpa sisi yang dilukis).
+        footprints.mapIndexedNotNull { tool, list ->
+            list?.let {
+                val mask = islands.filterIndexed { k, _ -> dominant[k] != tool }
+                if (mask.isEmpty()) null else tool to geo.inter(UnaryUnionOp.union(it), if (mask.size == islands.size) slice else UnaryUnionOp.union(mask))
+            }
+        }
+            .filter { !it.second.isEmpty }
+            .sortedBy { it.second.area }
+            .forEach { (tool, g) -> claim(tool, g) }
+        val chains = cut.chains
+        if (chains != null) {
+            // 2. Tepi area yang dilukis (detail kecil lebih dulu).
+            chains.mapIndexedNotNull { tool, c -> c?.takeIf { it.open.isNotEmpty() }?.let { tool to it } }
+                .sortedBy { it.second.length }
+                .forEach { (tool, c) ->
+                    val lines = geo.gf.createMultiLineString(c.open.map { geo.line(it) }.toTypedArray<LineString>())
+                    claim(tool, geo.inter(BufferOp.bufferOp(lines, band, flatCap), slice))
+                }
+            // 3. Bagian tertutup (bagian kecil lebih dulu, mis. huruf timbul di atas alas).
+            chains.mapIndexedNotNull { tool, c ->
+                c?.takeIf { it.closed.isNotEmpty() }?.let { tool to geo.inter(PolygonBuilder.build(it.closed, geo.gf, 0.0), slice) }
+            }
+                .filter { !it.second.isEmpty }
+                .sortedBy { it.second.area }
+                .forEach { (tool, g) -> claim(tool, g) }
+        }
+        // 4. Sisa: warna yang paling banyak membentuk tepi pulau.
+        val rest = geo.diff(slice, claimed)
+        for (c in geo.polygons(rest)) {
+            val k = islandOf(islands, c)
+            parts[if (k >= 0) dominant[k] else fallback] += c
+        }
+        // 5. Area yang terlalu sempit untuk dinding sendiri digabung ke warna utama pulaunya.
+        val merged = Array(toolCount) { ArrayList<Geometry>() }
+        for (tool in 0 until toolCount) {
+            if (parts[tool].isEmpty()) continue
+            val g = if (parts[tool].size == 1) parts[tool][0] else UnaryUnionOp.union(parts[tool])
+            for (p in geo.polygons(g)) {
+                val k = islandOf(islands, p)
+                val home = if (k >= 0) dominant[k] else fallback
+                val thin = home != tool && (p.area < MIN_AREA || BufferOp.bufferOp(p, -minWidth / 2).isEmpty)
+                merged[if (thin) home else tool] += p
+            }
+        }
+        for (tool in 0 until toolCount) {
+            if (merged[tool].isEmpty()) continue
+            val g = if (merged[tool].size == 1) merged[tool][0] else UnaryUnionOp.union(merged[tool])
+            out[tool] = geo.clean(g, minArea = 0.02)
+        }
+        return out
+    }
+
+    /** Alat dengan tepi terpanjang per pulau (rantai terbuka & tertutup). */
+    private fun dominantTools(islands: List<Polygon>, cut: ToolCut, present: BooleanArray): IntArray {
+        val fallback = layerDominant(cut, present)
+        val out = IntArray(islands.size) { fallback }
+        val chains = cut.chains ?: return out.also { if (cut.single >= 0) it.fill(cut.single) }
+        val score = Array(islands.size) { DoubleArray(toolCount) }
+        for ((tool, c) in chains.withIndex()) {
+            if (c == null) continue
+            for (o in c.open) addLength(islands, score, tool, o)
+            for (r in c.closed) addLength(islands, score, tool, r.xy)
+        }
+        for (k in islands.indices) {
+            var best = -1
+            var bestLen = 0.0
+            for (t in 0 until toolCount) if (score[k][t] > bestLen) { bestLen = score[k][t]; best = t }
+            if (best >= 0) out[k] = best
+        }
+        return out
+    }
+
+    private fun addLength(islands: List<Polygon>, score: Array<DoubleArray>, tool: Int, xy: DoubleArray) {
+        if (xy.size < 4) return
+        var len = 0.0
+        for (k in 1 until xy.size / 2) len += hypot(xy[2 * k] - xy[2 * k - 2], xy[2 * k + 1] - xy[2 * k - 1])
+        val p = geo.gf.createPoint(Coordinate(xy[0], xy[1]))
+        var best = -1
+        var bestD = ISLAND_TOLERANCE
+        for ((k, isl) in islands.withIndex()) {
+            val env = isl.envelopeInternal
+            if (xy[0] < env.minX - bestD || xy[0] > env.maxX + bestD || xy[1] < env.minY - bestD || xy[1] > env.maxY + bestD) continue
+            val d = isl.distance(p)
+            if (d <= bestD) { bestD = d; best = k }
+        }
+        if (best >= 0) score[best][tool] += len
+    }
+
+    /** Alat dengan tepi terpanjang di seluruh layer (atau satu-satunya alat). */
+    private fun layerDominant(cut: ToolCut, present: BooleanArray): Int {
+        if (cut.single >= 0) return cut.single
+        var best = present.indexOfFirst { it }.coerceAtLeast(0)
+        var bestLen = -1.0
+        cut.chains?.forEachIndexed { t, c -> if (c != null && c.length > bestLen) { bestLen = c.length; best = t } }
+        return best
+    }
+
+    private fun islandOf(islands: List<Polygon>, g: Geometry): Int {
+        if (islands.size == 1) return 0
+        val pt = g.interiorPoint
+        for ((k, isl) in islands.withIndex()) {
+            if (!isl.envelopeInternal.covers(pt.coordinate)) continue
+            if (isl.covers(pt)) return k
+        }
+        var best = -1
+        var bestD = ISLAND_TOLERANCE
+        for ((k, isl) in islands.withIndex()) {
+            val d = isl.distance(pt)
+            if (d <= bestD) { bestD = d; best = k }
+        }
+        return best
+    }
+
+    /** Proyeksi bagian segitiga [t] dengan z di [lo, hi] ke bidang XY; null bila kosong/terlalu kecil. */
+    private fun clipFootprint(t: Int, lo: Double, hi: Double): Polygon? {
+        val b = t * 9
+        var pts = ArrayList<DoubleArray>(5)
+        for (k in 0..2) pts += doubleArrayOf(tris[b + 3 * k].toDouble(), tris[b + 3 * k + 1].toDouble(), tris[b + 3 * k + 2].toDouble())
+        pts = clip(pts, lo, keepAbove = true)
+        if (pts.size < 3) return null
+        pts = clip(pts, hi, keepAbove = false)
+        if (pts.size < 3) return null
+        var area = 0.0
+        for (k in pts.indices) {
+            val a = pts[k]; val c = pts[(k + 1) % pts.size]
+            area += a[0] * c[1] - c[0] * a[1]
+        }
+        if (abs(area) / 2 < 1e-4) return null
+        val cs = Array(pts.size + 1) { k -> val p = pts[k % pts.size]; Coordinate(p[0], p[1]) }
+        return runCatching { geo.gf.createPolygon(cs) }.getOrNull()?.takeIf { it.isValid }
+    }
+
+    /** Sutherland–Hodgman terhadap bidang z = [c]; titik potong dihitung dari ujung yang diurutkan agar tetangga identik. */
+    private fun clip(pts: List<DoubleArray>, c: Double, keepAbove: Boolean): ArrayList<DoubleArray> {
+        val out = ArrayList<DoubleArray>(pts.size + 2)
+        fun inside(p: DoubleArray) = if (keepAbove) p[2] >= c else p[2] <= c
+        for (k in pts.indices) {
+            val a = pts[k]
+            val e = pts[(k + 1) % pts.size]
+            val ai = inside(a); val ei = inside(e)
+            if (ai) out += a
+            if (ai != ei) {
+                val swap = a[0] > e[0] || a[0] == e[0] && (a[1] > e[1] || a[1] == e[1] && a[2] > e[2])
+                val p = if (swap) e else a
+                val q = if (swap) a else e
+                val f = (c - p[2]) / (q[2] - p[2])
+                out += doubleArrayOf(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, c)
+            }
+        }
+        return out
+    }
+
+    companion object {
+        /** |normal z| minimum untuk permukaan "datar" (≈ 25° dari bidang datar). */
+        const val FLAT_NZ = 0.9f
+        private const val MIN_AREA = 0.3
+        private const val ISLAND_TOLERANCE = 0.5
+        private val flatCap = BufferParameters().apply {
+            endCapStyle = BufferParameters.CAP_FLAT
+            joinStyle = BufferParameters.JOIN_ROUND
+            quadrantSegments = 4
+        }
+
+        private fun firstAtLeast(a: DoubleArray, v: Double): Int {
+            var lo = 0; var hi = a.size
+            while (lo < hi) { val m = (lo + hi) ushr 1; if (a[m] >= v) hi = m else lo = m + 1 }
+            return lo
+        }
+
+        private fun firstAbove(a: DoubleArray, v: Double): Int {
+            var lo = 0; var hi = a.size
+            while (lo < hi) { val m = (lo + hi) ushr 1; if (a[m] > v) hi = m else lo = m + 1 }
+            return lo
+        }
+
+        /** Indeks terakhir dengan a[i] < v (−1 bila tidak ada). */
+        private fun lastBelow(a: DoubleArray, v: Double): Int = firstAtLeast(a, v) - 1
+    }
+}
+
+/**
+ * Urutan alat tiap layer: mulai dengan alat yang sedang terpasang (bila dipakai) agar ganti filamen paling sedikit.
+ * [tools]`[i]` = alat yang dipakai layer i (urut naik). Hasil: urutan per layer + jumlah ganti per layer.
+ */
+internal class ToolSchedule(tools: List<IntArray>, initial: Int) {
+    val order: List<IntArray>
+    val changes: IntArray
+    val maxChanges: Int
+    /** Layer terakhir (indeks model) yang berisi ganti filamen, −1 bila tidak ada. */
+    val lastChangeLayer: Int
+
+    init {
+        var current = initial
+        val orders = ArrayList<IntArray>(tools.size)
+        val ch = IntArray(tools.size)
+        for ((i, here) in tools.withIndex()) {
+            val o = if (current in here) intArrayOf(current) + here.filter { it != current } else here.copyOf()
+            orders += o
+            var c = 0
+            for (t in o) if (t != current) { c++; current = t }
+            ch[i] = c
+        }
+        order = orders
+        changes = ch
+        maxChanges = ch.maxOrNull() ?: 0
+        lastChangeLayer = ch.indexOfLast { it > 0 }
+    }
+}
+
+/**
+ * Prime tower: setiap ganti filamen membersihkan sisa warna lama di satu slot padat menara; slot yang tidak
+ * dipakai di layer itu diisi jarang agar menara tetap tersambung. Layer pertama padat penuh + brim.
+ */
+internal class PrimeTower(
+    val x0: Double,
+    val y0: Double,
+    val width: Double,
+    val slotDepth: Double,
+    val slots: Int,
+    private val lineWidth: Double,
+) {
+    val depth get() = slotDepth * slots
+
+    /** Kotak menara (+ brim) untuk pemeriksaan area & travel. */
+    fun envelope(margin: Double = 0.0) = Envelope(x0 - margin, x0 + width + margin, y0 - margin, y0 + depth + margin)
+
+    /**
+     * Jalur satu kunjungan. [dense] = slot yang dipadatkan (purge), [sparse] = slot yang diisi jarang,
+     * [perimeter] = keliling menara (sekali per layer), [first] = layer pertama (padat + brim).
+     */
+    fun visit(h: Double, dense: IntRange?, sparse: IntRange?, perimeter: Boolean, first: Boolean, tool: Int): List<ExtrusionPath> {
+        val w = lineWidth
+        val sp = w - h * (1 - Math.PI / 4)
+        val out = ArrayList<ExtrusionPath>()
+        val ix0 = x0 + w; val ix1 = x0 + width - w
+        fun slotLines(range: IntRange, pitch: Double, alongX: Boolean) {
+            val ya = y0 + range.first * slotDepth + w
+            val yb = y0 + (range.last + 1) * slotDepth - w
+            if (yb <= ya) return
+            val pts = DoubleList()
+            if (alongX) {
+                var y = ya + pitch / 2
+                var forward = true
+                while (y <= yb - pitch / 2 + 1e-6) {
+                    if (forward) { pts.add(ix0); pts.add(y); pts.add(ix1); pts.add(y) } else { pts.add(ix1); pts.add(y); pts.add(ix0); pts.add(y) }
+                    forward = !forward
+                    y += pitch
+                }
+            } else {
+                var x = ix0 + pitch / 2
+                var forward = true
+                while (x <= ix1 - pitch / 2 + 1e-6) {
+                    if (forward) { pts.add(x); pts.add(ya); pts.add(x); pts.add(yb) } else { pts.add(x); pts.add(yb); pts.add(x); pts.add(ya) }
+                    forward = !forward
+                    x += pitch
+                }
+            }
+            if (pts.size >= 4) out += ExtrusionPath(Feature.PRIME_TOWER, pts.toArray(), w, tool = tool)
+        }
+        if (first && perimeter) {
+            for (k in BRIM_LOOPS downTo 1) out += ExtrusionPath(Feature.BRIM, rect(w / 2 - k * sp, w), w, tool = tool)
+        }
+        if (dense != null) slotLines(dense, sp, alongX = true)
+        if (sparse != null) {
+            if (first) slotLines(sparse, sp, alongX = true) else slotLines(sparse, SPARSE_PITCH, alongX = false)
+        }
+        if (perimeter) out += ExtrusionPath(Feature.PRIME_TOWER, rect(w / 2, w), w, tool = tool)
+        return out
+    }
+
+    /** Persegi tertutup [inset] mm ke dalam dari tepi menara (negatif = ke luar). */
+    private fun rect(inset: Double, w: Double): DoubleArray {
+        val a = x0 + inset; val b = y0 + inset; val c = x0 + width - inset; val d = y0 + depth - inset
+        return doubleArrayOf(a, b, c, b, c, d, a, d, a, b + w * 0.2)
+    }
+
+    companion object {
+        const val WIDTH = 35.0
+        /** Volume pembersihan per ganti filamen (mm³), sama dengan profil K2 Creality Print. */
+        const val PRIME_VOLUME = 45.0
+        private const val SPARSE_PITCH = 3.0
+        private const val BRIM_LOOPS = 4
+        /** Jarak menara dari model/skirt (mm). */
+        const val GAP = 12.0
+
+        /**
+         * Letak menara di area kosong plat: kiri model (dekat posisi ganti filamen X0), lalu belakang, kanan, depan.
+         * [model] = kotak semua jalur model (termasuk support, skirt & brim). null bila tidak ada tempat.
+         */
+        fun place(model: Envelope, layerHeight: Double, lineWidth: Double, slots: Int): PrimeTower? {
+            val sp = lineWidth - layerHeight * (1 - Math.PI / 4)
+            val inner = WIDTH - 2 * lineWidth
+            val raw = PRIME_VOLUME / (inner * layerHeight)
+            val slotDepth = max(ceil(raw / sp) * sp + 2 * lineWidth, 3 * sp + 2 * lineWidth)
+            val depth = slotDepth * slots
+            val margin = 4.0 // brim menara
+            val lo = 6.0 + margin
+            val hiX = K2Pro.BUILD_X - 6.0 - margin
+            val hiY = K2Pro.BUILD_Y - 6.0 - margin
+            val cy = ((model.minY + model.maxY) / 2 - depth / 2).coerceIn(lo, hiY - depth)
+            val cx = ((model.minX + model.maxX) / 2 - WIDTH / 2).coerceIn(lo, hiX - WIDTH)
+            val candidates = listOf(
+                doubleArrayOf(model.minX - GAP - WIDTH, cy),
+                doubleArrayOf(cx, model.maxY + GAP),
+                doubleArrayOf(model.maxX + GAP, cy),
+                doubleArrayOf(cx, model.minY - GAP - depth),
+            )
+            for (c in candidates) {
+                val x = c[0]; val y = c[1]
+                if (x < lo || y < lo || x + WIDTH > hiX || y + depth > hiY) continue
+                val env = Envelope(x - margin, x + WIDTH + margin, y - margin, y + depth + margin)
+                if (env.intersects(model)) continue
+                return PrimeTower(x, y, WIDTH, slotDepth, slots, lineWidth)
+            }
+            return null
+        }
+    }
+}

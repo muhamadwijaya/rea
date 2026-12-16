@@ -16,8 +16,21 @@ import kotlin.math.sqrt
  * Menulis G-code Klipper untuk K2 Pro (koordinat absolut, E relatif/M83).
  * Urutan awal mengikuti profil mesin Creality Print K2 Pro: makro START_PRINT, lalu garis purge di tepi depan plat.
  */
-internal class GcodeWriter(private val s: SliceSettings, private val totalLayers: Int) {
+internal class GcodeWriter(
+    private val s: SliceSettings,
+    private val totalLayers: Int,
+    /** Alat pertama (multi-warna); dipakai START_PRINT dan garis purge. */
+    private val initialTool: Int = 0,
+    /** Pemetaan alat multi-warna yang benar-benar dipakai (null = satu warna). */
+    private val toolPlan: ToolPlan? = null,
+) {
     private val v = s.profile
+    private val toolCount = toolPlan?.count?.takeIf { it > 1 } ?: 1
+    private var tool = initialTool
+    private val toolFilament = DoubleArray(toolCount).also { it[initialTool.coerceIn(0, toolCount - 1)] = PURGE_E }
+    private var toolChanges = 0
+    /** Posisi nozzle tidak pasti setelah makro ganti filamen: travel berikutnya selalu angkat Z. */
+    private var afterChange = false
     private lateinit var out: Writer
 
     private val filamentArea = PI * (K2Pro.FILAMENT_DIAMETER / 2) * (K2Pro.FILAMENT_DIAMETER / 2)
@@ -62,6 +75,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             Feature.SUPPORT_INTERFACE -> supportInterface
             Feature.SKIRT, Feature.BRIM -> skirt
             Feature.IRONING -> v.ironing?.speed ?: IRONING_SPEED
+            Feature.PRIME_TOWER -> min(innerWall, PRIME_TOWER_SPEED)
         }.toDouble()
     }
 
@@ -196,6 +210,7 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         val layerFan = fan
         for (p in paths) {
             val sx = p.xy[0]; val sy = p.xy[1]
+            if (p.tool != tool && toolCount > 1) toolChange(sb, p.tool, layerTop)
             if (p.spiral) {
                 // Mode vas: tanpa retraksi; mulai dari Z layer sebelumnya lalu naik sepanjang kontur.
                 val startZ = layerTop - h
@@ -214,8 +229,9 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
                 hopped = hop > 0
                 travel(sb, sx, sy, i, null, force = true)
             } else {
-                travel(sb, sx, sy, i, safe, force = false)
+                travel(sb, sx, sy, i, safe, force = afterChange)
             }
+            afterChange = false
             firstMove = false
             if (hopped || abs(z - layerTop) > 1e-6 && !p.spiral) {
                 sb.append("G1 Z").append(num(layerTop, 3)).append(" F600\n"); z = layerTop; hopped = false
@@ -285,9 +301,35 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             sb.append('\n')
             x = nx; y = ny
             filament += e
+            toolFilament[tool] += e
             featureMm[p.feature] = (featureMm[p.feature] ?: 0.0) + len
             minX = min(minX, nx); maxX = max(maxX, nx); minY = min(minY, ny); maxY = max(maxY, ny)
         }
+    }
+
+    /**
+     * Ganti filamen K2 (change_filament_gcode profil K2 Creality Print/OrcaSlicer) lalu `T<n>`:
+     * makro firmware memotong filamen, menarik, memuat slot CFS baru, dan membuang sisa lewat saluran belakang.
+     */
+    private fun toolChange(sb: StringBuilder, to: Int, layerTop: Double) {
+        retract(sb)
+        sb.append("; CHANGE_FILAMENT T").append(tool).append(" -> T").append(to).append('\n')
+        sb.append("G2 Z").append(num(layerTop + 0.4, 3)).append(" I0.86 J0.86 P1 F10000 ; spiral lift a little from second lift\n")
+        sb.append("G1 X0 Y160 F30000\n")
+        sb.append("G1 Z").append(num(layerTop, 3)).append(" F600\n")
+        sb.append('T').append(to).append('\n')
+        x = 0.0; y = 160.0; z = layerTop
+        hopped = false
+        // Filamen baru sudah dimuat & dibersihkan oleh makro.
+        retracted = false
+        retractedBy = 0.0
+        feature = null
+        fan = -1
+        accel = -1
+        afterChange = true
+        time += TOOL_CHANGE_SECONDS
+        toolChanges++
+        tool = to
     }
 
     private fun retract(sb: StringBuilder) {
@@ -322,7 +364,9 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
 
     fun stats(): SliceStats {
         val mm = filament
-        val grams = mm * filamentArea * s.profile.filament.traits.density / 1000.0
+        val gramsPerMm = filamentArea * s.profile.filament.traits.density / 1000.0
+        val grams = mm * gramsPerMm
+        val multi = toolCount > 1
         return SliceStats(
             layers = totalLayers,
             printSeconds = time + PURGE_SECONDS,
@@ -330,7 +374,16 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             filamentGrams = grams,
             minX = minX, minY = minY, maxX = maxX, maxY = maxY, maxZ = layerZ,
             featureMm = featureMm.toMap(),
+            toolFilamentMm = if (multi) toolFilament.toList() else emptyList(),
+            toolFilamentGrams = if (multi) toolFilament.map { it * gramsPerMm } else emptyList(),
+            toolChanges = toolChanges,
         )
+    }
+
+    /** "a, b, c" per alat bila multi-warna, selain itu satu angka. */
+    private fun perTool(st: SliceStats, grams: Boolean): String {
+        val list = if (grams) st.toolFilamentGrams else st.toolFilamentMm
+        return if (list.size > 1) list.joinToString(", ") { num(it, 2) } else num(if (grams) st.filamentGrams else st.filamentMm, 2)
     }
 
     fun header(st: SliceStats, firstLayer: DoubleArray, model: String, extra: List<String> = emptyList()): String {
@@ -341,8 +394,12 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             append("; generated by FilaTune K2 ").append(s.appVersion).append(" (slicer internal, tidak berafiliasi dengan Creality)\n")
             append("; total layer number: ").append(st.layers).append('\n')
             append("; estimated printing time (normal mode) = ").append(duration(st.printSeconds)).append('\n')
-            append("; filament used [mm] = ").append(num(st.filamentMm, 2)).append('\n')
-            append("; filament used [g] = ").append(num(st.filamentGrams, 2)).append('\n')
+            append("; filament used [mm] = ").append(perTool(st, grams = false)).append('\n')
+            append("; filament used [g] = ").append(perTool(st, grams = true)).append('\n')
+            if (toolCount > 1) {
+                append("; total filament used [g] = ").append(num(st.filamentGrams, 2)).append('\n')
+                append("; total filament change = ").append(st.toolChanges).append('\n')
+            }
             append("; HEADER_BLOCK_END\n\n")
             append("; model = ").append(model.replace('\n', ' ')).append('\n')
             append("; filament = ").append(p.filament.name).append(" (").append(p.filament.category.name).append(")\n")
@@ -351,6 +408,11 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             append("; layer_height = ").append(num(p.layerHeight, 3)).append('\n')
             append("; initial_layer_height = ").append(num(p.firstLayerHeight, 3)).append('\n')
             append("; sparse_infill_density = ").append(s.infillPercentOverride ?: p.infillPercent).append("%\n")
+            toolPlan?.takeIf { it.count > 1 }?.let { tp ->
+                append("; filament_colour = ").append(tp.tools.joinToString(";") { it.color }).append('\n')
+                append("; filament_type = ").append(tp.tools.joinToString(";") { it.type.ifBlank { "PLA" } }).append('\n')
+                append("; filament_slot = ").append(tp.tools.joinToString(";") { it.slot }).append('\n')
+            }
             for (line in extra) append("; ").append(line).append('\n')
             append("; SET PRINT AREA MIN AND MAX COORDINATES TO ENABLE ADAPTIVE PROBING\n")
             if (firstLayer[0] <= firstLayer[2]) {
@@ -364,9 +426,9 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
             append("START_PRINT EXTRUDER_TEMP=").append(p.nozzleTempFirstLayer)
                 .append(" BED_TEMP=").append(p.bedTempFirstLayer)
                 .append(" CHAMBER_TEMP=").append(p.chamberTemp).append('\n')
-            // Seperti profil resmi K2: G-code memakai alat T0 (filamen pertama). Slot CFS fisik
-            // dipetakan saat mulai cetak (colorMatch) atau dipakai spool holder.
-            append("T0\n")
+            // Seperti profil resmi K2: G-code memakai alat T0..Tn (filamen proyek; satu warna = T0). Slot CFS
+            // fisik dipetakan saat mulai cetak (colorMatch) atau dipakai spool holder.
+            append('T').append(initialTool).append('\n')
             append("M109 S").append(p.nozzleTempFirstLayer).append('\n')
             append("M204 S2000\n")
             append("G1 Z3 F600\n")
@@ -385,8 +447,8 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         if (!retracted && retractLen > 0) append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
         append("M106 S0\n")
         append("END_PRINT\n")
-        append("; filament used [mm] = ").append(num(st.filamentMm, 2)).append('\n')
-        append("; filament used [g] = ").append(num(st.filamentGrams, 2)).append('\n')
+        append("; filament used [mm] = ").append(perTool(st, grams = false)).append('\n')
+        append("; filament used [g] = ").append(perTool(st, grams = true)).append('\n')
         append("; total filament used [g] = ").append(num(st.filamentGrams, 2)).append('\n')
         append("; estimated printing time (normal mode) = ").append(duration(st.printSeconds)).append('\n')
     }
@@ -397,6 +459,10 @@ internal class GcodeWriter(private val s: SliceSettings, private val totalLayers
         const val PURGE_SECONDS = 12.0
         /** Kecepatan ironing bila profil filamen tidak memakai ironing tetapi pengguna menyalakannya (mm/s). */
         const val IRONING_SPEED = 30
+        /** Kecepatan maksimum prime tower (mm/s). */
+        const val PRIME_TOWER_SPEED = 120
+        /** Perkiraan lama satu ganti filamen CFS (potong, tarik, muat, buang sisa), detik. */
+        const val TOOL_CHANGE_SECONDS = 86.0
 
         fun duration(sec: Double): String {
             val t = sec.roundToInt()

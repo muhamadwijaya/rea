@@ -51,7 +51,7 @@ class Slicer(
     /** Lebar jarak antar garis untuk lebar [w] dan tinggi layer [h] (rumus Slic3r). */
     private fun spacing(w: Double, h: Double) = w - h * (1 - PI / 4)
 
-    private class Island(val loops: List<List<DoubleArray>>, val infill: Geometry)
+    private class Island(val loops: List<List<DoubleArray>>, val infill: Geometry, val tool: Int = 0)
 
     private class LayerGeom(
         val z: Double,
@@ -59,7 +59,17 @@ class Slicer(
         val slice: Geometry,
         val islands: List<Island>,
         val infill: Geometry,
-    )
+        /** Multi-warna: area isian per alat (null = satu alat). */
+        val toolInfill: Array<Geometry>? = null,
+        /** Multi-warna: luas area per alat (mm²). */
+        val toolArea: DoubleArray? = null,
+    ) {
+        /** Alat yang dipakai layer ini (urut naik). */
+        fun tools(): IntArray {
+            val a = toolArea ?: return intArrayOf(0)
+            return a.indices.filter { a[it] > 0 }.toIntArray()
+        }
+    }
 
     /** Pola isian jarang yang dipakai (semua pola dibuat langsung oleh [Infill]). */
     val infillPattern: InfillPattern? = when {
@@ -116,13 +126,38 @@ class Slicer(
             z += v.layerHeight
             zs.add(z); hs.add(v.layerHeight)
         }
+        val bottomCount = v.bottomShellCount()
+        val topCount = v.topShellCount()
+        // Multi-warna: warna model → alat. Mode vas hanya satu kontur, jadi selalu satu warna.
+        val requested = settings.tools?.takeIf { it.count > 1 && mesh.colors != null }
+        if (requested != null && v.spiralVase) warnings += "Mode vas (spiral vase) hanya mencetak satu warna; pemetaan warna diabaikan."
+        val plan = requested?.takeIf { !v.spiralVase }
+        val toolCount = plan?.count ?: 1
+        val colorRegions = plan?.let {
+            val tops = DoubleArray(zs.size) { i -> zs[i] }
+            val bottoms = DoubleArray(zs.size) { i -> zs[i] - hs[i] }
+            val wallBand = v.widths.outerWall + (v.walls - 1).coerceAtLeast(0) * spacing(v.widths.innerWall, v.layerHeight)
+            ColorRegions(
+                mesh, it, geo, tops, bottoms,
+                topShell = topCount * v.layerHeight, bottomShell = bottomCount * v.layerHeight,
+                band = wallBand + v.widths.sparseInfill, minWidth = v.widths.outerWall,
+            )
+        }
+        val cuts: Array<ToolCut?>? = colorRegions?.let { arrayOfNulls(zs.size) }
+
         // 2. Kontur per layer; sebagian layer dikirim ke UI sebagai animasi model yang "dibangun".
         val ms = MeshSlicer(mesh)
         val slices = ArrayList<Geometry>(zs.size)
         val sampleStep = max(1, ceil(zs.size / OUTLINE_SAMPLES.toDouble()).toInt())
         for (i in 0 until zs.size) {
             if (cancelled()) throw CancellationException()
-            val rings = ms.slice(zs[i] - hs[i] / 2)
+            val rings = if (colorRegions != null) {
+                val cut = ms.sliceTools(zs[i] - hs[i] / 2, colorRegions::toolOfTri, toolCount)
+                cuts!![i] = cut.compact(0.01)
+                cut.all
+            } else {
+                ms.slice(zs[i] - hs[i] / 2)
+            }
             val g = geo.clean(PolygonBuilder.build(rings, geo.gf, 0.01), minArea = 0.05)
             slices.add(g)
             val outline = if (i % sampleStep == 0 || i == zs.size - 1) outlineOf(g, zs[i]) else null
@@ -134,9 +169,7 @@ class Slicer(
         val emptyInside = (0 until n).count { slices[it].isEmpty }
         if (emptyInside > 0) warnings += "$emptyInside layer kosong di tengah model; mesh mungkin rusak atau melayang."
 
-        // 3. Dinding & area isian per layer.
-        val bottomCount = v.bottomShellCount()
-        val topCount = v.topShellCount()
+        // 3. Dinding & area isian per layer (multi-warna: per area alat).
         val layers = lanes.map(n, cancelled, onDone = { i -> progress(SliceProgress(0.3f + 0.15f * (i + 1) / n, SliceStage.WALLS, i + 1, n)) }) { i ->
             val h = hs[i]
             val vaseBody = v.spiralVase && i >= bottomCount
@@ -145,15 +178,38 @@ class Slicer(
             if (i == 0 && raftCount == 0 && v.elephantFoot > 0) region = geo.offset(region, -v.elephantFoot).let { if (it.isEmpty) slices[0] else it }
             val islands = ArrayList<Island>()
             var infill: Geometry = geo.empty
-            val polys = geo.polygons(region)
-            val vasePolys = if (vaseBody) polys.sortedByDescending { it.area }.take(1) else polys
-            for (p in vasePolys) {
-                val isl = walls(p, i, h, if (vaseBody) 1 else v.walls + if (v.alternateExtraWall && i % 2 == 1) 1 else 0)
-                if (isl.loops.isEmpty()) continue
-                islands += if (vaseBody) Island(listOf(listOf(isl.loops[0][0])), geo.empty) else isl
-                if (!vaseBody) infill = geo.union(infill, isl.infill)
+            val wallCount = if (vaseBody) 1 else v.walls + if (v.alternateExtraWall && i % 2 == 1) 1 else 0
+            val cut = cuts?.get(i)
+            if (colorRegions != null && cut != null) {
+                cuts!![i] = null
+                val areas = colorRegions.regions(i, slices[i], cut)
+                val toolInfill = Array(toolCount) { geo.empty }
+                val toolArea = DoubleArray(toolCount)
+                for (t in 0 until toolCount) {
+                    var a = areas[t]
+                    if (a.isEmpty) continue
+                    if (region !== slices[i]) a = geo.inter(a, region)
+                    for (p in geo.polygons(a)) {
+                        val isl = walls(p, i, h, wallCount)
+                        if (isl.loops.isEmpty()) continue
+                        islands += Island(isl.loops, isl.infill, t)
+                        toolInfill[t] = geo.union(toolInfill[t], isl.infill)
+                        toolArea[t] += p.area
+                    }
+                }
+                for (g in toolInfill) infill = geo.union(infill, g)
+                LayerGeom(zs[i], h, slices[i], islands, infill, toolInfill, toolArea)
+            } else {
+                val polys = geo.polygons(region)
+                val vasePolys = if (vaseBody) polys.sortedByDescending { it.area }.take(1) else polys
+                for (p in vasePolys) {
+                    val isl = walls(p, i, h, wallCount)
+                    if (isl.loops.isEmpty()) continue
+                    islands += if (vaseBody) Island(listOf(listOf(isl.loops[0][0])), geo.empty) else isl
+                    if (!vaseBody) infill = geo.union(infill, isl.infill)
+                }
+                LayerGeom(zs[i], h, slices[i], islands, infill)
             }
-            LayerGeom(zs[i], h, slices[i], islands, infill)
         }
         if (v.spiralVase && bottomCount < n && geo.polygons(slices[bottomCount]).size > 1) {
             warnings += "Mode vas hanya mencetak satu kontur; bagian lain diabaikan."
@@ -168,13 +224,28 @@ class Slicer(
         val support = if (so.enabled && !v.spiralVase) buildSupport(layers, lanes, progress, cancelled) else null
         val raftArea = if (raftCount > 0) raftArea(layers[0], support) else null
 
+        // Multi-warna: alat pertama = warna terluas di layer pertama; urutan alat per layer & prime tower.
+        val initialTool = layers[0].toolArea?.let { a -> a.indices.maxBy { a[it] } } ?: 0
+        val schedule = plan?.let { ToolSchedule(layers.map { it.tools() }, initialTool) }
+        val tower = if (schedule != null && schedule.maxChanges > 0) {
+            placeTower(layers, support, raftArea, schedule.maxChanges).also {
+                if (it == null) warnings += "Tidak ada tempat kosong untuk prime tower; sisa warna lama hanya dibuang makro ganti filamen printer. Geser model ke tengah atau perkecil skala."
+            }
+        } else null
+        val towerTop = if (tower != null && schedule != null) raftCount + schedule.lastChangeLayer else -1
+        if (plan != null) {
+            val types = plan.tools.map { it.type.uppercase() }.filter { it.isNotBlank() }.distinct()
+            if (types.size > 1) warnings += "Slot berisi jenis filamen berbeda (${types.joinToString()}); semua warna dicetak dengan suhu & kecepatan profil ${v.filament.name}."
+            if (schedule != null && schedule.maxChanges == 0) warnings += "Warna model tidak pernah berganti dalam satu tumpukan layer; tidak ada ganti filamen."
+        }
+
         // 5. Jalur per layer + tulis G-code.
         outDir.mkdirs()
         val safeName = safeFileName(mesh.name, v)
         val body = File(outDir, "$safeName.body.tmp")
-        val preview = PreviewBuilder()
+        val preview = PreviewBuilder(multiTool = plan != null)
         val total = raftCount + n
-        val writer = GcodeWriter(settings, total)
+        val writer = GcodeWriter(settings, total, initialTool, plan)
         var pos = doubleArrayOf(150.0, 0.0)
         val firstLayerBounds = doubleArrayOf(Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE)
         fun trackFirstLayer(paths: List<ExtrusionPath>) {
@@ -195,6 +266,8 @@ class Slicer(
                 val paths = ArrayList<ExtrusionPath>()
                 if (r == 0) paths += adhesion(area, h, allowBrim = false)
                 paths += raftPaths(area, r, raftCount, h, paths.lastOrNull()?.let { endOf(it) } ?: pos)
+                if (initialTool != 0) retag(paths, 0, initialTool)
+                if (tower != null && r <= towerTop) paths += tower.visit(h, null, 0 until tower.slots, perimeter = true, first = r == 0, tool = initialTool)
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
                 if (r == 0) trackFirstLayer(paths)
                 writer.writeLayer(r, raftZ, h, paths, raftGuard)
@@ -204,6 +277,7 @@ class Slicer(
             // Geometri tiap layer (isian, support, area travel) disiapkan paralel di depan;
             // urutan jalur yang bergantung posisi nozzle tetap ditentukan berurutan di sini.
             val prepared = lanes.stream(n, cancelled) { i -> prepareLayer(layers, i, support, raftCount + i, topCount, bottomCount) }
+            var current = initialTool
             for (i in 0 until n) {
                 val prep = prepared.next()
                 val wi = raftCount + i
@@ -213,9 +287,38 @@ class Slicer(
                 if (wi == 0) paths += adhesion(lg.slice, lg.h, allowBrim = true, extra = support?.area?.get(0))
                 pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
                 pos = emit(prep.support, pos, paths)
-                paths += wallPaths(lg, i, prep.lower, pos)
-                pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
-                pos = emit(prep.infill, pos, paths)
+                if (current != 0) retag(paths, 0, current)
+                if (schedule == null) {
+                    paths += wallPaths(lg, i, prep.lower, pos, null)
+                    pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
+                    pos = emit(prep.infill[0], pos, paths)
+                } else {
+                    val order = schedule.order[i]
+                    var change = 0
+                    var towerDone = false
+                    for (t in order) {
+                        if (t != current) {
+                            if (tower != null) {
+                                val last = t == order.last()
+                                val sparse = if (last && change + 1 < tower.slots) (change + 1) until tower.slots else null
+                                paths += tower.visit(lg.h, change..change, sparse, perimeter = !towerDone, first = wi == 0, tool = t)
+                                towerDone = true
+                                pos = endOf(paths.last())
+                            }
+                            change++
+                            current = t
+                        }
+                        val from = paths.size
+                        paths += wallPaths(lg, i, prep.lower, pos, t)
+                        pos = paths.lastOrNull()?.let { endOf(it) } ?: pos
+                        pos = emit(prep.infill.getOrElse(t) { emptyList() }, pos, paths)
+                        retag(paths, from, t)
+                    }
+                    if (tower != null && wi <= towerTop && !towerDone) {
+                        paths += tower.visit(lg.h, null, 0 until tower.slots, perimeter = true, first = wi == 0, tool = current)
+                        pos = endOf(paths.last())
+                    }
+                }
                 if (wi == 0) trackFirstLayer(paths)
                 writer.writeLayer(wi, top, lg.h, paths, prep.travel)
                 preview.add(top, lg.h, paths)
@@ -226,7 +329,14 @@ class Slicer(
         // 6. Gabungkan header (butuh total waktu & filamen) + isi.
         val gcode = File(outDir, "$safeName.gcode")
         gcode.bufferedWriter(bufferSize = 1 shl 16).use { out ->
-            out.write(writer.header(stats, firstLayerBounds, mesh.name, supportHeader(raftCount) + settings.calibration?.header.orEmpty()))
+            val colorHeader = if (plan != null) listOf(
+                "single_extruder_multi_material = 1",
+                "filament_count = ${plan.count}",
+                "enable_prime_tower = ${if (tower != null) 1 else 0}",
+                "prime_tower_width = ${f1(PrimeTower.WIDTH)}",
+                "prime_volume = ${f1(PrimeTower.PRIME_VOLUME)}",
+            ) else emptyList()
+            out.write(writer.header(stats, firstLayerBounds, mesh.name, supportHeader(raftCount) + colorHeader + settings.calibration?.header.orEmpty()))
             body.bufferedReader(bufferSize = 1 shl 16).use { it.copyTo(out) }
             out.write(writer.footer(stats))
         }
@@ -234,7 +344,30 @@ class Slicer(
         progress(SliceProgress(1f, SliceStage.PATHS, total, total))
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
-        return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern)
+        if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen (± ${(stats.toolChanges * GcodeWriter.TOOL_CHANGE_SECONDS / 60).roundToInt()} menit termasuk dalam estimasi waktu)."
+        return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern, plan?.tools ?: emptyList())
+    }
+
+    /** Ganti alat jalur [paths] mulai indeks [from] menjadi [tool]. */
+    private fun retag(paths: MutableList<ExtrusionPath>, from: Int, tool: Int) {
+        for (k in from until paths.size) paths[k] = paths[k].withTool(tool)
+    }
+
+    /** Prime tower di area kosong plat, di luar model, support, raft, skirt, dan brim. */
+    private fun placeTower(layers: List<LayerGeom>, support: SupportPlan?, raft: Geometry?, slots: Int): PrimeTower? {
+        val env = org.locationtech.jts.geom.Envelope()
+        for (l in layers) if (!l.slice.isEmpty) env.expandToInclude(l.slice.envelopeInternal)
+        support?.area?.forEach { if (!it.isEmpty) env.expandToInclude(it.envelopeInternal) }
+        raft?.let { if (!it.isEmpty) env.expandToInclude(it.envelopeInternal) }
+        if (env.isNull) return null
+        val brimMm = when (settings.brim) {
+            BrimMode.OFF -> 0.0
+            BrimMode.ON -> 5.0
+            else -> v.brimMm.toDouble()
+        }
+        // Skirt: 5 mm dari model/brim + 2 putaran.
+        env.expandBy(brimMm + v.brimObjectGap + 5.0 + 2 * v.widths.firstLayer)
+        return PrimeTower.place(env, v.layerHeight, v.widths.innerWall, slots)
     }
 
     /**
@@ -274,14 +407,14 @@ class Slicer(
     /** Garis satu fitur sebelum diurutkan; [order] = urutkan mengikuti posisi nozzle saat ditulis. */
     private class Batch(val lines: List<DoubleArray>, val feature: Feature, val width: Double, val order: Boolean = true)
 
-    /** Bagian layer yang tidak bergantung posisi nozzle, jadi bisa dihitung di thread pekerja. */
-    private class LayerPrep(val support: List<Batch>, val lower: AreaLocator?, val infill: List<Batch>, val travel: TravelGuard)
+    /** Bagian layer yang tidak bergantung posisi nozzle, jadi bisa dihitung di thread pekerja. [infill] per alat. */
+    private class LayerPrep(val support: List<Batch>, val lower: AreaLocator?, val infill: List<List<Batch>>, val travel: TravelGuard)
 
     private fun prepareLayer(layers: List<LayerGeom>, i: Int, support: SupportPlan?, wi: Int, topCount: Int, bottomCount: Int): LayerPrep {
         val lg = layers[i]
         val sup = support?.let { supportBatches(it, i, lg.h, wi, lg.z) } ?: emptyList()
         val lower = if (i > 0) AreaLocator(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
-        val infill = if (v.spiralVase && i >= bottomCount) emptyList() else infillBatches(layers, i, topCount, bottomCount)
+        val infill = if (v.spiralVase && i >= bottomCount) listOf(emptyList()) else infillBatches(layers, i, topCount, bottomCount)
         val travel = TravelGuard(support?.area?.get(i)?.let { geo.union(lg.slice, it) } ?: lg.slice)
         return LayerPrep(sup, lower, infill, travel)
     }
@@ -365,12 +498,13 @@ class Slicer(
         return out
     }
 
-    private fun wallPaths(lg: LayerGeom, layer: Int, lower: AreaLocator?, start: DoubleArray): List<ExtrusionPath> {
+    /** Dinding semua pulau layer, atau hanya pulau alat [tool] (multi-warna). */
+    private fun wallPaths(lg: LayerGeom, layer: Int, lower: AreaLocator?, start: DoubleArray, tool: Int?): List<ExtrusionPath> {
         val out = ArrayList<ExtrusionPath>()
         var pos = start
         val vase = v.spiralVase && layer >= max(v.bottomLayers, 1)
         // Urutan pulau: tetangga terdekat.
-        val remaining = lg.islands.toMutableList()
+        val remaining = if (tool == null) lg.islands.toMutableList() else lg.islands.filterTo(ArrayList()) { it.tool == tool }
         while (remaining.isNotEmpty()) {
             val island = remaining.minBy { isl -> isl.loops[0].minOf { r -> hypot(r[0] - pos[0], r[1] - pos[1]) } }
             remaining.remove(island)
@@ -496,10 +630,19 @@ class Slicer(
         return acc ?: geo.empty
     }
 
-    private fun infillBatches(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int): List<Batch> {
+    /** Isian layer [i]: satu daftar batch per alat (satu daftar untuk cetak satu warna). */
+    private fun infillBatches(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int): List<List<Batch>> {
         val lg = layers[i]
-        val a = lg.infill
-        if (a.isEmpty) return emptyList()
+        val areas = lg.toolInfill?.toList() ?: listOf(lg.infill)
+        if (areas.all { it.isEmpty }) return areas.map { emptyList() }
+        // Atap/alas dihitung dari penampang gabungan, jadi sama untuk semua warna.
+        val above = coverAbove(layers, i, topCount)
+        val below = coverBelow(layers, i, bottomCount)
+        return areas.map { a -> if (a.isEmpty) emptyList() else infillFor(layers, i, a, above, below) }
+    }
+
+    private fun infillFor(layers: List<LayerGeom>, i: Int, a: Geometry, above: Geometry, below: Geometry): List<Batch> {
+        val lg = layers[i]
         val h = lg.h
         val first = i == 0
         val solidW = if (first) v.widths.firstLayer else v.widths.solidInfill
@@ -507,8 +650,8 @@ class Slicer(
         val sparseW = if (first) v.widths.firstLayer else v.widths.sparseInfill
         val angle = if (i % 2 == 0) 45.0 else 135.0
 
-        val top = geo.diff(a, coverAbove(layers, i, topCount))
-        val bottom = geo.diff(a, coverBelow(layers, i, bottomCount))
+        val top = geo.diff(a, above)
+        val bottom = geo.diff(a, below)
         var solid = geo.union(top, bottom)
         if (density >= 0.999 || infillPattern == null) solid = a
         val topSurface = if (i + 1 < layers.size) geo.clean(geo.inter(geo.diff(a, layers[i + 1].slice), solid), minArea = 0.5) else solid
@@ -1129,29 +1272,32 @@ class Slicer(
 }
 
 /** Mengumpulkan segmen garis per fitur untuk pratinjau, dengan penyederhanaan & batas memori. */
-internal class PreviewBuilder(private val maxFloats: Int = 6_000_000) {
+internal class PreviewBuilder(private val maxFloats: Int = 6_000_000, private val multiTool: Boolean = false) {
     val layers = ArrayList<PreviewLayer>()
     private var total = 0
 
     fun add(z: Double, h: Double, paths: List<ExtrusionPath>) {
         val byFeature = HashMap<Feature, FloatList>()
+        val toolsOf = if (multiTool) HashMap<Feature, java.io.ByteArrayOutputStream>() else null
         val tight = total > maxFloats / 2
         for (p in paths) {
             if (total > maxFloats && p.feature != Feature.OUTER_WALL) continue
             if (tight && p.feature in DETAIL) continue
             val list = byFeature.getOrPut(p.feature) { FloatList(256) }
+            val tools = toolsOf?.getOrPut(p.feature) { java.io.ByteArrayOutputStream(64) }
             val n = p.xy.size / 2
             var lx = p.xy[0]; var ly = p.xy[1]
             for (k in 1 until n) {
                 val x = p.xy[2 * k]; val y = p.xy[2 * k + 1]
                 if (k < n - 1 && hypot(x - lx, y - ly) < 0.4) continue
                 list.add(lx.toFloat()); list.add(ly.toFloat()); list.add(x.toFloat()); list.add(y.toFloat())
+                tools?.write(p.tool)
                 lx = x; ly = y
             }
         }
         val map = byFeature.mapValues { it.value.toArray() }
         total += map.values.sumOf { it.size }
-        layers += PreviewLayer(z, h, map)
+        layers += PreviewLayer(z, h, map, toolsOf?.mapValues { it.value.toByteArray() })
     }
 
     private companion object {

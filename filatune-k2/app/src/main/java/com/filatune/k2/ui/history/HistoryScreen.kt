@@ -484,9 +484,11 @@ fun HistoryDetailScreen(
     }
     if (confirmPrint) {
         val filament = FilamentCatalog.byId(p.filamentId)
+        val tools = remember(e.id) { com.filatune.k2.backend.slicer.GcodeTools.read(e.gcodeFile) }
         PrintTargetsDialog(
             vm = printer,
             title = "Reprint ${e.modelName}",
+            tools = tools,
             fileName = e.gcodeName,
             filament = filament,
             onDismiss = { confirmPrint = false },
@@ -494,7 +496,7 @@ fun HistoryDetailScreen(
             allowUploadOnly = false,
             onSend = { ids, _ ->
                 val once = java.util.concurrent.atomic.AtomicBoolean(false)
-                printer.sendTo(ids, e.gcodeFile, e.gcodeName, print = true, filament = filament) {
+                printer.sendTo(ids, e.gcodeFile, e.gcodeName, print = true, filament = filament, tools = tools) {
                     if (once.compareAndSet(false, true)) { history.markPrinted(e.id); onPrinting() }
                 }
             },

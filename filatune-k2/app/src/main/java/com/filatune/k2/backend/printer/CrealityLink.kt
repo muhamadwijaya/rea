@@ -321,24 +321,12 @@ class CrealityLink(
 
         /**
          * Perintah mulai cetak seperti Creality Print / OrcaSlicer:
-         * - slot CFS: colorMatch (alat G-code T1A → unit & slot fisik) lalu multiColorPrint;
+         * - slot CFS: colorMatch (alat G-code T1A, T1B, … → unit & slot fisik) lalu multiColorPrint;
          * - spool holder: opGcodeFile (+ enableSelfTest bila printer mengenal CFS).
          */
         internal fun startCommands(path: String, feed: FeedTarget, multiColor: Boolean): List<String> = when (feed) {
-            is FeedTarget.Cfs -> listOf(
-                Json.write(
-                    mapOf(
-                        "method" to "set",
-                        "params" to mapOf(
-                            "colorMatch" to mapOf(
-                                "path" to path,
-                                "list" to listOf(mapOf("id" to "T1A", "type" to feed.type, "color" to feed.color, "boxId" to feed.box, "materialId" to feed.slot)),
-                            ),
-                        ),
-                    ),
-                ),
-                Json.write(mapOf("method" to "set", "params" to mapOf("multiColorPrint" to mapOf("gcode" to path, "enableSelfTest" to 0)))),
-            )
+            is FeedTarget.Cfs -> cfsCommands(path, listOf(feed))
+            is FeedTarget.CfsTools -> cfsCommands(path, feed.tools)
             FeedTarget.SpoolHolder -> {
                 val params = LinkedHashMap<String, Any>()
                 params["opGcodeFile"] = "printprt:$path"
@@ -346,6 +334,24 @@ class CrealityLink(
                 listOf(Json.write(mapOf("method" to "set", "params" to params)))
             }
         }
+
+        /** colorMatch: alat G-code ke-i (T1A, T1B, …, T2A) → unit & slot CFS fisik, lalu multiColorPrint. */
+        private fun cfsCommands(path: String, tools: List<FeedTarget.Cfs>): List<String> = listOf(
+            Json.write(
+                mapOf(
+                    "method" to "set",
+                    "params" to mapOf(
+                        "colorMatch" to mapOf(
+                            "path" to path,
+                            "list" to tools.mapIndexed { i, t ->
+                                mapOf("id" to FilamentRouting.toolName(i), "type" to t.type, "color" to t.color, "boxId" to t.box, "materialId" to t.slot)
+                            },
+                        ),
+                    ),
+                ),
+            ),
+            Json.write(mapOf("method" to "set", "params" to mapOf("multiColorPrint" to mapOf("gcode" to path, "enableSelfTest" to 0)))),
+        )
 
         /** "X:117.90 Y:126.54 Z:3.20" → [x, y, z]; null bila salah satu sumbu tidak terbaca. */
         internal fun parsePosition(s: String?): DoubleArray? {

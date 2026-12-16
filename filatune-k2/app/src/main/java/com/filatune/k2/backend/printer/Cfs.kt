@@ -1,6 +1,7 @@
 package com.filatune.k2.backend.printer
 
 import com.filatune.k2.backend.model.Filament
+import com.filatune.k2.backend.slicer.ToolSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -162,7 +163,12 @@ sealed interface FilamentSource {
 sealed interface FeedTarget {
     data object SpoolHolder : FeedTarget
     /** [type]/[color] dikirim dalam colorMatch untuk alat T1A (filamen pertama G-code). */
-    data class Cfs(val box: Int, val slot: Int, val type: String, val color: String) : FeedTarget
+    data class Cfs(val box: Int, val slot: Int, val type: String, val color: String) : FeedTarget {
+        val label get() = "$box${'A' + slot}"
+    }
+
+    /** Multi-warna: alat G-code T0, T1, … → slot CFS [tools]`[i]`. */
+    data class CfsTools(val tools: List<Cfs>) : FeedTarget
 }
 
 /** Hasil keputusan sumber filamen untuk satu cetakan. */
@@ -175,6 +181,45 @@ sealed interface FeedPlan {
 }
 
 object FilamentRouting {
+    /** "1A" → (1, 0); null bila bukan label slot CFS 1A..4D. */
+    fun parseSlot(label: String): Pair<Int, Int>? {
+        val t = label.trim().uppercase()
+        if (t.length != 2) return null
+        val box = t[0].digitToIntOrNull() ?: return null
+        val slot = t[1] - 'A'
+        return if (box in 1..4 && slot in 0..3) box to slot else null
+    }
+
+    /** Nama alat Creality untuk alat G-code ke-[index] (0 → "T1A", 4 → "T2A"), seperti colorMatch Creality Print. */
+    fun toolName(index: Int): String = "T${index / 4 + 1}${'A' + index % 4}"
+
+    /**
+     * Rencana cetak multi-warna: setiap alat harus berada di slot CFS yang terisi. Jenis bahan berbeda dari profil
+     * hanya diberi peringatan (suhu tetap mengikuti profil).
+     */
+    fun planTools(tools: List<ToolSpec>, info: CfsInfo?, filament: Filament?): FeedPlan {
+        val typeCode = filament?.let { typeOf(it.name).first } ?: ""
+        val slots = tools.map { t -> parseSlot(t.slot) ?: return FeedPlan.Blocked("Warna ${t.color} belum dipetakan ke slot CFS (1A–4D).") }
+        if (slots.distinct().size != slots.size) return FeedPlan.Blocked("Dua alat memakai slot CFS yang sama; slice ulang setelah memeriksa pemetaan warna.")
+        val names = tools.indices.joinToString { i -> "${toolName(i)}→${tools[i].slot}" }
+        if (info == null) {
+            val targets = tools.mapIndexed { i, t -> FeedTarget.Cfs(slots[i].first, slots[i].second, t.type.ifBlank { typeCode }, t.color) }
+            return FeedPlan.Ready(FeedTarget.CfsTools(targets), "Multi-warna ${tools.size} filamen: $names.", "Isi CFS belum terbaca dari printer, jadi slot tidak bisa dicek.")
+        }
+        if (!info.detected) return FeedPlan.Blocked("Cetak multi-warna butuh CFS, tetapi printer tidak melaporkan CFS aktif.")
+        val warnings = ArrayList<String>()
+        val targets = tools.mapIndexed { i, t ->
+            val (box, idx) = slots[i]
+            val label = "$box${'A' + idx}"
+            val s = info.slot(box, idx) ?: return FeedPlan.Blocked("Slot $label tidak ada pada CFS yang terhubung (${info.boxCount} unit).")
+            if (!s.loaded) return FeedPlan.Blocked("Slot $label (untuk warna ${t.color}) kosong. Muat filamen atau ubah pemetaan warna.")
+            if (filament != null && score(s, filament) == 0) warnings += "$label berisi ${s.content}"
+            FeedTarget.Cfs(box, idx, s.type.ifBlank { t.type.ifBlank { typeCode } }, s.color ?: t.color)
+        }
+        val warning = if (warnings.isEmpty()) null else "${warnings.joinToString()} — berbeda dari profil ${filament?.name}; suhu & kecepatan profil tetap dipakai."
+        return FeedPlan.Ready(FeedTarget.CfsTools(targets), "Multi-warna ${tools.size} filamen: $names.", warning)
+    }
+
     private val BASES = listOf("PETG", "PCTG", "PET", "PLA", "ABS", "ASA", "HIPS", "TPU", "TPE", "PPA", "PPS", "PVA", "BVOH", "PVB", "PC", "PA", "PP")
 
     /** Jenis dasar dari nama/jenis bahan: "Hyper PETG-CF" → ("PETG", "CF"). */

@@ -346,6 +346,7 @@ private class GcodeParser(
             s.contains("bridge") -> Feature.BRIDGE
             s.contains("support") && s.contains("interface") -> Feature.SUPPORT_INTERFACE
             s.contains("support") -> Feature.SUPPORT
+            s.contains("prime tower") || s.contains("wipe tower") -> Feature.PRIME_TOWER
             s.startsWith("skirt") || s == "custom" || s.contains("prime") || s.contains("wipe") || s.contains("purge") -> Feature.SKIRT
             s.startsWith("brim") -> Feature.BRIM
             s.startsWith("ironing") -> Feature.IRONING

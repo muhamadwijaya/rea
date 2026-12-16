@@ -241,10 +241,18 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Kirim [file] ke setiap printer [ids] secara bersamaan. [onStarted] dipanggil per printer yang mulai mencetak.
      */
-    fun sendTo(ids: Collection<String>, file: File, name: String, print: Boolean, filament: Filament?, onStarted: ((PrinterSession) -> Unit)? = null) {
+    fun sendTo(
+        ids: Collection<String>,
+        file: File,
+        name: String,
+        print: Boolean,
+        filament: Filament?,
+        tools: List<com.filatune.k2.backend.slicer.ToolSpec> = emptyList(),
+        onStarted: ((PrinterSession) -> Unit)? = null,
+    ) {
         chooseTargets(ids.toSet())
         printers.filter { it.id in ids }.forEach { s ->
-            s.send(file, name, print, filament, onStarted = onStarted?.let { cb -> { cb(s) } })
+            s.send(file, name, print, filament, tools, onStarted = onStarted?.let { cb -> { cb(s) } })
         }
     }
 

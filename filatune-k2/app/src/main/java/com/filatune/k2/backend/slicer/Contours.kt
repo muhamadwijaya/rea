@@ -55,13 +55,48 @@ internal class MeshSlicer(private val mesh: Mesh) {
     private var cursor = 0
     private val active = ArrayList<Int>()
 
-    /** Panggil dengan [z] yang naik terus. */
-    fun slice(z: Double): List<Ring> {
+    private fun advance(z: Double) {
         while (cursor < count && minZ[order[cursor]] <= z) active.add(order[cursor++])
         active.removeAll { maxZ[it] < z }
+    }
+
+    /** Panggil dengan [z] yang naik terus. */
+    fun slice(z: Double): List<Ring> {
+        advance(z)
         val segs = ArrayList<DoubleArray>()
         for (t in active) segment(t, z)?.let { segs.add(it) }
         return chain(segs)
+    }
+
+    /**
+     * Seperti [slice], ditambah kontur per alat (filamen) dari segitiga milik alat itu saja:
+     * kontur yang menutup sendiri = penampang bagian (part) berwarna itu, rantai terbuka = tepi area yang dilukis.
+     * [toolOf] = alat untuk segitiga t. Panggil dengan [z] yang naik terus.
+     */
+    fun sliceTools(z: Double, toolOf: (Int) -> Int, toolCount: Int): ToolCut {
+        advance(z)
+        val segs = ArrayList<DoubleArray>()
+        val tools = IntList()
+        for (t in active) segment(t, z)?.let { segs.add(it); tools.add(toolOf(t)) }
+        val all = chain(segs)
+        var single = -1
+        var mixed = false
+        for (k in 0 until tools.size) {
+            val t = tools[k]
+            if (single < 0) single = t else if (t != single) { mixed = true; break }
+        }
+        if (!mixed) return ToolCut(all, single, null)
+        val chains = arrayOfNulls<ToolChains>(toolCount)
+        for (tool in 0 until toolCount) {
+            val own = ArrayList<DoubleArray>()
+            for (k in 0 until tools.size) if (tools[k] == tool) own.add(segs[k])
+            if (own.isEmpty()) continue
+            val (closed, open) = chainParts(own)
+            var length = 0.0
+            for (s in own) length += hypot(s[2] - s[0], s[3] - s[1])
+            chains[tool] = ToolChains(closed, open, length)
+        }
+        return ToolCut(all, -1, chains)
     }
 
     /** Segmen potongan satu segitiga: (x1, y1, x2, y2) dengan arah sehingga isi model ada di kiri. */
@@ -114,7 +149,14 @@ internal class MeshSlicer(private val mesh: Mesh) {
 
     /** Merangkai segmen menjadi kontur tertutup; ujung terbuka disambung bila berdekatan. */
     private fun chain(segs: List<DoubleArray>): List<Ring> {
-        if (segs.isEmpty()) return emptyList()
+        val (rings, open) = chainParts(segs)
+        if (open.isEmpty()) return rings
+        return rings + joinOpen(open)
+    }
+
+    /** Kontur yang menutup sendiri + rantai terbuka (xy berurutan), tanpa menyambung rantai terbuka. */
+    private fun chainParts(segs: List<DoubleArray>): Pair<List<Ring>, MutableList<DoubleArray>> {
+        if (segs.isEmpty()) return emptyList<Ring>() to ArrayList()
         val byStart = HashMap<Long, MutableList<Int>>(segs.size * 2)
         segs.forEachIndexed { i, s -> byStart.getOrPut(key(s[0], s[1])) { ArrayList(1) }.add(i) }
         val used = BooleanArray(segs.size)
@@ -143,8 +185,7 @@ internal class MeshSlicer(private val mesh: Mesh) {
                 open.add(pts.toArray())
             }
         }
-        if (open.isNotEmpty()) rings.addAll(joinOpen(open))
-        return rings
+        return rings to open
     }
 
     /** Mesh yang tidak rapat menghasilkan rantai terbuka; sambung ujung-ujung yang berdekatan (≤ 1 mm). */

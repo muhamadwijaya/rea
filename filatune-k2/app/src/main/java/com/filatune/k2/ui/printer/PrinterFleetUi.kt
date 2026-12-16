@@ -551,6 +551,8 @@ fun PrintTargetsDialog(
     onOpenPrinter: () -> Unit,
     onSend: (ids: Set<String>, print: Boolean) -> Unit,
     allowUploadOnly: Boolean = true,
+    /** G-code multi-warna: alat → slot CFS (kosong = satu warna). */
+    tools: List<com.filatune.k2.backend.slicer.ToolSpec> = emptyList(),
     checklist: @Composable () -> Unit = {},
 ) {
     var chosen by remember { mutableStateOf(vm.defaultTargets().filter { id -> vm.printers.any { it.id == id } }.toSet()) }
@@ -568,7 +570,7 @@ fun PrintTargetsDialog(
                 Text("Pilih printer (bisa lebih dari satu)", color = TextMid, fontSize = 12.sp)
                 vm.printers.forEach { s ->
                     key(s.id) {
-                        TargetRow(vm, s, filament, checked = s.id in chosen) { on ->
+                        TargetRow(vm, s, filament, tools, checked = s.id in chosen) { on ->
                             chosen = if (on) chosen + s.id else chosen - s.id
                         }
                     }
@@ -599,7 +601,14 @@ fun PrintTargetsDialog(
 }
 
 @Composable
-private fun TargetRow(vm: PrinterViewModel, s: PrinterSession, filament: Filament?, checked: Boolean, onCheck: (Boolean) -> Unit) {
+private fun TargetRow(
+    vm: PrinterViewModel,
+    s: PrinterSession,
+    filament: Filament?,
+    tools: List<com.filatune.k2.backend.slicer.ToolSpec>,
+    checked: Boolean,
+    onCheck: (Boolean) -> Unit,
+) {
     val status by s.status.collectAsState()
     @Suppress("UNUSED_VARIABLE") val cfs by s.cfs.collectAsState() // rekomposisi saat isi CFS berubah
     Row(
@@ -625,7 +634,7 @@ private fun TargetRow(vm: PrinterViewModel, s: PrinterSession, filament: Filamen
             )
             if (status.active) Text("Sedang mencetak: mulai cetak akan ditolak printer.", color = Amber, fontSize = 11.sp)
             if (checked) {
-                PlanLine(s.plan(filament), filament, pending = !status.connected && s.source == FilamentSource.Auto)
+                PlanLine(s.plan(filament, tools), filament, pending = tools.size < 2 && !status.connected && s.source == FilamentSource.Auto)
             }
         }
         Checkbox(checked = checked, onCheckedChange = onCheck, colors = CheckboxDefaults.colors(checkedColor = SharxGreen))

@@ -285,6 +285,7 @@ fun SlicerScreen(
             title = "Kirim ke printer",
             fileName = done.result.fileName,
             filament = vm.filament,
+            tools = done.result.tools,
             onDismiss = { sendDialog = false },
             onOpenPrinter = { sendDialog = false; onOpenPrinter() },
             onSend = { ids, print ->
@@ -292,7 +293,7 @@ fun SlicerScreen(
                 // lalu pindah ke tab Printer (live print).
                 val draft = if (print) vm.historyDraft(done) else null
                 val once = java.util.concurrent.atomic.AtomicBoolean(false)
-                printer.sendTo(ids, done.result.gcode, done.result.fileName, print, vm.filament, onStarted = if (!print) null else { _ ->
+                printer.sendTo(ids, done.result.gcode, done.result.fileName, print, vm.filament, done.result.tools, onStarted = if (!print) null else { _ ->
                     if (once.compareAndSet(false, true)) {
                         draft?.let { history.save(it, printed = true) }
                         onOpenPrinter()

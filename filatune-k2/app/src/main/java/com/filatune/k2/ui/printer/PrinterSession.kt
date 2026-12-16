@@ -21,6 +21,7 @@ import com.filatune.k2.backend.printer.PrinterProtocol
 import com.filatune.k2.backend.printer.PrinterStatus
 import com.filatune.k2.backend.printer.SavedPrinter
 import com.filatune.k2.backend.printer.remoteGcodeName
+import com.filatune.k2.backend.slicer.ToolSpec
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -222,9 +223,18 @@ class PrinterSession(
         }
     }
 
-    /** Rencana sumber filamen dengan data CFS yang sudah diketahui (pratinjau di dialog). */
-    fun plan(filament: Filament?): FeedPlan {
+    /**
+     * Rencana sumber filamen dengan data CFS yang sudah diketahui (pratinjau di dialog).
+     * [tools] (≥ 2) = G-code multi-warna: setiap alat ke slot CFS hasil pemetaan warna di Slicer.
+     */
+    fun plan(filament: Filament?, tools: List<ToolSpec> = emptyList()): FeedPlan {
         val l = linkFlow.value
+        if (tools.size > 1) {
+            if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
+                return FeedPlan.Blocked("Cetak multi-warna hanya didukung lewat sambungan Creality (CFS), bukan mode Moonraker.")
+            }
+            return FilamentRouting.planTools(tools, cfs.value, filament)
+        }
         if (l != null && l.protocol == PrinterProtocol.MOONRAKER) {
             return FeedPlan.Ready(FeedTarget.SpoolHolder, "Mode Moonraker: filamen mengikuti pengaturan printer (alat T0).")
         }
@@ -308,7 +318,7 @@ class PrinterSession(
      * ulang: slot yang cocok dipakai, tanpa CFS → spool holder, tidak cocok → dibatalkan dengan pesan.
      * [onStarted] dipanggil sekali setelah perintah cetak terkirim ke printer (mis. untuk menyimpan riwayat).
      */
-    fun send(file: File, name: String, print: Boolean, filament: Filament? = null, onStarted: (() -> Unit)? = null) {
+    fun send(file: File, name: String, print: Boolean, filament: Filament? = null, tools: List<ToolSpec> = emptyList(), onStarted: (() -> Unit)? = null) {
         if (transfer.busy) return
         transferJob = scope.launch {
             try {
@@ -322,7 +332,7 @@ class PrinterSession(
                         cfsRefreshing = true
                         try { l.refreshCfs() } finally { cfsRefreshing = false }
                     }
-                    when (val p = plan(filament)) {
+                    when (val p = plan(filament, tools)) {
                         is FeedPlan.Blocked -> {
                             transfer = Transfer.Finished("Belum dikirim. ${p.summary}", false)
                             return@launch

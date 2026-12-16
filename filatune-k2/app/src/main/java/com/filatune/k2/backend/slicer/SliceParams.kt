@@ -26,4 +26,9 @@ data class SliceParams(
     val orientation: Orientation = Orientation.NONE,
     /** Hasil kalibrasi yang diterapkan untuk filamen ini (flow, PA, retraksi, MVS, batas kecepatan dinding). */
     val calibration: CalibrationValues = CalibrationValues.NONE,
+    /**
+     * Multi-warna: slot CFS ("1A".."4D") untuk setiap warna model (urutan palet model). Kosong = cetak satu warna.
+     * Warna yang dipetakan ke slot sama dicetak dengan filamen yang sama.
+     */
+    val colorSlots: List<String> = emptyList(),
 )

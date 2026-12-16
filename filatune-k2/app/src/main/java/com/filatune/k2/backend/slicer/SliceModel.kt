@@ -19,6 +19,7 @@ enum class Feature(val label: String, val comment: String) {
     SUPPORT("Support", "Support"),
     SUPPORT_INTERFACE("Antarmuka support", "Support interface"),
     IRONING("Ironing", "Ironing"),
+    PRIME_TOWER("Prime tower", "Prime tower"),
 }
 
 /** Support type (Creality Print/Orca). Mode manual (lukis support) tidak tersedia di ponsel. */
@@ -316,6 +317,8 @@ data class SliceSettings(
     val appVersion: String = "",
     /** Uji kalibrasi: nilai yang berubah selama cetakan (null = cetakan biasa). */
     val calibration: CalibrationPlan? = null,
+    /** Cetak multi-warna: warna model → alat T0..Tn (null atau satu alat = satu warna). */
+    val tools: ToolPlan? = null,
 )
 
 /**
@@ -345,7 +348,11 @@ class ExtrusionPath(
     val speed: Double? = null,
     /** Pressure advance untuk jalur ini (uji PA garis); null = profil/rencana kalibrasi. */
     val pressureAdvance: Double? = null,
-)
+    /** Alat (filamen) G-code: 0 = T0. Berbeda dari alat sebelumnya → ganti filamen sebelum jalur ini. */
+    val tool: Int = 0,
+) {
+    fun withTool(t: Int): ExtrusionPath = if (t == tool) this else ExtrusionPath(feature, xy, width, spiral, speed, pressureAdvance, t)
+}
 
 /** Satu layer jalur yang sudah jadi (untuk G-code yang tidak berasal dari mesh). */
 class PathLayer(val z: Double, val h: Double, val paths: List<ExtrusionPath>)
@@ -358,10 +365,19 @@ data class SliceStats(
     val minX: Double, val minY: Double, val maxX: Double, val maxY: Double, val maxZ: Double,
     /** Total panjang ekstrusi per fitur (mm) untuk ringkasan. */
     val featureMm: Map<Feature, Double>,
+    /** Multi-warna: filamen per alat (mm, urut T0..Tn); kosong untuk cetak satu warna. */
+    val toolFilamentMm: List<Double> = emptyList(),
+    /** Multi-warna: filamen per alat (gram). */
+    val toolFilamentGrams: List<Double> = emptyList(),
+    /** Jumlah ganti filamen selama cetak. */
+    val toolChanges: Int = 0,
 )
 
-/** Data pratinjau ringan: per layer, segmen garis (x1,y1,x2,y2,...) per fitur. */
-class PreviewLayer(val z: Double, val height: Double, val lines: Map<Feature, FloatArray>)
+/**
+ * Data pratinjau ringan: per layer, segmen garis (x1,y1,x2,y2,...) per fitur.
+ * [tools] (multi-warna) = alat untuk setiap segmen di [lines] (satu byte per 4 float).
+ */
+class PreviewLayer(val z: Double, val height: Double, val lines: Map<Feature, FloatArray>, val tools: Map<Feature, ByteArray>? = null)
 
 class SliceResult(
     val gcode: File,
@@ -371,6 +387,8 @@ class SliceResult(
     val warnings: List<String>,
     /** Pola infill yang benar-benar dipakai. */
     val infillUsed: InfillPattern?,
+    /** Alat multi-warna yang dipakai G-code (T0..Tn); kosong untuk satu warna. */
+    val tools: List<ToolSpec> = emptyList(),
 )
 
 class SliceException(message: String) : Exception(message)
