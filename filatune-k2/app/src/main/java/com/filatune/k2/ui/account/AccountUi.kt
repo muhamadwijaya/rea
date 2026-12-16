@@ -3,9 +3,11 @@ package com.filatune.k2.ui.account
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,13 +22,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.cloud.LiveFeed
@@ -54,25 +60,22 @@ import com.filatune.k2.backend.printer.MotionSample
 import com.filatune.k2.backend.printer.PrintState
 import com.filatune.k2.backend.printer.PrinterStatus
 import com.filatune.k2.ui.components.Panel
-import com.filatune.k2.ui.components.Pill
 import com.filatune.k2.ui.components.chipColors
 import com.filatune.k2.ui.printer.LivePrintController
 import com.filatune.k2.ui.printer.LivePrintPanel
 import com.filatune.k2.ui.theme.Amber
-import com.filatune.k2.ui.theme.Navy900
 import com.filatune.k2.ui.theme.OnSharxGreen
 import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun rememberCloud(): CloudAccount {
@@ -128,91 +131,31 @@ fun rememberSignIn(cloud: CloudAccount = rememberCloud()): SignIn {
     )
 }
 
-private val timeFormat = SimpleDateFormat("HH:mm", Locale("id", "ID"))
-
-/** Kartu akun di Beranda: masuk/keluar, status sinkron riwayat. */
+/**
+ * Foto profil bulat: foto pilihan pengguna atau foto akun Google, huruf awal nama bila belum ada foto, dan ikon
+ * akun (mengikuti warna konten, mis. warna tab terpilih) bila belum masuk.
+ */
 @Composable
-fun AccountCard(modifier: Modifier = Modifier) {
-    val cloud = rememberCloud()
+fun AccountAvatar(size: Dp, modifier: Modifier = Modifier, cloud: CloudAccount = rememberCloud()) {
     val user by cloud.user.collectAsState()
-    val sync by cloud.sync.collectAsState()
-    val consent by cloud.driveConsent.collectAsState()
-    val signIn = rememberSignIn(cloud)
-    Panel(modifier.testTag("account"), accent = if (user != null) SharxGreen else null) {
-        val u = user
-        if (!cloud.configured) {
-            Text("Akun Google", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Login Gmail belum aktif di APK ini: konfigurasi Firebase pemilik aplikasi belum dipasang. " +
-                    "Lihat Panduan → Akun Google & sinkron.",
-                color = TextMid, fontSize = 12.sp,
-            )
-            return@Panel
+    val photo by cloud.photo.photo.collectAsState()
+    val img by produceState<ImageBitmap?>(null, photo?.file?.path, photo?.stamp) {
+        value = photo?.let { p -> withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(p.file.path)?.asImageBitmap() }.getOrNull() } }
+    }
+    val u = user
+    val b = img
+    when {
+        u != null && b != null ->
+            Image(b, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier.size(size).clip(CircleShape))
+        u != null -> Box(modifier.size(size).clip(CircleShape).background(SharxGreen), contentAlignment = Alignment.Center) {
+            Text((u.name ?: u.email).take(1).uppercase(), color = OnSharxGreen, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.45f).sp)
         }
-        if (u == null) {
-            Text("Masuk dengan akun Google", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Riwayat cetak, file model & G-code, dan parameter tersimpan di akun Anda, jadi langsung tampil di HP lain " +
-                    "yang masuk dengan Gmail yang sama. Live print 3D juga bisa ditonton dari HP lain.",
-                color = TextMid, fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(8.dp))
-            GoogleButton(signIn)
-            return@Panel
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(SharxGreen), contentAlignment = Alignment.Center) {
-                Text((u.name ?: u.email).take(1).uppercase(), color = OnSharxGreen, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(u.name ?: "Akun Google", color = TextHigh, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(u.email, color = TextMid, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Pill("Masuk", SharxGreen)
-        }
-        Spacer(Modifier.height(8.dp))
-        when (val s = sync) {
-            SyncState.Idle -> Text("Riwayat akan disinkronkan.", color = TextMid, fontSize = 12.sp)
-            is SyncState.Running -> {
-                val p = s.progress
-                Text(p?.let { "${it.label} · ${(it.fraction * 100).toInt()}%" } ?: "Menyinkronkan riwayat…", color = TextHigh, fontSize = 12.sp)
-                Spacer(Modifier.height(4.dp))
-                if (p != null && p.total > 0) {
-                    LinearProgressIndicator(progress = { (p.done + p.fraction) / p.total }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy900)
-                } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy900)
-                }
-            }
-            is SyncState.Done -> {
-                val r = s.report
-                val moved = listOfNotNull(
-                    r.uploaded.takeIf { it > 0 }?.let { "$it diunggah" },
-                    r.downloaded.takeIf { it > 0 }?.let { "$it diunduh" },
-                    (r.deletedHere + r.deletedInCloud).takeIf { it > 0 }?.let { "$it dihapus" },
-                )
-                Text(
-                    "Riwayat tersinkron · ${timeFormat.format(Date(s.at))}" + if (moved.isEmpty()) "" else " (${moved.joinToString(", ")})",
-                    color = SharxGreen, fontSize = 12.sp,
-                )
-                if (r.failures.isNotEmpty()) Text("${r.failures.size} riwayat dicoba lagi nanti: ${r.failures.first()}", color = Amber, fontSize = 11.sp, maxLines = 2)
-            }
-            is SyncState.Failed -> Text(s.message, color = Amber, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (consent != null) {
-                Button(onClick = signIn.allowDrive, modifier = Modifier.weight(1f)) { Text("Izinkan Google Drive") }
-            } else {
-                OutlinedButton(onClick = { cloud.requestSync() }, enabled = sync !is SyncState.Running, modifier = Modifier.weight(1f)) { Text("Sinkronkan sekarang") }
-            }
-            TextButton(onClick = { cloud.signOut() }) { Text("Keluar", color = TextMid) }
-        }
+        else -> Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = modifier.size(size))
     }
 }
 
 @Composable
-private fun GoogleButton(signIn: SignIn) {
+internal fun GoogleButton(signIn: SignIn) {
     Button(
         onClick = signIn.start,
         enabled = !signIn.busy,

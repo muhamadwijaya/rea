@@ -29,8 +29,15 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Surface
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -58,6 +65,8 @@ import com.filatune.k2.ui.screens.GuidesScreen
 import com.filatune.k2.ui.screens.HomeScreen
 import com.filatune.k2.ui.screens.PrinterScreen
 import com.filatune.k2.ui.screens.SlicerScreen
+import com.filatune.k2.ui.account.AccountAvatar
+import com.filatune.k2.ui.account.AccountScreen
 import com.filatune.k2.ui.components.LayersIcon
 import com.filatune.k2.ui.history.HistoryDetailScreen
 import com.filatune.k2.ui.history.HistoryScreen
@@ -83,11 +92,14 @@ private object Routes {
     const val DESIGN = "design"
     const val MODELS = "models"
     const val CALIBRATION = "calibration"
+    const val ACCOUNT = "account"
 }
 
 private sealed interface TabIcon {
     data class Vector(val image: ImageVector) : TabIcon
     data class Drawable(val id: Int) : TabIcon
+    /** Foto profil akun (foto Google/pilihan pengguna), ikon akun bila belum masuk. */
+    data object Avatar : TabIcon
 }
 
 private const val UI_PREFS = "ui_session"
@@ -95,7 +107,7 @@ private const val LAST_TAB = "last_tab"
 
 private data class Tab(val route: String, val label: String, val icon: TabIcon)
 
-/** Urutan tab: Printer di samping Slicer, 3D Models di kiri Panduan, Panduan paling kanan. */
+/** Urutan tab: Printer di samping Slicer, 3D Models di kiri Panduan, akun (foto profil) paling kanan. */
 private val tabs = listOf(
     Tab(Routes.HOME, "Beranda", TabIcon.Vector(Icons.Filled.Home)),
     Tab(Routes.FILAMENTS, "Filamen", TabIcon.Vector(Icons.AutoMirrored.Filled.List)),
@@ -104,6 +116,7 @@ private val tabs = listOf(
     Tab(Routes.DESIGN, "Desain 3D", TabIcon.Vector(DesignIcon)),
     Tab(Routes.MODELS, "3D Models", TabIcon.Vector(ModelsIcon)),
     Tab(Routes.GUIDES, "Panduan", TabIcon.Vector(Icons.Filled.Build)),
+    Tab(Routes.ACCOUNT, "Akun", TabIcon.Avatar),
 )
 
 @Composable
@@ -165,7 +178,14 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
     }
 
     val navBar: @Composable () -> Unit = {
-        NavigationBar(containerColor = Navy900) {
+        // Seperti NavigationBar Material, tetapi tanpa jarak 8 dp antar tab: 8 tab muat di ponsel 360–400 dp
+        // tanpa memotong label "Desain 3D" / "3D Models".
+        Surface(color = Navy900) {
+            Row(
+                Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                    .defaultMinSize(minHeight = 80.dp).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
             tabs.forEach { tab ->
                 NavigationBarItem(
                     selected = tab == currentTab,
@@ -174,6 +194,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                         when (val i = tab.icon) {
                             is TabIcon.Vector -> Icon(i.image, contentDescription = null)
                             is TabIcon.Drawable -> Icon(painterResource(i.id), contentDescription = null, modifier = Modifier.size(26.dp))
+                            TabIcon.Avatar -> AccountAvatar(26.dp)
                         }
                     },
                     label = { Text(tab.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
@@ -185,6 +206,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                         unselectedTextColor = TextMid,
                     ),
                 )
+            }
             }
         }
     }
@@ -223,6 +245,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                 )
             }
             composable(Routes.GUIDES) { GuidesScreen(padding) { nav.navigate("guide/$it") } }
+            composable(Routes.ACCOUNT) { AccountScreen(padding) { nav.navigate("guide/$it") } }
             composable(Routes.GUIDE, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
                 GuideDetailScreen(padding, e.arguments?.getString("id").orEmpty()) { nav.popBackStack() }
             }

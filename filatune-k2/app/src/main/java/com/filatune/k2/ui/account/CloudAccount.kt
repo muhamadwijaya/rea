@@ -64,7 +64,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** Akun yang sedang masuk. */
-data class CloudUser(val uid: String, val email: String, val name: String?)
+data class CloudUser(val uid: String, val email: String, val name: String?, val photoUrl: String? = null)
 
 sealed interface SyncState {
     data object Idle : SyncState
@@ -149,13 +149,17 @@ class CloudAccount private constructor(context: Context) {
     private val drive = DriveRest(http, token = { refresh -> driveToken(refresh) })
     private val historySync = HistorySync(history, drive, File(app.cacheDir, "cloud-sync"))
 
+    /** Foto profil (foto Google atau pilihan pengguna) untuk ikon akun & halaman Kelola akun. */
+    val photo = ProfilePhoto(app, http, scope)
+
     init {
-        auth?.addAuthStateListener { a -> onUser(a.currentUser?.let { CloudUser(it.uid, it.email.orEmpty(), it.displayName) }) }
+        auth?.addAuthStateListener { a -> onUser(a.currentUser?.let { CloudUser(it.uid, it.email.orEmpty(), it.displayName, it.photoUrl?.toString()) }) }
     }
 
     private fun onUser(u: CloudUser?) {
         if (u == _user.value) return
         _user.value = u
+        photo.onUser(u)
         token = null
         _driveConsent.value = null
         periodicJob?.cancel()
@@ -222,6 +226,9 @@ class CloudAccount private constructor(context: Context) {
             runCatching { CredentialManager.create(app).clearCredentialState(ClearCredentialStateRequest()) }
         }
     }
+
+    /** Jumlah riwayat cetak di HP ini (yang ikut disinkronkan). */
+    suspend fun historyCount(): Int = withContext(Dispatchers.IO) { runCatching { history.list().size }.getOrDefault(0) }
 
     // ------------------------------------------------------------------ Google Drive
 

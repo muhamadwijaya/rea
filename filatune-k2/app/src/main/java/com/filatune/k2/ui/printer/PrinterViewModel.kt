@@ -2,10 +2,6 @@ package com.filatune.k2.ui.printer
 
 import android.app.Application
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,13 +10,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.filatune.k2.backend.history.PrintHistory
+import com.filatune.k2.backend.media.PhotoImport
 import com.filatune.k2.backend.model.Filament
 import com.filatune.k2.backend.printer.HostInput
 import com.filatune.k2.backend.printer.PrinterProtocol
 import com.filatune.k2.backend.printer.PrinterStore
 import com.filatune.k2.backend.printer.SavedPrinter
 import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -275,38 +271,8 @@ class PrinterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun importPhoto(context: Context, uri: Uri, id: String): String = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: throw IOException("Foto tidak bisa dibuka")
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Bukan file gambar")
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PHOTO_PX) sample *= 2
-        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
-            ?: throw IOException("Foto tidak bisa dibaca")
-        val rotation = runCatching {
-            resolver.openInputStream(uri)?.use {
-                when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
-        val scale = minOf(1f, PHOTO_PX.toFloat() / maxOf(decoded.width, decoded.height))
-        val m = Matrix().apply { postScale(scale, scale); postRotate(rotation) }
-        val bmp = if (scale < 1f || rotation != 0f) Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true) else decoded
-        store.photoDir.mkdirs()
         val name = "$id-${System.currentTimeMillis()}.jpg"
-        val tmp = File(store.photoDir, ".$name.part")
-        try {
-            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            if (!tmp.renameTo(store.photoFile(name))) throw IOException("Foto tidak bisa disimpan")
-        } finally {
-            tmp.delete()
-            if (bmp !== decoded) bmp.recycle()
-            decoded.recycle()
-        }
+        PhotoImport.saveScaled(context.contentResolver, uri, PHOTO_PX, store.photoFile(name))
         name
     }
 

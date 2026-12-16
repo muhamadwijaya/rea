@@ -286,6 +286,12 @@ class ScreenTourTest {
         shot("16-paht-0.6-kuat")
         back()
 
+        // Akun: ikon foto profil di kanan Panduan membuka halaman Kelola akun (Beranda tidak lagi memuat kartu akun).
+        rule.onNodeWithText("Akun").performClick()
+        waitFor("Kelola akun")
+        waitFor("Data & privasi")
+        shot("16b-akun")
+
         rule.onNodeWithText("Panduan").performClick()
         waitFor("Alur Kalibrasi")
         shot("17-panduan")
