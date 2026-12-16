@@ -53,7 +53,8 @@ fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
         Triple(INFILL_ID, "Galeri Pola Infill", "Animasi ${com.filatune.k2.backend.model.InfillPattern.entries.size} pola infill & kepadatan"),
         Triple(DRYING_ID, "Tabel Pengeringan Filamen", "Suhu & durasi untuk setiap material"),
     ) +
-        Guides.all.map { Triple(it.id, it.title, it.subtitle) }
+        Guides.all.map { Triple(it.id, it.title, it.subtitle) } +
+        Triple(DIAGNOSTICS_ID, "Laporan masalah", "Catatan macet, ANR, crash & halaman web berhenti · bagikan ke pengembang")
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
@@ -95,6 +96,7 @@ internal fun DetailHeader(title: String, onBack: () -> Unit) {
 fun GuideDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit) {
     if (id == DRYING_ID) return DryingScreen(padding, onBack)
     if (id == INFILL_ID) return InfillGalleryScreen(padding, onBack)
+    if (id == DIAGNOSTICS_ID) return DiagnosticsScreen(padding, onBack)
     val guide = Guides.byId(id) ?: return
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader(guide.title, onBack)

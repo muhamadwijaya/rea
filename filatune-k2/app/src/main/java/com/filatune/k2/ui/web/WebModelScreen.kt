@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -39,6 +41,20 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewRenderProcess
+import android.webkit.WebViewRenderProcessClient
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.key
+import com.filatune.k2.backend.diag.Diagnostics
+import com.filatune.k2.ui.theme.Navy800
+import com.filatune.k2.ui.theme.StopRed
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,6 +105,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.max
@@ -131,6 +148,23 @@ class WebHolder(val site: WebSite) {
     var googleLogin by mutableStateOf(false)
     var desktop by mutableStateOf(site.desktopByDefault)
         private set
+
+    /**
+     * Halaman berhenti karena mesin web (renderer WebView) mati: crash, ditutup sistem saat memori penuh, atau
+     * dihentikan karena macet. WebView lama sudah dibuang; null = normal. Semua WebView aplikasi berbagi satu
+     * renderer, jadi tanpa penanganan ini kematian renderer ikut menutup aplikasi (force close).
+     */
+    var stopped by mutableStateOf<String?>(null)
+        private set
+    /** Naik setiap WebView dibuang sehingga tampilan memasang WebView baru. */
+    var generation by mutableIntStateOf(0)
+        private set
+    /** Halaman tidak merespons beberapa detik (JavaScript berat / memori penuh), Android 10+. */
+    var busy by mutableStateOf(false)
+        private set
+    /** WebViewRenderProcess yang sedang tidak merespons (Any agar kelas ini tetap aman di Android 8–9). */
+    @Volatile private var busyRenderer: Any? = null
+    @Volatile private var rescued = false
 
     /** Versi SolidCraft yang dibundel di APK (tab Desain 3D berjalan offline), null = memakai situs online. */
     var offlineVersion by mutableStateOf<String?>(null)
@@ -175,8 +209,84 @@ class WebHolder(val site: WebSite) {
     }
 
     fun goBack() { web?.goBack() }
-    fun reload() { web?.reload() }
+    fun reload() { if (stopped != null) restart() else web?.reload() }
     fun home() { web?.loadUrl(homeUrl) }
+
+    /** Muat ulang halaman yang berhenti: tampilan membuat WebView baru lewat [obtain]. */
+    fun restart() {
+        stopped = null
+        rescued = false
+    }
+
+    /** Hentikan halaman yang tidak merespons (renderer dimatikan, lalu bisa dimuat ulang). */
+    fun stopPage() {
+        val r = busyRenderer
+        busy = false
+        if (Build.VERSION.SDK_INT >= 29 && r != null && RendererWatch.terminate(r)) return
+        // Renderer tidak bisa dihentikan dari sini: buang WebView-nya saja.
+        discard()
+        stopped = "Halaman dihentikan."
+    }
+
+    /** Dipanggil (thread latar) saat renderer tidak merespons. */
+    internal fun onUnresponsive(renderer: Any?) {
+        busyRenderer = renderer
+        // Thread utama ikut macet menunggu halaman: hentikan halaman sekarang agar aplikasi tidak ditutup sistem (ANR).
+        val stalled = Diagnostics.mainStalledMs()
+        if (stalled >= RESCUE_STALL_MS && Build.VERSION.SDK_INT >= 29 && renderer != null && RendererWatch.terminate(renderer)) {
+            rescued = true
+            Diagnostics.record(
+                Diagnostics.Kind.WEBVIEW,
+                "${site.title}: halaman tidak merespons dan thread utama aplikasi ikut macet ${stalled / 1000.0} detik → " +
+                    "halaman dihentikan otomatis agar aplikasi tidak ditutup sistem.\n",
+            )
+            return
+        }
+        main.post { busy = true }
+    }
+
+    internal fun onResponsive() {
+        busyRenderer = null
+        main.post { busy = false }
+    }
+
+    /** Buang WebView yang renderernya sudah mati (tidak boleh dipakai lagi). */
+    private fun discard() {
+        val w = web ?: return
+        web = null
+        (w.parent as? ViewGroup)?.removeView(w)
+        runCatching { w.destroy() }
+        pending.keys.toList().forEach { dropIncoming(it) }
+        busyRenderer = null
+        busy = false
+        canGoBack = false
+        progress = 0f
+        generation++
+    }
+
+    private fun onRendererGone(view: WebView, detail: RenderProcessGoneDetail) {
+        if (view !== web) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            runCatching { view.destroy() }
+            return
+        }
+        discard()
+        val crashed = detail.didCrash()
+        stopped = when {
+            rescued -> "Halaman dihentikan otomatis karena membuat aplikasi tidak merespons."
+            crashed -> "Mesin web halaman ini mengalami crash."
+            else -> "Halaman ditutup sistem (memori ponsel penuh atau dihentikan)."
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastGoneRecorded > 5_000) {
+            lastGoneRecorded = now
+            Diagnostics.record(
+                Diagnostics.Kind.WEBVIEW,
+                "${site.title}: renderer WebView berhenti.\nCrash: $crashed\nDihentikan otomatis: $rescued\n" +
+                    "Prioritas renderer saat berhenti: ${detail.rendererPriorityAtExit()}\n",
+            )
+        }
+    }
 
     fun toggleDesktop(on: Boolean) {
         desktop = on
@@ -228,7 +338,13 @@ class WebHolder(val site: WebSite) {
             if (e.actionMasked == MotionEvent.ACTION_DOWN) onPageTouch?.invoke()
             false
         }
+        if (Build.VERSION.SDK_INT >= 29) RendererWatch.attach(w, this)
         w.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                onRendererGone(view, detail)
+                return true
+            }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM) else null
 
@@ -405,15 +521,22 @@ class WebHolder(val site: WebSite) {
             main.post { status = "Ekspor gagal diterima: $message" }
         }
 
-        private fun drop(id: String) {
-            val p = pending.remove(id) ?: return
-            runCatching { p.out.close() }
-            p.file.delete()
-        }
+        private fun drop(id: String) = dropIncoming(id)
+    }
+
+    private fun dropIncoming(id: String) {
+        val p = pending.remove(id) ?: return
+        runCatching { p.out.close() }
+        p.file.delete()
     }
 
     companion object {
         const val BRIDGE = "FilaTuneBridge"
+
+        /** Halaman dihentikan otomatis bila tidak merespons DAN thread utama sudah macet selama ini. */
+        private const val RESCUE_STALL_MS = 2_000L
+
+        @Volatile private var lastGoneRecorded = Long.MIN_VALUE / 2
 
         /** Ruang kosong yang disisakan saat mengunduh. */
         private const val SPARE_BYTES = 32L shl 20
@@ -476,6 +599,24 @@ class WebHolder(val site: WebSite) {
     }
 }
 
+/** Pemantau renderer WebView (Android 10+): laporan "tidak merespons" dikirim di thread latar, bukan thread utama. */
+@RequiresApi(29)
+private object RendererWatch {
+    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "web-renderer-watch").apply { isDaemon = true } }
+
+    fun attach(w: WebView, holder: WebHolder) {
+        // Penyedia WebView lama bisa menolak; halaman tetap jalan tanpa pemantauan ini.
+        runCatching {
+            w.setWebViewRenderProcessClient(executor, object : WebViewRenderProcessClient() {
+                override fun onRenderProcessUnresponsive(view: WebView, renderer: WebViewRenderProcess?) = holder.onUnresponsive(renderer)
+                override fun onRenderProcessResponsive(view: WebView, renderer: WebViewRenderProcess?) = holder.onResponsive()
+            })
+        }
+    }
+
+    fun terminate(renderer: Any): Boolean = (renderer as? WebViewRenderProcess)?.terminate() == true
+}
+
 private const val AUTO_HIDE_MS = 4_000L
 
 /** Geseran ke atas sejauh ini dari pegangan bawah memunculkan bilah lagi. */
@@ -512,12 +653,7 @@ fun WebModelScreen(
     DisposableEffect(holder) { onDispose { holder.onChooseFiles = null; holder.onPageTouch = null } }
 
     val toolbar: @Composable () -> Unit = { WebToolbar(holder) }
-    val page: @Composable (Modifier) -> Unit = { m ->
-        AndroidView(
-            factory = { ctx -> holder.obtain(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
-            modifier = m.testTag("web-${holder.site.name.lowercase()}"),
-        )
-    }
+    val page: @Composable (Modifier) -> Unit = { m -> WebPage(holder, m) }
 
     if (navBar == null) {
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
@@ -569,6 +705,75 @@ fun WebModelScreen(
         }
     }
     GoogleLoginDialog(holder)
+}
+
+/** Halaman situs; bila mesin web berhenti, panel muat ulang menggantikan WebView yang sudah dibuang. */
+@Composable
+private fun WebPage(holder: WebHolder, modifier: Modifier) {
+    Box(modifier) {
+        val stopped = holder.stopped
+        if (stopped != null) {
+            StoppedPanel(holder, stopped)
+        } else {
+            // WebView baru setiap kali yang lama dibuang (generation naik).
+            key(holder.generation) {
+                AndroidView(
+                    factory = { ctx -> holder.obtain(ctx).also { (it.parent as? ViewGroup)?.removeView(it) } },
+                    modifier = Modifier.fillMaxSize().testTag("web-${holder.site.name.lowercase()}"),
+                )
+            }
+        }
+        if (holder.busy && stopped == null) {
+            BusyBanner(holder, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun StoppedPanel(holder: WebHolder, message: String) {
+    val design = holder.site == WebSite.DESIGN
+    Column(
+        Modifier.fillMaxSize().background(Navy900).padding(24.dp).testTag("web-stopped"),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(message, color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Aplikasi tetap berjalan; hanya halaman ini yang berhenti. " +
+                (if (design) "SolidCraft menyimpan desain otomatis dan menawarkan pemulihan (Opened recovery) saat dibuka lagi. " else "") +
+                "Tutup tab lain yang berat atau aplikasi lain bila ini sering terjadi. Detail tercatat di Panduan → Laporan masalah.",
+            color = TextMid,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.widthIn(max = 420.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = { holder.restart() },
+            colors = ButtonDefaults.buttonColors(containerColor = SharxGreen, contentColor = Navy900),
+            modifier = Modifier.testTag("web-restart"),
+        ) { Text("Muat ulang halaman") }
+    }
+}
+
+@Composable
+private fun BusyBanner(holder: WebHolder, modifier: Modifier) {
+    Surface(modifier.widthIn(max = 480.dp).testTag("web-busy"), shape = RoundedCornerShape(12.dp), color = Navy800, shadowElevation = 6.dp) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Halaman sedang tidak merespons", color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(
+                "Biasanya karena proses berat (mis. operasi desain besar) atau memori ponsel hampir penuh. Tunggu sebentar, " +
+                    "atau hentikan halaman lalu muat ulang.",
+                color = TextMid,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                OutlinedButton(onClick = { holder.stopPage() }, modifier = Modifier.testTag("web-stop")) { Text("Hentikan halaman", color = StopRed) }
+            }
+        }
+    }
 }
 
 /** Pegangan di tepi bawah: geser ke atas (atau ketuk) untuk memunculkan bilah info dan menu tab. */

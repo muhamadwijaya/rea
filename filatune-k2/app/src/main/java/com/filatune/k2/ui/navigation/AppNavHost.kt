@@ -49,6 +49,9 @@ import androidx.navigation.navArgument
 import com.filatune.k2.backend.model.FilamentCategory
 import com.filatune.k2.ui.screens.FilamentDetailScreen
 import com.filatune.k2.ui.screens.INFILL_ID
+import com.filatune.k2.ui.screens.DIAGNOSTICS_ID
+import com.filatune.k2.ui.screens.ProblemNotice
+import com.filatune.k2.backend.diag.Diagnostics
 import com.filatune.k2.ui.screens.FilamentsScreen
 import com.filatune.k2.ui.screens.GuideDetailScreen
 import com.filatune.k2.ui.screens.GuidesScreen
@@ -146,6 +149,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
     LaunchedEffect(currentTab) {
         currentTab?.let { uiPrefs.edit().putString(LAST_TAB, it.route).apply() }
     }
+    LaunchedEffect(route) { Diagnostics.screen = currentTab?.label ?: route ?: "-" }
 
     // File model yang dibuka dari aplikasi lain (mis. unduhan Chrome) → Slicer.
     LaunchedEffect(incoming) {
@@ -272,4 +276,5 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
             }
         }
     }
+    ProblemNotice(onOpenReports = { nav.navigate("guide/$DIAGNOSTICS_ID") })
 }

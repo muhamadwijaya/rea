@@ -179,6 +179,7 @@ fun SlicerScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(vm, vm.model) { vm.onScreenShown() }
     HistoryMessages(history)
     // Selama slicing animasi hiasan dihentikan agar UI & build 3D tetap mulus.
     CompositionLocalProvider(LocalMotionPaused provides (job is SliceJob.Running)) {

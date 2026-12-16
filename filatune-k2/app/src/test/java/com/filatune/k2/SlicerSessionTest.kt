@@ -117,7 +117,12 @@ class SlicerSessionTest {
         assertEquals(a.model!!.source, b.model!!.source)
         assertEquals(a.model!!.mesh.triangleCount, b.model!!.mesh.triangleCount)
         assertEquals(PreviewMode.LAYER, b.previewMode)
-        // Hasil slice terakhir masih berlaku → di-slice ulang otomatis dengan hasil yang sama.
+        // Hasil slice terakhir masih berlaku → di-slice ulang otomatis saat tab Slicer dibuka, dengan hasil yang sama.
+        // Sebelum itu tidak ada slicing di latar (tab lain seperti SolidCraft tidak berebut CPU), dan sesi tetap "sliced".
+        repeat(5) { waitFor(what = "idle") { true } }
+        assertTrue(b.job is SliceJob.Idle)
+        assertTrue(JSONObject(sessionFile.readText()).optBoolean("sliced"))
+        b.onScreenShown()
         waitFor(what = "slice ulang otomatis") { b.job is SliceJob.Done }
         val again = (b.job as SliceJob.Done).result.stats
         assertEquals(first.layers, again.layers)
@@ -129,6 +134,7 @@ class SlicerSessionTest {
         val c = SlicerViewModel(app)
         waitFor(what = "model dipulihkan lagi") { c.model != null }
         assertEquals(15, c.infillPercent)
+        c.onScreenShown()
         repeat(10) { waitFor(what = "idle") { true } }
         assertTrue(c.job is SliceJob.Idle)
         assertNotNull(c.model)

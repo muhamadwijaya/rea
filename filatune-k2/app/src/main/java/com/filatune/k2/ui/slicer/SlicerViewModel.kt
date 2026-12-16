@@ -216,6 +216,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var job by mutableStateOf<SliceJob>(SliceJob.Idle)
         private set
+    /**
+     * Hasil slice sesi terakhir yang masih berlaku tetapi belum dibuat ulang: slicing berat ditunda sampai tab Slicer
+     * dibuka ([onScreenShown]), agar tidak berebut CPU & memori dengan tab lain (mis. SolidCraft) saat aplikasi dibuka.
+     */
+    private var pendingSlice by mutableStateOf<SliceKey?>(null)
 
     private var sliceJob: Job? = null
 
@@ -269,7 +274,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 SessionState(
                     params = params,
                     model = model,
-                    sliced = j is SliceJob.Running || (j is SliceJob.Done && j.key == key),
+                    sliced = j is SliceJob.Running || (j is SliceJob.Done && j.key == key) || pendingSlice == key,
                     previewMode = previewMode,
                     showOverhang = showOverhang,
                     simGhost = simGhost,
@@ -317,7 +322,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 model = loaded
                 scalePercent = p.scalePercent
                 orientation = p.orientation
-                if (saved.sliced) slice()
+                if (saved.sliced) pendingSlice = key
             }
         } catch (e: CancellationException) {
             throw e
@@ -328,6 +333,13 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             activeLoads--
         }
+    }
+
+    /** Tab Slicer tampil: buat ulang hasil slice sesi terakhir bila masih berlaku (parameter & model tidak berubah). */
+    fun onScreenShown() {
+        val pending = pendingSlice ?: return
+        pendingSlice = null
+        if (pending == key && job !is SliceJob.Running) slice()
     }
 
     private fun persist(s: SessionState) {
