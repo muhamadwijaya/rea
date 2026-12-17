@@ -106,6 +106,7 @@ object SampleModels {
         Sample("vase", "Silinder Ø40 × 60 mm", "Cocok untuk mode vas (spiral)") { cylinder() },
         Sample("bridge", "Uji jembatan & overhang", "Dua pilar dengan jembatan 40 mm") { bridge() },
         Sample("two-color", "Kubus 2 warna", "Coba cetak multi-warna CFS: bawah putih, atas merah") { twoColorCube() },
+        Sample("flexi", "Ular flexi 100 mm", "Coba Flexi di Opsi slicing: lempeng dipotong jadi ruas bersendi") { flexiSnake() },
     )
 
     fun byId(id: String) = all.firstOrNull { it.id == id }
@@ -138,6 +139,9 @@ object SampleModels {
         val palette = listOf(ModelColor(0xFFE6E6E6.toInt(), "Putih"), ModelColor(0xFFE53935.toInt(), "Merah"))
         return Mesh("kubus-2-warna", lower + upper, MeshColors(ids, palette))
     }
+
+    /** Lempeng panjang 100 × 18 × 6 mm untuk mencoba Flexi (ruas bersendi). */
+    fun flexiSnake(): Mesh = Mesh("ular-flexi", box(0f, 0f, 0f, 100f, 18f, 6f))
 
     fun bridge(): Mesh {
         val pillarA = box(0f, 0f, 0f, 10f, 20f, 20f)

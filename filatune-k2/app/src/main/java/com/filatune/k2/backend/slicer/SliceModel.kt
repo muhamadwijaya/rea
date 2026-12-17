@@ -319,6 +319,8 @@ data class SliceSettings(
     val calibration: CalibrationPlan? = null,
     /** Cetak multi-warna: warna model → alat T0..Tn (null atau satu alat = satu warna). */
     val tools: ToolPlan? = null,
+    /** Potong model menjadi ruas bersendi (flexi); null/nonaktif = model utuh. */
+    val flexi: FlexiOptions? = null,
 )
 
 /**

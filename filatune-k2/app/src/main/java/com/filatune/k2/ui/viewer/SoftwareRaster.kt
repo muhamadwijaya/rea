@@ -172,12 +172,15 @@ class SoftwareRenderer {
         }
     }
 
-    private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) =
-        meshWith(
-            r, g, ViewerCore.modelMatrix(frame, g), frame.placement.normal,
-            if (frame.meshFits) frame.modelColor ?: ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang,
-            g.palette?.takeIf { frame.meshColors && frame.meshFits }, frame.highlight, vp, eye, light,
-        )
+    private fun mesh(r: Raster, frame: ViewerFrame, g: MeshGeometry, vp: FloatArray, eye: FloatArray, light: FloatArray) {
+        for (k in -1 until frame.copies.size) {
+            meshWith(
+                r, g, Mat4.mul((if (k < 0) frame.placement else frame.copies[k]).transform, g.dequant), frame.placement.normal,
+                if (frame.meshFits) frame.modelColor ?: ViewerColors.model else ViewerColors.modelTooBig, frame.showOverhang,
+                g.palette?.takeIf { frame.meshColors && frame.meshFits }, frame.highlight, vp, eye, light,
+            )
+        }
+    }
 
     /** Sama dengan MESH_VS/MESH_FS: [palette] ≠ null = warna model per segitiga, [highlight] = warna disorot. */
     private fun meshWith(

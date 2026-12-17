@@ -36,4 +36,8 @@ data class SliceParams(
      * yang diutamakan saat sumber "Otomatis". Tidak mengubah G-code, jadi bukan bagian kunci slice.
      */
     val filamentColor: String? = null,
+    /** Letak di plat (geser X/Y) dan jumlah salinan model. */
+    val plate: PlateLayout = PlateLayout(),
+    /** Potong jadi ruas bersendi (flexi / articulated). */
+    val flexi: FlexiOptions = FlexiOptions(),
 )

@@ -231,9 +231,12 @@ fun Viewer3D(
     modifier: Modifier = Modifier,
     description: String,
     onFullscreen: (() -> Unit)? = null,
+    /** Ketuk sekali di viewer (mis. mode cat): posisi piksel & ukuran viewer. Ketuk dua kali tidak mereset kamera. */
+    onTap: ((Offset, IntSize) -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
+    val tap = rememberUpdatedState(onTap)
     val gpu = remember { GlSupport.available(context) }
     val current = rememberUpdatedState(frame)
     val scope = rememberCoroutineScope()
@@ -262,7 +265,7 @@ fun Viewer3D(
         } else {
             SoftwareLayer(controller, current)
         }
-        Box(Modifier.matchParentSize().viewerGestures(controller, scope))
+        Box(Modifier.matchParentSize().viewerGestures(controller, scope, tap))
         Toolbar(controller, onFullscreen)
         overlay()
     }
@@ -367,7 +370,11 @@ private fun SoftwareLayer(controller: ViewerController, frame: androidx.compose.
     }
 }
 
-private fun Modifier.viewerGestures(controller: ViewerController, scope: CoroutineScope): Modifier = this
+private fun Modifier.viewerGestures(
+    controller: ViewerController,
+    scope: CoroutineScope,
+    tap: androidx.compose.runtime.State<((Offset, IntSize) -> Unit)?>,
+): Modifier = this
     .pointerInput(controller) {
         var lastTap = 0L
         awaitEachGesture {
@@ -418,7 +425,9 @@ private fun Modifier.viewerGestures(controller: ViewerController, scope: Corouti
             }
             when {
                 !multi && moved <= slop -> {
-                    if (upTime - lastTap < 320) { controller.reset(); lastTap = 0L } else lastTap = upTime
+                    val onTap = tap.value
+                    if (onTap != null) onTap(down.position, size)
+                    else if (upTime - lastTap < 320) { controller.reset(); lastTap = 0L } else lastTap = upTime
                     controller.end()
                 }
                 !multi -> {
@@ -538,6 +547,7 @@ fun FullscreenViewer(
     title: String,
     frame: () -> ViewerFrame?,
     description: String,
+    onTap: ((Offset, IntSize) -> Unit)? = null,
     controls: @Composable ColumnScope.() -> Unit = {},
 ) {
     Dialog(
@@ -551,7 +561,7 @@ fun FullscreenViewer(
                     Icon(Icons.Filled.Close, contentDescription = "Tutup layar penuh", tint = TextMid)
                 }
             }
-            Viewer3D(controller, frame, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), description)
+            Viewer3D(controller, frame, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp), description, onTap = onTap)
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), content = controls)
         }
     }

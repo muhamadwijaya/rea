@@ -17,6 +17,8 @@ class ViewerFrame(
     val mesh: MeshGeometry? = null,
     /** Putar, skala & letak mesh di plat (sama dengan yang dipotong slicer). */
     val placement: MeshPlacement = MeshPlacement.DEFAULT,
+    /** Salinan tambahan model di plat (duplikat), digambar dengan mesh yang sama. */
+    val copies: List<MeshPlacement> = emptyList(),
     val meshFits: Boolean = true,
     /** Warna model (warna filamen pilihan); null = warna bawaan. */
     val modelColor: Rgba? = null,
@@ -667,11 +669,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
             checkUpload()
             meshSrc = g
         }
-        val model = modelMatrix(frame, g)
-        val mvp = Mat4.mul(vp, model)
         gl.useProgram(p.id)
-        gl.uniformMatrix4(p.u("u_mvp"), mvp)
-        gl.uniformMatrix4(p.u("u_model"), model)
         gl.uniformMatrix3(p.u("u_nrm"), frame.placement.normal)
         val c = if (frame.meshFits) frame.modelColor ?: ViewerColors.model else ViewerColors.modelTooBig
         gl.uniform3f(p.u("u_color"), c.r, c.g, c.b)
@@ -697,7 +695,12 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
             gl.enableVertexAttribArray(2)
             gl.vertexAttribPointer(2, 1, GL.UNSIGNED_BYTE, false, Geometry.MESH_STRIDE, 11)
         }
-        gl.drawArrays(GL.TRIANGLES, 0, g.vertexCount)
+        for (k in -1 until frame.copies.size) {
+            val model = Mat4.mul((if (k < 0) frame.placement else frame.copies[k]).transform, g.dequant)
+            gl.uniformMatrix4(p.u("u_mvp"), Mat4.mul(vp, model))
+            gl.uniformMatrix4(p.u("u_model"), model)
+            gl.drawArrays(GL.TRIANGLES, 0, g.vertexCount)
+        }
         if (palette != null) gl.disableVertexAttribArray(2)
         gl.disableVertexAttribArray(1)
         gl.disableVertexAttribArray(0)

@@ -56,6 +56,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -393,6 +394,51 @@ class ScreenTourTest {
         rule.waitForIdle()
         waitViewers()
         shot("23f-slicer-model-merah")
+        // Posisi & salinan: 4 kubus sekaligus, digeser ke kanan → viewer menggambar semua salinan.
+        val pvm = ViewModelProvider(rule.activity)[SlicerViewModel::class.java]
+        scrollTo("Posisi di plat & salinan")
+        repeat(3) { tap("Tambah salinan") }
+        repeat(2) { tap("Geser ke kanan") }
+        waitFor("4 model yang sama dicetak sekaligus", substring = true)
+        assertEquals(4, pvm.effectivePlate().copies)
+        scrollTo("Gabung model lain…")
+        shot("23g-slicer-posisi-salinan")
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D model", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        shot("23h-slicer-salinan-3d")
+        repeat(3) { tap("Kurangi salinan") }
+        tap("Letakkan di tengah plat")
+        // Cat warna: mode per permukaan, warna putih, ketuk model di viewer → sisi yang kena jadi putih.
+        scrollTo("Cat warna model")
+        tapText("Per permukaan")
+        tap("Warna Putih")
+        rule.onNodeWithTag("list").performScrollToNode(hasContentDescription("Pratinjau 3D model", substring = true))
+        rule.waitForIdle()
+        waitViewers()
+        rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true).performTouchInput { click(center) }
+        rule.waitUntil(timeoutMillis = 30_000) {
+            rule.onAllNodesWithText("Cat warna model", substring = true).fetchSemanticsNodes()
+            pvm.editing == null && pvm.model?.mesh?.colors != null
+        }
+        waitViewers()
+        shot("23i-slicer-cat-warna")
+        scrollTo("Hapus semua warna")
+        shot("23j-slicer-cat-panel")
+        rule.runOnUiThread {
+            pvm.paintMode = null
+            pvm.undoEdit()
+        }
+        rule.waitUntil(timeoutMillis = 30_000) {
+            rule.onAllNodesWithText("Cat warna model", substring = true).fetchSemanticsNodes()
+            pvm.editing == null && pvm.model?.mesh?.colors == null
+        }
+        // Flexi: aktifkan → pilihan pola, jumlah ruas, celah & rentang tekuk dengan gambar ruas yang bergoyang.
+        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = true, pattern = com.filatune.k2.backend.slicer.FlexiPattern.CHEVRON) }
+        scrollTo("Rentang tekuk")
+        shot("23k-slicer-flexi")
+        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = false) }
+        rule.waitForIdle()
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
         // Sparse infill: profil PETG memakai Gyroid; pilih TPMS-D dari deretan pola (gulir horizontal)

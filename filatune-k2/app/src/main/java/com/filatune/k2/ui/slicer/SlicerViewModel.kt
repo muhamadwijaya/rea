@@ -1,6 +1,16 @@
 package com.filatune.k2.ui.slicer
 
 import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.backend.slicer.FlexiOptions
+import com.filatune.k2.backend.slicer.MeshBlocks
+import com.filatune.k2.backend.slicer.MeshColors
+import com.filatune.k2.backend.slicer.MeshRay
+import com.filatune.k2.backend.slicer.ModelColor
+import com.filatune.k2.backend.slicer.ModelEdits
+import com.filatune.k2.backend.slicer.PaintMode
+import com.filatune.k2.backend.slicer.PlateLayout
+import com.filatune.k2.backend.printer.FilamentColors
+import com.filatune.k2.ui.viewer.Picking
 import com.filatune.k2.backend.printer.ColorMapping
 import com.filatune.k2.backend.printer.CfsInfo
 import com.filatune.k2.backend.slicer.LoadPhase
@@ -204,6 +214,33 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var orienting by mutableStateOf(false)
         private set
 
+    /** Letak di plat: geser X/Y dari tengah & jumlah salinan (selalu dibatasi agar muat di plat). */
+    var plate by mutableStateOf(PlateLayout())
+        private set
+    /** Potong model menjadi ruas bersendi (flexi) saat slicing. */
+    var flexi by mutableStateOf(FlexiOptions())
+
+    /** Edit model yang sedang berjalan di latar (Auto Z0, gabung, cat); null = tidak ada. */
+    var editing by mutableStateOf<String?>(null)
+        private set
+    /** Pesan hasil edit model terakhir (null = tidak ada). */
+    var editNote by mutableStateOf<String?>(null)
+    /** Jumlah bagian model yang melayang (saran Auto Z0); dihitung di latar setelah model/orientasi berubah. */
+    var floatingParts by mutableIntStateOf(0)
+        private set
+    /** Mode cat: ketuk model di viewer untuk mewarnai satu blok; null = mati. */
+    var paintMode by mutableStateOf<PaintMode?>(null)
+    var paintColor by mutableStateOf(ModelColor(0xFFE02424.toInt(), "Merah"))
+    private val undoStack = ArrayDeque<ModelEdit>()
+    var canUndo by mutableStateOf(false)
+        private set
+
+    /** Keadaan model sebelum diedit (tanpa data GPU agar riwayat undo hemat memori). */
+    private class ModelEdit(
+        val mesh: Mesh, val source: String, val sourceTriangles: Long, val deviation: Double?, val meanError: Double?,
+        val orientation: Orientation, val scale: Double, val plate: PlateLayout, val colorSlots: List<String>,
+    )
+
     /** Kamera viewer model & jalur; disimpan di sini agar sudut pandang bertahan saat layar digulir. */
     val modelView = ViewerController()
     val pathView = ViewerController()
@@ -341,6 +378,22 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        // Saran Auto Z0: hitung bagian melayang di latar setelah model/orientasi berubah.
+        viewModelScope.launch {
+            snapshotFlow { Triple(model, orientation, scalePercent) }
+                .distinctUntilChanged()
+                .collectLatest { (m, o, s) ->
+                    floatingParts = 0
+                    if (m == null || m.mesh.triangleCount > FLOAT_CHECK_MAX_TRIS) return@collectLatest
+                    delay(600)
+                    floatingParts = withContext(Dispatchers.Default) {
+                        try { ModelEdits.floatingParts(m.mesh, s, o) } catch (e: OutOfMemoryError) { 0 }
+                    }
+                }
+        }
+    }
+
+    init {
         // Pulihkan sesi terakhir dulu, baru mulai menyimpan (agar state default tidak menimpa sesi lama).
         viewModelScope.launch {
             restoreSession()
@@ -378,6 +431,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         infillPercent = p.infillPercent
         surface = p.surface
         tune = p.tune
+        flexi = p.flexi
         val v = saved.view
         previewMode = PreviewMode.entries.firstOrNull { it.name == v.optString("previewMode") } ?: previewMode
         showOverhang = v.optBoolean("showOverhang", showOverhang)
@@ -399,6 +453,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 resetColors(loaded, p.colorSlots)
                 scalePercent = p.scalePercent
                 orientation = p.orientation
+                plate = p.plate
                 if (saved.sliced) pendingSlice = key
             }
         } catch (e: CancellationException) {
@@ -463,7 +518,10 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Semua pilihan saat ini (tanpa model) — disimpan di riwayat & bisa diterapkan kembali. */
     val params: SliceParams
-        get() = SliceParams(filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation, calibration, colorSlots, filamentColor)
+        get() = SliceParams(
+            filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation,
+            calibration, colorSlots, filamentColor, plate = effectivePlate(), flexi = flexi,
+        )
 
     /** Warna filamen tidak mengubah G-code, jadi mengganti warna tidak membuat hasil slice usang. */
     val key: SliceKey get() = SliceKey(model, params.copy(filamentColor = null))
@@ -486,6 +544,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             modelError = null
             scalePercent = p.scalePercent
             orientation = p.orientation
+            plate = p.plate
+            newModelEdits()
         }
         filamentId = p.filamentId
         filamentColor = p.filamentColor
@@ -500,6 +560,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         infillPercent = p.infillPercent
         surface = p.surface
         tune = p.tune
+        flexi = p.flexi
         focus = null
         sliceJob?.cancel()
         sim.clear()
@@ -515,14 +576,16 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val b = m.mesh.orientedBounds(p.orientation)
         val s = p.scalePercent / 100
         val sx = b.sizeX * s; val sy = b.sizeY * s; val sz = b.sizeZ * s
-        val cx = K2Pro.BUILD_X / 2.0; val cy = K2Pro.BUILD_Y / 2.0
+        val centers = p.plate.centers(sx, sy)
+        val gx0 = centers.minOf { it[0] } - sx / 2; val gx1 = centers.maxOf { it[0] } + sx / 2
+        val gy0 = centers.minOf { it[1] } - sy / 2; val gy1 = centers.maxOf { it[1] } + sy / 2
         val st = done.result.stats
         val pattern = done.result.infillUsed
         return HistoryDraft(
             mesh = m.mesh,
             geometry = m.geometry,
-            placement = MeshPlacement.of(m.mesh.bounds, b, p.orientation, s),
-            bounds = floatArrayOf((cx - sx / 2).toFloat(), (cy - sy / 2).toFloat(), (cx + sx / 2).toFloat(), (cy + sy / 2).toFloat(), sz.toFloat()),
+            placement = MeshPlacement.of(m.mesh.bounds, b, p.orientation, s, centers[0][0], centers[0][1]),
+            bounds = floatArrayOf(gx0.toFloat(), gy0.toFloat(), gx1.toFloat(), gy1.toFloat(), sz.toFloat()),
             params = p,
             summary = HistorySummary(
                 filamentName = FilamentCatalog.byId(p.filamentId)?.name ?: p.filamentId,
@@ -573,6 +636,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         modelError = null
         scalePercent = 100.0
         orientation = Orientation.NONE
+        plate = PlateLayout()
+        newModelEdits()
     }
 
     /** Isi arsip yang berisi beberapa model: pengguna memilih salah satu (null = tidak ada pilihan terbuka). */
@@ -587,6 +652,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Arsip yang isinya sedang ditawarkan di [archiveChoices]; dihapus setelah dipilih/dibatalkan. */
     private var pendingArchive: File? = null
+    /** Model dari arsip itu digabung ke model yang ada (bukan menggantinya). */
+    private var pendingCombine = false
 
     /**
      * File sementara model yang sedang dibuka (salinan file pilihan, unduhan, isi arsip). Folder per proses;
@@ -608,9 +675,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** File dari pemilih file / aplikasi lain: disalin dulu ke penyimpanan aplikasi (tanpa batas ukuran). */
-    fun loadFile(uri: Uri) {
+    fun loadFile(uri: Uri, combine: Boolean = false) {
         val ctx = getApplication<Application>()
-        startLoad { progress, temps ->
+        startLoad(combine = combine && model != null) { progress, temps ->
             var size = -1L
             val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
@@ -669,7 +736,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch(Dispatchers.IO) { archive.delete() }
             return
         }
-        startLoad(entry) { _, temps ->
+        startLoad(entry, combine = pendingCombine) { _, temps ->
             temps += archive
             entry.name to archive
         }
@@ -680,7 +747,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
      * dihapus setelah selesai (kecuali arsip yang isinya masih ditawarkan). [chosen] = model yang sudah dipilih dari
      * arsip itu. Pembacaan sebelumnya dibatalkan.
      */
-    private fun startLoad(chosen: ModelArchive.Entry? = null, open: suspend (ModelLoadProgress, MutableList<File>) -> Pair<String, File>) {
+    private fun startLoad(
+        chosen: ModelArchive.Entry? = null,
+        combine: Boolean = false,
+        open: suspend (ModelLoadProgress, MutableList<File>) -> Pair<String, File>,
+    ) {
         loadJob?.cancel()
         pendingArchive?.let { old -> viewModelScope.launch(Dispatchers.IO) { old.delete() } }
         pendingArchive = null
@@ -701,6 +772,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                         entries.size > 1 -> {
                             keep = file
                             pendingArchive = file
+                            pendingCombine = combine
                             archiveChoices = entries
                             return@launch
                         }
@@ -720,11 +792,41 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     val resource: (String) -> java.io.InputStream? = if (entry.zipName == null) { _ -> null } else ModelArchive.resource(file, entry)
                     readModel(entry.name, src, progress, worker, resource)
                 }
-                model = loaded
-                resetColors(loaded)
-                scalePercent = 100.0
-                orientation = Orientation.NONE
-                job = SliceJob.Idle
+                val base = model
+                if (combine && base != null) {
+                    progress.set(ModelLoadStage.DISPLAY, -1f)
+                    val scale = scalePercent
+                    val o = orientation
+                    val merged = withContext(Dispatchers.Default) {
+                        val mesh = ModelEdits.combine(base.mesh, scale, o, loaded.mesh)
+                        LoadedModel(
+                            mesh, "Gabungan: ${base.source} + ${loaded.source}".take(120), Geometry.mesh(mesh),
+                            base.sourceTriangles + loaded.sourceTriangles,
+                            listOfNotNull(base.deviation, loaded.deviation).maxOrNull(),
+                            listOfNotNull(base.meanError, loaded.meanError).maxOrNull(),
+                        )
+                    }
+                    if (model === base) {
+                        pushUndo(base)
+                        val oldPalette = base.mesh.colors?.palette
+                        val oldSlots = colorSlots
+                        model = merged
+                        scalePercent = 100.0
+                        orientation = Orientation.NONE
+                        plate = plate.copy(copies = 1)
+                        remapSlots(oldPalette, oldSlots, merged)
+                        editNote = "\"${loaded.mesh.name}\" digabung di samping model. Keduanya dicetak sekali jalan."
+                        job = SliceJob.Idle
+                    }
+                } else {
+                    model = loaded
+                    resetColors(loaded)
+                    scalePercent = 100.0
+                    orientation = Orientation.NONE
+                    plate = PlateLayout()
+                    newModelEdits()
+                    job = SliceJob.Idle
+                }
             } catch (e: MeshFormatException) {
                 modelError = e.message
             } catch (e: OutOfMemoryError) {
@@ -811,10 +913,239 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         return Triple(b.sizeX * s, b.sizeY * s, b.sizeZ * s)
     }
 
-    /** Penempatan untuk viewer 3D, sama persis dengan mesh yang dipotong. */
-    fun placement(): MeshPlacement {
-        val m = model ?: return MeshPlacement.DEFAULT
-        return MeshPlacement.of(m.mesh.bounds, orientedBounds(), orientation, scalePercent / 100)
+    /** Penempatan model (salinan pertama) untuk viewer 3D, sama persis dengan mesh yang dipotong. */
+    fun placement(): MeshPlacement = placements().first()
+
+    /** Penempatan semua salinan di plat. */
+    fun placements(): List<MeshPlacement> {
+        val m = model ?: return listOf(MeshPlacement.DEFAULT)
+        val b = orientedBounds() ?: return listOf(MeshPlacement.DEFAULT)
+        val s = scalePercent / 100
+        return effectivePlate().centers(b.sizeX * s, b.sizeY * s).map { c -> MeshPlacement.of(m.mesh.bounds, b, orientation, s, c[0], c[1]) }
+    }
+
+    // ---------------------------------------------------------------- Posisi, salinan, Auto Z0, gabung, cat
+
+    private fun footprint(): Pair<Double, Double>? = placedSize()?.let { it.first to it.second }
+
+    /** [plate] dibatasi agar seluruh kelompok salinan tetap di plat untuk ukuran model saat ini. */
+    fun effectivePlate(): PlateLayout {
+        val (sx, sy) = footprint() ?: return plate
+        return plate.clamped(sx, sy)
+    }
+
+    /** Geser model (dan semua salinannya) [dx] mm ke kanan dan [dy] mm ke belakang. */
+    fun moveBy(dx: Double, dy: Double) {
+        val (sx, sy) = footprint() ?: return
+        val p = plate.clamped(sx, sy)
+        plate = p.copy(offsetX = p.offsetX + dx, offsetY = p.offsetY + dy).clamped(sx, sy)
+    }
+
+    fun centerOnPlate() {
+        plate = plate.copy(offsetX = 0.0, offsetY = 0.0)
+    }
+
+    fun setCopies(n: Int) {
+        val (sx, sy) = footprint() ?: return
+        plate = plate.copy(copies = n).clamped(sx, sy)
+    }
+
+    /** Salinan terbanyak yang muat di plat pada skala & orientasi saat ini. */
+    fun maxCopies(): Int {
+        val (sx, sy) = footprint() ?: return 1
+        return PlateLayout.maxCopies(sx, sy)
+    }
+
+    /** Auto Z0: bagian model yang melayang diturunkan ke plat atau ke bagian di bawahnya. */
+    fun dropFloating() {
+        val m = model ?: return
+        if (editing != null) return
+        val scale = scalePercent
+        val o = orientation
+        editing = "Menempelkan bagian melayang ke plat…"
+        editNote = null
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.Default) {
+                    ModelEdits.dropFloating(m.mesh, scale, o)?.let { d ->
+                        d.parts to LoadedModel(d.mesh, m.source, Geometry.mesh(d.mesh), m.sourceTriangles, m.deviation, m.meanError)
+                    }
+                }
+                if (model !== m) return@launch
+                if (r == null) {
+                    editNote = "Model sudah menempel ke plat (Z0): tidak ada bagian yang melayang lebih dari 1 mm."
+                    return@launch
+                }
+                pushUndo(m)
+                model = r.second
+                orientation = Orientation.NONE
+                floatingParts = 0
+                editNote = "Auto Z0: ${r.first} bagian melayang diturunkan ke plat / ke bagian di bawahnya."
+            } catch (e: OutOfMemoryError) {
+                editNote = "Memori ponsel tidak cukup untuk Auto Z0."
+            } finally {
+                editing = null
+            }
+        }
+    }
+
+    /** Pilihan warna cat: isi CFS printer aktif lebih dulu, lalu warna umum. */
+    fun paintSwatches(): List<ModelColor> {
+        val cfs = cfsInfo?.takeIf { it.detected }?.loaded.orEmpty().mapNotNull { slot ->
+            MeshColors.parseHex(slot.color)?.let { ModelColor(it or (0xFF shl 24), "CFS ${slot.label}") }
+        }
+        val common = FilamentColors.palette.mapNotNull { sw -> MeshColors.parseHex(sw.hex)?.let { ModelColor(it or (0xFF shl 24), sw.name) } }
+        return (cfs + common).distinctBy { it.argb and 0xFFFFFF }
+    }
+
+    /** Warna bagian yang belum dicat pada model satu warna. */
+    private fun baseColor(): ModelColor =
+        ModelColor((MeshColors.parseHex(filamentColor) ?: 0xD9DDE1) or (0xFF shl 24), "Warna dasar")
+
+    @Volatile
+    private var blockCache: Triple<FloatArray, PaintMode, MeshBlocks>? = null
+
+    /** Blok (bagian / permukaan) mesh, dihitung sekali per mesh & mode. */
+    private fun blocksFor(mesh: Mesh, mode: PaintMode): MeshBlocks {
+        blockCache?.let { (t, md, b) -> if (t === mesh.tris && md == mode) return b }
+        val b = if (mode == PaintMode.PART) MeshBlocks.parts(mesh) else MeshBlocks.surfaces(mesh)
+        blockCache = Triple(mesh.tris, mode, b)
+        return b
+    }
+
+    private sealed interface PaintResult {
+        data object Miss : PaintResult
+        data object Full : PaintResult
+        class Done(val model: LoadedModel) : PaintResult
+    }
+
+    /** Mode cat: sinar ketukan (koordinat plat) mengenai model → blok yang kena diwarnai [paintColor]. */
+    fun paintAt(origin: DoubleArray, dir: DoubleArray) {
+        val m = model ?: return
+        val mode = paintMode ?: return
+        if (editing != null) return
+        val color = paintColor
+        val base = baseColor()
+        val places = placements()
+        editing = "Mewarnai…"
+        editNote = null
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.Default) {
+                    var best: Pair<Int, Double>? = null
+                    for (p in places) {
+                        val (o, d) = Picking.toMesh(p, m.mesh.bounds, origin, dir)
+                        val h = MeshRay.first(m.mesh.tris, o, d) ?: continue
+                        if (best == null || h.second < best.second) best = h
+                    }
+                    val tri = best?.first ?: return@withContext PaintResult.Miss
+                    val blocks = blocksFor(m.mesh, mode)
+                    val painted = ModelEdits.paint(m.mesh, blocks.label, blocks.label[tri], color, base)
+                        ?: return@withContext PaintResult.Full
+                    val g = Geometry.recolor(m.geometry, painted) ?: Geometry.mesh(painted)
+                    PaintResult.Done(LoadedModel(painted, m.source, g, m.sourceTriangles, m.deviation, m.meanError))
+                }
+                when (r) {
+                    PaintResult.Miss -> editNote = "Ketuk tepat di permukaan model untuk mewarnai."
+                    PaintResult.Full -> editNote = "Model sudah memakai ${MeshColors.MAX_COLORS} warna (batas maksimum)."
+                    is PaintResult.Done -> if (model === m) {
+                        pushUndo(m)
+                        val oldPalette = m.mesh.colors?.palette
+                        val oldSlots = colorSlots
+                        model = r.model
+                        remapSlots(oldPalette, oldSlots, r.model)
+                    }
+                }
+            } catch (e: OutOfMemoryError) {
+                editNote = "Memori ponsel tidak cukup untuk mewarnai model ini."
+            } finally {
+                editing = null
+            }
+        }
+    }
+
+    /** Hapus semua warna model (kembali satu warna). */
+    fun clearPaint() {
+        val m = model ?: return
+        if (m.mesh.colors == null || editing != null) return
+        editing = "Menghapus warna…"
+        viewModelScope.launch {
+            try {
+                val plain = Mesh(m.mesh.name, m.mesh.tris)
+                val g = withContext(Dispatchers.Default) { Geometry.recolor(m.geometry, plain) ?: Geometry.mesh(plain) }
+                if (model !== m) return@launch
+                pushUndo(m)
+                model = LoadedModel(plain, m.source, g, m.sourceTriangles, m.deviation, m.meanError)
+                remapSlots(m.mesh.colors?.palette, colorSlots, model!!)
+            } finally {
+                editing = null
+            }
+        }
+    }
+
+    /** Pemetaan slot CFS setelah palet berubah: warna yang sama tetap memakai slotnya, warna baru disarankan. */
+    private fun remapSlots(old: List<ModelColor>?, oldSlots: List<String>, m: LoadedModel) {
+        selectedColor = null
+        val palette = m.mesh.colors?.palette
+        if (palette == null) {
+            colorSlots = emptyList()
+            return
+        }
+        val suggested = ColorMapping.suggest(palette, m.colorShares, cfsInfo, filament)
+        colorSlots = palette.mapIndexed { i, c ->
+            val j = old?.indexOfFirst { it.argb == c.argb } ?: -1
+            if (j >= 0 && j < oldSlots.size) oldSlots[j] else suggested[i]
+        }
+    }
+
+    private fun pushUndo(m: LoadedModel) {
+        undoStack.addLast(ModelEdit(m.mesh, m.source, m.sourceTriangles, m.deviation, m.meanError, orientation, scalePercent, plate, colorSlots))
+        while (undoStack.size > UNDO_MAX) undoStack.removeFirst()
+        canUndo = true
+    }
+
+    /** Model baru dibuka: riwayat undo & mode cat dimulai dari awal. */
+    private fun newModelEdits() {
+        undoStack.clear()
+        canUndo = false
+        paintMode = null
+        editNote = null
+        blockCache = null
+        floatingParts = 0
+    }
+
+    /** Batalkan edit model terakhir (Auto Z0, gabung, cat). */
+    fun undoEdit() {
+        val cur = model ?: return
+        if (editing != null) return
+        val e = undoStack.removeLastOrNull() ?: return
+        canUndo = undoStack.isNotEmpty()
+        editing = "Membatalkan…"
+        editNote = null
+        viewModelScope.launch {
+            try {
+                val g = withContext(Dispatchers.Default) {
+                    (if (e.mesh.tris === cur.mesh.tris) Geometry.recolor(cur.geometry, e.mesh) else null) ?: Geometry.mesh(e.mesh)
+                }
+                if (model !== cur) return@launch
+                val m = LoadedModel(e.mesh, e.source, g, e.sourceTriangles, e.deviation, e.meanError)
+                model = m
+                orientation = e.orientation
+                scalePercent = e.scale
+                plate = e.plate
+                val palette = m.mesh.colors?.palette
+                colorSlots = when {
+                    palette == null -> emptyList()
+                    e.colorSlots.isEmpty() || e.colorSlots.size == palette.size -> e.colorSlots
+                    else -> ColorMapping.suggest(palette, m.colorShares, cfsInfo, filament)
+                }
+                selectedColor = null
+            } catch (ex: OutOfMemoryError) {
+                editNote = "Memori ponsel tidak cukup untuk membatalkan."
+            } finally {
+                editing = null
+            }
+        }
     }
 
     /** Skala terbesar (persen) yang masih muat di plat K2 Pro. */
@@ -841,21 +1172,26 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             tune = tune,
             appVersion = BuildConfig.VERSION_NAME,
             tools = toolPlan(),
+            flexi = flexi.takeIf { it.enabled },
         )
         val k = key
         val scale = scalePercent
         val rot = orientation
+        val lay = effectivePlate()
         sliceJob?.cancel()
         sim.clear()
         val (sx, sy, sz) = placedSize() ?: Triple(20.0, 20.0, 20.0)
-        val cx = K2Pro.BUILD_X / 2.0; val cy = K2Pro.BUILD_Y / 2.0
-        val build = BuildGeometry((cx - sx / 2).toFloat(), (cy - sy / 2).toFloat(), (cx + sx / 2).toFloat(), (cy + sy / 2).toFloat(), sz.toFloat())
+        val centers = lay.centers(sx, sy)
+        val build = BuildGeometry(
+            (centers.minOf { it[0] } - sx / 2).toFloat(), (centers.minOf { it[1] } - sy / 2).toFloat(),
+            (centers.maxOf { it[0] } + sx / 2).toFloat(), (centers.maxOf { it[1] } + sy / 2).toFloat(), sz.toFloat(),
+        )
         val state = SliceProgressState(System.currentTimeMillis(), build)
         buildView.frame(k, build.bounds[0], build.bounds[1], 0f, build.bounds[3], build.bounds[4], build.bounds[5])
         job = SliceJob.Running(state)
         sliceJob = viewModelScope.launch(slicerDispatcher) {
             try {
-                val placed = m.mesh.placed(scale, rot, K2Pro.BUILD_X / 2.0, K2Pro.BUILD_Y / 2.0)
+                val placed = lay.build(m.mesh, scale, rot)
                 val dir = File(getApplication<Application>().cacheDir, "gcode").apply {
                     mkdirs()
                     listFiles()?.forEach { it.delete() }
@@ -934,6 +1270,12 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         private val importCounter = java.util.concurrent.atomic.AtomicInteger()
     }
 }
+
+/** Langkah undo edit model yang disimpan. */
+private const val UNDO_MAX = 12
+
+/** Model lebih besar dari ini tidak diperiksa otomatis untuk bagian melayang (tombol Auto Z0 tetap bisa dipakai). */
+private const val FLOAT_CHECK_MAX_TRIS = 1_500_000
 
 /** Jeda setelah perubahan terakhir sebelum sesi slicer ditulis (menggeser slider tidak menulis tiap langkah). */
 private const val SESSION_SAVE_DELAY_MS = 400L

@@ -173,6 +173,25 @@ class Slicer(
         val emptyInside = (0 until n).count { slices[it].isEmpty }
         if (emptyInside > 0) warnings += "$emptyInside layer kosong di tengah model; mesh mungkin rusak atau melayang."
 
+        // 2b. Flexi: potongan ruas + engsel print-in-place, sama di setiap layer (prisma vertikal).
+        settings.flexi?.takeIf { it.enabled }?.let { fo ->
+            if (v.spiralVase) {
+                warnings += "Flexi tidak dipakai dalam mode vas (spiral vase)."
+                return@let
+            }
+            val planes = DoubleArray(n) { zs[it] - hs[it] / 2 }
+            val cut = FlexiCut.plan(geo, slices.subList(0, n), planes, fo)
+            if (cut == null) {
+                warnings += "Flexi: model terlalu sempit/tipis untuk dibuat ruas bersendi (perlu ±10 mm lebar & 3 mm tebal di garis potong)."
+                return@let
+            }
+            for (i in 0 until n) {
+                if (cancelled()) throw CancellationException()
+                slices[i] = cut.apply(slices[i], planes[i])
+            }
+            warnings += cut.note
+        }
+
         // 3. Dinding & area isian per layer (multi-warna: per area alat).
         val layers = lanes.map(n, cancelled, onDone = { i -> progress(SliceProgress(0.3f + 0.15f * (i + 1) / n, SliceStage.WALLS, i + 1, n)) }) { i ->
             val h = hs[i]

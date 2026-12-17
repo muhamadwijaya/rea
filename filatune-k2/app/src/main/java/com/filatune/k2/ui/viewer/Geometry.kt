@@ -174,6 +174,27 @@ object Geometry {
         return MeshGeometry(buf, n * 3, dequant, 2 * hx, 2 * hy, 2 * hz, mesh.triangleCount, palette)
     }
 
+    /**
+     * Tampilan [g] dengan warna baru dari [mesh] (segitiga sama, hanya warna yang berubah, mis. setelah dicat): buffer
+     * disalin dan indeks warnanya diganti, jauh lebih cepat daripada [mesh]. Null bila tampilan disederhanakan
+     * (segitiga tampilan ≠ segitiga mesh), jadi harus dibangun ulang.
+     */
+    fun recolor(g: MeshGeometry, mesh: Mesh): MeshGeometry? {
+        if (g.decimated || g.shownTriangles != mesh.triangleCount) return null
+        val buf = direct(g.vertexCount * MESH_STRIDE)
+        buf.put(g.data.duplicate().also { (it as Buffer).rewind() })
+        val ids = mesh.colors?.ids
+        for (t in 0 until mesh.triangleCount) {
+            val m: Byte = ids?.get(t) ?: 0
+            for (j in 0..2) buf.put((t * 3 + j) * MESH_STRIDE + 11, m)
+        }
+        buf.ready()
+        val palette = mesh.colors?.palette?.let { p ->
+            FloatArray(p.size * 3) { k -> ((p[k / 3].argb shr (16 - 8 * (k % 3))) and 0xFF) / 255f }
+        }
+        return MeshGeometry(buf, g.vertexCount, g.dequant, g.sizeX, g.sizeY, g.sizeZ, g.sourceTriangles, palette)
+    }
+
     fun toolpaths(r: SliceResult): ToolpathGeometry {
         val layers = r.preview
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE

@@ -12,6 +12,8 @@ import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshReader
 import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.FlexiOptions
+import com.filatune.k2.backend.slicer.PlateLayout
 import com.filatune.k2.backend.slicer.SliceParams
 import com.filatune.k2.backend.slicer.SupportOptions
 import com.filatune.k2.backend.slicer.SupportPattern
@@ -325,6 +327,15 @@ class PrintHistory(private val root: File) {
             .apply { if (!p.calibration.isEmpty) put("calibration", p.calibration.toJson()) }
             .apply { if (p.colorSlots.isNotEmpty()) put("colorSlots", org.json.JSONArray(p.colorSlots)) }
             .apply { p.filamentColor?.let { put("filamentColor", it) } }
+            .apply {
+                if (!p.plate.isDefault) put("plate", JSONObject().put("offsetX", p.plate.offsetX).put("offsetY", p.plate.offsetY).put("copies", p.plate.copies))
+            }
+            .apply {
+                if (p.flexi != FlexiOptions()) {
+                    put("flexi", JSONObject().put("enabled", p.flexi.enabled).put("segments", p.flexi.segments).put("pattern", p.flexi.pattern.name)
+                        .put("axis", p.flexi.axis.name).put("clearance", p.flexi.clearance).put("flexAngle", p.flexi.flexAngle))
+                }
+            }
 
         private fun encode(s: SupportOptions): JSONObject = JSONObject()
             .put("type", s.type.name)
@@ -445,6 +456,24 @@ class PrintHistory(private val root: File) {
                 calibration = CalibrationValues.fromJson(j.optJSONObject("calibration")),
                 colorSlots = j.optJSONArray("colorSlots")?.let { a -> (0 until a.length()).map { a.optString(it, "") }.take(MeshColors.MAX_COLORS) } ?: emptyList(),
                 filamentColor = FilamentColors.normalize(j.optString("filamentColor", "")),
+                plate = j.optJSONObject("plate")?.let { pl ->
+                    PlateLayout(
+                        pl.optDouble("offsetX", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        pl.optDouble("offsetY", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                        pl.optInt("copies", 1).coerceIn(1, PlateLayout.MAX_COPIES),
+                    )
+                } ?: PlateLayout(),
+                flexi = j.optJSONObject("flexi")?.let { f ->
+                    val d = FlexiOptions()
+                    FlexiOptions(
+                        enabled = f.optBoolean("enabled", false),
+                        segments = f.optInt("segments", d.segments).coerceIn(FlexiOptions.SEGMENT_RANGE),
+                        pattern = f.enum("pattern", d.pattern),
+                        axis = f.enum("axis", d.axis),
+                        clearance = f.optDouble("clearance", d.clearance).takeIf { it.isFinite() }?.coerceIn(FlexiOptions.CLEARANCE_RANGE) ?: d.clearance,
+                        flexAngle = f.optDouble("flexAngle", d.flexAngle).takeIf { it.isFinite() }?.coerceIn(FlexiOptions.ANGLE_RANGE) ?: d.flexAngle,
+                    )
+                } ?: FlexiOptions(),
             )
         }
 

@@ -120,6 +120,14 @@ internal class LongIntMap(expected: Int = 1024) {
         }
     }
 
+    /** Nilai yang sudah ada untuk [key], atau simpan [value] dan kembalikan [value]. */
+    fun putIfAbsent(key: Long, value: Int): Int {
+        val old = get(key, Int.MIN_VALUE)
+        if (old != Int.MIN_VALUE) return old
+        put(key, value)
+        return value
+    }
+
     private fun grow() {
         val oldK = keys
         val oldV = values

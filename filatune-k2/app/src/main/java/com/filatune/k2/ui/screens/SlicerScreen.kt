@@ -134,6 +134,11 @@ import com.filatune.k2.ui.slicer.ColorMappingSection
 import com.filatune.k2.ui.slicer.InfillSection
 import com.filatune.k2.ui.slicer.SurfaceSection
 import com.filatune.k2.ui.slicer.TuneSection
+import com.filatune.k2.ui.slicer.PlateSection
+import com.filatune.k2.ui.slicer.PaintSection
+import com.filatune.k2.ui.slicer.FlexiSection
+import com.filatune.k2.ui.slicer.EditStatus
+import com.filatune.k2.ui.viewer.Picking
 import com.filatune.k2.ui.slicer.SlicerViewModel
 import com.filatune.k2.ui.slicer.featureColor
 import com.filatune.k2.ui.viewer.FullscreenViewer
@@ -143,6 +148,7 @@ import com.filatune.k2.ui.viewer.ViewerFrame
 import com.filatune.k2.ui.viewer.ViewerPlaceholder
 import com.filatune.k2.ui.settings.TemperatureEditor
 import com.filatune.k2.ui.theme.Amber
+import com.filatune.k2.ui.theme.Cyan
 import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.SharxGreen
 import com.filatune.k2.ui.theme.Navy700
@@ -173,6 +179,7 @@ fun SlicerScreen(
 ) {
     val context = LocalContext.current
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri) }
+    val combineFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri, combine = true) }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) vm.saveTo(uri) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
@@ -210,7 +217,7 @@ fun SlicerScreen(
                 Text("Hasil kalibrasi dipakai: ${cal.summary} (kalibrasi ada di tab Printer)", color = Mint, fontSize = 12.sp)
             }
         }
-        item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }) }
+        item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }, onCombine = { combineFile.launch(arrayOf("*/*")) }) }
         item { ProfilePanel(vm, profile, onPickFilament = { pickFilament = true }) }
         item { OptionsPanel(vm, profile) }
         (profile as? ProfileResult.Ready)?.values?.let { tuned ->
@@ -340,7 +347,7 @@ private fun previewIndex(sections: Boolean, warnings: Int): Int {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
+private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () -> Unit) {
     Panel(accent = SharxGreen) {
         Text("1 · Model", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
@@ -408,6 +415,8 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit) {
         }
         Spacer(Modifier.height(4.dp))
         ModelControls(vm, maxScale, fits)
+        PlateSection(vm, onCombine)
+        PaintSection(vm)
         ColorMappingSection(vm, m)
     }
 }
@@ -453,28 +462,54 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
         val hx = (size.first / 2).toFloat(); val hy = (size.second / 2).toFloat()
         viewer.frame(m, cx - hx, cy - hy, 0f, cx + hx, cy + hy, size.third.toFloat())
     }
-    val placement = vm.placement()
+    val placements = vm.placements()
     val frame = {
         ViewerFrame(
             camera = viewer.camera,
             mesh = g,
-            placement = placement,
+            placement = placements.first(),
+            copies = placements.drop(1),
             meshFits = fits,
             modelColor = vm.filamentColor?.let { ViewerColors.hex(it) },
-            showOverhang = vm.showOverhang,
-            meshColors = vm.colorSlots.isNotEmpty(),
+            showOverhang = vm.showOverhang && vm.paintMode == null,
+            meshColors = vm.colorSlots.isNotEmpty() || (vm.paintMode != null && m.mesh.colors != null),
             highlight = vm.selectedColor ?: -1,
             interacting = viewer.interacting,
         )
     }
     val description = "Pratinjau 3D model di plat K2 Pro, bisa diputar 360 derajat"
+    // Mode cat: ketukan menjadi sinar dari kamera ke model.
+    val onTap: ((androidx.compose.ui.geometry.Offset, androidx.compose.ui.unit.IntSize) -> Unit)? =
+        if (vm.paintMode == null) null else { pos, size ->
+            val (o, d) = Picking.ray(viewer.camera, pos.x, pos.y, size.width, size.height)
+            vm.paintAt(o, d)
+        }
     if (viewer.fullscreen) {
         ViewerPlaceholder(Modifier.fillMaxWidth().height(280.dp)) { viewer.fullscreen = false }
-        FullscreenViewer(viewer, m.mesh.name, frame, description) {
-            ModelControls(vm, vm.maxScale(), fits)
+        FullscreenViewer(viewer, m.mesh.name, frame, description, onTap = onTap) {
+            if (vm.paintMode != null) {
+                PaintSection(vm)
+                EditStatus(vm)
+            } else {
+                ModelControls(vm, vm.maxScale(), fits)
+            }
         }
     } else {
-        Viewer3D(viewer, frame, Modifier.fillMaxWidth().height(280.dp), description, onFullscreen = { viewer.fullscreen = true })
+        Viewer3D(
+            viewer, frame, Modifier.fillMaxWidth().height(280.dp), description, onFullscreen = { viewer.fullscreen = true }, onTap = onTap,
+            overlay = {
+                if (vm.paintMode != null) {
+                    Text(
+                        "Mode cat: ketuk bagian model",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
+                            .background(Cyan).padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -666,6 +701,7 @@ private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
         SupportPanel(vm.support, v?.support) { vm.support = it }
         Spacer(Modifier.height(4.dp))
         BrimSection(vm, v)
+        FlexiSection(vm)
     }
 }
 
