@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Printer K2 Pro di jaringan lokal hanya melayani HTTP/WebSocket tanpa TLS (port 80, 9999, 4408, 7125, kamera 8000/8080).
+  Aplikasi hanya menghubungi alamat printer yang diketik pengguna; tidak ada server internet lain.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

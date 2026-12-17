@@ -1,0 +1,71 @@
+{
+  "name": "SolidCraft web",
+  "version": "0.66.0",
+  "build": "0.66.0-e83649e767de6cb3",
+  "tag": "v0.66.0",
+  "commit": "6cadd4bc4ecbb1de6221fe4bfca0c13580e90b8d",
+  "source": "https://github.com/tangency-labs/solidcraft",
+  "license": "MIT OR Apache-2.0 (code); SolidCraft Brand Licence (name, logo, icons)",
+  "archive": {
+    "url": "https://github.com/tangency-labs/solidcraft/releases/download/v0.66.0/solidcraft-web-0.66.0.zip",
+    "root": "solidcraft-web-0.66.0/"
+  },
+  "mirror": "https://app.solidcraft.io/",
+  "files": [
+    {
+      "file": "channel-storage.txt",
+      "sha256": "ddb9a0376068f8028c645b775315f7afd0e18e78a612cf81ef992b84696fc2ae",
+      "size": 164
+    },
+    {
+      "file": "compute-worker.js",
+      "sha256": "c1e261bde1d2c0d3b3350d9117cc728f8b85a4c9dab33309f101de486ed58dec",
+      "size": 1536
+    },
+    {
+      "file": "icons/256x256/io.tangencylabs.solidcraft.png",
+      "sha256": "71a3e492720571cf572faa51d86a7ff75e9d7dea0916142b51de835bf857c5af",
+      "size": 21402
+    },
+    {
+      "file": "icons/32x32/io.tangencylabs.solidcraft.png",
+      "sha256": "894552719c6bf8aa91f9d3ab3f1cb61836708f9ba00daf0324175ac82f16dfab",
+      "size": 1615
+    },
+    {
+      "file": "icons/512x512/io.tangencylabs.solidcraft.png",
+      "sha256": "84fde8ef270f5b32afa2d661749b4778a205e7df980dd67795c10f7f4a69e15d",
+      "size": 48726
+    },
+    {
+      "file": "index.html",
+      "sha256": "87791f488da0373375be5eb65b1f92d08281ba6d8e21a3cac2be92626138f31d",
+      "size": 9556
+    },
+    {
+      "file": "loading-d8490205ed434ff5.css",
+      "sha256": "97d5cf54912e9e2b3f13ff697f6501db746686d92d3710be8f62da4248cb2ca1",
+      "size": 1529
+    },
+    {
+      "file": "manifest.webmanifest",
+      "sha256": "c278d7e32977c7402f3d2da72d09b7411b4760bb95642934a4dd3ebbc3cdff0c",
+      "size": 617
+    },
+    {
+      "file": "solidcraft-mark.svg",
+      "sha256": "b3ac4a59e32e5b40bb07c8c0be4593a0fb798452ba4b0da540060db0e7f61e94",
+      "size": 1706
+    },
+    {
+      "file": "solidcraft-web-eac5d96c6ea5eab9.js",
+      "sha256": "37325c822fc56c83d4ec991018c587334c7cd8c3d8e312d021062ec58178b81e",
+      "size": 205029
+    },
+    {
+      "file": "solidcraft-web-eac5d96c6ea5eab9_bg.wasm",
+      "sha256": "d29a741ea96c724a474eb842012d33dc72320cd047e6451a3d4a21e446d90965",
+      "size": 257237707
+    }
+  ]
+}

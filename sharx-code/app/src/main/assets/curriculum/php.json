@@ -1,0 +1,149 @@
+{
+ "language": "php",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello PHP",
+   "level": "Dasar",
+   "summary": "Tag PHP, echo, dan print.",
+   "explanation": "Kode PHP berada di dalam tag `<?php`. PHP berjalan di **server**: hasilnya (biasanya HTML) dikirim ke browser.\n- `echo` menampilkan teks; `PHP_EOL` = baris baru\n- Setiap pernyataan diakhiri `;`\n- Komentar: `//`, `#`, atau `/* */`",
+   "code": "<?php\necho \"Halo, Dunia!\" . PHP_EOL;\necho \"Belajar PHP di SHARX CODE 🐘\" . PHP_EOL;\necho \"6 x 7 = \" . (6 * 7) . PHP_EOL;\nprint(\"PHP versi modern itu cepat!\\n\");",
+   "output": "Halo, Dunia!\nBelajar PHP di SHARX CODE 🐘\n6 x 7 = 42\nPHP versi modern itu cepat!",
+   "html": "",
+   "preview": "",
+   "exercise": "Tampilkan nama dan kota kamu dengan echo dalam dua baris."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "Variabel diawali $, tipe data, dan interpolasi.",
+   "explanation": "- Variabel selalu diawali `$`: `$nama = \"Andi\";`\n- Tipe: `int`, `float`, `string`, `bool`, `array`, `null`, `object`\n- String kutip ganda mendukung **interpolasi** `\"Halo $nama\"`, kutip tunggal tidak\n- `var_dump()` / `gettype()` melihat tipe\n- `const` dan `define()` untuk konstanta",
+   "code": "<?php\nconst APP = \"SHARX\";\n$nama = \"Wijaya\";\n$umur = 20;\n$tinggi = 170.5;\n$aktif = true;\n$alamat = null;\n\n$umur++;\necho \"$nama, $umur tahun, tinggi {$tinggi} cm\\n\";\necho 'Kutip tunggal: $nama tidak diproses' . \"\\n\";\necho gettype($nama), \" \", gettype($umur), \" \", gettype($tinggi), \" \", gettype($aktif), \"\\n\";\nvar_dump($alamat);\necho \"Aplikasi: \" . APP . \"\\n\";\necho \"Konversi: \" . ((int) \"42\" + 8) . \"\\n\";",
+   "output": "Wijaya, 21 tahun, tinggi 170.5 cm\nKutip tunggal: $nama tidak diproses\nstring integer double boolean\nNULL\nAplikasi: SHARX\nKonversi: 50",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel $harga dan $jumlah, lalu cetak totalnya dengan interpolasi string."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan ketat, spaceship, null coalescing.",
+   "explanation": "- Aritmatika `+ - * / % **`, `intdiv()` untuk bagi bulat\n- Penggabung string: titik `.`\n- Perbandingan: `==` (longgar) vs `===` (ketat, termasuk tipe) — **gunakan `===`**\n- Spaceship `<=>` menghasilkan -1, 0, atau 1\n- `??` null coalescing, `?:` ternary singkat",
+   "code": "<?php\n$a = 17;\n$b = 5;\necho \"a / b = \" . $a / $b . \"\\n\";\necho \"intdiv = \" . intdiv($a, $b) . \"\\n\";\necho \"a % b = \" . $a % $b . \"\\n\";\necho \"2 ** 10 = \" . 2 ** 10 . \"\\n\";\n\nvar_dump(5 == \"5\");\nvar_dump(5 === \"5\");\necho \"Spaceship: \" . (3 <=> 7) . \" \" . (7 <=> 7) . \"\\n\";\n\n$input = null;\necho \"Nama: \" . ($input ?? \"Tamu\") . \"\\n\";\n$nilai = 80;\necho $nilai >= 75 ? \"Lulus\\n\" : \"Remedial\\n\";",
+   "output": "a / b = 3.4\nintdiv = 3\na % b = 2\n2 ** 10 = 1024\nbool(true)\nbool(false)\nSpaceship: -1 0\nNama: Tamu\nLulus",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung total belanja + PPN 11% dan bulatkan ke rupiah terdekat."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if-elseif, switch, dan match.",
+   "explanation": "- `if / elseif / else`\n- `switch` klasik (perlu `break`)\n- `match` (PHP 8) lebih ringkas, memakai perbandingan ketat, dan mengembalikan nilai",
+   "code": "<?php\n$nilai = 86;\nif ($nilai >= 90) {\n    $predikat = \"A\";\n} elseif ($nilai >= 80) {\n    $predikat = \"B\";\n} else {\n    $predikat = \"C\";\n}\necho \"Nilai $nilai -> $predikat\\n\";\n\n$status = 404;\n$pesan = match ($status) {\n    200, 201 => \"Berhasil\",\n    404 => \"Halaman tidak ditemukan\",\n    500 => \"Server error\",\n    default => \"Status tidak dikenal\",\n};\necho \"$status: $pesan\\n\";\n\n$hari = \"minggu\";\nswitch ($hari) {\n    case \"sabtu\":\n    case \"minggu\":\n        echo \"Libur!\\n\";\n        break;\n    default:\n        echo \"Masuk kerja\\n\";\n}",
+   "output": "Nilai 86 -> B\n404: Halaman tidak ditemukan\nLibur!",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai match untuk mengubah kode status pesanan (1-3) menjadi teks."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, while, foreach.",
+   "explanation": "- `for ($i = 0; $i < 5; $i++)`\n- `while` dan `do-while`\n- `foreach ($array as $item)` dan `foreach ($array as $kunci => $nilai)` — paling sering dipakai untuk data dari database\n- `break` dan `continue`",
+   "code": "<?php\nfor ($i = 1; $i <= 3; $i++) {\n    echo \"Putaran $i\\n\";\n}\n\n$framework = [\"Laravel\", \"Symfony\", \"CodeIgniter\"];\nforeach ($framework as $f) {\n    echo \"- $f\\n\";\n}\n\n$harga = [\"kopi\" => 15000, \"teh\" => 8000];\nforeach ($harga as $menu => $h) {\n    echo \"$menu: Rp\" . number_format($h, 0, \",\", \".\") . \"\\n\";\n}\n\n$n = 1;\nwhile ($n < 100) {\n    $n *= 3;\n}\necho \"n = $n\\n\";",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\n- Laravel\n- Symfony\n- CodeIgniter\nkopi: Rp15.000\nteh: Rp8.000\nn = 243",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat tabel perkalian 5 (5x1 sampai 5x10) memakai for."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi",
+   "level": "Menengah",
+   "summary": "Type hints, default, named arguments, arrow function.",
+   "explanation": "- `function nama(int $a, int $b): int { return $a + $b; }`\n- Type hints & return type membuat kode lebih aman (`declare(strict_types=1);`)\n- Parameter default & **named arguments** (PHP 8): `sapa(salam: \"Hai\", nama: \"Andi\")`\n- Variadic `...$angka`\n- **Arrow function** `fn($x) => $x * 2`",
+   "code": "<?php\ndeclare(strict_types=1);\n\nfunction tambah(int $a, int $b): int\n{\n    return $a + $b;\n}\n\nfunction sapa(string $nama, string $salam = \"Halo\"): string\n{\n    return \"$salam, $nama!\";\n}\n\nfunction total(int ...$angka): int\n{\n    return array_sum($angka);\n}\n\n$kuadrat = fn(int $x): int => $x * $x;\n\necho tambah(3, 4) . \"\\n\";\necho sapa(\"Rina\") . \"\\n\";\necho sapa(salam: \"Selamat pagi\", nama: \"Rina\") . \"\\n\";\necho total(1, 2, 3, 4) . \"\\n\";\necho $kuadrat(9) . \"\\n\";\necho implode(\", \", array_map($kuadrat, [1, 2, 3])) . \"\\n\";",
+   "output": "7\nHalo, Rina!\nSelamat pagi, Rina!\n10\n81\n1, 4, 9",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi hitungDiskon(float $harga, float $persen = 10): float."
+  },
+  {
+   "id": "array",
+   "title": "Array",
+   "level": "Menengah",
+   "summary": "Array terindeks, asosiatif, dan fungsi array.",
+   "explanation": "Array PHP sangat fleksibel:\n- Terindeks `[1, 2, 3]` dan **asosiatif** `[\"nama\" => \"Andi\"]`\n- Multidimensi (array berisi array) — bentuk umum data dari database\n- Fungsi: `count`, `array_push`, `in_array`, `array_map`, `array_filter`, `array_column`, `sort`, `usort`\n- `json_encode()` mengubah array menjadi JSON untuk API",
+   "code": "<?php\n$nilai = [80, 95, 67, 88];\n$nilai[] = 72;\nsort($nilai);\necho implode(\" \", $nilai) . \" | jumlah: \" . count($nilai) . \"\\n\";\necho \"Rata-rata: \" . array_sum($nilai) / count($nilai) . \"\\n\";\n\n$produk = [\n    [\"nama\" => \"Kopi\", \"harga\" => 15000],\n    [\"nama\" => \"Roti\", \"harga\" => 25000],\n    [\"nama\" => \"Teh\", \"harga\" => 8000],\n];\n$murah = array_filter($produk, fn($p) => $p[\"harga\"] < 20000);\necho \"Murah: \" . implode(\", \", array_column($murah, \"nama\")) . \"\\n\";\n\nusort($produk, fn($a, $b) => $b[\"harga\"] <=> $a[\"harga\"]);\necho \"Termahal: \" . $produk[0][\"nama\"] . \"\\n\";\necho json_encode([\"status\" => \"ok\", \"data\" => array_column($produk, \"harga\", \"nama\")]) . \"\\n\";",
+   "output": "67 72 80 88 95 | jumlah: 5\nRata-rata: 80.4\nMurah: Kopi, Teh\nTermahal: Roti\n{\"status\":\"ok\",\"data\":{\"Roti\":25000,\"Kopi\":15000,\"Teh\":8000}}",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari array produk, ambil produk dengan harga di bawah 20000 memakai array_filter."
+  },
+  {
+   "id": "string",
+   "title": "String",
+   "level": "Menengah",
+   "summary": "Fungsi string dan format angka.",
+   "explanation": "Fungsi string yang sering dipakai: `strlen`, `strtoupper`, `ucwords`, `trim`, `str_replace`, `explode` (pecah), `implode` (gabung), `str_contains` (PHP 8), `substr`, `sprintf`, `number_format`, `str_pad`.\n\nUntuk teks Unicode (emoji, aksara) gunakan versi `mb_` seperti `mb_strlen`.",
+   "code": "<?php\n$s = trim(\"  belajar laravel di sharx code  \");\necho strlen($s) . \"\\n\";\necho strtoupper($s) . \"\\n\";\necho ucwords($s) . \"\\n\";\necho str_replace(\"laravel\", \"symfony\", $s) . \"\\n\";\nvar_dump(str_contains($s, \"sharx\"));\n$kata = explode(\" \", $s);\necho count($kata) . \" kata: \" . implode(\"|\", $kata) . \"\\n\";\necho substr($s, 0, 7) . \"\\n\";\necho sprintf(\"%05d | %.2f | %s\", 42, 3.14159, \"ok\") . \"\\n\";\necho \"Rp\" . number_format(1250000, 0, \",\", \".\") . \"\\n\";\necho strlen(\"Hiu🦈\") . \" vs \" . mb_strlen(\"Hiu🦈\") . \"\\n\";",
+   "output": "29\nBELAJAR LARAVEL DI SHARX CODE\nBelajar Laravel Di Sharx Code\nbelajar symfony di sharx code\nbool(true)\n5 kata: belajar|laravel|di|sharx|code\nbelajar\n00042 | 3.14 | ok\nRp1.250.000\n7 vs 4",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat slug URL dari judul \"Belajar PHP Itu Mudah\" menjadi \"belajar-php-itu-mudah\"."
+  },
+  {
+   "id": "oop",
+   "title": "OOP: Class, Interface, Enum",
+   "level": "Menengah",
+   "summary": "Constructor promotion, readonly, inheritance, enum.",
+   "explanation": "PHP modern punya OOP lengkap:\n- **Constructor property promotion**: `public function __construct(private string $nama) {}`\n- `readonly` properti, `extends`, `abstract`, `interface`, `trait`\n- `enum` (PHP 8.1) dengan nilai (*backed enum*)\n- `static` method & properti",
+   "code": "<?php\ninterface Bersuara\n{\n    public function suara(): string;\n}\n\nabstract class Hewan implements Bersuara\n{\n    public function __construct(public readonly string $nama) {}\n}\n\nclass Hiu extends Hewan\n{\n    public function suara(): string\n    {\n        return \"blub 🦈\";\n    }\n}\n\nenum Status: string\n{\n    case Aktif = \"aktif\";\n    case Blokir = \"blokir\";\n\n    public function label(): string\n    {\n        return match ($this) {\n            Status::Aktif => \"Akun aktif ✓\",\n            Status::Blokir => \"Akun diblokir ✗\",\n        };\n    }\n}\n\n$h = new Hiu(\"Sharx\");\necho \"{$h->nama}: {$h->suara()}\\n\";\necho Status::from(\"blokir\")->label() . \"\\n\";\necho Status::Aktif->value . \"\\n\";\nvar_dump($h instanceof Bersuara);",
+   "output": "Sharx: blub 🦈\nAkun diblokir ✗\naktif\nbool(true)",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat class Produk dengan readonly properti dan method hargaSetelahDiskon()."
+  },
+  {
+   "id": "error",
+   "title": "Exception Handling",
+   "level": "Lanjut",
+   "summary": "try-catch-finally dan exception kustom.",
+   "explanation": "- `try { } catch (TipeException $e) { } finally { }`\n- `throw new InvalidArgumentException(\"pesan\")`\n- Exception kustom: `class SaldoKurangException extends Exception {}`\n- Tangkap beberapa jenis sekaligus: `catch (A | B $e)`\n- `$e->getMessage()`, `$e->getCode()`",
+   "code": "<?php\nclass SaldoKurangException extends Exception {}\n\nfunction tarik(int $saldo, int $jumlah): int\n{\n    if ($jumlah <= 0) {\n        throw new InvalidArgumentException(\"Jumlah harus positif\");\n    }\n    if ($jumlah > $saldo) {\n        throw new SaldoKurangException(\"Kurang \" . ($jumlah - $saldo));\n    }\n    return $saldo - $jumlah;\n}\n\nforeach ([30000, 90000, -5] as $j) {\n    try {\n        echo \"Sisa: \" . tarik(50000, $j) . \"\\n\";\n    } catch (SaldoKurangException $e) {\n        echo \"Saldo kurang: \" . $e->getMessage() . \"\\n\";\n    } catch (InvalidArgumentException $e) {\n        echo \"Input salah: \" . $e->getMessage() . \"\\n\";\n    } finally {\n        echo \"-- selesai --\\n\";\n    }\n}\n\ntry {\n    json_decode(\"{rusak\", flags: JSON_THROW_ON_ERROR);\n} catch (JsonException $e) {\n    echo \"JSON error: \" . $e->getMessage() . \"\\n\";\n}",
+   "output": "Sisa: 20000\n-- selesai --\nSaldo kurang: Kurang 40000\n-- selesai --\nInput salah: Jumlah harus positif\n-- selesai --\nJSON error: Syntax error",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi validasiEmail yang melempar InvalidArgumentException jika format salah."
+  },
+  {
+   "id": "lanjutan",
+   "title": "Fitur Lanjutan: Trait, Closure & Generator",
+   "level": "Lanjut",
+   "summary": "Teknik yang dipakai framework seperti Laravel.",
+   "explanation": "- **Trait** berbagi method ke banyak class (Laravel memakai trait seperti `HasFactory`)\n- **Closure** dengan `use` mengambil variabel dari luar\n- **Generator** `yield` menghasilkan data satu per satu (hemat memori untuk data besar)\n- **First-class callable** `strlen(...)` (PHP 8.1)\n- `__toString`, `__get` — *magic methods*",
+   "code": "<?php\ntrait BisaLog\n{\n    private array $log = [];\n\n    public function log(string $pesan): static\n    {\n        $this->log[] = $pesan;\n        return $this;\n    }\n\n    public function riwayat(): string\n    {\n        return implode(\" > \", $this->log);\n    }\n}\n\nclass Pesanan\n{\n    use BisaLog;\n\n    public function __toString(): string\n    {\n        return \"Pesanan[\" . $this->riwayat() . \"]\";\n    }\n}\n\nfunction angkaGenap(int $maks): Generator\n{\n    for ($i = 2; $i <= $maks; $i += 2) {\n        yield $i;\n    }\n}\n\n$p = (new Pesanan())->log(\"dibuat\")->log(\"dibayar\")->log(\"dikirim\");\necho $p . \"\\n\";\n\n$diskon = 0.1;\n$hitung = function (int $harga) use ($diskon): int {\n    return (int) ($harga * (1 - $diskon));\n};\necho $hitung(50000) . \"\\n\";\n\nforeach (angkaGenap(10) as $n) {\n    echo $n . \" \";\n}\necho \"\\n\";\n$panjang = strlen(...);\necho $panjang(\"Laravel\") . \"\\n\";",
+   "output": "Pesanan[dibuat > dibayar > dikirim]\n45000\n2 4 6 8 10\n7",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat trait Timestamp yang menambahkan method dibuatPada() ke beberapa class."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: REST API Produk (Router Mini)",
+   "level": "Proyek",
+   "summary": "Router, controller, repository, dan respons JSON ala Laravel.",
+   "explanation": "Proyek akhir: **mini framework REST API** untuk memahami cara kerja Laravel:\n1. `Router` mencocokkan method + URL dengan regex\n2. `ProdukRepository` menyimpan data (pengganti database)\n3. Controller mengembalikan respons JSON + status code\n4. Validasi input dan error 404/422\n\nDi server sungguhan, `$_SERVER['REQUEST_METHOD']` dan `REQUEST_URI` dipakai sebagai input router.",
+   "code": "<?php\nfinal class Router\n{\n    private array $routes = [];\n\n    public function add(string $method, string $pola, callable $aksi): void\n    {\n        $regex = \"#^\" . preg_replace(\"#\\{(\\w+)\\}#\", \"(?P<$1>[^/]+)\", $pola) . \"$#\";\n        $this->routes[] = [$method, $regex, $aksi];\n    }\n\n    public function dispatch(string $method, string $uri, array $body = []): string\n    {\n        foreach ($this->routes as [$m, $regex, $aksi]) {\n            if ($m === $method && preg_match($regex, $uri, $cocok)) {\n                $param = array_filter($cocok, \"is_string\", ARRAY_FILTER_USE_KEY);\n                [$status, $data] = $aksi($param, $body);\n                return \"$method $uri -> $status \" . json_encode($data);\n            }\n        }\n        return \"$method $uri -> 404 \" . json_encode([\"error\" => \"Route tidak ada\"]);\n    }\n}\n\nfinal class ProdukRepository\n{\n    private array $data = [1 => [\"id\" => 1, \"nama\" => \"Kopi\", \"harga\" => 15000]];\n\n    public function semua(): array { return array_values($this->data); }\n    public function cari(int $id): ?array { return $this->data[$id] ?? null; }\n    public function simpan(string $nama, int $harga): array\n    {\n        $id = max(array_keys($this->data)) + 1;\n        return $this->data[$id] = [\"id\" => $id, \"nama\" => $nama, \"harga\" => $harga];\n    }\n}\n\n$repo = new ProdukRepository();\n$router = new Router();\n$router->add(\"GET\", \"/produk\", fn() => [200, $repo->semua()]);\n$router->add(\"GET\", \"/produk/{id}\", function ($p) use ($repo) {\n    $produk = $repo->cari((int) $p[\"id\"]);\n    return $produk ? [200, $produk] : [404, [\"error\" => \"Produk tidak ditemukan\"]];\n});\n$router->add(\"POST\", \"/produk\", function ($p, $body) use ($repo) {\n    if (empty($body[\"nama\"]) || ($body[\"harga\"] ?? 0) <= 0) {\n        return [422, [\"error\" => \"nama & harga wajib valid\"]];\n    }\n    return [201, $repo->simpan($body[\"nama\"], (int) $body[\"harga\"])];\n});\n\necho $router->dispatch(\"POST\", \"/produk\", [\"nama\" => \"Roti\", \"harga\" => 12000]) . \"\\n\";\necho $router->dispatch(\"POST\", \"/produk\", [\"nama\" => \"\"]) . \"\\n\";\necho $router->dispatch(\"GET\", \"/produk/2\") . \"\\n\";\necho $router->dispatch(\"GET\", \"/produk/9\") . \"\\n\";\necho $router->dispatch(\"GET\", \"/produk\") . \"\\n\";\necho $router->dispatch(\"PUT\", \"/kategori\") . \"\\n\";",
+   "output": "POST /produk -> 201 {\"id\":2,\"nama\":\"Roti\",\"harga\":12000}\nPOST /produk -> 422 {\"error\":\"nama & harga wajib valid\"}\nGET /produk/2 -> 200 {\"id\":2,\"nama\":\"Roti\",\"harga\":12000}\nGET /produk/9 -> 404 {\"error\":\"Produk tidak ditemukan\"}\nGET /produk -> 200 [{\"id\":1,\"nama\":\"Kopi\",\"harga\":15000},{\"id\":2,\"nama\":\"Roti\",\"harga\":12000}]\nPUT /kategori -> 404 {\"error\":\"Route tidak ada\"}",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan route DELETE /produk/{id} yang menghapus produk."
+  }
+ ]
+}

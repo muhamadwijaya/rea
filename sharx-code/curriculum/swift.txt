@@ -1,0 +1,526 @@
+id: swift
+name: Swift
+group: UI
+tag: iOS • macOS • SwiftUI
+icon: Sw
+color: #FF8C5A
+version: 6.0+
+runner: CONSOLE
+ext: swift
+description: Bahasa Apple untuk aplikasi iPhone, iPad, Mac, dan Apple Watch. SwiftUI membuat UI deklaratif seperti Compose & Flutter. Materi SwiftUI dilengkapi pratinjau UI.
+library: SwiftUI | Framework UI deklaratif Apple | import SwiftUI
+library: Swift Package Manager | Manajer dependensi resmi | swift package init
+library: Alamofire | HTTP networking populer | .package(url: "https://github.com/Alamofire/Alamofire")
+library: SwiftData | Persistensi data modern | import SwiftData
+library: Combine | Reactive programming | import Combine
+library: Vapor | Framework backend Swift | brew install vapor
+
+=== lesson hello
+title: Hello Swift
+level: Dasar
+summary: Program Swift pertama.
+exercise: Cetak nama aplikasi iOS impianmu dan perangkat targetnya.
+--- explanation
+Swift dikembangkan Apple: cepat, aman, dan mudah dibaca. Kode di file `main.swift` dijalankan dari atas ke bawah — tidak perlu fungsi `main`.
+
+`print()` menampilkan teks. Interpolasi string memakai `\(nilai)`.
+--- code
+print("Halo, Swift!")
+print("Siap membuat aplikasi iPhone 📱")
+let tahun = 2026
+print("Belajar Swift sejak \(tahun)")
+print("3 x 7 =", 3 * 7)
+
+=== lesson variabel
+title: Konstanta, Variabel & Optional
+level: Dasar
+summary: let, var, tipe data, dan Optional.
+exercise: Buat var nilai: Int? = nil, lalu cetak nilainya memakai ?? dengan cadangan 0.
+--- explanation
+- `let` konstanta (utamakan), `var` variabel
+- Tipe: `Int`, `Double`, `String`, `Bool`, `Character`
+- **Optional** `String?` bisa berisi `nil`. Buka dengan aman:
+  - `if let nama { ... }` (optional binding)
+  - `nama ?? "cadangan"` (nil-coalescing)
+  - `guard let` untuk keluar lebih awal
+--- code
+let nama = "Kirana"
+var umur: Int = 18
+let tinggi = 160.5
+var punyaLaptop = true
+var kota: String? = nil
+
+umur += 1
+print("\(nama), \(umur) tahun, tinggi \(tinggi), laptop: \(punyaLaptop)")
+print("Kota: \(kota ?? "belum diisi")")
+
+kota = "Makassar"
+if let kota {
+    print("Kota sekarang: \(kota) (\(kota.count) huruf)")
+}
+print(type(of: tinggi))
+
+=== lesson operator
+title: Operator & Range
+level: Dasar
+summary: Aritmatika, perbandingan, logika, range.
+exercise: Hitung luas lingkaran berjari-jari 7 (Double.pi) dan bulatkan 2 desimal.
+--- explanation
+- Aritmatika: `+ - * / %` (Int dibagi Int = bulat)
+- Konversi eksplisit: `Double(a) / Double(b)` — Swift tidak mengonversi diam-diam
+- Perbandingan & logika: `== != > < && || !`
+- Range: `1...5` (tertutup), `1..<5` (setengah terbuka)
+--- code
+let a = 17, b = 5
+print("a / b =", a / b)
+print("Double:", Double(a) / Double(b))
+print("a % b =", a % b)
+print("a > b && b > 0:", a > b && b > 0)
+
+let nilai = 84
+print("Nilai di 80...100:", (80...100).contains(nilai))
+print(Array(1..<5))
+
+let harga = 125_000
+let diskon = harga * 20 / 100
+print("Bayar:", harga - diskon)
+print(nilai >= 75 ? "Lulus" : "Remedial")
+
+=== lesson percabangan
+title: Percabangan: if, switch, guard
+level: Dasar
+summary: Keputusan dan pattern matching.
+exercise: Buat switch yang mengelompokkan umur: 0-12 anak, 13-17 remaja, 18+ dewasa.
+--- explanation
+- `if / else if / else`
+- `switch` di Swift **wajib lengkap** dan tidak perlu `break`; bisa mencocokkan range dan tuple
+- `guard kondisi else { return }` — keluar lebih awal agar kode utama tidak bersarang
+--- code
+func predikat(_ nilai: Int) -> String {
+    switch nilai {
+    case 90...100: return "A"
+    case 80..<90: return "B"
+    case 70..<80: return "C"
+    default: return "D"
+    }
+}
+
+func daftar(umur: Int?) {
+    guard let umur, umur >= 13 else {
+        print("Pendaftaran ditolak")
+        return
+    }
+    print("Terdaftar, umur \(umur)")
+}
+
+let suhu = 29
+if suhu > 30 {
+    print("Panas")
+} else if suhu > 20 {
+    print("Nyaman")
+} else {
+    print("Dingin")
+}
+print("85 ->", predikat(85))
+daftar(umur: 20)
+daftar(umur: nil)
+
+let titik = (0, 5)
+switch titik {
+case (0, 0): print("Pusat")
+case (0, let y): print("Di sumbu Y, y=\(y)")
+default: print("Lainnya")
+}
+
+=== lesson perulangan
+title: Perulangan
+level: Dasar
+summary: for-in, while, repeat-while, stride.
+exercise: Cetak bilangan genap 2 sampai 20 memakai stride.
+--- explanation
+- `for i in 1...5` — range
+- `for (i, item) in daftar.enumerated()` — indeks + nilai
+- `while` dan `repeat { } while` (minimal sekali jalan)
+- `stride(from:to:by:)` — langkah khusus
+--- code
+for i in 1...3 {
+    print("Putaran \(i)")
+}
+
+let platform = ["iOS", "macOS", "watchOS"]
+for (i, p) in platform.enumerated() {
+    print("\(i + 1). \(p)")
+}
+
+var n = 1
+while n < 40 {
+    n *= 3
+}
+print("n =", n)
+
+var hitung = 3
+repeat {
+    print("Hitung \(hitung)")
+    hitung -= 1
+} while hitung > 0
+
+for x in stride(from: 10, through: 0, by: -5) {
+    print(x, terminator: " ")
+}
+print()
+
+=== lesson fungsi
+title: Fungsi & Closure
+level: Menengah
+summary: Label argumen, default, dan closure.
+exercise: Buat closure yang mengubah array suhu Celsius menjadi Fahrenheit memakai map.
+--- explanation
+- Fungsi: `func sapa(nama: String) -> String`
+- **Argument label**: `func kirim(ke tujuan: String)` dipanggil `kirim(ke: "Andi")`; `_` menghilangkan label
+- Parameter default dan banyak nilai kembali (tuple)
+- **Closure**: fungsi tanpa nama `{ x in x * 2 }`, singkatan `$0`
+- *Trailing closure*: closure terakhir ditulis di luar kurung
+--- code
+func sapa(_ nama: String, salam: String = "Halo") -> String {
+    "\(salam), \(nama)!"
+}
+
+func kirim(pesan: String, ke tujuan: String) {
+    print("Kirim '\(pesan)' ke \(tujuan)")
+}
+
+func minMax(_ data: [Int]) -> (min: Int, max: Int) {
+    (data.min()!, data.max()!)
+}
+
+print(sapa("Bayu"))
+print(sapa("Bayu", salam: "Selamat malam"))
+kirim(pesan: "Rapat jam 9", ke: "Tim iOS")
+
+let hasil = minMax([4, 9, 1, 7])
+print("Min \(hasil.min), max \(hasil.max)")
+
+let kuadrat = { (x: Int) -> Int in x * x }
+print(kuadrat(8))
+print([1, 2, 3].map { $0 * 10 })
+let urut = ["kiwi", "apel", "mangga"].sorted { $0.count < $1.count }
+print(urut)
+
+=== lesson koleksi
+title: Array, Dictionary & Set
+level: Menengah
+summary: Koleksi data dan fungsi tingkat tinggi.
+exercise: Buat dictionary harga menu, lalu hitung total pesanan 2 kopi dan 1 roti.
+--- explanation
+- `Array` `[1, 2, 3]` — berurutan
+- `Dictionary` `["kopi": 15000]` — kunci-nilai (akses menghasilkan Optional)
+- `Set` — nilai unik
+- Higher-order: `map`, `filter`, `reduce`, `sorted`, `contains`, `compactMap`
+--- code
+var nilai = [80, 95, 67, 88]
+nilai.append(72)
+let lulus = nilai.filter { $0 >= 75 }
+let total = nilai.reduce(0, +)
+print("Lulus:", lulus)
+print("Rata-rata:", Double(total) / Double(nilai.count))
+
+var stok: [String: Int] = ["kopi": 12, "teh": 0]
+stok["susu"] = 5
+for (barang, jumlah) in stok.sorted(by: { $0.key < $1.key }) {
+    print("\(barang): \(jumlah > 0 ? String(jumlah) : "habis")")
+}
+print("Stok gula:", stok["gula"] ?? 0)
+
+let tag: Set = ["swift", "ios", "swift"]
+print("Jumlah tag unik:", tag.count)
+
+let input = ["1", "dua", "3"]
+print(input.compactMap { Int($0) })
+
+=== lesson string
+title: String & Character
+level: Menengah
+summary: Mengolah teks di Swift.
+exercise: Balik urutan huruf kata "SwiftUI" dan ubah jadi huruf kecil.
+--- explanation
+String Swift berbasis Unicode (emoji dihitung sebagai 1 karakter).
+- `count`, `uppercased()`, `lowercased()`, `hasPrefix()`, `contains()`
+- `split(separator:)`, `joined(separator:)`, `replacingOccurrences` (Foundation)
+- `reversed()`, `prefix(n)`, `trimmingCharacters`
+- String multi-baris memakai `"""`
+--- code
+import Foundation
+
+let kalimat = "  Swift membuat iOS makin seru  "
+let rapi = kalimat.trimmingCharacters(in: .whitespaces)
+print(rapi.count)
+print(rapi.uppercased())
+print(rapi.hasPrefix("Swift"))
+print(rapi.replacingOccurrences(of: "iOS", with: "macOS"))
+print(rapi.split(separator: " ").reversed().joined(separator: " "))
+print(String(rapi.prefix(5)))
+print("Hiu 🦈".count)
+
+let kartu = """
+== KARTU ==
+Nama: Kirana
+Level: 3
+"""
+print(kartu)
+
+=== lesson struct
+title: Struct, Class & Enum
+level: Menengah
+summary: Tipe kustom: nilai vs referensi.
+exercise: Buat enum Arah dengan case utara/selatan dan method kebalikan().
+--- explanation
+- `struct` — **tipe nilai** (disalin saat di-assign). Dianjurkan Apple untuk model data.
+- `class` — **tipe referensi** (berbagi objek), mendukung pewarisan
+- `mutating func` untuk mengubah properti struct
+- `enum` bisa punya *associated values* dan method
+- **Computed property**: `var luas: Double { lebar * tinggi }`
+--- code
+struct Persegi {
+    var sisi: Double
+    var luas: Double { sisi * sisi }
+    mutating func perbesar(_ kali: Double) { sisi *= kali }
+}
+
+class Akun {
+    let nama: String
+    var saldo = 0
+    init(nama: String) { self.nama = nama }
+}
+
+enum Status {
+    case aktif
+    case diblokir(alasan: String)
+    func info() -> String {
+        switch self {
+        case .aktif: return "Akun aktif"
+        case .diblokir(let alasan): return "Diblokir: \(alasan)"
+        }
+    }
+}
+
+var p1 = Persegi(sisi: 3)
+var p2 = p1
+p2.perbesar(2)
+print("p1 luas \(p1.luas), p2 luas \(p2.luas)")
+
+let a1 = Akun(nama: "Raka")
+let a2 = a1
+a2.saldo = 50_000
+print("Saldo a1: \(a1.saldo) (berbagi objek)")
+
+print(Status.aktif.info())
+print(Status.diblokir(alasan: "spam").info())
+
+=== lesson protocol
+title: Protocol, Extension & Generic
+level: Lanjut
+summary: Desain berorientasi protokol.
+exercise: Buat protocol Bersuara dengan func suara() dan terapkan pada struct Kucing dan Hiu.
+--- explanation
+Swift menganjurkan **Protocol-Oriented Programming**:
+- `protocol` mendefinisikan kontrak (properti/method)
+- `extension` menambah fungsi ke tipe yang sudah ada, termasuk implementasi default protocol
+- **Generic** `<T: Comparable>` membuat fungsi berlaku untuk banyak tipe
+- Protocol bawaan penting: `Equatable`, `Hashable`, `Codable`, `Identifiable`
+--- code
+protocol Bentuk {
+    var nama: String { get }
+    func luas() -> Double
+}
+
+extension Bentuk {
+    func deskripsi() -> String { "\(nama) luasnya \(luas())" }
+}
+
+struct Lingkaran: Bentuk {
+    let r: Double
+    let nama = "Lingkaran"
+    func luas() -> Double { (3.14 * r * r * 100).rounded() / 100 }
+}
+
+struct Persegi: Bentuk {
+    let s: Double
+    let nama = "Persegi"
+    func luas() -> Double { s * s }
+}
+
+extension Int {
+    var kuadrat: Int { self * self }
+}
+
+func terbesar<T: Comparable>(_ data: [T]) -> T? { data.max() }
+
+let bentuk: [any Bentuk] = [Lingkaran(r: 2), Persegi(s: 3)]
+for b in bentuk { print(b.deskripsi()) }
+print(7.kuadrat)
+print(terbesar([3, 11, 5]) ?? 0)
+print(terbesar(["iOS", "watchOS", "macOS"]) ?? "")
+
+=== lesson error
+title: Error Handling
+level: Lanjut
+summary: throws, do-catch, try?, dan Result.
+exercise: Buat fungsi login(pin:) yang melempar error jika PIN bukan 4 digit.
+--- explanation
+- Error didefinisikan sebagai `enum` yang mengikuti protocol `Error`
+- Fungsi yang bisa gagal ditandai `throws`
+- Panggil dengan `try` di dalam `do { } catch { }`
+- `try?` mengubah error menjadi `nil`
+- `Result<Sukses, Gagal>` menyimpan hasil atau error
+--- code
+enum BankError: Error {
+    case saldoKurang(butuh: Int)
+    case jumlahTidakValid
+}
+
+struct Rekening {
+    var saldo: Int
+    mutating func tarik(_ jumlah: Int) throws {
+        guard jumlah > 0 else { throw BankError.jumlahTidakValid }
+        guard jumlah <= saldo else { throw BankError.saldoKurang(butuh: jumlah - saldo) }
+        saldo -= jumlah
+    }
+}
+
+var rek = Rekening(saldo: 100_000)
+for jumlah in [30_000, 90_000, -1] {
+    do {
+        try rek.tarik(jumlah)
+        print("Tarik \(jumlah) berhasil, sisa \(rek.saldo)")
+    } catch BankError.saldoKurang(let butuh) {
+        print("Saldo kurang \(butuh)")
+    } catch {
+        print("Error lain: \(error)")
+    }
+}
+
+var dompet = Rekening(saldo: 10_000)
+let berhasil = (try? dompet.tarik(50_000)) != nil
+print("try? berhasil:", berhasil)
+
+func cekSaldo(_ r: Rekening, minimal: Int) -> Result<Int, BankError> {
+    r.saldo >= minimal ? .success(r.saldo) : .failure(.saldoKurang(butuh: minimal - r.saldo))
+}
+switch cekSaldo(rek, minimal: 100_000) {
+case .success(let saldo): print("Saldo cukup: \(saldo)")
+case .failure(let error): print("Result gagal: \(error)")
+}
+
+=== lesson swiftui
+title: SwiftUI: UI Deklaratif
+level: Lanjut
+summary: Membuat tampilan iOS dengan View dan @State.
+exercise: Tambahkan Toggle "Mode Gelap" yang mengubah warna latar kartu.
+verify: no
+--- explanation
+**SwiftUI** membuat UI dengan menyusun `View`:
+- `VStack` / `HStack` / `ZStack` — tata letak vertikal, horizontal, bertumpuk
+- `Text`, `Image`, `Button`, `Toggle`, `List`
+- **Modifier**: `.font()`, `.padding()`, `.background()`, `.cornerRadius()`
+- `@State` — data yang saat berubah membuat tampilan diperbarui otomatis
+
+Kode SwiftUI dijalankan di Xcode/iPhone, jadi di sini hasilnya tampil sebagai **Pratinjau UI**.
+--- code
+import SwiftUI
+
+struct KartuProfil: View {
+    @State private var ikuti = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 72))
+                .foregroundStyle(.yellow)
+            Text("Kirana")
+                .font(.title).bold()
+            Text("iOS Developer • SwiftUI")
+                .foregroundStyle(.secondary)
+            Button(ikuti ? "Mengikuti ✓" : "Ikuti") {
+                ikuti.toggle()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(ikuti ? .gray : .red)
+        }
+        .padding(24)
+        .background(.thinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+    }
+}
+--- output
+(Kode SwiftUI — lihat Pratinjau UI di tab Visual. Tombol Ikuti bisa diketuk.)
+--- preview
+<div style="font-family:-apple-system,Helvetica,sans-serif;background:#ECEFF4;min-height:100vh;display:flex;justify-content:center;padding:12px;box-sizing:border-box">
+ <div style="width:290px;height:520px;background:linear-gradient(#0B1D3A,#27508F);border-radius:40px;border:8px solid #111;display:flex;align-items:center;justify-content:center">
+  <div style="background:rgba(255,255,255,.75);border-radius:24px;padding:24px;text-align:center;width:200px">
+   <div style="font-size:64px;color:#F5C400">👤</div>
+   <div style="font-size:28px;font-weight:700;color:#000">Kirana</div>
+   <div style="color:#666;margin:6px 0 12px">iOS Developer • SwiftUI</div>
+   <button onclick="var on=this.dataset.on!='1';this.dataset.on=on?'1':'0';this.textContent=on?'Mengikuti ✓':'Ikuti';this.style.background=on?'#8E8E93':'#FF3B30'" style="background:#FF3B30;color:#fff;border:0;border-radius:10px;padding:8px 18px;font-size:16px">Ikuti</button>
+  </div>
+ </div>
+</div>
+
+=== lesson proyek
+title: Proyek Akhir: Catatan Keuangan
+level: Proyek
+summary: Struct, enum, protocol, dan koleksi dalam aplikasi nyata.
+exercise: Tambahkan laporan pengeluaran per kategori memakai Dictionary(grouping:by:).
+--- explanation
+Proyek akhir: logika aplikasi **catatan keuangan** (siap dipakai di SwiftUI):
+1. `enum Jenis` pemasukan/pengeluaran
+2. `struct Transaksi: Identifiable` dengan `id`
+3. `class Dompet` untuk menambah transaksi dan menghitung saldo
+4. Higher-order function untuk laporan
+5. Format angka Rupiah
+
+Model + logika dipisah dari tampilan, mengikuti pola **MVVM** di iOS.
+--- code
+import Foundation
+
+enum Jenis { case masuk, keluar }
+
+struct Transaksi: Identifiable {
+    let id = UUID()
+    let ket: String
+    let jumlah: Int
+    let jenis: Jenis
+}
+
+func rupiah(_ n: Int) -> String {
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.groupingSeparator = "."
+    return "Rp" + (f.string(from: NSNumber(value: n)) ?? "\(n)")
+}
+
+final class Dompet {
+    private(set) var data: [Transaksi] = []
+    func catat(_ ket: String, _ jumlah: Int, _ jenis: Jenis) {
+        data.append(Transaksi(ket: ket, jumlah: jumlah, jenis: jenis))
+    }
+    var masuk: Int { data.filter { $0.jenis == .masuk }.reduce(0) { $0 + $1.jumlah } }
+    var keluar: Int { data.filter { $0.jenis == .keluar }.reduce(0) { $0 + $1.jumlah } }
+    var saldo: Int { masuk - keluar }
+}
+
+let dompet = Dompet()
+dompet.catat("Gaji freelance", 3_500_000, .masuk)
+dompet.catat("Kos", 1_200_000, .keluar)
+dompet.catat("Makan", 850_000, .keluar)
+dompet.catat("Kursus SwiftUI", 300_000, .keluar)
+
+print("=== CATATAN KEUANGAN ===")
+for t in dompet.data {
+    let tanda = t.jenis == .masuk ? "+" : "-"
+    print("\(tanda) \(t.ket.padding(toLength: 16, withPad: " ", startingAt: 0)) \(rupiah(t.jumlah))")
+}
+print("Pemasukan : \(rupiah(dompet.masuk))")
+print("Pengeluaran: \(rupiah(dompet.keluar))")
+print("Saldo     : \(rupiah(dompet.saldo))")
+let terbesar = dompet.data.filter { $0.jenis == .keluar }.max { $0.jumlah < $1.jumlah }
+print("Pengeluaran terbesar: \(terbesar?.ket ?? "-")")

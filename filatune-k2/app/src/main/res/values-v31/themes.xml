@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: layar pembuka memakai ikon SHARX di atas navy logo. -->
+    <style name="Theme.FilaTune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sharx_navy</item>
+        <item name="android:colorBackground">@color/sharx_navy</item>
+        <item name="android:statusBarColor">@color/sharx_navy</item>
+        <item name="android:navigationBarColor">@color/sharx_navy</item>
+        <item name="android:colorAccent">@color/sharx_green</item>
+        <item name="android:windowSplashScreenBackground">@color/sharx_navy</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/sharx_navy</item>
+    </style>
+</resources>

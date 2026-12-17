@@ -1,0 +1,182 @@
+package com.filatune.k2
+
+import com.filatune.k2.backend.data.FilamentCatalog
+import com.filatune.k2.backend.engine.ProfileEngine
+import com.filatune.k2.backend.model.ProfileResult
+import com.filatune.k2.backend.model.ResultOption
+import com.filatune.k2.backend.slicer.Feature
+import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshColors
+import com.filatune.k2.backend.slicer.ModelColor
+import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.SampleModels
+import com.filatune.k2.backend.slicer.SliceResult
+import com.filatune.k2.backend.slicer.SliceSettings
+import com.filatune.k2.backend.slicer.Slicer
+import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.backend.slicer.ToolSpec
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MultiColorSliceTest {
+    private val out: File = Files.createTempDirectory("multicolor").toFile()
+
+    private val settings: SliceSettings by lazy {
+        val r = ProfileEngine.compute(FilamentCatalog.byId("hyper-pla")!!, 0.4, ResultOption.STANDARD)
+        SliceSettings((r as ProfileResult.Ready).values)
+    }
+
+    private val red = ModelColor(0xFFE53935.toInt(), "Merah")
+    private val blue = ModelColor(0xFF1E88E5.toInt(), "Biru")
+    private val two = ToolPlan(listOf(0, 1), listOf(ToolSpec("1A", "#E53935", "PLA"), ToolSpec("1B", "#1E88E5", "PLA")))
+
+    private fun colored(name: String, tris: FloatArray, ids: ByteArray) = Mesh(name, tris, MeshColors(ids, listOf(red, blue)))
+
+    private fun slice(mesh: Mesh, plan: ToolPlan? = two): SliceResult =
+        Slicer(settings.copy(tools = plan)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+
+    /** Alat setiap segmen pratinjau, dengan koordinat x tengah segmen. */
+    private fun segments(r: SliceResult, feature: Feature, layer: Int): List<Pair<Int, Float>> {
+        val l = r.preview[layer]
+        val xy = l.lines[feature] ?: return emptyList()
+        val tools = l.tools!![feature]!!
+        return tools.indices.map { k -> tools[k].toInt() to (xy[4 * k] + xy[4 * k + 2]) / 2 }
+    }
+
+    @Test
+    fun partsSideBySideAlternateToolsEveryLayerWithPrimeTower() {
+        val a = SampleModels.box(0f, 0f, 0f, 15f, 15f, 6f)
+        val b = SampleModels.box(20f, 0f, 0f, 35f, 15f, 6f)
+        val mesh = colored("dua-kotak", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
+        val r = slice(mesh)
+        val g = r.gcode.readText()
+        assertTrue(g.contains("\nT0\n") || g.contains("\nT1\n"))
+        assertTrue("ganti filamen K2", g.contains("G1 X0 Y160 F30000\n"))
+        assertTrue(g.contains(";TYPE:Prime tower"))
+        assertTrue(g.contains("; filament_colour = #E53935;#1E88E5"))
+        // Tiap layer memakai kedua warna; urutan berselang agar satu ganti per layer.
+        assertEquals(r.stats.layers, r.stats.toolChanges)
+        assertEquals(2, r.stats.toolFilamentMm.size)
+        assertTrue(r.stats.toolFilamentMm.all { it > 100 })
+        assertEquals(2, r.tools.size)
+        // Dinding luar alat 0 hanya di kotak kiri, alat 1 hanya di kotak kanan (model dipusatkan di X 150).
+        val mid = 150f
+        for ((tool, x) in segments(r, Feature.OUTER_WALL, 5)) {
+            if (tool == 0) assertTrue("alat 0 di kiri: $x", x < mid) else assertTrue("alat 1 di kanan: $x", x > mid)
+        }
+        // Prime tower tidak bertumpuk dengan model.
+        val tower = r.preview[5].lines[Feature.PRIME_TOWER]!!
+        val minTowerX = (0 until tower.size / 2).minOf { tower[2 * it] }
+        val maxTowerX = (0 until tower.size / 2).maxOf { tower[2 * it] }
+        assertTrue(maxTowerX < 150 - 17.5 - 5 || minTowerX > 150 + 17.5 + 5)
+    }
+
+    @Test
+    fun stackedPartsChangeFilamentOnceAndTowerStopsAfterIt() {
+        val bottom = SampleModels.box(0f, 0f, 0f, 20f, 20f, 4f)
+        val top = SampleModels.box(0f, 0f, 4f, 20f, 20f, 8f)
+        val r = slice(colored("tumpuk", bottom + top, ByteArray(24) { if (it < 12) 0 else 1 }))
+        val g = r.gcode.readText()
+        assertEquals(1, r.stats.toolChanges)
+        assertEquals(1, Regex("\nT1\n").findAll(g).count())
+        assertTrue(g.indexOf("\nT0\n") < g.indexOf("\nT1\n"))
+        val lastTowerLayer = r.preview.indexOfLast { it.lines.containsKey(Feature.PRIME_TOWER) }
+        val changeLayer = r.preview.indexOfFirst { l -> l.tools!!.values.any { t -> t.any { it.toInt() == 1 } } }
+        assertEquals(changeLayer, lastTowerLayer)
+        assertFalse(r.preview.last().lines.containsKey(Feature.PRIME_TOWER))
+        // Pratinjau 3D: jalur dikelompokkan per fitur × filamen tanpa kehilangan segmen.
+        val paths = com.filatune.k2.ui.viewer.Geometry.toolpaths(r)
+        assertEquals(setOf(0, 1), paths.features.map { it.tool }.toSet())
+        val segments = r.preview.sumOf { l -> l.lines.values.sumOf { it.size / 4 } }
+        assertEquals(segments * 2, paths.totalVertices)
+        val outerTop = paths.features.first { it.feature == Feature.OUTER_WALL && it.tool == 1 }
+        assertEquals(0, outerTop.endOf(changeLayer - 1))
+        assertTrue(outerTop.endOf(changeLayer) > 0)
+    }
+
+    @Test
+    fun paintedSideFaceColoursOnlyABandAlongThatFace() {
+        val tris = SampleModels.box(0f, 0f, 0f, 20f, 20f, 10f)
+        // Sisi kanan (x = 20, segitiga 8 & 9) dilukis biru.
+        val ids = ByteArray(12) { if (it == 8 || it == 9) 1 else 0 }
+        val r = slice(colored("sisi-biru", tris, ids))
+        val layer = r.preview.size / 2
+        val walls = segments(r, Feature.OUTER_WALL, layer) + segments(r, Feature.INNER_WALL, layer)
+        val blue = walls.filter { it.first == 1 }
+        assertTrue("ada dinding biru", blue.isNotEmpty())
+        // Model 150 ± 10: area biru hanya pita dekat sisi kanan (x = 160).
+        assertTrue(blue.all { it.second > 160 - 3.0 })
+        assertTrue(walls.any { it.first == 0 && it.second < 150 })
+        assertTrue(r.stats.toolChanges > 0)
+        // Sisi biru utuh dari layer pertama sampai teratas (atap/alas warna dasar tidak menimpanya).
+        for (l in listOf(0, 1, r.preview.size - 2, r.preview.size - 1)) {
+            val w = segments(r, Feature.OUTER_WALL, l) + segments(r, Feature.BOTTOM, l) + segments(r, Feature.TOP, l)
+            assertTrue("biru di layer $l", w.any { it.first == 1 && it.second > 160 - 3.0 })
+        }
+    }
+
+    @Test
+    fun paintedTopFaceColoursTheTopShell() {
+        val tris = SampleModels.box(0f, 0f, 0f, 20f, 20f, 6f)
+        val ids = ByteArray(12) { if (it == 2 || it == 3) 1 else 0 }
+        val r = slice(colored("atap-biru", tris, ids))
+        val last = r.preview.last()
+        val topTools = last.tools!![Feature.TOP]!!
+        assertTrue(topTools.isNotEmpty() && topTools.all { it.toInt() == 1 })
+        // Layer bawah tidak memakai biru.
+        assertTrue(r.preview[2].tools!!.values.all { t -> t.all { it.toInt() == 0 } })
+    }
+
+    /** Bola UV (normal keluar) dengan pita & tutup atas dilukis biru. */
+    private fun paintedSphere(r: Float, rings: Int, segs: Int): Mesh {
+        val tris = ArrayList<Float>()
+        val ids = ArrayList<Byte>()
+        fun p(i: Int, j: Int): FloatArray {
+            val th = Math.PI * i / rings
+            val ph = 2 * Math.PI * j / segs
+            return floatArrayOf((r * Math.sin(th) * Math.cos(ph)).toFloat(), (r * Math.sin(th) * Math.sin(ph)).toFloat(), (r - r * Math.cos(th)).toFloat())
+        }
+        for (i in 0 until rings) for (j in 0 until segs) {
+            val a = p(i, j); val b = p(i + 1, j); val c = p(i + 1, j + 1); val d = p(i, j + 1)
+            val blue = i > rings * 0.85 || (i in rings * 2 / 5..rings / 2 && j % 12 < 5)
+            for (t in listOf(arrayOf(a, d, c), arrayOf(a, c, b))) {
+                if (t[0].contentEquals(t[1]) || t[1].contentEquals(t[2]) || t[0].contentEquals(t[2])) continue
+                t.forEach { v -> v.forEach { tris += it } }
+                ids += if (blue) 1 else 0
+            }
+        }
+        return colored("bola", tris.toFloatArray(), ids.toByteArray())
+    }
+
+    @Test
+    fun paintedSphereSlicesInReasonableTime() {
+        val mesh = paintedSphere(15f, 120, 160)
+        val t0 = System.nanoTime()
+        val plain = slice(mesh.withoutColors(), plan = null)
+        val t1 = System.nanoTime()
+        val multi = slice(mesh)
+        val t2 = System.nanoTime()
+        println("bola ${mesh.triangleCount} segitiga: satu warna ${(t1 - t0) / 1_000_000} ms, dua warna ${(t2 - t1) / 1_000_000} ms, ganti ${multi.stats.toolChanges}")
+        assertTrue(multi.stats.toolChanges > 10)
+        assertTrue(multi.stats.toolFilamentMm[1] > 50)
+        assertTrue(plain.stats.filamentMm > 0)
+    }
+
+    @Test
+    fun singleSlotMappingSlicesAsOneColour() {
+        val a = SampleModels.box(0f, 0f, 0f, 15f, 15f, 5f)
+        val b = SampleModels.box(20f, 0f, 0f, 35f, 15f, 5f)
+        val mesh = colored("dua-kotak", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
+        val r = slice(mesh, plan = null)
+        val g = r.gcode.readText()
+        assertEquals(0, r.stats.toolChanges)
+        assertFalse(g.contains(";TYPE:Prime tower"))
+        assertFalse(g.contains("\nT1\n"))
+        assertTrue(r.tools.isEmpty())
+        assertTrue(r.preview.all { it.tools == null })
+    }
+}

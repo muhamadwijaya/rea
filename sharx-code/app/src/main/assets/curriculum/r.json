@@ -1,0 +1,125 @@
+{
+ "language": "r",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello R",
+   "level": "Dasar",
+   "summary": "print, cat, dan operasi dasar.",
+   "explanation": "R dirancang untuk data dan statistik.\n- `print()` mencetak nilai (dengan penanda `[1]`)\n- `cat()` mencetak teks apa adanya; tambahkan `\"\\n\"` untuk baris baru\n- `paste()` / `paste0()` menggabungkan teks, `sprintf()` memformat\n- `#` untuk komentar",
+   "code": "print(\"Halo, Dunia!\")\ncat(\"Belajar R di SHARX CODE\\n\")\ncat(\"6 x 7 =\", 6 * 7, \"\\n\")\ncat(paste(\"R\", \"untuk\", \"data\"), \"\\n\")\ncat(sprintf(\"Pi = %.3f\\n\", pi))\nprint(2^10)",
+   "output": "[1] \"Halo, Dunia!\"\nBelajar R di SHARX CODE\n6 x 7 = 42\nR untuk data\nPi = 3.142\n[1] 1024",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu dan hasil 2^10 memakai cat()."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "Assignment <-, tipe dasar, class().",
+   "explanation": "- Assignment memakai `<-` (gaya R) atau `=`\n- Tipe: `numeric` (desimal), `integer` (`5L`), `character`, `logical` (`TRUE`/`FALSE`), `NULL`, `NA` (data hilang)\n- `class(x)` melihat tipe, `as.numeric()`, `as.character()` konversi\n- `is.na()` mengecek nilai hilang",
+   "code": "nama <- \"Wijaya\"\numur <- 20L\ntinggi <- 170.5\naktif <- TRUE\nnilai_hilang <- NA\n\ncat(nama, umur, tinggi, aktif, \"\\n\")\ncat(\"class:\", class(nama), class(umur), class(tinggi), class(aktif), \"\\n\")\ncat(\"is.na:\", is.na(nilai_hilang), \"\\n\")\ncat(\"Konversi:\", as.numeric(\"3.14\") * 2, as.integer(9.99), \"\\n\")\numur <- umur + 1L\ncat(sprintf(\"%s berumur %d tahun\\n\", nama, umur))",
+   "output": "Wijaya 20 170.5 TRUE\nclass: character integer numeric logical\nis.na: TRUE\nKonversi: 6.28 9\nWijaya berumur 21 tahun",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel berat dan tinggi lalu hitung BMI = berat / tinggi^2."
+  },
+  {
+   "id": "vektor",
+   "title": "Vektor & Operasi Vektor",
+   "level": "Dasar",
+   "summary": "c(), seq, indexing, operasi tanpa loop.",
+   "explanation": "**Vektor** adalah struktur data paling dasar di R. Semua operasi bekerja **per elemen** sekaligus (*vectorized*) — tanpa perlu loop!\n- `c(1, 2, 3)`, `1:10`, `seq(0, 1, by = 0.25)`, `rep(\"a\", 3)`\n- Indeks mulai dari **1**: `x[1]`, `x[c(1, 3)]`, `x[-1]` (kecuali elemen 1)\n- Filter dengan kondisi: `x[x > 50]`\n- Fungsi: `length`, `sum`, `mean`, `max`, `sort`, `rev`",
+   "code": "nilai <- c(80, 95, 67, 88, 72)\nnames(nilai) <- c(\"Andi\", \"Budi\", \"Cici\", \"Dewi\", \"Eka\")\n\nprint(nilai)\ncat(\"Elemen ke-2:\", nilai[2], \"\\n\")\ncat(\"Jumlah:\", length(nilai), \"| Rata-rata:\", mean(nilai), \"| Maks:\", max(nilai), \"\\n\")\nprint(nilai[nilai >= 80])\nprint(nilai + 5)\nprint(sort(nilai, decreasing = TRUE))\nprint(seq(0, 1, by = 0.25))\nprint(which.max(nilai))",
+   "output": "Andi Budi Cici Dewi  Eka\n  80   95   67   88   72\nElemen ke-2: 95\nJumlah: 5 | Rata-rata: 80.4 | Maks: 95\nAndi Budi Dewi\n  80   95   88\nAndi Budi Cici Dewi  Eka\n  85  100   72   93   77\nBudi Dewi Andi  Eka Cici\n  95   88   80   72   67\n[1] 0.00 0.25 0.50 0.75 1.00\nBudi\n   2",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat vektor suhu 7 hari, tampilkan suhu di atas 30 dan rata-ratanya."
+  },
+  {
+   "id": "kontrol",
+   "title": "Percabangan & Perulangan",
+   "level": "Dasar",
+   "summary": "if, ifelse, for, while.",
+   "explanation": "- `if (kondisi) { } else if { } else { }`\n- `ifelse(kondisi, ya, tidak)` — versi *vectorized* untuk banyak data\n- `switch(nilai, a = ..., b = ...)`\n- `for (x in vektor) { }`, `while (kondisi) { }`, `break`, `next`\n\nDi R, loop sering bisa diganti fungsi vektor yang lebih cepat.",
+   "code": "nilai <- 82\nif (nilai >= 90) {\n  cat(\"A\\n\")\n} else if (nilai >= 80) {\n  cat(\"B\\n\")\n} else {\n  cat(\"C\\n\")\n}\n\nskor <- c(90, 60, 75, 45)\nprint(ifelse(skor >= 70, \"Lulus\", \"Remedial\"))\n\nfor (bahasa in c(\"R\", \"Python\", \"SQL\")) {\n  cat(\"Belajar\", bahasa, \"\\n\")\n}\n\nn <- 1\nwhile (n < 100) n <- n * 3\ncat(\"n =\", n, \"\\n\")\n\nhari <- \"sabtu\"\njenis <- switch(hari, sabtu = , minggu = \"Akhir pekan\", \"Hari kerja\")\ncat(hari, \"->\", jenis, \"\\n\")",
+   "output": "B\n[1] \"Lulus\"    \"Remedial\" \"Lulus\"    \"Remedial\"\nBelajar R\nBelajar Python\nBelajar SQL\nn = 243\nsabtu -> Akhir pekan",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai ifelse() untuk memberi label \"Genap\"/\"Ganjil\" pada vektor 1:6."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi & apply",
+   "level": "Menengah",
+   "summary": "function, argumen default, sapply, lapply.",
+   "explanation": "- `nama <- function(arg, default = nilai) { ... }`\n- Nilai terakhir otomatis dikembalikan (atau pakai `return()`)\n- Keluarga **apply** menggantikan loop:\n  - `sapply(x, f)` → hasil vektor\n  - `lapply(x, f)` → hasil list\n  - `Map`, `Filter`, `Reduce` gaya fungsional\n- Fungsi anonim: `function(x) x * 2` atau `\\(x) x * 2` (R 4.1+)",
+   "code": "luas_lingkaran <- function(r) pi * r^2\nsapa <- function(nama = \"Teman\") paste0(\"Halo, \", nama, \"!\")\n\ncat(round(luas_lingkaran(2), 2), \"\\n\")\ncat(sapa(), sapa(\"Bima\"), \"\\n\")\n\nkuadrat <- sapply(1:5, \\(x) x^2)\nprint(kuadrat)\n\ngenap <- Filter(\\(x) x %% 2 == 0, 1:10)\nprint(genap)\nprint(Reduce(`+`, 1:5, accumulate = TRUE))\n\nstatistik <- function(x) c(rata = mean(x), sd = round(sd(x), 2), n = length(x))\nprint(statistik(c(80, 95, 67, 88, 72)))",
+   "output": "12.57\nHalo, Teman! Halo, Bima!\n[1]  1  4  9 16 25\n[1]  2  4  6  8 10\n[1]  1  3  6 10 15\n rata    sd     n\n80.40 11.41  5.00",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi konversi celsius ke fahrenheit dan terapkan ke vektor c(0, 25, 100)."
+  },
+  {
+   "id": "dataframe",
+   "title": "List & Data Frame",
+   "level": "Menengah",
+   "summary": "list, data.frame, filter, dan kolom baru.",
+   "explanation": "- **list** menyimpan data berbeda tipe: `list(nama = \"Andi\", nilai = c(80, 90))`, akses `x$nama`\n- **data.frame** = tabel (seperti Excel/SQL), setiap kolom adalah vektor\n- Akses kolom `df$kolom`, baris & kolom `df[baris, kolom]`\n- Filter: `df[df$nilai > 80, ]` atau `subset(df, nilai > 80)`\n- `nrow`, `ncol`, `summary`, `head`, `order`",
+   "code": "siswa <- list(nama = \"Andi\", nilai = c(80, 90, 85))\ncat(siswa$nama, \"rata-rata\", mean(siswa$nilai), \"\\n\")\n\ndf <- data.frame(\n  nama = c(\"Andi\", \"Budi\", \"Cici\", \"Dewi\"),\n  kelas = c(\"A\", \"B\", \"A\", \"B\"),\n  nilai = c(85, 72, 90, 64)\n)\nprint(df)\ncat(\"Baris:\", nrow(df), \"Kolom:\", ncol(df), \"\\n\")\n\ndf$lulus <- df$nilai >= 75\nprint(df[df$lulus, c(\"nama\", \"nilai\")])\nprint(df[order(-df$nilai), \"nama\"])\nprint(subset(df, kelas == \"A\" & nilai > 80))",
+   "output": "Andi rata-rata 85\n  nama kelas nilai\n1 Andi     A    85\n2 Budi     B    72\n3 Cici     A    90\n4 Dewi     B    64\nBaris: 4 Kolom: 3\n  nama nilai\n1 Andi    85\n3 Cici    90\n[1] \"Cici\" \"Andi\" \"Budi\" \"Dewi\"\n  nama kelas nilai lulus\n1 Andi     A    85  TRUE\n3 Cici     A    90  TRUE",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat data frame produk (nama, harga, stok) dan tampilkan produk yang stoknya di bawah 5."
+  },
+  {
+   "id": "statistik",
+   "title": "Statistik & Agregasi",
+   "level": "Lanjut",
+   "summary": "summary, aggregate, table, cor, dan regresi.",
+   "explanation": "Inilah keunggulan R:\n- `summary()` statistik ringkas (min, kuartil, median, rata-rata, maks)\n- `table()` frekuensi\n- `aggregate(nilai ~ grup, data, FUN = mean)` statistik per kelompok\n- `cor(x, y)` korelasi\n- `lm(y ~ x)` regresi linear — dasar machine learning",
+   "code": "df <- data.frame(\n  kota = c(\"Jakarta\", \"Bandung\", \"Jakarta\", \"Surabaya\", \"Bandung\", \"Jakarta\"),\n  iklan = c(10, 4, 8, 6, 5, 12),\n  omzet = c(120, 55, 100, 80, 62, 140)\n)\n\nprint(summary(df$omzet))\nprint(table(df$kota))\nprint(aggregate(omzet ~ kota, data = df, FUN = sum))\ncat(\"Korelasi iklan-omzet:\", round(cor(df$iklan, df$omzet), 3), \"\\n\")\n\nmodel <- lm(omzet ~ iklan, data = df)\nkoef <- round(coef(model), 2)\ncat(\"Model: omzet =\", koef[1], \"+\", koef[2], \"* iklan\\n\")\nprediksi <- predict(model, data.frame(iklan = 15))\ncat(\"Prediksi omzet jika iklan 15:\", round(prediksi, 1), \"\\n\")",
+   "output": "   Min. 1st Qu.  Median    Mean 3rd Qu.    Max.\n  55.00   66.50   90.00   92.83  115.00  140.00\n\n Bandung  Jakarta Surabaya\n       2        3        1\n      kota omzet\n1  Bandung   117\n2  Jakarta   360\n3 Surabaya    80\nKorelasi iklan-omzet: 0.997\nModel: omzet = 11.91 + 10.79 * iklan\nPrediksi omzet jika iklan 15: 173.8",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung rata-rata penjualan per kota memakai aggregate()."
+  },
+  {
+   "id": "string",
+   "title": "String, Faktor & Tanggal",
+   "level": "Lanjut",
+   "summary": "Olah teks, factor kategori, dan Date.",
+   "explanation": "- Teks: `nchar`, `toupper`, `substr`, `gsub` (ganti, mendukung regex), `strsplit`, `grepl` (cari)\n- **factor** untuk data kategori dengan level berurutan (mis. rendah < sedang < tinggi)\n- **Date**: `as.Date(\"2026-12-14\")`, selisih tanggal, `format(tanggal, \"%d/%m/%Y\")`, `seq` tanggal",
+   "code": "teks <- \"Belajar R untuk Data Science\"\ncat(nchar(teks), toupper(teks), \"\\n\")\ncat(substr(teks, 1, 7), \"|\", gsub(\"Data\", \"Big Data\", teks), \"\\n\")\nkata <- strsplit(teks, \" \")[[1]]\nprint(kata)\nprint(grepl(\"a\", kata))\n\ntingkat <- factor(c(\"sedang\", \"tinggi\", \"rendah\", \"sedang\"),\n                  levels = c(\"rendah\", \"sedang\", \"tinggi\"), ordered = TRUE)\nprint(table(tingkat))\nprint(tingkat[tingkat > \"rendah\"])\n\nmulai <- as.Date(\"2026-01-01\")\nakhir <- as.Date(\"2026-12-14\")\ncat(\"Selisih:\", as.numeric(akhir - mulai), \"hari\\n\")\ncat(format(akhir, \"%d/%m/%Y\"), \"\\n\")\nprint(seq(mulai, by = \"month\", length.out = 3))",
+   "output": "28 BELAJAR R UNTUK DATA SCIENCE\nBelajar | Belajar R untuk Big Data Science\n[1] \"Belajar\" \"R\"       \"untuk\"   \"Data\"    \"Science\"\n[1]  TRUE FALSE FALSE  TRUE FALSE\ntingkat\nrendah sedang tinggi\n     1      2      1\n[1] sedang tinggi sedang\nLevels: rendah < sedang < tinggi\nSelisih: 347 hari\n14/12/2026\n[1] \"2026-01-01\" \"2026-02-01\" \"2026-03-01\"",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung berapa hari dari 1 Januari 2026 sampai 17 Agustus 2026."
+  },
+  {
+   "id": "error",
+   "title": "Error Handling & Pemrograman Fungsional",
+   "level": "Lanjut",
+   "summary": "tryCatch, stop, warning, dan closure.",
+   "explanation": "- `stop(\"pesan\")` melempar error, `warning(\"pesan\")` peringatan\n- `tryCatch(expr, error = function(e) ..., warning = function(w) ..., finally = ...)`\n- `conditionMessage(e)` mengambil pesan\n- **Closure**: fungsi yang mengingat variabel dari lingkungan pembuatnya (`<<-` untuk mengubah)",
+   "code": "bagi <- function(a, b) {\n  if (b == 0) stop(\"pembagian dengan nol\")\n  a / b\n}\n\nfor (b in c(2, 0)) {\n  hasil <- tryCatch(\n    bagi(10, b),\n    error = function(e) {\n      cat(\"Error:\", conditionMessage(e), \"\\n\")\n      NA\n    }\n  )\n  cat(\"hasil =\", hasil, \"\\n\")\n}\n\ntryCatch(\n  as.integer(\"abc\"),\n  warning = function(w) cat(\"Peringatan ditangkap:\", conditionMessage(w), \"\\n\"),\n  finally = cat(\"Selesai mencoba konversi\\n\")\n)\n\nbuat_penghitung <- function() {\n  jumlah <- 0\n  function() {\n    jumlah <<- jumlah + 1\n    jumlah\n  }\n}\nhitung <- buat_penghitung()\nfor (i in 1:2) hitung()\ncat(\"Penghitung:\", hitung(), \"\\n\")",
+   "output": "hasil = 5\nError: pembagian dengan nol\nhasil = NA\nPeringatan ditangkap: NAs introduced by coercion\nSelesai mencoba konversi\nPenghitung: 3",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi aman_log(x) yang mengembalikan NA dengan pesan jika x <= 0."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Analisis Nilai Sekolah",
+   "level": "Proyek",
+   "summary": "Data frame, statistik, dan laporan otomatis.",
+   "explanation": "Proyek akhir R: **analisis nilai siswa** seperti yang dilakukan analis data:\n1. Membuat dataset (biasanya dari `read.csv(\"nilai.csv\")`)\n2. Menghitung nilai akhir berbobot dan predikat dengan `cut()`\n3. Statistik per kelas dengan `aggregate()`\n4. Korelasi kehadiran dan nilai\n5. Grafik teks sederhana (di RStudio dipakai `ggplot2`)",
+   "code": "data <- data.frame(\n  nama = c(\"Andi\", \"Budi\", \"Cici\", \"Dewi\", \"Eka\", \"Fajar\", \"Gita\", \"Hana\"),\n  kelas = rep(c(\"X-A\", \"X-B\"), each = 4),\n  hadir = c(95, 80, 100, 70, 90, 85, 98, 60),\n  uts = c(80, 70, 92, 60, 85, 75, 88, 55),\n  uas = c(85, 74, 95, 58, 82, 80, 93, 62)\n)\n\ndata$akhir <- round(0.4 * data$uts + 0.6 * data$uas, 1)\ndata$predikat <- cut(data$akhir, breaks = c(0, 65, 75, 85, 100), labels = c(\"D\", \"C\", \"B\", \"A\"))\n\ncat(\"=== Nilai Akhir ===\\n\")\nprint(data[order(-data$akhir), c(\"nama\", \"kelas\", \"akhir\", \"predikat\")], row.names = FALSE)\n\ncat(\"\\n=== Statistik per Kelas ===\\n\")\nprint(aggregate(akhir ~ kelas, data = data, FUN = function(x) c(rata = mean(x), maks = max(x))))\n\ncat(\"\\n=== Distribusi Predikat ===\\n\")\nfor (p in levels(data$predikat)) {\n  n <- sum(data$predikat == p)\n  cat(sprintf(\"%s | %-8s %d\\n\", p, strrep(\"#\", n * 2), n))\n}\n\nr <- cor(data$hadir, data$akhir)\ncat(sprintf(\"\\nKorelasi kehadiran vs nilai: %.2f (%s)\\n\", r, if (r > 0.7) \"kuat\" else \"lemah\"))\ncat(\"Siswa perlu bimbingan:\", paste(data$nama[data$akhir < 65], collapse = \", \"), \"\\n\")",
+   "output": "=== Nilai Akhir ===\n  nama kelas akhir predikat\n  Cici   X-A  93.8        A\n  Gita   X-B  91.0        A\n   Eka   X-B  83.2        B\n  Andi   X-A  83.0        B\n Fajar   X-B  78.0        B\n  Budi   X-A  72.4        C\n  Hana   X-B  59.2        D\n  Dewi   X-A  58.8        D\n\n=== Statistik per Kelas ===\n  kelas akhir.rata akhir.maks\n1   X-A      77.00      93.80\n2   X-B      77.85      91.00\n\n=== Distribusi Predikat ===\nD | ####     2\nC | ##       1\nB | ######   3\nA | ####     2\n\nKorelasi kehadiran vs nilai: 0.97 (kuat)\nSiswa perlu bimbingan: Dewi, Hana",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan analisis siswa dengan kenaikan nilai terbesar antara UTS dan UAS."
+  }
+ ]
+}

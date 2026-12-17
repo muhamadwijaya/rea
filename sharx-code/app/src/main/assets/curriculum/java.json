@@ -1,0 +1,149 @@
+{
+ "language": "java",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Java",
+   "level": "Dasar",
+   "summary": "Class, method main, dan System.out.println.",
+   "explanation": "Setiap program Java berada di dalam **class**. Program dimulai dari method:\n`public static void main(String[] args)`.\n\n- `System.out.println()` mencetak lalu pindah baris, `System.out.print()` tanpa pindah baris\n- Setiap pernyataan diakhiri titik koma `;`\n- Java bersifat **case-sensitive** dan bertipe statis",
+   "code": "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Halo, Dunia!\");\n        System.out.println(\"Belajar Java di SHARX CODE ☕\");\n        System.out.print(\"Hasil 6 x 7 = \");\n        System.out.println(6 * 7);\n    }\n}",
+   "output": "Halo, Dunia!\nBelajar Java di SHARX CODE ☕\nHasil 6 x 7 = 42",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak 3 baris berisi nama, kota, dan bahasa favoritmu."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "Tipe primitif, String, var, dan final.",
+   "explanation": "Tipe **primitif**: `int`, `long`, `double`, `float`, `boolean`, `char`, `byte`, `short`.\nTipe **referensi**: `String`, array, dan objek.\n\n- `final` membuat nilai tidak bisa diubah (konstanta)\n- `var` (Java 10+) menebak tipe otomatis untuk variabel lokal\n- Casting: `(int) 3.9` menjadi `3`",
+   "code": "public class Main {\n    public static void main(String[] args) {\n        String nama = \"Wijaya\";\n        int umur = 20;\n        double tinggi = 170.5;\n        boolean aktif = true;\n        char inisial = 'W';\n        final double PAJAK = 0.11;\n        var kota = \"Surabaya\";\n\n        umur++;\n        System.out.println(nama + \" (\" + inisial + \"), \" + umur + \" tahun, \" + tinggi + \" cm\");\n        System.out.println(\"Aktif: \" + aktif + \", kota: \" + kota);\n        System.out.println(\"Pajak: \" + (PAJAK * 100) + \"%\");\n        System.out.println(\"Casting: \" + (int) 9.99);\n        System.out.println(\"Max int: \" + Integer.MAX_VALUE);\n    }\n}",
+   "output": "Wijaya (W), 21 tahun, 170.5 cm\nAktif: true, kota: Surabaya\nPajak: 11.0%\nCasting: 9\nMax int: 2147483647",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel harga (int) dan diskon (double), lalu cetak harga setelah diskon."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan, logika, ternary.",
+   "explanation": "- Aritmatika `+ - * / %` — `int / int` menghasilkan bilangan bulat!\n- Increment `++`, decrement `--`, penugasan `+=`\n- Perbandingan `== != > <` (untuk String gunakan `.equals()`)\n- Logika `&& || !` dan ternary `kondisi ? a : b`",
+   "code": "public class Main {\n    public static void main(String[] args) {\n        int a = 17, b = 5;\n        System.out.println(\"a / b = \" + (a / b));\n        System.out.println(\"a / (double) b = \" + (a / (double) b));\n        System.out.println(\"a % b = \" + (a % b));\n        System.out.println(\"Math.pow(2, 10) = \" + Math.pow(2, 10));\n\n        int nilai = 78;\n        String status = nilai >= 75 ? \"Lulus\" : \"Remedial\";\n        System.out.println(\"Status: \" + status);\n        System.out.println(\"Logika: \" + (nilai > 70 && nilai < 80));\n\n        String s1 = \"java\";\n        String s2 = new String(\"java\");\n        System.out.println(\"== : \" + (s1 == s2));\n        System.out.println(\"equals: \" + s1.equals(s2));\n    }\n}",
+   "output": "a / b = 3\na / (double) b = 3.4\na % b = 2\nMath.pow(2, 10) = 1024.0\nStatus: Lulus\nLogika: true\n== : false\nequals: true",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung rata-rata 3 nilai ujian (int) dengan hasil desimal yang benar."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if-else dan switch expression modern.",
+   "explanation": "- `if / else if / else` klasik\n- **Switch expression** (Java 14+) lebih ringkas dan aman, memakai panah `->` tanpa `break`:\n```java\nString hari = switch (n) { case 6, 7 -> \"Libur\"; default -> \"Kerja\"; };\n```\n- `yield` mengembalikan nilai dari blok di switch expression",
+   "code": "public class Main {\n    public static void main(String[] args) {\n        int nilai = 86;\n        String predikat;\n        if (nilai >= 90) {\n            predikat = \"A\";\n        } else if (nilai >= 80) {\n            predikat = \"B\";\n        } else {\n            predikat = \"C\";\n        }\n        System.out.println(\"Nilai \" + nilai + \" -> \" + predikat);\n\n        int hari = 6;\n        String jenis = switch (hari) {\n            case 1, 2, 3, 4, 5 -> \"Hari kerja\";\n            case 6, 7 -> \"Akhir pekan\";\n            default -> \"Tidak valid\";\n        };\n        System.out.println(\"Hari \" + hari + \": \" + jenis);\n\n        String kode = \"404\";\n        String pesan = switch (kode) {\n            case \"200\" -> \"OK\";\n            case \"404\" -> {\n                String t = \"Tidak ditemukan\";\n                yield t.toUpperCase();\n            }\n            default -> \"Error\";\n        };\n        System.out.println(pesan);\n    }\n}",
+   "output": "Nilai 86 -> B\nHari 6: Akhir pekan\nTIDAK DITEMUKAN",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat switch expression yang mengubah nomor bulan (1-12) menjadi nama bulan."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, enhanced for, while, do-while.",
+   "explanation": "- `for (int i = 0; i < n; i++)` — klasik\n- `for (String s : daftar)` — *enhanced for* untuk array/koleksi\n- `while` dan `do { } while` (minimal sekali)\n- `break` dan `continue`",
+   "code": "public class Main {\n    public static void main(String[] args) {\n        for (int i = 1; i <= 3; i++) {\n            System.out.println(\"Putaran \" + i);\n        }\n\n        String[] bahasa = {\"Java\", \"Kotlin\", \"Scala\"};\n        for (String b : bahasa) {\n            System.out.println(\"Bahasa JVM: \" + b);\n        }\n\n        int n = 1;\n        while (n < 100) n *= 3;\n        System.out.println(\"n = \" + n);\n\n        int x = 10;\n        do {\n            System.out.print(x + \" \");\n            x -= 3;\n        } while (x > 0);\n        System.out.println();\n\n        for (int i = 1; i <= 3; i++) {\n            for (int j = 1; j <= i; j++) System.out.print(\"*\");\n            System.out.println();\n        }\n    }\n}",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\nBahasa JVM: Java\nBahasa JVM: Kotlin\nBahasa JVM: Scala\nn = 243\n10 7 4 1\n*\n**\n***",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak segitiga angka: 1 / 1 2 / 1 2 3 / 1 2 3 4 memakai for bersarang."
+  },
+  {
+   "id": "method",
+   "title": "Method",
+   "level": "Menengah",
+   "summary": "Membuat method static, parameter, overloading.",
+   "explanation": "Method adalah fungsi milik class.\n- `static` → bisa dipanggil tanpa membuat objek\n- Tipe kembalian ditulis sebelum nama: `static int tambah(int a, int b)`; `void` = tidak mengembalikan apa-apa\n- **Overloading**: nama sama, parameter berbeda\n- **Varargs**: `int... angka`\n- **Rekursi**: method memanggil dirinya sendiri",
+   "code": "public class Main {\n    static int tambah(int a, int b) {\n        return a + b;\n    }\n\n    static double tambah(double a, double b) {\n        return a + b;\n    }\n\n    static int total(int... angka) {\n        int t = 0;\n        for (int x : angka) t += x;\n        return t;\n    }\n\n    static long faktorial(int n) {\n        return n <= 1 ? 1 : n * faktorial(n - 1);\n    }\n\n    static void sapa(String nama) {\n        System.out.println(\"Halo, \" + nama + \"!\");\n    }\n\n    public static void main(String[] args) {\n        System.out.println(tambah(3, 4));\n        System.out.println(tambah(2.5, 1.25));\n        System.out.println(total(1, 2, 3, 4, 5));\n        System.out.println(\"10! = \" + faktorial(10));\n        sapa(\"Dina\");\n    }\n}",
+   "output": "7\n3.75\n15\n10! = 3628800\nHalo, Dina!",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat method static boolean isPrima(int n) dan cetak bilangan prima 1-30."
+  },
+  {
+   "id": "koleksi",
+   "title": "Array & Collections",
+   "level": "Menengah",
+   "summary": "Array, ArrayList, HashMap, dan Stream API.",
+   "explanation": "- **Array** ukurannya tetap: `int[] a = {1, 2, 3};`\n- `ArrayList<T>` — list dinamis, `HashMap<K, V>` — kunci-nilai, `HashSet<T>` — unik\n- `List.of(...)`, `Map.of(...)` — koleksi immutable\n- **Stream API**: `filter`, `map`, `sorted`, `collect`, `sum` — gaya fungsional",
+   "code": "import java.util.*;\nimport java.util.stream.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        int[] angka = {5, 3, 9, 1};\n        Arrays.sort(angka);\n        System.out.println(Arrays.toString(angka));\n\n        List<Integer> nilai = new ArrayList<>(List.of(80, 95, 67, 88));\n        nilai.add(72);\n        List<Integer> lulus = nilai.stream().filter(n -> n >= 75).sorted().toList();\n        System.out.println(\"Lulus: \" + lulus);\n        System.out.println(\"Rata-rata: \" + nilai.stream().mapToInt(Integer::intValue).average().orElse(0));\n\n        Map<String, Integer> stok = new TreeMap<>();\n        stok.put(\"kopi\", 12);\n        stok.put(\"teh\", 0);\n        stok.put(\"susu\", 5);\n        stok.forEach((k, v) -> System.out.println(k + \": \" + (v > 0 ? v : \"habis\")));\n\n        String gabung = Stream.of(\"java\", \"spring\", \"boot\")\n                .map(String::toUpperCase)\n                .collect(Collectors.joining(\"-\"));\n        System.out.println(gabung);\n    }\n}",
+   "output": "[1, 3, 5, 9]\nLulus: [80, 88, 95]\nRata-rata: 80.4\nkopi: 12\nsusu: 5\nteh: habis\nJAVA-SPRING-BOOT",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai Stream untuk mengambil nama siswa yang nilainya di atas 80, diurutkan."
+  },
+  {
+   "id": "string",
+   "title": "String & StringBuilder",
+   "level": "Menengah",
+   "summary": "Mengolah teks dan format.",
+   "explanation": "String di Java **immutable**. Method penting: `length()`, `toUpperCase()`, `substring()`, `indexOf()`, `contains()`, `replace()`, `split()`, `trim()`/`strip()`, `charAt()`, `equalsIgnoreCase()`.\n\n- `String.format(Locale, \"%,d\", n)` / `\"%.2f\"` untuk format angka (Locale `id-ID` memakai titik ribuan)\n- `StringBuilder` efisien untuk menyusun teks di dalam loop\n- *Text block* `\"\"\"` untuk teks multi-baris",
+   "code": "import java.util.Locale;\n\npublic class Main {\n    static final Locale ID = Locale.forLanguageTag(\"id-ID\");\n\n    public static void main(String[] args) {\n        String s = \"  Belajar Java Spring Boot  \".strip();\n        System.out.println(s.length());\n        System.out.println(s.toUpperCase());\n        System.out.println(s.substring(8, 12));\n        System.out.println(s.contains(\"Spring\"));\n        System.out.println(s.replace(\"Java\", \"Kotlin\"));\n        System.out.println(String.join(\"|\", s.split(\" \")));\n\n        StringBuilder sb = new StringBuilder();\n        for (int i = 1; i <= 5; i++) sb.append(i).append(i < 5 ? \",\" : \"\");\n        System.out.println(sb);\n        System.out.println(new StringBuilder(\"SHARX\").reverse());\n\n        System.out.println(String.format(ID, \"Harga: Rp%,d | Diskon: %.1f%%\", 1500000, 12.5));\n        String json = \"\"\"\n                {\"nama\": \"Andi\", \"level\": 3}\"\"\";\n        System.out.println(json);\n    }\n}",
+   "output": "24\nBELAJAR JAVA SPRING BOOT\nJava\ntrue\nBelajar Kotlin Spring Boot\nBelajar|Java|Spring|Boot\n1,2,3,4,5\nXRAHS\nHarga: Rp1.500.000 | Diskon: 12,5%\n{\"nama\": \"Andi\", \"level\": 3}",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat method yang memeriksa apakah sebuah kata palindrom (contoh: \"katak\")."
+  },
+  {
+   "id": "oop",
+   "title": "OOP: Class, Interface, Record",
+   "level": "Menengah",
+   "summary": "Enkapsulasi, pewarisan, polimorfisme.",
+   "explanation": "Empat pilar OOP:\n1. **Enkapsulasi** — field `private` + getter/setter\n2. **Pewarisan** — `extends`\n3. **Polimorfisme** — `@Override`, objek anak dipakai sebagai tipe induk\n4. **Abstraksi** — `abstract class` / `interface`\n\n`record` (Java 16+) membuat class data immutable dalam satu baris.",
+   "code": "import java.util.List;\n\npublic class Main {\n    interface Bersuara {\n        String suara();\n    }\n\n    static abstract class Hewan implements Bersuara {\n        private final String nama;\n        Hewan(String nama) { this.nama = nama; }\n        public String getNama() { return nama; }\n    }\n\n    static class Kucing extends Hewan {\n        Kucing(String nama) { super(nama); }\n        @Override public String suara() { return \"meong\"; }\n    }\n\n    static class Hiu extends Hewan {\n        Hiu(String nama) { super(nama); }\n        @Override public String suara() { return \"blub 🦈\"; }\n    }\n\n    record Produk(String nama, int harga) {\n        Produk {\n            if (harga < 0) throw new IllegalArgumentException(\"Harga negatif\");\n        }\n    }\n\n    public static void main(String[] args) {\n        List<Hewan> kebun = List.of(new Kucing(\"Tom\"), new Hiu(\"Sharx\"));\n        for (Hewan h : kebun) {\n            System.out.println(h.getNama() + \": \" + h.suara());\n        }\n        Produk p = new Produk(\"Kopi\", 15000);\n        System.out.println(p);\n        System.out.println(p.equals(new Produk(\"Kopi\", 15000)));\n    }\n}",
+   "output": "Tom: meong\nSharx: blub 🦈\nProduk[nama=Kopi, harga=15000]\ntrue",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat interface Bentuk dengan method luas(), lalu class Lingkaran dan Persegi."
+  },
+  {
+   "id": "error",
+   "title": "Exception Handling",
+   "level": "Lanjut",
+   "summary": "try-catch-finally, throw, dan custom exception.",
+   "explanation": "- `try { } catch (TipeException e) { } finally { }`\n- **Checked exception** (mis. `IOException`) wajib ditangani/dideklarasikan dengan `throws`\n- **Unchecked** (`RuntimeException`) tidak wajib\n- `throw new IllegalArgumentException(\"pesan\")`\n- **try-with-resources** `try (var r = ...)` menutup resource otomatis",
+   "code": "public class Main {\n    static class SaldoKurangException extends Exception {\n        SaldoKurangException(String pesan) { super(pesan); }\n    }\n\n    static int tarik(int saldo, int jumlah) throws SaldoKurangException {\n        if (jumlah <= 0) throw new IllegalArgumentException(\"Jumlah harus positif\");\n        if (jumlah > saldo) throw new SaldoKurangException(\"Kurang \" + (jumlah - saldo));\n        return saldo - jumlah;\n    }\n\n    public static void main(String[] args) {\n        int[] permintaan = {30000, 90000, -5};\n        for (int j : permintaan) {\n            try {\n                System.out.println(\"Sisa: \" + tarik(50000, j));\n            } catch (SaldoKurangException e) {\n                System.out.println(\"Saldo kurang: \" + e.getMessage());\n            } catch (IllegalArgumentException e) {\n                System.out.println(\"Input salah: \" + e.getMessage());\n            } finally {\n                System.out.println(\"-- selesai --\");\n            }\n        }\n        try {\n            Integer.parseInt(\"12a\");\n        } catch (NumberFormatException e) {\n            System.out.println(\"Bukan angka: \" + e.getMessage());\n        }\n    }\n}",
+   "output": "Sisa: 20000\n-- selesai --\nSaldo kurang: Kurang 40000\n-- selesai --\nInput salah: Jumlah harus positif\n-- selesai --\nBukan angka: For input string: \"12a\"",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat method parseUmur(String) yang melempar exception jika umur < 0."
+  },
+  {
+   "id": "lanjutan",
+   "title": "Lambda, Optional & Concurrency",
+   "level": "Lanjut",
+   "summary": "Fitur Java modern untuk backend.",
+   "explanation": "- **Lambda** & *functional interface* (`Function`, `Predicate`, `Supplier`)\n- `Optional<T>` menghindari `NullPointerException`\n- **Concurrency**: `ExecutorService` dan `CompletableFuture` menjalankan tugas paralel; Java 21 punya **virtual threads** yang membuat server bisa melayani jutaan request\n- Pattern matching `instanceof` dan `switch` pada record",
+   "code": "import java.util.*;\nimport java.util.concurrent.*;\nimport java.util.function.*;\n\npublic class Main {\n    record User(int id, String nama) {}\n\n    static Optional<User> cari(List<User> db, int id) {\n        return db.stream().filter(u -> u.id() == id).findFirst();\n    }\n\n    static String jelaskan(Object o) {\n        return switch (o) {\n            case Integer i when i > 100 -> \"Angka besar \" + i;\n            case Integer i -> \"Angka \" + i;\n            case User u -> \"User \" + u.nama();\n            default -> \"Lainnya\";\n        };\n    }\n\n    public static void main(String[] args) throws Exception {\n        Function<Integer, Integer> kuadrat = x -> x * x;\n        Predicate<String> panjang = s -> s.length() > 4;\n        System.out.println(kuadrat.apply(12) + \" \" + panjang.test(\"Java\"));\n\n        List<User> db = List.of(new User(1, \"Ari\"), new User(2, \"Bela\"));\n        System.out.println(cari(db, 2).map(User::nama).orElse(\"tidak ditemukan\"));\n        System.out.println(cari(db, 9).map(User::nama).orElse(\"tidak ditemukan\"));\n\n        System.out.println(jelaskan(250) + \" | \" + jelaskan(7) + \" | \" + jelaskan(db.get(0)));\n\n        try (ExecutorService ex = Executors.newVirtualThreadPerTaskExecutor()) {\n            Future<Integer> a = ex.submit(() -> { Thread.sleep(100); return 40; });\n            Future<Integer> b = ex.submit(() -> { Thread.sleep(100); return 2; });\n            System.out.println(\"Hasil paralel: \" + (a.get() + b.get()));\n        }\n    }\n}",
+   "output": "144 false\nBela\ntidak ditemukan\nAngka besar 250 | Angka 7 | User Ari\nHasil paralel: 42",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai Optional untuk mencari user berdasarkan id dan cetak \"tidak ditemukan\" jika kosong."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Sistem Manajemen Pesanan",
+   "level": "Proyek",
+   "summary": "Record, enum, Stream, dan exception dalam layanan backend.",
+   "explanation": "Proyek akhir: **service backend pesanan** (pola yang dipakai di Spring Boot):\n1. `record` untuk model `Item` dan `Pesanan`\n2. `enum Status` dengan alur BARU → DIPROSES → SELESAI\n3. Class `PesananService` sebagai layer bisnis\n4. Stream API untuk laporan omzet\n5. Exception untuk aturan bisnis\n\nDi Spring Boot, class ini cukup diberi anotasi `@Service` dan dipanggil dari `@RestController`.",
+   "code": "import java.util.*;\nimport java.util.stream.*;\n\npublic class Main {\n    static final Locale ID = Locale.forLanguageTag(\"id-ID\");\n\n    enum Status { BARU, DIPROSES, SELESAI }\n\n    record Item(String nama, int harga, int qty) {\n        int subtotal() { return harga * qty; }\n    }\n\n    static class Pesanan {\n        final int id; final String pelanggan; final List<Item> items; Status status = Status.BARU;\n        Pesanan(int id, String pelanggan, List<Item> items) { this.id = id; this.pelanggan = pelanggan; this.items = items; }\n        int total() { return items.stream().mapToInt(Item::subtotal).sum(); }\n    }\n\n    static class PesananService {\n        private final Map<Integer, Pesanan> db = new LinkedHashMap<>();\n        private int seq = 1;\n\n        Pesanan buat(String pelanggan, Item... items) {\n            Pesanan p = new Pesanan(seq++, pelanggan, List.of(items));\n            db.put(p.id, p);\n            return p;\n        }\n\n        void lanjut(int id) {\n            Pesanan p = Optional.ofNullable(db.get(id))\n                    .orElseThrow(() -> new NoSuchElementException(\"Pesanan #\" + id + \" tidak ada\"));\n            if (p.status == Status.SELESAI) throw new IllegalStateException(\"Pesanan #\" + id + \" sudah selesai\");\n            p.status = Status.values()[p.status.ordinal() + 1];\n        }\n\n        String laporan() {\n            int omzet = db.values().stream().filter(p -> p.status == Status.SELESAI).mapToInt(Pesanan::total).sum();\n            String rincian = db.values().stream()\n                    .map(p -> String.format(ID, \"#%d %-6s %-9s Rp%,d\", p.id, p.pelanggan, p.status, p.total()))\n                    .collect(Collectors.joining(\"\\n\"));\n            return rincian + \"\\nOmzet selesai: Rp\" + String.format(ID, \"%,d\", omzet);\n        }\n    }\n\n    public static void main(String[] args) {\n        PesananService service = new PesananService();\n        service.buat(\"Andi\", new Item(\"Kopi\", 18000, 2), new Item(\"Roti\", 12000, 1));\n        service.buat(\"Bela\", new Item(\"Teh\", 8000, 3));\n        service.lanjut(1);\n        service.lanjut(1);\n        service.lanjut(2);\n        for (int id : new int[]{1, 7}) {\n            try {\n                service.lanjut(id);\n            } catch (RuntimeException e) {\n                System.out.println(\"Gagal: \" + e.getMessage());\n            }\n        }\n        System.out.println(service.laporan());\n    }\n}",
+   "output": "Gagal: Pesanan #1 sudah selesai\nGagal: Pesanan #7 tidak ada\n#1 Andi   SELESAI   Rp48.000\n#2 Bela   DIPROSES  Rp24.000\nOmzet selesai: Rp48.000",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan status DIBATALKAN dan method batalkan(id) yang hanya boleh untuk pesanan BARU."
+  }
+ ]
+}

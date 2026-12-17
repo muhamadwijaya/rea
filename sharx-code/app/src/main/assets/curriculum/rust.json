@@ -1,0 +1,149 @@
+{
+ "language": "rust",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Rust",
+   "level": "Dasar",
+   "summary": "fn main dan makro println!.",
+   "explanation": "Program Rust dimulai dari `fn main()`. `println!` adalah **makro** (ditandai `!`) untuk mencetak teks dengan format:\n- `{}` menampilkan nilai\n- `{:?}` menampilkan bentuk debug\n- `{:.2}` 2 desimal, `{:>5}` rata kanan\n\nProyek Rust dibuat dengan `cargo new nama` dan dijalankan `cargo run`.",
+   "code": "fn main() {\n    println!(\"Halo, Dunia!\");\n    println!(\"Belajar Rust di SHARX CODE 🦀\");\n    let bahasa = \"Rust\";\n    println!(\"{} itu cepat dan aman. 6 x 7 = {}\", bahasa, 6 * 7);\n    println!(\"Pi = {:.3}, debug: {:?}\", 3.14159, (\"tuple\", 1));\n}",
+   "output": "Halo, Dunia!\nBelajar Rust di SHARX CODE 🦀\nRust itu cepat dan aman. 6 x 7 = 42\nPi = 3.142, debug: (\"tuple\", 1)",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu dan alasan belajar Rust memakai println! dengan placeholder {}."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel, Mutabilitas & Tipe",
+   "level": "Dasar",
+   "summary": "let, mut, shadowing, tipe primitif.",
+   "explanation": "- Variabel **immutable secara default**: `let x = 5;`\n- `let mut x` agar bisa diubah\n- **Shadowing**: `let x = x * 2;` membuat variabel baru dengan nama sama\n- Tipe: `i32`, `i64`, `u8`, `usize`, `f64`, `bool`, `char`, `&str`, `String`\n- `const MAKS: u32 = 100;`",
+   "code": "const APP: &str = \"SHARX\";\n\nfn main() {\n    let nama = \"Wijaya\";\n    let mut umur: u32 = 20;\n    let tinggi: f64 = 170.5;\n    let aktif = true;\n    let inisial = 'W';\n\n    umur += 1;\n    println!(\"{nama} ({inisial}), {umur} tahun, {tinggi} cm, aktif={aktif}\");\n\n    let angka = \"42\";\n    let angka: i32 = angka.parse().unwrap();\n    println!(\"Shadowing: {}\", angka + 8);\n    println!(\"{APP} | maks u8 = {}, i64 = {}\", u8::MAX, i64::MAX);\n    println!(\"Casting: {}\", 9.99_f64 as i32);\n}",
+   "output": "Wijaya (W), 21 tahun, 170.5 cm, aktif=true\nShadowing: 50\nSHARX | maks u8 = 255, i64 = 9223372036854775807\nCasting: 9",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel mut saldo bertipe i64, tambahkan 50000, lalu cetak."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan, logika, overflow.",
+   "explanation": "- Aritmatika `+ - * / %` — kedua operan harus **tipe sama** (konversi dengan `as`)\n- Perbandingan `== != < >`, logika `&& || !`\n- Rust tidak punya `++`; gunakan `+= 1`\n- Overflow ditangani eksplisit: `checked_add`, `saturating_add`, `wrapping_add`\n- `if` adalah ekspresi: `let s = if x > 0 { \"positif\" } else { \"negatif\" };`",
+   "code": "fn main() {\n    let a = 17;\n    let b = 5;\n    println!(\"a / b = {}\", a / b);\n    println!(\"a % b = {}\", a % b);\n    println!(\"float: {:.2}\", a as f64 / b as f64);\n    println!(\"2^10 = {}\", 2_i32.pow(10));\n    println!(\"logika: {}\", a > b && b > 0);\n\n    let x: u8 = 250;\n    println!(\"checked: {:?}\", x.checked_add(10));\n    println!(\"saturating: {}\", x.saturating_add(10));\n    println!(\"wrapping: {}\", x.wrapping_add(10));\n\n    let nilai = 82;\n    let status = if nilai >= 75 { \"Lulus\" } else { \"Remedial\" };\n    println!(\"{status}\");\n}",
+   "output": "a / b = 3\na % b = 2\nfloat: 3.40\n2^10 = 1024\nlogika: true\nchecked: None\nsaturating: 255\nwrapping: 4\nLulus",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung luas segitiga dengan alas 10.0 dan tinggi 7.5."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan & match",
+   "level": "Dasar",
+   "summary": "if-else ekspresi dan pattern matching.",
+   "explanation": "- `if / else if / else` (tanpa kurung, kurung kurawal wajib)\n- `match` sangat kuat: mencocokkan nilai, range `1..=5`, banyak nilai `1 | 2`, dengan *guard* `x if x > 10`\n- `match` harus **lengkap** (exhaustive) — `_` menangkap sisanya\n- `if let` untuk mencocokkan satu pola saja",
+   "code": "fn predikat(n: u32) -> &'static str {\n    match n {\n        90..=100 => \"A\",\n        80..=89 => \"B\",\n        70..=79 => \"C\",\n        _ => \"D\",\n    }\n}\n\nfn main() {\n    let suhu = 31;\n    if suhu > 30 {\n        println!(\"Panas\");\n    } else if suhu > 20 {\n        println!(\"Nyaman\");\n    } else {\n        println!(\"Dingin\");\n    }\n\n    for n in [95, 84, 60] {\n        println!(\"{n} -> {}\", predikat(n));\n    }\n\n    let titik = (0, 7);\n    match titik {\n        (0, 0) => println!(\"Pusat\"),\n        (0, y) => println!(\"Di sumbu Y, y={y}\"),\n        (x, y) if x == y => println!(\"Diagonal\"),\n        _ => println!(\"Lainnya\"),\n    }\n\n    let mungkin: Option<i32> = Some(5);\n    if let Some(v) = mungkin {\n        println!(\"Ada nilai: {v}\");\n    }\n}",
+   "output": "Panas\n95 -> A\n84 -> B\n60 -> D\nDi sumbu Y, y=7\nAda nilai: 5",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai match untuk mengubah angka 1-7 menjadi nama hari, dengan _ untuk angka lain."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "loop, while, for dengan range & iterator.",
+   "explanation": "- `loop { }` — ulang tanpa henti, bisa **mengembalikan nilai** lewat `break nilai`\n- `while kondisi { }`\n- `for x in 1..=5 { }` dan `for (i, v) in daftar.iter().enumerate()`\n- `.rev()` membalik, `.step_by(2)` melompat\n- Label loop `'luar:` untuk keluar dari loop bersarang",
+   "code": "fn main() {\n    for i in 1..=3 {\n        println!(\"Putaran {i}\");\n    }\n\n    let bahasa = [\"Rust\", \"Go\", \"Zig\"];\n    for (i, b) in bahasa.iter().enumerate() {\n        println!(\"{}. {b}\", i + 1);\n    }\n\n    let mut n = 1;\n    while n < 100 {\n        n *= 3;\n    }\n    println!(\"n = {n}\");\n\n    let mut hitung = 0;\n    let hasil = loop {\n        hitung += 1;\n        if hitung == 5 {\n            break hitung * 10;\n        }\n    };\n    println!(\"loop menghasilkan {hasil}\");\n\n    let mundur: Vec<String> = (0..=10).rev().step_by(5).map(|x| x.to_string()).collect();\n    println!(\"{}\", mundur.join(\" \"));\n}",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\n1. Rust\n2. Go\n3. Zig\nn = 243\nloop menghasilkan 50\n10 5 0",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak bilangan prima di bawah 30 memakai for bersarang."
+  },
+  {
+   "id": "ownership",
+   "title": "Ownership & Borrowing",
+   "level": "Menengah",
+   "summary": "Konsep unik Rust untuk keamanan memori.",
+   "explanation": "Aturan **ownership** (inti Rust):\n1. Setiap nilai punya **satu pemilik**\n2. Saat pemilik keluar scope, nilai dibersihkan otomatis (tanpa garbage collector)\n3. Assign/kirim ke fungsi = **memindahkan** (move) kepemilikan\n\n**Borrowing**: meminjam dengan referensi `&x` (baca) atau `&mut x` (ubah, hanya satu sekaligus). Compiler (*borrow checker*) memastikan tidak ada bug memori.",
+   "code": "fn panjang(s: &String) -> usize {\n    s.len()\n}\n\nfn tambah_seru(s: &mut String) {\n    s.push_str(\" itu seru!\");\n}\n\nfn ambil(s: String) -> String {\n    format!(\"{s} (sudah diambil)\")\n}\n\nfn main() {\n    let a = String::from(\"Rust\");\n    let b = a.clone();\n    println!(\"a = {a}, b = {b}\");\n\n    println!(\"Panjang: {}\", panjang(&a));\n\n    let mut kalimat = String::from(\"Belajar Rust\");\n    tambah_seru(&mut kalimat);\n    println!(\"{kalimat}\");\n\n    let pindah = ambil(kalimat);\n    println!(\"{pindah}\");\n    // println!(\"{kalimat}\"); // error: kalimat sudah dipindahkan (moved)\n\n    let angka = 5;\n    let salinan = angka; // tipe sederhana (Copy) disalin, bukan dipindah\n    println!(\"{angka} {salinan}\");\n}",
+   "output": "a = Rust, b = Rust\nPanjang: 4\nBelajar Rust itu seru!\nBelajar Rust itu seru! (sudah diambil)\n5 5",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi panjang(s: &String) -> usize yang meminjam string tanpa mengambil kepemilikan."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi & Closure",
+   "level": "Menengah",
+   "summary": "Fungsi bertipe, ekspresi akhir, closure.",
+   "explanation": "- `fn tambah(a: i32, b: i32) -> i32 { a + b }` — baris terakhir **tanpa titik koma** = nilai kembali\n- Tuple untuk banyak nilai kembali\n- **Closure**: `|x| x * 2` dapat menangkap variabel sekitarnya\n- Fungsi bisa menerima closure: `fn terapkan<F: Fn(i32) -> i32>(f: F)`",
+   "code": "fn tambah(a: i32, b: i32) -> i32 {\n    a + b\n}\n\nfn bagi_sisa(a: i32, b: i32) -> (i32, i32) {\n    (a / b, a % b)\n}\n\nfn terapkan<F: Fn(i32) -> i32>(nilai: i32, f: F) -> i32 {\n    f(nilai)\n}\n\nfn faktorial(n: u64) -> u64 {\n    if n <= 1 { 1 } else { n * faktorial(n - 1) }\n}\n\nfn main() {\n    println!(\"{}\", tambah(3, 4));\n    let (h, s) = bagi_sisa(17, 5);\n    println!(\"17/5 = {h} sisa {s}\");\n\n    let pengali = 3;\n    let kali = |x| x * pengali;\n    println!(\"{}\", terapkan(7, kali));\n    println!(\"{}\", terapkan(9, |x| x * x));\n    println!(\"20! = {}\", faktorial(20));\n}",
+   "output": "7\n17/5 = 3 sisa 2\n21\n81\n20! = 2432902008176640000",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat closure yang menghitung harga setelah pajak 11% dan pakai di map."
+  },
+  {
+   "id": "koleksi",
+   "title": "Vec, HashMap & Iterator",
+   "level": "Menengah",
+   "summary": "Koleksi dan rantai iterator.",
+   "explanation": "- `Vec<T>` — array dinamis: `vec![1, 2, 3]`, `push`, `len`, `sort`\n- `HashMap<K, V>` — kunci-nilai, `entry().or_insert()` untuk menghitung\n- **Iterator** malas & efisien: `iter()`, `map`, `filter`, `sum`, `collect`, `max`, `any`\n- `Option` dikembalikan saat nilai mungkin tidak ada (`get`, `max`)",
+   "code": "use std::collections::HashMap;\n\nfn main() {\n    let mut nilai = vec![80, 95, 67, 88];\n    nilai.push(72);\n    nilai.sort();\n    println!(\"Urut: {:?}\", nilai);\n    let lulus: Vec<i32> = nilai.iter().filter(|&&n| n >= 75).cloned().collect();\n    println!(\"Lulus: {:?}\", lulus);\n    let total: i32 = nilai.iter().sum();\n    println!(\"Rata-rata: {}\", total as f64 / nilai.len() as f64);\n    println!(\"Max: {:?}, index 10: {:?}\", nilai.iter().max(), nilai.get(10));\n\n    let kalimat = \"go rust go zig rust go\";\n    let mut hitung: HashMap<&str, i32> = HashMap::new();\n    for kata in kalimat.split_whitespace() {\n        *hitung.entry(kata).or_insert(0) += 1;\n    }\n    let mut urut: Vec<_> = hitung.into_iter().collect();\n    urut.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));\n    println!(\"{:?}\", urut);\n}",
+   "output": "Urut: [67, 72, 80, 88, 95]\nLulus: [80, 88, 95]\nRata-rata: 80.4\nMax: Some(95), index 10: None\n[(\"go\", 3), (\"rust\", 2), (\"zig\", 1)]",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari Vec nilai, hitung jumlah nilai yang >= 75 memakai iter().filter().count()."
+  },
+  {
+   "id": "struct",
+   "title": "Struct, Enum & Trait",
+   "level": "Menengah",
+   "summary": "Tipe kustom dan perilaku bersama.",
+   "explanation": "- `struct` mengelompokkan data, method ditulis di blok `impl`\n- `&self` (baca), `&mut self` (ubah), `Self::new()` (constructor)\n- `enum` bisa membawa data — sangat kuat dengan `match`\n- **Trait** = kontrak perilaku (mirip interface)\n- `#[derive(Debug, Clone, PartialEq)]` membuat implementasi otomatis",
+   "code": "trait Bentuk {\n    fn luas(&self) -> f64;\n    fn nama(&self) -> String;\n}\n\n#[derive(Debug)]\nstruct Persegi {\n    sisi: f64,\n}\n\nstruct Lingkaran {\n    r: f64,\n}\n\nimpl Bentuk for Persegi {\n    fn luas(&self) -> f64 { self.sisi * self.sisi }\n    fn nama(&self) -> String { \"Persegi\".into() }\n}\n\nimpl Bentuk for Lingkaran {\n    fn luas(&self) -> f64 { 3.14 * self.r * self.r }\n    fn nama(&self) -> String { \"Lingkaran\".into() }\n}\n\n#[derive(Debug)]\nenum Pesan {\n    Keluar,\n    Pindah { x: i32, y: i32 },\n    Tulis(String),\n}\n\nfn proses(p: &Pesan) -> String {\n    match p {\n        Pesan::Keluar => \"keluar\".to_string(),\n        Pesan::Pindah { x, y } => format!(\"pindah ke ({x},{y})\"),\n        Pesan::Tulis(t) => format!(\"tulis '{t}'\"),\n    }\n}\n\nfn main() {\n    let bentuk: Vec<Box<dyn Bentuk>> = vec![Box::new(Persegi { sisi: 4.0 }), Box::new(Lingkaran { r: 2.0 })];\n    for b in &bentuk {\n        println!(\"{}: {:.2}\", b.nama(), b.luas());\n    }\n    println!(\"{:?}\", Persegi { sisi: 1.5 });\n    for p in [Pesan::Pindah { x: 3, y: 4 }, Pesan::Tulis(\"halo\".into()), Pesan::Keluar] {\n        println!(\"{}\", proses(&p));\n    }\n}",
+   "output": "Persegi: 16.00\nLingkaran: 12.56\nPersegi { sisi: 1.5 }\npindah ke (3,4)\ntulis 'halo'\nkeluar",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat trait Bentuk { fn luas(&self) -> f64; } untuk struct Persegi dan Lingkaran."
+  },
+  {
+   "id": "error",
+   "title": "Error Handling: Option & Result",
+   "level": "Lanjut",
+   "summary": "Tanpa exception — error adalah nilai.",
+   "explanation": "Rust tidak punya exception:\n- `Option<T>`: `Some(nilai)` atau `None`\n- `Result<T, E>`: `Ok(nilai)` atau `Err(error)`\n- Operator `?` meneruskan error ke pemanggil secara ringkas\n- `unwrap_or`, `map`, `ok_or_else` untuk mengolah tanpa `match` panjang (`ok_or_else` hanya menghitung error saat dibutuhkan)\n- `panic!` hanya untuk bug fatal",
+   "code": "use std::fmt;\n\n#[derive(Debug)]\nenum BankError {\n    JumlahTidakValid,\n    SaldoKurang(u32),\n}\n\nimpl fmt::Display for BankError {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        match self {\n            BankError::JumlahTidakValid => write!(f, \"jumlah tidak valid\"),\n            BankError::SaldoKurang(k) => write!(f, \"saldo kurang {k}\"),\n        }\n    }\n}\n\nfn tarik(saldo: u32, jumlah: i64) -> Result<u32, BankError> {\n    if jumlah <= 0 {\n        return Err(BankError::JumlahTidakValid);\n    }\n    let jumlah = jumlah as u32;\n    saldo.checked_sub(jumlah).ok_or_else(|| BankError::SaldoKurang(jumlah - saldo))\n}\n\nfn total_dari_teks(a: &str, b: &str) -> Result<i32, std::num::ParseIntError> {\n    Ok(a.parse::<i32>()? + b.parse::<i32>()?)\n}\n\nfn main() {\n    for j in [30000, 90000, -5] {\n        match tarik(50000, j) {\n            Ok(sisa) => println!(\"Sisa: {sisa}\"),\n            Err(e) => println!(\"Gagal: {e}\"),\n        }\n    }\n    println!(\"{:?}\", total_dari_teks(\"40\", \"2\"));\n    println!(\"{}\", total_dari_teks(\"4x\", \"2\").is_err());\n    let kosong: Option<&str> = None;\n    println!(\"{}\", kosong.unwrap_or(\"default\"));\n}",
+   "output": "Sisa: 20000\nGagal: saldo kurang 40000\nGagal: jumlah tidak valid\nOk(42)\ntrue\ndefault",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi parse_umur(s: &str) -> Result<u8, String> yang menolak umur > 120."
+  },
+  {
+   "id": "lanjutan",
+   "title": "Generics, Lifetime & Thread",
+   "level": "Lanjut",
+   "summary": "Abstraksi tanpa biaya dan konkurensi aman.",
+   "explanation": "- **Generics** `<T: Trait>` — kode umum tanpa kehilangan kecepatan\n- **Lifetime** `'a` memberi tahu compiler berapa lama referensi valid\n- **Thread** `std::thread::spawn` + `Arc<Mutex<T>>` untuk berbagi data dengan aman\n- Channel `mpsc` untuk komunikasi antar thread\n- Compiler mencegah *data race* sejak waktu kompilasi — \"fearless concurrency\"",
+   "code": "use std::sync::{Arc, Mutex};\nuse std::thread;\n\nfn terbesar<T: PartialOrd + Copy>(data: &[T]) -> T {\n    let mut maks = data[0];\n    for &x in data {\n        if x > maks {\n            maks = x;\n        }\n    }\n    maks\n}\n\nfn terpanjang<'a>(a: &'a str, b: &'a str) -> &'a str {\n    if a.len() >= b.len() { a } else { b }\n}\n\nfn main() {\n    println!(\"{}\", terbesar(&[3, 9, 4]));\n    println!(\"{}\", terbesar(&[1.5, 0.2]));\n    println!(\"{}\", terpanjang(\"rust\", \"golang\"));\n\n    let total = Arc::new(Mutex::new(0));\n    let mut tangan = vec![];\n    for id in 1..=4 {\n        let total = Arc::clone(&total);\n        tangan.push(thread::spawn(move || {\n            let jumlah: i32 = (1..=100).sum();\n            *total.lock().unwrap() += jumlah;\n            id\n        }));\n    }\n    let mut selesai: Vec<i32> = tangan.into_iter().map(|t| t.join().unwrap()).collect();\n    selesai.sort();\n    println!(\"Thread selesai: {:?}\", selesai);\n    println!(\"Total: {}\", *total.lock().unwrap());\n}",
+   "output": "9\n1.5\ngolang\nThread selesai: [1, 2, 3, 4]\nTotal: 20200",
+   "html": "",
+   "preview": "",
+   "exercise": "Jalankan 4 thread yang masing-masing menghitung jumlah 1..=100 dan gabungkan hasilnya."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: CLI Manajemen Tugas",
+   "level": "Proyek",
+   "summary": "Struct, enum, trait, Result, dan iterator dalam satu aplikasi.",
+   "explanation": "Proyek akhir: **aplikasi manajemen tugas** bergaya CLI:\n1. `struct Tugas` + `enum Status`\n2. `enum Perintah` hasil parsing teks perintah (seperti argumen CLI)\n3. `impl` dengan method yang mengembalikan `Result`\n4. Trait `Display` untuk tampilan rapi\n5. Iterator untuk statistik\n\nDengan crate `clap` dan `serde`, kode ini mudah dikembangkan jadi CLI sungguhan yang menyimpan data ke JSON.",
+   "code": "use std::fmt;\n\n#[derive(Debug, PartialEq)]\nenum Status { Baru, Selesai }\n\nstruct Tugas { id: u32, judul: String, status: Status }\n\nenum Perintah { Tambah(String), Selesai(u32), Daftar }\n\nimpl fmt::Display for Tugas {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        let tanda = if self.status == Status::Selesai { \"✔\" } else { \" \" };\n        write!(f, \"[{tanda}] #{} {}\", self.id, self.judul)\n    }\n}\n\nfn parse(baris: &str) -> Result<Perintah, String> {\n    let mut bagian = baris.splitn(2, ' ');\n    match (bagian.next(), bagian.next()) {\n        (Some(\"tambah\"), Some(judul)) => Ok(Perintah::Tambah(judul.to_string())),\n        (Some(\"selesai\"), Some(id)) => id.parse().map(Perintah::Selesai).map_err(|_| format!(\"ID '{id}' bukan angka\")),\n        (Some(\"daftar\"), None) => Ok(Perintah::Daftar),\n        _ => Err(format!(\"Perintah tidak dikenal: '{baris}'\")),\n    }\n}\n\nstruct Aplikasi { tugas: Vec<Tugas> }\n\nimpl Aplikasi {\n    fn jalankan(&mut self, p: Perintah) -> Result<String, String> {\n        match p {\n            Perintah::Tambah(judul) => {\n                let id = self.tugas.len() as u32 + 1;\n                self.tugas.push(Tugas { id, judul, status: Status::Baru });\n                Ok(format!(\"Tugas #{id} ditambahkan\"))\n            }\n            Perintah::Selesai(id) => {\n                let t = self.tugas.iter_mut().find(|t| t.id == id).ok_or(format!(\"Tugas #{id} tidak ada\"))?;\n                t.status = Status::Selesai;\n                Ok(format!(\"Tugas #{id} selesai 🎉\"))\n            }\n            Perintah::Daftar => {\n                let selesai = self.tugas.iter().filter(|t| t.status == Status::Selesai).count();\n                let isi: Vec<String> = self.tugas.iter().map(|t| t.to_string()).collect();\n                Ok(format!(\"{}\\n{selesai}/{} selesai\", isi.join(\"\\n\"), self.tugas.len()))\n            }\n        }\n    }\n}\n\nfn main() {\n    let mut app = Aplikasi { tugas: Vec::new() };\n    let input = [\"tambah Belajar ownership\", \"tambah Bikin REST API Axum\", \"selesai 1\", \"selesai x\", \"selesai 9\", \"terbang\", \"daftar\"];\n    for baris in input {\n        let hasil = parse(baris).and_then(|p| app.jalankan(p));\n        match hasil {\n            Ok(pesan) => println!(\"{pesan}\"),\n            Err(e) => println!(\"Error: {e}\"),\n        }\n    }\n}",
+   "output": "Tugas #1 ditambahkan\nTugas #2 ditambahkan\nTugas #1 selesai 🎉\nError: ID 'x' bukan angka\nError: Tugas #9 tidak ada\nError: Perintah tidak dikenal: 'terbang'\n[✔] #1 Belajar ownership\n[ ] #2 Bikin REST API Axum\n1/2 selesai",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan perintah \"hapus <id>\" dan prioritas tugas (Rendah/Sedang/Tinggi)."
+  }
+ ]
+}

@@ -1,0 +1,376 @@
+id: lua
+name: Lua
+group: BACKEND
+tag: Game Scripting • Embedded • Roblox
+icon: Lua
+color: #9FB4FF
+version: Lua 5.4
+runner: CONSOLE
+ext: lua
+description: Bahasa skrip yang sangat ringan dan cepat. Dipakai untuk scripting game (Roblox/Luau, LÖVE, Defold), konfigurasi (Neovim), dan plugin server (Nginx/OpenResty, Redis).
+library: LÖVE (Love2D) | Framework game 2D | love2d.org
+library: LuaRocks | Package manager Lua | sudo apt install luarocks
+library: OpenResty | Nginx + Lua untuk web server cepat | openresty.org
+library: Penlight | Utilitas umum (tabel, string, path) | luarocks install penlight
+library: busted | Unit testing | luarocks install busted
+library: Roblox Studio (Luau) | Membuat game Roblox | create.roblox.com
+
+=== lesson hello
+title: Hello Lua
+level: Dasar
+summary: print, komentar, dan string.format.
+exercise: Cetak namamu dan game favoritmu dengan print.
+--- explanation
+Lua terkenal karena **kecil, cepat, dan mudah disisipkan** ke aplikasi lain (game engine, editor).
+- `print()` mencetak, beberapa argumen dipisah tab
+- `--` komentar satu baris, `--[[ ... ]]` banyak baris
+- `..` menggabungkan string
+- `string.format` seperti printf
+--- code
+print("Halo, Dunia!")
+print("Belajar Lua di " .. "SHARX CODE")
+-- komentar satu baris
+--[[ komentar
+     banyak baris ]]
+print("6 x 7 =", 6 * 7)
+print(string.format("%s versi %.1f", "Lua", 5.4))
+
+=== lesson variabel
+title: Variabel & Tipe Data
+level: Dasar
+summary: local, nil, number, string, boolean, type().
+exercise: Buat variabel local skor dan nyawa lalu cetak keduanya dalam satu kalimat.
+--- explanation
+- Selalu pakai `local` untuk variabel (tanpa local = variabel global)
+- Tipe: `nil`, `boolean`, `number` (integer & float), `string`, `table`, `function`
+- `type(x)` melihat tipe
+- `#teks` panjang string
+- Hanya `nil` dan `false` yang dianggap salah (angka 0 dianggap **benar**!)
+- `//` pembagian bulat, `^` pangkat
+--- code
+local nama = "Sharx"
+local level = 7
+local hp = 85.5
+local aktif = true
+local senjata
+
+print(nama, level, hp, aktif, senjata)
+print(type(nama), type(level), type(hp), type(aktif), type(senjata))
+print("Panjang nama:", #nama)
+print(math.type(level), math.type(hp))
+print("7 / 2 =", 7 / 2, "| 7 // 2 =", 7 // 2, "| 2 ^ 10 =", 2 ^ 10)
+print("tostring/tonumber:", tostring(42) .. "!", tonumber("3.5") * 2)
+if 0 then print("0 dianggap benar di Lua") end
+
+=== lesson kontrol
+title: Percabangan & Perulangan
+level: Dasar
+summary: if-elseif, for numerik, while, repeat.
+exercise: Cetak bilangan 1-20 yang habis dibagi 3 atau 5.
+--- explanation
+- `if kondisi then ... elseif ... else ... end`
+- Operator: `==`, `~=` (tidak sama), `and`, `or`, `not`
+- `for i = awal, akhir, langkah do ... end`
+- `while kondisi do ... end` dan `repeat ... until kondisi`
+- Idiom ternary: `x = kondisi and a or b`
+--- code
+local nilai = 82
+if nilai >= 90 then
+    print("A")
+elseif nilai >= 80 then
+    print("B")
+else
+    print("C")
+end
+
+local status = nilai >= 75 and "Lulus" or "Remedial"
+print(status, nilai ~= 100)
+
+for i = 1, 3 do
+    print("Putaran " .. i)
+end
+
+for i = 10, 1, -4 do io.write(i, " ") end
+print()
+
+local n = 1
+while n < 100 do n = n * 3 end
+print("n =", n)
+
+local x = 0
+repeat x = x + 7 until x > 20
+print("x =", x)
+
+=== lesson tabel
+title: Table: Array & Dictionary
+level: Menengah
+summary: Satu struktur untuk semua: array, map, objek.
+exercise: Buat table inventori {pedang = 1, ramuan = 3} lalu tambah ramuan dan cetak semua isi.
+--- explanation
+**Table** adalah satu-satunya struktur data di Lua — bisa menjadi array, dictionary, maupun objek.
+- Array: `{10, 20, 30}` — indeks mulai dari **1**!
+- Dictionary: `{nama = "Andi", umur = 20}` akses `t.nama` atau `t["nama"]`
+- `#t` panjang array, `table.insert`, `table.remove`, `table.sort`, `table.concat`
+- `ipairs` loop array berurutan, `pairs` loop semua kunci (urutan tidak dijamin)
+--- code
+local bahasa = {"Lua", "Python", "Go"}
+table.insert(bahasa, "Rust")
+print(#bahasa, bahasa[1], bahasa[#bahasa])
+for i, b in ipairs(bahasa) do print(i, b) end
+
+table.sort(bahasa)
+print(table.concat(bahasa, ", "))
+
+local pemain = {nama = "Sharx", level = 7, item = {"pedang", "perisai"}}
+pemain.level = pemain.level + 1
+pemain["hp"] = 100
+print(pemain.nama, pemain.level, pemain.hp, #pemain.item)
+
+local skor = {andi = 85, budi = 72, cici = 90}
+local nama = {}
+for k in pairs(skor) do nama[#nama + 1] = k end
+table.sort(nama)
+for _, k in ipairs(nama) do print(k, skor[k]) end
+
+=== lesson fungsi
+title: Fungsi & Closure
+level: Menengah
+summary: Banyak nilai kembali, varargs, closure, higher-order.
+exercise: Buat fungsi map(tabel, f) yang mengembalikan tabel baru hasil f.
+--- explanation
+- `local function nama(a, b) ... end`
+- Lua bisa mengembalikan **banyak nilai**: `return a, b`
+- Argumen variabel: `function(...)`, `select("#", ...)`, `{...}`
+- Fungsi adalah nilai (*first-class*): bisa disimpan di variabel/tabel dan dikirim ke fungsi lain
+- **Closure**: fungsi yang mengingat variabel luar
+--- code
+local function bagi(a, b)
+    return a // b, a % b
+end
+local hasil, sisa = bagi(17, 5)
+print("17 / 5 =", hasil, "sisa", sisa)
+
+local function jumlah(...)
+    local total = 0
+    for _, v in ipairs({...}) do total = total + v end
+    return total, select("#", ...)
+end
+print(jumlah(1, 2, 3, 4))
+
+local function map(t, f)
+    local out = {}
+    for i, v in ipairs(t) do out[i] = f(v) end
+    return out
+end
+print(table.concat(map({1, 2, 3}, function(x) return x * x end), " "))
+
+local function penghitung()
+    local n = 0
+    return function()
+        n = n + 1
+        return n
+    end
+end
+local klik = penghitung()
+klik(); klik()
+print("Klik:", klik())
+
+=== lesson string
+title: String & Pattern
+level: Menengah
+summary: Fungsi string dan pattern matching Lua.
+exercise: Hitung jumlah kata dalam kalimat memakai gmatch("%a+").
+--- explanation
+- `string.upper`, `lower`, `sub`, `rep`, `reverse`, `len` — bisa ditulis `s:upper()`
+- `s:find("kata")` posisi, `s:gsub("a", "b")` ganti
+- **Pattern** (mirip regex sederhana): `%d` angka, `%a` huruf, `%s` spasi, `%w` huruf/angka, `+` satu atau lebih, `()` tangkap
+- `s:gmatch(pola)` mengulang semua kecocokan, `s:match(pola)` ambil yang pertama
+--- code
+local s = "Belajar Lua di SHARX"
+print(s:upper(), s:lower())
+print(s:sub(1, 7), #s)
+print(s:find("Lua"))
+print((s:gsub("Lua", "Luau")))
+print(("ha"):rep(3), ("lua"):reverse())
+
+local log = "user=andi umur=20 kota=jakarta"
+for k, v in log:gmatch("(%w+)=(%w+)") do
+    print(k, "->", v)
+end
+
+local tanggal = "2026-12-14"
+local th, bl, hr = tanggal:match("(%d+)-(%d+)-(%d+)")
+print("Tahun " .. th .. ", bulan " .. tonumber(bl) .. ", hari " .. hr)
+
+local jumlah_kata = 0
+for _ in ("satu dua tiga empat"):gmatch("%a+") do jumlah_kata = jumlah_kata + 1 end
+print("Kata:", jumlah_kata)
+
+=== lesson oop
+title: Metatable & OOP
+level: Lanjut
+summary: Class dengan metatable, __index, dan pewarisan.
+exercise: Buat class Musuh dengan method kenaSerang(dmg) yang mengurangi hp.
+--- explanation
+Lua tidak punya `class`, tapi OOP dibuat dengan **metatable**:
+- `setmetatable(obj, Kelas)` dan `Kelas.__index = Kelas` agar objek menemukan method di kelas
+- Method dipanggil dengan `:` → `obj:method()` (otomatis mengirim `self`)
+- **Metamethod** seperti `__add`, `__tostring`, `__eq` membuat operator kustom
+- Pewarisan: `setmetatable(Anak, {__index = Induk})`
+--- code
+local Karakter = {}
+Karakter.__index = Karakter
+
+function Karakter.new(nama, hp)
+    return setmetatable({nama = nama, hp = hp}, Karakter)
+end
+
+function Karakter:serang(lawan, dmg)
+    lawan.hp = math.max(0, lawan.hp - dmg)
+    print(self.nama .. " menyerang " .. lawan.nama .. " (-" .. dmg .. ")")
+end
+
+Karakter.__tostring = function(k) return k.nama .. "[HP " .. k.hp .. "]" end
+
+local Penyihir = setmetatable({}, {__index = Karakter})
+Penyihir.__index = Penyihir
+Penyihir.__tostring = Karakter.__tostring
+
+function Penyihir.new(nama, hp, mana)
+    local p = Karakter.new(nama, hp)
+    p.mana = mana
+    return setmetatable(p, Penyihir)
+end
+
+function Penyihir:bolaApi(lawan)
+    self.mana = self.mana - 10
+    self:serang(lawan, 30)
+end
+
+local ksatria = Karakter.new("Ksatria", 100)
+local penyihir = Penyihir.new("Merlin", 70, 50)
+ksatria:serang(penyihir, 15)
+penyihir:bolaApi(ksatria)
+print(tostring(ksatria), tostring(penyihir), "mana " .. penyihir.mana)
+
+local Vec = {}
+Vec.__index = Vec
+Vec.__add = function(a, b) return setmetatable({x = a.x + b.x, y = a.y + b.y}, Vec) end
+local v = setmetatable({x = 1, y = 2}, Vec) + setmetatable({x = 3, y = 4}, Vec)
+print("Vektor:", v.x, v.y)
+
+=== lesson error
+title: Error, Modul & Coroutine
+level: Lanjut
+summary: pcall, error, require, dan coroutine.
+exercise: Buat coroutine yang menghasilkan bilangan Fibonacci satu per satu.
+--- explanation
+- `error("pesan")` melempar error, `pcall(f, ...)` menangkapnya (mengembalikan `ok, hasil/pesan`)
+- `assert(kondisi, pesan)`
+- **Modul**: file yang `return` sebuah tabel, dimuat dengan `require("nama")`
+- **Coroutine**: fungsi yang bisa dijeda (`yield`) dan dilanjutkan (`resume`) — dipakai di game untuk animasi/AI musuh bertahap
+--- code
+local function bagi(a, b)
+    if b == 0 then error("pembagian dengan nol", 2) end
+    return a / b
+end
+
+for _, b in ipairs({2, 0}) do
+    local ok, hasil = pcall(bagi, 10, b)
+    if ok then
+        print("Hasil:", hasil)
+    else
+        print("Error ditangkap:", (hasil:gsub("^.-:%d+: ", "")))
+    end
+end
+
+local ok, pesan = pcall(function() assert(1 > 2, "logika salah") end)
+print(ok, (pesan:gsub("^.-:%d+: ", "")))
+
+-- Modul: biasanya disimpan di file terpisah lalu require("matematika")
+local matematika = { kuadrat = function(x) return x * x end }
+print("Modul:", matematika.kuadrat(9))
+
+local musuh = coroutine.create(function()
+    for _, aksi in ipairs({"patroli", "melihat pemain", "menyerang"}) do
+        coroutine.yield(aksi)
+    end
+    return "kembali ke markas"
+end)
+while coroutine.status(musuh) ~= "dead" do
+    local _, aksi = coroutine.resume(musuh)
+    print("AI musuh:", aksi)
+end
+
+=== lesson proyek
+title: Proyek Akhir: Game Petualangan Teks
+level: Proyek
+summary: Tabel, OOP metatable, fungsi, dan loop game.
+exercise: Tambahkan ruangan baru "gua" dengan musuh dan item kunci.
+--- explanation
+Proyek akhir Lua: **mesin game petualangan berbasis teks** — pola yang sama dipakai di game Roblox/LÖVE:
+1. Dunia game sebagai tabel ruangan yang saling terhubung
+2. Pemain sebagai objek dengan metatable
+3. Sistem inventori dan pertarungan
+4. Loop game memproses daftar perintah (di game nyata dari input pemain)
+--- code
+local Pemain = {}
+Pemain.__index = Pemain
+
+function Pemain.new(nama)
+    return setmetatable({nama = nama, hp = 50, posisi = "desa", tas = {}}, Pemain)
+end
+
+local dunia = {
+    desa = {deskripsi = "Desa tenang di tepi laut.", jalan = {utara = "hutan"}, item = "ramuan"},
+    hutan = {deskripsi = "Hutan gelap dan lembap.", jalan = {selatan = "desa", timur = "kastil"},
+             musuh = {nama = "Serigala", hp = 20, dmg = 8}},
+    kastil = {deskripsi = "Kastil tua berisi harta!", jalan = {barat = "hutan"}, item = "mahkota"},
+}
+
+function Pemain:lihat()
+    local r = dunia[self.posisi]
+    local arah = {}
+    for a in pairs(r.jalan) do arah[#arah + 1] = a end
+    table.sort(arah)
+    print(string.format("[%s] %s Jalan: %s", self.posisi, r.deskripsi, table.concat(arah, ", ")))
+end
+
+function Pemain:pergi(arah)
+    local tujuan = dunia[self.posisi].jalan[arah]
+    if not tujuan then return print("Tidak ada jalan ke " .. arah) end
+    local musuh = dunia[self.posisi].musuh
+    if musuh and musuh.hp > 0 then return print(musuh.nama .. " menghalangi jalan!") end
+    self.posisi = tujuan
+    self:lihat()
+end
+
+function Pemain:ambil()
+    local r = dunia[self.posisi]
+    if not r.item then return print("Tidak ada apa-apa di sini.") end
+    table.insert(self.tas, r.item)
+    print("Mengambil " .. r.item .. ". Tas: " .. table.concat(self.tas, ", "))
+    r.item = nil
+end
+
+function Pemain:serang()
+    local m = dunia[self.posisi].musuh
+    if not m or m.hp <= 0 then return print("Tidak ada musuh.") end
+    while m.hp > 0 and self.hp > 0 do
+        m.hp = m.hp - 12
+        self.hp = self.hp - m.dmg
+        print(string.format("Menyerang %s! HP musuh %d, HP kamu %d", m.nama, math.max(m.hp, 0), self.hp))
+    end
+    print(m.nama .. " kalah!")
+end
+
+local p = Pemain.new("Sharx")
+p:lihat()
+local perintah = {"ambil", "utara", "timur", "serang", "timur", "ambil", "barat"}
+for _, cmd in ipairs(perintah) do
+    print("> " .. cmd)
+    if cmd == "ambil" then p:ambil()
+    elseif cmd == "serang" then p:serang()
+    else p:pergi(cmd) end
+end
+print(string.format("Akhir: %s, HP %d, membawa %d item", p.nama, p.hp, #p.tas))

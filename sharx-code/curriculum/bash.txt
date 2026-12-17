@@ -1,0 +1,394 @@
+id: bash
+name: Bash
+group: BACKEND
+tag: Shell • DevOps • Otomasi
+icon: $_
+color: #A8E6A1
+version: Bash 5.2
+runner: CONSOLE
+ext: sh
+description: Bahasa shell di Linux & macOS. Dipakai untuk otomasi server, deployment, CI/CD, dan mengolah file teks dengan cepat. Wajib untuk DevOps dan backend engineer.
+library: coreutils | ls, cp, sort, wc, cut, dll. | bawaan Linux
+library: grep / sed / awk | Mengolah teks | bawaan Linux
+library: jq | Mengolah JSON di terminal | sudo apt install jq
+library: curl | Request HTTP | sudo apt install curl
+library: ShellCheck | Linter untuk script shell | sudo apt install shellcheck
+library: bats-core | Unit testing untuk Bash | npm i -g bats
+
+=== lesson hello
+title: Hello Bash
+level: Dasar
+summary: echo, komentar, shebang, dan perintah dasar.
+exercise: Buat script yang mencetak namamu dan hasil perintah `echo $((7 * 6))`.
+--- explanation
+Script Bash adalah kumpulan perintah terminal yang dijalankan berurutan.
+- Baris pertama `#!/usr/bin/env bash` (*shebang*) memberi tahu sistem untuk memakai Bash
+- `#` untuk komentar
+- `echo` mencetak teks, `printf` mencetak dengan format
+- Jalankan: `chmod +x script.sh && ./script.sh` atau `bash script.sh`
+--- code
+#!/usr/bin/env bash
+# Script pertama
+echo "Halo, Dunia!"
+echo "Belajar Bash di SHARX CODE"
+printf "%s punya %d materi\n" "Bash" 10
+printf "%-8s|%5s|\n" "kiri" "kanan"
+echo "6 x 7 = $((6 * 7))"
+
+=== lesson variabel
+title: Variabel & Quoting
+level: Dasar
+summary: Variabel, tanda kutip, command substitution, aritmetika.
+exercise: Simpan hasil `echo sharx | tr a-z A-Z` ke variabel lalu cetak.
+--- explanation
+- Buat variabel **tanpa spasi** di sekitar `=`: `nama="Wijaya"`
+- Pakai dengan `$nama` atau `${nama}`
+- Kutip ganda `"..."` memproses variabel, kutip tunggal `'...'` tidak
+- **Selalu** kutip variabel: `"$nama"` (aman dari spasi)
+- `$(perintah)` menyimpan output perintah
+- Aritmetika: `$(( a + b ))` (hanya bilangan bulat)
+- `readonly` untuk konstanta, `${var:-default}` nilai bawaan
+--- code
+#!/usr/bin/env bash
+nama="Wijaya"
+umur=20
+readonly APP="SHARX CODE"
+
+echo "Halo $nama, umur ${umur} tahun"
+echo 'Kutip tunggal: $nama tidak diproses'
+
+umur=$((umur + 1))
+echo "Tahun depan: $umur"
+echo "Sisa bagi: $(( 17 % 5 )), pangkat: $(( 2 ** 10 ))"
+
+besar=$(echo "$nama" | tr '[:lower:]' '[:upper:]')
+echo "Kapital: $besar"
+
+echo "Kota: ${kota:-belum diisi}"
+echo "Aplikasi: $APP"
+
+=== lesson argumen
+title: Argumen & Status Keluar
+level: Dasar
+summary: $1, $#, $@, dan $?.
+exercise: Buat fungsi yang mencetak jumlah argumen dan argumen terakhir.
+--- explanation
+Script menerima argumen dari terminal: `./script.sh satu dua`
+- `$0` nama script, `$1`, `$2`, ... argumen ke-n
+- `$#` jumlah argumen, `"$@"` semua argumen
+- `shift` menggeser argumen
+- `$?` **status keluar** perintah terakhir: `0` = sukses, selain 0 = gagal
+- `&&` jalankan jika sukses, `||` jalankan jika gagal
+
+Di contoh ini `set --` mensimulasikan argumen.
+--- code
+#!/usr/bin/env bash
+set -- belajar bash "di sharx"
+
+echo "Jumlah argumen: $#"
+echo "Argumen pertama: $1"
+for arg in "$@"; do
+    echo "- $arg"
+done
+shift
+echo "Setelah shift: $1"
+
+true
+echo "Status true: $?"
+false
+echo "Status false: $?"
+
+mkdir -p /tmp/sharx_demo && echo "Folder siap"
+ls /tidak/ada 2>/dev/null || echo "Folder tidak ditemukan"
+rmdir /tmp/sharx_demo
+
+=== lesson percabangan
+title: Percabangan
+level: Dasar
+summary: if, [[ ]], test file, dan case.
+exercise: Cek apakah angka genap atau ganjil memakai if dan (( )).
+--- explanation
+- `if [[ kondisi ]]; then ... elif ...; else ...; fi`
+- Teks: `==`, `!=`, `-z` (kosong), `-n` (tidak kosong), `=~` (regex)
+- Angka: `-eq -ne -gt -lt -ge -le` atau `(( a > b ))`
+- File: `-f` (file ada), `-d` (folder ada), `-x` (bisa dieksekusi)
+- `case` untuk mencocokkan pola
+--- code
+#!/usr/bin/env bash
+nilai=82
+if (( nilai >= 90 )); then
+    echo "A"
+elif [[ $nilai -ge 80 ]]; then
+    echo "B"
+else
+    echo "C"
+fi
+
+nama="sharx"
+if [[ -n "$nama" && "$nama" == s* ]]; then
+    echo "$nama diawali huruf s"
+fi
+
+email="andi@mail.id"
+if [[ "$email" =~ ^[a-z]+@[a-z.]+$ ]]; then
+    echo "Email valid"
+fi
+
+[[ -d /tmp ]] && echo "/tmp adalah folder"
+
+file="laporan.csv"
+case "$file" in
+    *.csv) echo "File CSV" ;;
+    *.json) echo "File JSON" ;;
+    *) echo "Format lain" ;;
+esac
+
+=== lesson perulangan
+title: Perulangan
+level: Dasar
+summary: for, while, until, dan membaca baris.
+exercise: Cetak bilangan genap dari 2 sampai 20 memakai for dengan {2..20..2}.
+--- explanation
+- `for x in a b c; do ... done`
+- Rentang: `for i in {1..5}` atau gaya C `for ((i=0; i<5; i++))`
+- `while kondisi; do ... done` dan `until`
+- `while read -r baris` membaca teks baris per baris
+- `break` dan `continue`
+--- code
+#!/usr/bin/env bash
+for bahasa in Bash Python Go; do
+    echo "Belajar $bahasa"
+done
+
+for i in {1..3}; do
+    echo -n "$i "
+done
+echo
+
+for ((i = 10; i > 0; i -= 3)); do
+    echo -n "$i "
+done
+echo
+
+n=1
+while (( n < 100 )); do
+    n=$((n * 3))
+done
+echo "n = $n"
+
+printf "apel\nmangga\njeruk\n" | while read -r buah; do
+    echo "Buah: $buah"
+done
+
+=== lesson fungsi
+title: Fungsi
+level: Menengah
+summary: Parameter, local, return, dan output fungsi.
+exercise: Buat fungsi luas_persegi yang mencetak luas dari sisi yang diberikan.
+--- explanation
+- Definisi: `nama_fungsi() { ... }`
+- Argumen fungsi juga memakai `$1`, `$2`, `$@`
+- `local` membuat variabel hanya berlaku di dalam fungsi
+- `return` hanya untuk **status** (0-255); untuk mengembalikan data, `echo` lalu tangkap dengan `$(...)`
+--- code
+#!/usr/bin/env bash
+sapa() {
+    local nama="${1:-Teman}"
+    echo "Halo, $nama!"
+}
+
+tambah() {
+    echo $(( $1 + $2 ))
+}
+
+genap() {
+    (( $1 % 2 == 0 ))
+}
+
+faktorial() {
+    local n=$1
+    if (( n <= 1 )); then
+        echo 1
+    else
+        echo $(( n * $(faktorial $((n - 1))) ))
+    fi
+}
+
+sapa
+sapa "Bima"
+hasil=$(tambah 3 4)
+echo "3 + 4 = $hasil"
+for x in 4 7; do
+    if genap "$x"; then echo "$x genap"; else echo "$x ganjil"; fi
+done
+echo "5! = $(faktorial 5)"
+
+=== lesson array
+title: Array & String
+level: Menengah
+summary: Array, associative array, manipulasi string.
+exercise: Simpan 4 nama di array, lalu cetak semua nama dalam huruf kapital.
+--- explanation
+**Array**: `arr=(a b c)`, akses `${arr[0]}`, semua `"${arr[@]}"`, panjang `${#arr[@]}`, tambah `arr+=(d)`
+
+**Associative array** (seperti dictionary): `declare -A peta; peta[kunci]=nilai`
+
+**String**:
+- `${#s}` panjang, `${s:0:3}` potongan
+- `${s^^}` kapital, `${s,,}` huruf kecil
+- `${s/lama/baru}` ganti, `${file%.txt}` hapus akhiran, `${path##*/}` nama file
+--- code
+#!/usr/bin/env bash
+bahasa=(Bash Python Go)
+bahasa+=(Rust)
+echo "Jumlah: ${#bahasa[@]}, pertama: ${bahasa[0]}, terakhir: ${bahasa[-1]}"
+echo "Semua: ${bahasa[*]}"
+
+declare -A ibukota
+ibukota[Indonesia]="Jakarta"
+ibukota[Jepang]="Tokyo"
+for negara in Indonesia Jepang; do
+    echo "$negara -> ${ibukota[$negara]}"
+done
+
+s="belajar bash di sharx"
+echo "${#s} karakter"
+echo "${s:0:7}"
+echo "${s^^}"
+echo "${s/bash/BASH}"
+
+path="/home/user/proyek/laporan.txt"
+echo "Nama file: ${path##*/}"
+echo "Tanpa ekstensi: ${path%.txt}"
+echo "Folder: ${path%/*}"
+
+=== lesson teks
+title: Pipe & Olah Teks
+level: Menengah
+summary: Redirect, pipe, grep, sort, uniq, cut, awk, sed.
+exercise: Dari file data, hitung berapa baris yang mengandung kata "ERROR".
+--- explanation
+Kekuatan utama shell: **menggabungkan perintah kecil**.
+- `>` tulis ke file, `>>` tambah, `<` baca dari file, `2>` arahkan error
+- `|` pipe: output satu perintah menjadi input perintah berikutnya
+- `cat <<EOF ... EOF` (*here-document*) menulis banyak baris
+- `grep` cari, `sort` urutkan, `uniq -c` hitung, `wc -l` hitung baris
+- `cut -d, -f2` ambil kolom, `awk` olah kolom, `sed 's/a/b/'` ganti teks
+--- code
+#!/usr/bin/env bash
+data=/tmp/sharx_nilai.csv
+cat > "$data" <<EOF
+nama,kelas,nilai
+Andi,A,85
+Budi,B,72
+Cici,A,90
+Dewi,B,64
+Eka,A,78
+EOF
+
+echo "Jumlah siswa: $(tail -n +2 "$data" | wc -l)"
+echo "Kelas A:"
+grep ',A,' "$data" | cut -d, -f1 | sed 's/^/  - /'
+echo "Per kelas:"
+tail -n +2 "$data" | cut -d, -f2 | sort | uniq -c
+echo "Peringkat:"
+tail -n +2 "$data" | sort -t, -k3 -nr | head -3 | awk -F, '{ printf "  %d. %s (%s)\n", NR, $1, $3 }'
+awk -F, 'NR > 1 { total += $3; n++ } END { printf "Rata-rata: %.1f\n", total / n }' "$data"
+rm "$data"
+
+=== lesson error
+title: Script Aman & Error Handling
+level: Lanjut
+summary: set -euo pipefail, trap, dan validasi.
+exercise: Tambahkan fungsi die() yang mencetak pesan error ke stderr lalu exit 1.
+--- explanation
+Script produksi wajib diawali **mode ketat**:
+- `set -e` berhenti jika ada perintah gagal
+- `set -u` error jika memakai variabel yang belum diisi
+- `set -o pipefail` pipe dianggap gagal jika salah satu bagian gagal
+- `trap 'perintah' EXIT` menjalankan pembersihan saat script selesai (sukses/gagal)
+- Kirim pesan error ke **stderr**: `echo "pesan" >&2`
+- Gunakan **ShellCheck** untuk menemukan bug umum
+--- code
+#!/usr/bin/env bash
+set -euo pipefail
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"; echo "[bersih] folder sementara dihapus"' EXIT
+
+log() { echo "[$1] $2"; }
+
+bagi() {
+    if (( $2 == 0 )); then
+        log ERROR "tidak bisa membagi dengan nol" >&2
+        return 1
+    fi
+    echo $(( $1 / $2 ))
+}
+
+log INFO "kerja di folder sementara"
+echo "data" > "$tmp/file.txt"
+[[ -f "$tmp/file.txt" ]] && log INFO "file dibuat"
+
+log INFO "10 / 2 = $(bagi 10 2)"
+if ! hasil=$(bagi 10 0 2>/dev/null); then
+    log WARN "pembagian gagal, pakai nilai default 0"
+    hasil=0
+fi
+log INFO "hasil = $hasil"
+
+if ! grep -q "tidak-ada" "$tmp/file.txt"; then
+    log INFO "pola tidak ditemukan (ditangani tanpa menghentikan script)"
+fi
+log INFO "selesai"
+
+=== lesson proyek
+title: Proyek Akhir: Analisis Log Server
+level: Proyek
+summary: Script otomasi lengkap untuk membaca log akses.
+exercise: Tambahkan laporan jumlah request per jam dan simpan laporan ke file laporan.txt.
+--- explanation
+Proyek akhir Bash: **penganalisis log server web** — tugas harian DevOps:
+1. Membuat contoh file log (format mirip Nginx)
+2. Menghitung total request, status error, dan IP teratas
+3. Mencari endpoint paling lambat dengan `awk`
+4. Mode ketat, fungsi, dan `trap` untuk pembersihan
+
+Script seperti ini biasa dijalankan otomatis dengan **cron** setiap hari.
+--- code
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+
+cat > "$LOG" <<'EOF'
+10.0.0.1 GET /api/kursus 200 120ms
+10.0.0.2 GET /api/kursus 200 98ms
+10.0.0.1 POST /api/login 401 45ms
+10.0.0.3 GET /api/materi/12 200 310ms
+10.0.0.1 GET /api/materi/12 200 280ms
+10.0.0.4 GET /api/profil 500 1020ms
+10.0.0.2 POST /api/login 200 60ms
+10.0.0.1 GET /api/kursus 200 105ms
+EOF
+
+judul() { printf '\n== %s ==\n' "$1"; }
+
+total=$(wc -l < "$LOG")
+gagal=$(awk '$4 >= 400' "$LOG" | wc -l)
+echo "Total request : $total"
+echo "Request gagal : $gagal ($(( gagal * 100 / total ))%)"
+
+judul "Status HTTP"
+awk '{ print $4 }' "$LOG" | sort | uniq -c | awk '{ printf "%s -> %d\n", $2, $1 }'
+
+judul "IP teratas"
+awk '{ print $1 }' "$LOG" | sort | uniq -c | sort -k1,1nr -k2 | head -2 | awk '{ printf "%-9s %d request\n", $2, $1 }'
+
+judul "Rata-rata waktu per endpoint"
+awk '{ gsub("ms", "", $5); sum[$3] += $5; n[$3]++ }
+     END { for (e in sum) printf "%-16s %6.1f ms\n", e, sum[e] / n[e] }' "$LOG" | sort -k2 -nr
+
+judul "Peringatan"
+awk '$5 + 0 > 500 { printf "LAMBAT: %s %s (%s)\n", $2, $3, $5 }' "$LOG"

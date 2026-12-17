@@ -1,0 +1,149 @@
+{
+ "language": "typescript",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello TypeScript",
+   "level": "Dasar",
+   "summary": "Anotasi tipe pertama.",
+   "explanation": "TypeScript = JavaScript + **tipe**. Kode TS dikompilasi (transpile) menjadi JavaScript biasa. Kesalahan tipe ketahuan **sebelum** program dijalankan.\n\nAnotasi tipe ditulis setelah titik dua: `let nama: string = \"Andi\"`. Jika tidak ditulis, TS akan **menebak** (type inference).",
+   "code": "const pesan: string = \"Halo, TypeScript!\";\nconst versi: number = 5.9;\nconst siap: boolean = true;\n\nconsole.log(pesan);\nconsole.log(`Versi ${versi}, siap: ${siap}`);\n\n// TS akan menolak baris berikut saat kompilasi:\n// const salah: number = \"sepuluh\";",
+   "output": "Halo, TypeScript!\nVersi 5.9, siap: true",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel nama (string) dan tahunLahir (number), lalu cetak umur pada 2026."
+  },
+  {
+   "id": "tipe",
+   "title": "Tipe Data Dasar",
+   "level": "Dasar",
+   "summary": "string, number, boolean, array, any, unknown.",
+   "explanation": "Tipe dasar TS:\n- `string`, `number`, `boolean`, `null`, `undefined`, `bigint`\n- Array: `number[]` atau `Array<number>`\n- `any` mematikan pemeriksaan tipe (hindari!)\n- `unknown` aman: harus dicek dulu sebelum dipakai\n- `void` untuk fungsi tanpa nilai kembali, `never` untuk yang tidak pernah selesai",
+   "code": "let umur: number = 21;\nlet nama: string = \"Citra\";\nlet nilai: number[] = [90, 85, 77];\nlet campur: (string | number)[] = [\"A\", 1, \"B\", 2];\n\numur += 1;\nconsole.log(nama, umur);\nconsole.log(\"Nilai tertinggi:\", Math.max(...nilai));\nconsole.log(campur);\n\nlet data: unknown = \"teks dari server\";\nif (typeof data === \"string\") {\n  console.log(data.toUpperCase());\n}",
+   "output": "Citra 22\nNilai tertinggi: 90\n[ 'A', 1, 'B', 2 ]\nTEKS DARI SERVER",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat array bertipe string[] berisi 3 hobi lalu tampilkan jumlahnya."
+  },
+  {
+   "id": "operator",
+   "title": "Operator, Union & Literal Type",
+   "level": "Dasar",
+   "summary": "Menggabungkan tipe dan membatasi nilai.",
+   "explanation": "- **Union** `A | B`: nilai boleh salah satu tipe\n- **Literal type**: membatasi nilai yang boleh, mis. `\"kiri\" | \"kanan\"`\n- `type` membuat alias tipe\n- Operator JS tetap berlaku: aritmatika, `===`, `&&`, `||`, `??`, `?.` (optional chaining)",
+   "code": "type Status = \"aktif\" | \"nonaktif\" | \"diblokir\";\ntype Id = number | string;\n\nlet status: Status = \"aktif\";\nconst id: Id = \"USR-01\";\n\nconst harga = 150000;\nconst diskon = 0.15;\nconst bayar = harga - harga * diskon;\n\nconsole.log(\"Status:\", status);\nconsole.log(\"ID:\", id);\nconsole.log(\"Bayar:\", bayar);\nconsole.log(\"Mahal?\", bayar > 100000 ? \"ya\" : \"tidak\");\n\nconst user: { profil?: { kota?: string } } = {};\nconsole.log(\"Kota:\", user.profil?.kota ?? \"belum diisi\");",
+   "output": "Status: aktif\nID: USR-01\nBayar: 127500\nMahal? ya\nKota: belum diisi",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat tipe Ukuran = \"S\" | \"M\" | \"L\" dan fungsi harga(ukuran) yang mengembalikan harga."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan & Narrowing",
+   "level": "Dasar",
+   "summary": "if/switch yang membuat tipe makin spesifik.",
+   "explanation": "Di dalam `if (typeof x === \"string\")`, TS tahu `x` adalah string — disebut **narrowing**. Pada `switch` dengan literal union, TS bisa memastikan semua kasus tertangani (*exhaustive check*) memakai tipe `never`.",
+   "code": "type Hari = \"senin\" | \"sabtu\" | \"minggu\";\n\nfunction jadwal(hari: Hari): string {\n  switch (hari) {\n    case \"senin\":\n      return \"Belajar TypeScript\";\n    case \"sabtu\":\n    case \"minggu\":\n      return \"Bikin proyek\";\n    default:\n      const cek: never = hari;\n      return cek;\n  }\n}\n\nfunction format(nilai: string | number): string {\n  if (typeof nilai === \"number\") {\n    return nilai.toFixed(2);\n  }\n  return nilai.trim().toUpperCase();\n}\n\nconsole.log(jadwal(\"senin\"));\nconsole.log(jadwal(\"minggu\"));\nconsole.log(format(3.14159));\nconsole.log(format(\"  ts  \"));",
+   "output": "Belajar TypeScript\nBikin proyek\n3.14\nTS",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi cetak(x: string | number) yang mencetak panjang string atau kuadrat angka."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, for...of, while dengan tipe.",
+   "explanation": "Perulangan TS sama dengan JavaScript. Bedanya, variabel loop ikut bertipe: pada `for (const item of daftar)` dengan `daftar: string[]`, maka `item` otomatis bertipe `string`.\n\nMethod `forEach`, `map`, `entries()` juga diketik dengan aman.",
+   "code": "const bahasa: string[] = [\"TypeScript\", \"Kotlin\", \"Go\"];\n\nfor (let i = 0; i < bahasa.length; i++) {\n  console.log(`${i + 1}. ${bahasa[i]}`);\n}\n\nfor (const [i, b] of bahasa.entries()) {\n  console.log(i, b.length);\n}\n\nlet n: number = 1;\nlet hasil = \"\";\nwhile (n <= 32) {\n  hasil += n + \" \";\n  n *= 2;\n}\nconsole.log(\"Pangkat 2:\", hasil.trim());",
+   "output": "1. TypeScript\n2. Kotlin\n3. Go\n0 10\n1 6\n2 2\nPangkat 2: 1 2 4 8 16 32",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung total belanja dari array harga bertipe number[] memakai for...of."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi Bertipe",
+   "level": "Menengah",
+   "summary": "Parameter, return type, opsional, dan tipe fungsi.",
+   "explanation": "- Tipe parameter & nilai kembali: `function f(a: number): string`\n- Parameter opsional `nama?: string` dan default `n = 1`\n- Tipe fungsi: `type Operasi = (a: number, b: number) => number`\n- **Overload**-like dengan union, atau generic (materi berikutnya)",
+   "code": "type Operasi = (a: number, b: number) => number;\n\nconst tambah: Operasi = (a, b) => a + b;\nconst kali: Operasi = (a, b) => a * b;\n\nfunction hitung(a: number, b: number, op: Operasi): number {\n  return op(a, b);\n}\n\nfunction sapa(nama: string, gelar?: string): string {\n  return gelar ? `Halo, ${gelar} ${nama}` : `Halo, ${nama}`;\n}\n\nconsole.log(hitung(6, 7, tambah));\nconsole.log(hitung(6, 7, kali));\nconsole.log(sapa(\"Wijaya\"));\nconsole.log(sapa(\"Wijaya\", \"Pak\"));",
+   "output": "13\n42\nHalo, Wijaya\nHalo, Pak Wijaya",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi hitungNilai(nilai: number[], bonus?: number): number."
+  },
+  {
+   "id": "interface",
+   "title": "Interface, Object & Tuple",
+   "level": "Menengah",
+   "summary": "Mendefinisikan bentuk objek.",
+   "explanation": "`interface` mendeskripsikan **bentuk objek**:\n- Properti opsional `email?: string`, hanya-baca `readonly id: number`\n- `extends` untuk mewarisi interface lain\n- **Tuple** `[string, number]` = array dengan panjang & tipe tetap\n- `Record<string, number>` untuk objek kamus",
+   "code": "interface Pengguna {\n  readonly id: number;\n  nama: string;\n  email?: string;\n}\n\ninterface Admin extends Pengguna {\n  level: number;\n}\n\nconst admin: Admin = { id: 1, nama: \"Sari\", level: 3 };\nconst titik: [number, number] = [10, 20];\nconst stok: Record<string, number> = { kopi: 12, teh: 0 };\n\nconsole.log(admin.nama, \"level\", admin.level);\nconsole.log(\"Email:\", admin.email ?? \"-\");\nconsole.log(\"Titik:\", titik[0] + titik[1]);\nfor (const [barang, jumlah] of Object.entries(stok)) {\n  console.log(barang, jumlah > 0 ? \"tersedia\" : \"habis\");\n}",
+   "output": "Sari level 3\nEmail: -\nTitik: 30\nkopi tersedia\nteh habis",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat interface Produk {nama, harga, stok} dan array produk, lalu tampilkan yang stoknya habis."
+  },
+  {
+   "id": "generics",
+   "title": "Generics",
+   "level": "Lanjut",
+   "summary": "Kode yang bisa dipakai ulang untuk banyak tipe.",
+   "explanation": "**Generic** `<T>` adalah \"parameter tipe\". Satu fungsi/class bisa bekerja untuk banyak tipe tanpa kehilangan keamanan tipe.\n\nContoh: `Array<T>`, `Promise<T>`. Batasi tipe dengan `extends`: `<T extends { id: number }>`.",
+   "code": "function balik<T>(daftar: T[]): T[] {\n  return [...daftar].reverse();\n}\n\nclass Kotak<T> {\n  constructor(private isi: T) {}\n  ambil(): T {\n    return this.isi;\n  }\n}\n\nfunction cariId<T extends { id: number }>(data: T[], id: number): T | undefined {\n  return data.find((d) => d.id === id);\n}\n\nconsole.log(balik([1, 2, 3]));\nconsole.log(balik([\"a\", \"b\"]));\nconsole.log(new Kotak<string>(\"rahasia\").ambil());\nconst buku = [{ id: 1, judul: \"Belajar TS\" }, { id: 2, judul: \"Clean Code\" }];\nconsole.log(cariId(buku, 2)?.judul);",
+   "output": "[ 3, 2, 1 ]\n[ 'b', 'a' ]\nrahasia\nClean Code",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi generic pertama<T>(arr: T[]): T | undefined."
+  },
+  {
+   "id": "class",
+   "title": "Class & Access Modifier",
+   "level": "Lanjut",
+   "summary": "OOP dengan public, private, protected, abstract.",
+   "explanation": "TypeScript menambah fitur OOP:\n- `public` (default), `private` (hanya di class), `protected` (class & turunan)\n- `readonly` properti tidak bisa diubah\n- **Parameter properties**: `constructor(private saldo: number)`\n- `abstract class` tidak bisa di-`new`, wajib diturunkan\n- `implements` memastikan class memenuhi interface",
+   "code": "abstract class Karyawan {\n  constructor(public readonly nama: string, protected gajiPokok: number) {}\n  abstract gaji(): number;\n  info(): string {\n    return `${this.nama}: Rp${this.gaji().toLocaleString(\"id-ID\")}`;\n  }\n}\n\nclass Developer extends Karyawan {\n  constructor(nama: string, gaji: number, private bonus: number) {\n    super(nama, gaji);\n  }\n  gaji(): number {\n    return this.gajiPokok + this.bonus;\n  }\n}\n\nclass Desainer extends Karyawan {\n  gaji(): number {\n    return this.gajiPokok;\n  }\n}\n\nconst tim: Karyawan[] = [new Developer(\"Andi\", 9000000, 1500000), new Desainer(\"Bela\", 8000000)];\ntim.forEach((k) => console.log(k.info()));",
+   "output": "Andi: Rp10.500.000\nBela: Rp8.000.000",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat abstract class Bentuk dengan method luas(), lalu turunkan ke Persegi dan Lingkaran."
+  },
+  {
+   "id": "error",
+   "title": "Error Handling & Result Type",
+   "level": "Lanjut",
+   "summary": "try/catch dan pola Result yang aman.",
+   "explanation": "Di TS, `catch (e)` bertipe `unknown` — cek dulu dengan `instanceof Error`.\n\nPola populer: mengembalikan **Result** (discriminated union) alih-alih melempar error, agar pemanggil *dipaksa* menangani kegagalan:\n`type Hasil<T> = { ok: true; nilai: T } | { ok: false; error: string }`",
+   "code": "type Hasil<T> = { ok: true; nilai: T } | { ok: false; error: string };\n\nfunction bagi(a: number, b: number): Hasil<number> {\n  if (b === 0) return { ok: false, error: \"Tidak bisa dibagi nol\" };\n  return { ok: true, nilai: a / b };\n}\n\nfor (const [a, b] of [[10, 2], [5, 0]]) {\n  const h = bagi(a, b);\n  if (h.ok) console.log(`${a}/${b} =`, h.nilai);\n  else console.log(\"Error:\", h.error);\n}\n\ntry {\n  JSON.parse(\"{salah\");\n} catch (e: unknown) {\n  if (e instanceof Error) console.log(\"Tertangkap:\", e.name);\n}",
+   "output": "10/2 = 5\nError: Tidak bisa dibagi nol\nTertangkap: SyntaxError",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi parseUmur(teks: string): Hasil<number> yang gagal jika bukan angka."
+  },
+  {
+   "id": "async",
+   "title": "Async/Await & Utility Types",
+   "level": "Lanjut",
+   "summary": "Promise bertipe dan Partial, Pick, Omit.",
+   "explanation": "`async function` selalu mengembalikan `Promise<T>`.\n\n**Utility types** bawaan TS:\n- `Partial<T>` semua properti jadi opsional\n- `Pick<T, \"a\" | \"b\">` ambil sebagian properti\n- `Omit<T, \"password\">` buang properti tertentu\n- `Readonly<T>`, `Record<K, V>`, `ReturnType<typeof f>`",
+   "code": "interface User {\n  id: number;\n  nama: string;\n  password: string;\n}\ntype UserPublik = Omit<User, \"password\">;\ntype UpdateUser = Partial<Pick<User, \"nama\" | \"password\">>;\n\nconst db: User[] = [{ id: 1, nama: \"Raka\", password: \"rahasia\" }];\n\nconst tunda = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));\n\nasync function ambilUser(id: number): Promise<UserPublik | null> {\n  await tunda(100);\n  const u = db.find((x) => x.id === id);\n  if (!u) return null;\n  const { password, ...publik } = u;\n  return publik;\n}\n\nasync function main() {\n  const ubah: UpdateUser = { nama: \"Raka Pratama\" };\n  Object.assign(db[0], ubah);\n  console.log(await ambilUser(1));\n  console.log(await ambilUser(9));\n}\nmain();",
+   "output": "{ id: 1, nama: 'Raka Pratama' }\nnull",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat tipe UpdateProduk = Partial<Produk> lalu fungsi update yang memakainya."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Keranjang Belanja Type-Safe",
+   "level": "Proyek",
+   "summary": "Interface, generic, class, dan union dalam satu aplikasi.",
+   "explanation": "Proyek akhir: **keranjang belanja** e-commerce yang sepenuhnya type-safe:\n- `interface Produk` dan `ItemKeranjang`\n- `class Keranjang` dengan method tambah, hapus, total\n- Union type untuk metode pembayaran\n- Format Rupiah dengan `Intl.NumberFormat`\n\nIni pola yang sama dengan kode produksi di aplikasi React/Next.js.",
+   "code": "interface Produk {\n  id: string;\n  nama: string;\n  harga: number;\n}\ninterface Item {\n  produk: Produk;\n  jumlah: number;\n}\ntype Pembayaran = \"transfer\" | \"ewallet\" | \"cod\";\n\nconst rupiah = (n: number) => \"Rp\" + n.toLocaleString(\"id-ID\");\n\nclass Keranjang {\n  private items = new Map<string, Item>();\n\n  tambah(produk: Produk, jumlah = 1): this {\n    const ada = this.items.get(produk.id);\n    this.items.set(produk.id, { produk, jumlah: (ada?.jumlah ?? 0) + jumlah });\n    return this;\n  }\n  hapus(id: string): this {\n    this.items.delete(id);\n    return this;\n  }\n  total(): number {\n    let t = 0;\n    for (const { produk, jumlah } of this.items.values()) t += produk.harga * jumlah;\n    return t;\n  }\n  checkout(bayar: Pembayaran): string {\n    const biaya = bayar === \"cod\" ? 5000 : 0;\n    const baris = [...this.items.values()].map(\n      (i) => `${i.produk.nama} x${i.jumlah} = ${rupiah(i.produk.harga * i.jumlah)}`,\n    );\n    return [...baris, `Biaya ${bayar}: ${rupiah(biaya)}`, `TOTAL: ${rupiah(this.total() + biaya)}`].join(\"\\n\");\n  }\n}\n\nconst kaos: Produk = { id: \"K1\", nama: \"Kaos SHARX\", harga: 89000 };\nconst topi: Produk = { id: \"T1\", nama: \"Topi Coder\", harga: 45000 };\nconst stiker: Produk = { id: \"S1\", nama: \"Stiker\", harga: 5000 };\n\nconst keranjang = new Keranjang().tambah(kaos, 2).tambah(topi).tambah(stiker, 3).hapus(\"S1\");\nconsole.log(keranjang.checkout(\"cod\"));",
+   "output": "Kaos SHARX x2 = Rp178.000\nTopi Coder x1 = Rp45.000\nBiaya cod: Rp5.000\nTOTAL: Rp228.000",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan kode voucher bertipe \"HEMAT10\" | \"ONGKIR\" dengan potongan berbeda."
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SHARX 3D Printing: latar navy dan hijau dari logo. -->
+    <color name="sharx_navy">#FF04101F</color>
+    <color name="sharx_green">#FF98F92A</color>
+</resources>

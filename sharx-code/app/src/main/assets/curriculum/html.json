@@ -1,0 +1,125 @@
+{
+ "language": "html",
+ "lessons": [
+  {
+   "id": "struktur",
+   "title": "Struktur Dasar HTML",
+   "level": "Dasar",
+   "summary": "Kerangka wajib setiap halaman web.",
+   "explanation": "HTML (HyperText Markup Language) memakai **tag** untuk menandai isi halaman. Tag biasanya berpasangan: `<p>` pembuka dan `</p>` penutup.\n\nKerangka wajib:\n- `<!DOCTYPE html>` memberi tahu browser bahwa ini HTML5.\n- `<html>` adalah akar dokumen, `lang=\"id\"` menandai bahasa Indonesia.\n- `<head>` berisi info halaman (judul tab, karakter, viewport) — tidak tampil di layar.\n- `<body>` berisi semua yang **terlihat** di layar.\n\nTekan **Jalankan** dan lihat hasilnya di tab **Visual**.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Halaman Pertamaku</title>\n</head>\n<body>\n  <h1>Halo, Dunia! 👋</h1>\n  <p>Ini halaman web pertamaku di SHARX CODE.</p>\n  <!-- Komentar tidak tampil di layar -->\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Ubah judul tab (title) dan isi <h1> menjadi nama kamu."
+  },
+  {
+   "id": "teks",
+   "title": "Heading, Paragraf & Format Teks",
+   "level": "Dasar",
+   "summary": "Mengatur judul bertingkat dan gaya teks.",
+   "explanation": "Heading `<h1>` sampai `<h6>` membuat judul bertingkat — `<h1>` paling penting, cukup satu per halaman.\n\nTag format teks:\n- `<strong>` tebal & penting, `<em>` miring/penekanan\n- `<mark>` stabilo, `<small>` teks kecil, `<code>` potongan kode\n- `<br>` baris baru, `<hr>` garis pemisah\n- `<blockquote>` kutipan",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<body style=\"font-family: sans-serif; padding: 12px;\">\n  <h1>Belajar Coding</h1>\n  <h2>Kenapa belajar HTML?</h2>\n  <p>HTML adalah <strong>fondasi</strong> semua website.\n     Tanpa HTML, browser <em>tidak tahu</em> apa yang harus ditampilkan.</p>\n  <p>Tag favoritku: <code>&lt;mark&gt;</code> untuk <mark>menyorot teks</mark>.</p>\n  <hr>\n  <h3>Kutipan hari ini</h3>\n  <blockquote>\"Kode yang baik adalah kode yang mudah dibaca.\"</blockquote>\n  <p><small>Ditulis oleh pelajar SHARX CODE</small><br>2026</p>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat artikel pendek dengan 1 <h1>, 2 <h2>, dan teks yang memakai <strong> serta <mark>."
+  },
+  {
+   "id": "link-gambar",
+   "title": "Link & Gambar",
+   "level": "Dasar",
+   "summary": "Menghubungkan halaman dan menampilkan gambar.",
+   "explanation": "**Link** dibuat dengan `<a href=\"...\">`. Atribut `href` berisi alamat tujuan:\n- URL lengkap: `https://contoh.com`\n- Bagian di halaman yang sama: `#id-elemen`\n- `target=\"_blank\"` membuka tab baru.\n\n**Gambar** memakai `<img src=\"...\" alt=\"...\">`. Tag ini tidak punya penutup. Atribut `alt` wajib diisi — dibaca oleh pembaca layar dan tampil jika gambar gagal dimuat.\n\nContoh ini memakai gambar SVG bawaan (data URI) agar tetap tampil tanpa internet.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<body style=\"font-family: sans-serif; padding: 12px;\">\n  <h1 id=\"atas\">Galeri Mini</h1>\n  <img alt=\"Lingkaran kuning\" width=\"90\"\n       src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23FFE58F'/%3E%3C/svg%3E\">\n  <img alt=\"Segitiga merah\" width=\"90\"\n       src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,5 95,95 5,95' fill='%23FF9B9B'/%3E%3C/svg%3E\">\n  <p>Gambar di atas memakai atribut <code>alt</code>.</p>\n  <p><a href=\"https://developer.mozilla.org/id/\" target=\"_blank\">Dokumentasi MDN</a></p>\n  <p><a href=\"#bawah\">Lompat ke bawah ↓</a></p>\n  <div style=\"height: 400px;\"></div>\n  <p id=\"bawah\">Kamu di bagian bawah. <a href=\"#atas\">Kembali ke atas ↑</a></p>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan gambar ketiga berbentuk persegi biru dan link yang menuju bagian \"atas\" halaman."
+  },
+  {
+   "id": "list",
+   "title": "Daftar (List)",
+   "level": "Dasar",
+   "summary": "Daftar berurutan, tidak berurutan, dan definisi.",
+   "explanation": "Tiga jenis daftar:\n- `<ul>` (*unordered list*) — poin bulat.\n- `<ol>` (*ordered list*) — bernomor. Atribut `type=\"A\"` atau `start=\"5\"` mengubah penomoran.\n- `<dl>` (*description list*) — pasangan istilah `<dt>` dan penjelasan `<dd>`.\n\nSetiap item ditulis dengan `<li>`. Daftar boleh **bersarang** (daftar di dalam daftar).",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<body style=\"font-family: sans-serif; padding: 12px;\">\n  <h2>Bahasa yang ingin kupelajari</h2>\n  <ul>\n    <li>UI: HTML, CSS, JavaScript</li>\n    <li>Backend:\n      <ul>\n        <li>Python</li>\n        <li>Go</li>\n      </ul>\n    </li>\n  </ul>\n\n  <h2>Langkah belajar</h2>\n  <ol>\n    <li>Pahami dasar</li>\n    <li>Latihan setiap hari</li>\n    <li>Buat proyek</li>\n  </ol>\n\n  <h2>Kamus singkat</h2>\n  <dl>\n    <dt>Frontend</dt><dd>Bagian aplikasi yang dilihat pengguna.</dd>\n    <dt>Backend</dt><dd>Bagian server yang mengolah data.</dd>\n  </dl>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat daftar belanja bersarang: kategori Buah (3 item) dan Sayur (2 item)."
+  },
+  {
+   "id": "tabel",
+   "title": "Tabel",
+   "level": "Menengah",
+   "summary": "Menyajikan data dalam baris dan kolom.",
+   "explanation": "Struktur tabel:\n- `<table>` pembungkus tabel\n- `<thead>`, `<tbody>`, `<tfoot>` mengelompokkan bagian tabel\n- `<tr>` baris, `<th>` sel judul, `<td>` sel data\n- `colspan=\"2\"` menggabungkan kolom, `rowspan=\"2\"` menggabungkan baris\n- `<caption>` judul tabel\n\nGunakan tabel **hanya untuk data**, bukan untuk tata letak halaman.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<style>\n  table { border-collapse: collapse; width: 100%; font-family: sans-serif; }\n  th, td { border: 1px solid #27508F; padding: 8px; text-align: left; }\n  th { background: #0B1D3A; color: #FFE58F; }\n  tfoot td { background: #FFF3C4; font-weight: bold; }\n</style>\n</head>\n<body>\n  <table>\n    <caption>Nilai Ujian Kelas Coding</caption>\n    <thead>\n      <tr><th>Nama</th><th>HTML</th><th>Python</th></tr>\n    </thead>\n    <tbody>\n      <tr><td>Andi</td><td>90</td><td>85</td></tr>\n      <tr><td>Budi</td><td>78</td><td>92</td></tr>\n      <tr><td>Citra</td><td>88</td><td>95</td></tr>\n    </tbody>\n    <tfoot>\n      <tr><td>Rata-rata</td><td colspan=\"2\">88</td></tr>\n    </tfoot>\n  </table>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan baris siswa baru dan kolom \"Predikat\" (A/B/C) pada tabel nilai."
+  },
+  {
+   "id": "form",
+   "title": "Formulir (Form)",
+   "level": "Menengah",
+   "summary": "Mengambil input dari pengguna.",
+   "explanation": "Formulir mengumpulkan data pengguna:\n- `<form>` membungkus input. Atribut `action` & `method` menentukan ke mana data dikirim (ke **backend**).\n- `<label for=\"id\">` menghubungkan teks dengan input — penting untuk aksesibilitas.\n- `<input type=\"...\">`: `text`, `email`, `password`, `number`, `date`, `checkbox`, `radio`, `range`, `color`.\n- `<select>` + `<option>` untuk pilihan, `<textarea>` untuk teks panjang.\n- Validasi bawaan: `required`, `min`, `max`, `minlength`, `pattern`.\n\nCoba kosongkan nama lalu tekan Daftar — browser menolak karena `required`.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<style>\n  body { font-family: sans-serif; padding: 12px; }\n  label { display: block; margin-top: 10px; font-weight: bold; }\n  input, select, textarea { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }\n  button { margin-top: 14px; padding: 10px 18px; background: #FFE58F; border: 0; border-radius: 8px; font-weight: bold; }\n</style>\n</head>\n<body>\n  <h2>Daftar Kelas Coding</h2>\n  <form onsubmit=\"alert('Terdaftar!'); return false;\">\n    <label for=\"nama\">Nama</label>\n    <input id=\"nama\" type=\"text\" placeholder=\"Nama lengkap\" required>\n\n    <label for=\"email\">Email</label>\n    <input id=\"email\" type=\"email\" placeholder=\"kamu@contoh.com\" required>\n\n    <label for=\"kelas\">Pilih kelompok</label>\n    <select id=\"kelas\">\n      <option>UI (Frontend)</option>\n      <option>Backend</option>\n    </select>\n\n    <label for=\"level\">Level skill: </label>\n    <input id=\"level\" type=\"range\" min=\"1\" max=\"10\" value=\"3\">\n\n    <label><input type=\"checkbox\" checked style=\"width:auto\"> Kirim info kelas baru</label>\n    <textarea rows=\"3\" placeholder=\"Motivasi belajar...\"></textarea>\n    <button type=\"submit\">Daftar</button>\n  </form>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan input tanggal lahir (type=\"date\") dan pilihan jenis kelamin memakai radio button."
+  },
+  {
+   "id": "semantik",
+   "title": "HTML Semantik",
+   "level": "Menengah",
+   "summary": "Tag bermakna untuk SEO dan aksesibilitas.",
+   "explanation": "Tag semantik menjelaskan **makna** isi, bukan sekadar tampilan:\n- `<header>` kepala halaman/bagian, `<nav>` navigasi\n- `<main>` isi utama (satu per halaman)\n- `<article>` konten mandiri (artikel, postingan)\n- `<section>` bagian bertema, `<aside>` konten samping\n- `<footer>` kaki halaman, `<figure>` + `<figcaption>` ilustrasi berketerangan\n- `<time datetime=\"...\">` waktu yang bisa dibaca mesin\n\nManfaatnya: mesin pencari (SEO) lebih paham isi halaman dan pembaca layar lebih mudah dinavigasi.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<body style=\"font-family: sans-serif; margin: 0;\">\n  <header style=\"background:#0B1D3A; color:#FFE58F; padding:12px;\">\n    <h1 style=\"margin:0\">Blog SHARX</h1>\n    <nav><a href=\"#\" style=\"color:#FF9B9B\">Beranda</a> · <a href=\"#\" style=\"color:#FF9B9B\">Tutorial</a></nav>\n  </header>\n  <main style=\"padding:12px;\">\n    <article>\n      <h2>Tips Belajar Backend</h2>\n      <p>Dipublikasikan <time datetime=\"2026-12-14\">14 Desember 2026</time></p>\n      <section>\n        <h3>1. Pahami HTTP</h3>\n        <p>Backend berkomunikasi dengan frontend melalui request & response.</p>\n      </section>\n      <figure>\n        <div style=\"background:#FFF3C4; padding:20px; text-align:center;\">Client ⇄ Server</div>\n        <figcaption>Gambar 1. Alur request-response</figcaption>\n      </figure>\n    </article>\n  </main>\n  <footer style=\"background:#FFE58F; padding:10px; text-align:center;\">© 2026 SHARX CODE</footer>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Ubah halaman blog ini dengan menambah <aside> berisi daftar artikel populer."
+  },
+  {
+   "id": "interaktif",
+   "title": "Elemen Interaktif & Media",
+   "level": "Menengah",
+   "summary": "details, progress, meter, dialog, dan SVG.",
+   "explanation": "HTML modern punya elemen interaktif **tanpa JavaScript**:\n- `<details>` + `<summary>` — panel buka-tutup (FAQ/akordion)\n- `<progress value max>` — bilah progres\n- `<meter>` — pengukur nilai dalam rentang (mis. baterai)\n- `<svg>` — gambar vektor langsung di HTML\n- `<audio>` / `<video controls>` — media (butuh file sumber)\n- `<dialog>` — kotak dialog (dibuka dengan sedikit JS)\n\nKetuk **summary** di Visual untuk membuka jawabannya.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<body style=\"font-family: sans-serif; padding: 12px;\">\n  <h2>FAQ</h2>\n  <details open>\n    <summary>Apa itu HTML?</summary>\n    <p>Bahasa markup untuk menyusun struktur halaman web.</p>\n  </details>\n  <details>\n    <summary>Berapa lama belajar HTML?</summary>\n    <p>Dasarnya bisa dikuasai dalam 1-2 minggu latihan rutin.</p>\n  </details>\n\n  <h2>Progres Belajar</h2>\n  <progress value=\"70\" max=\"100\"></progress> 70%\n  <p>Baterai: <meter value=\"0.3\" low=\"0.4\" high=\"0.8\" optimum=\"1\">30%</meter></p>\n\n  <h2>Logo SVG</h2>\n  <svg width=\"160\" height=\"80\" viewBox=\"0 0 160 80\">\n    <rect width=\"160\" height=\"80\" rx=\"12\" fill=\"#0B1D3A\"/>\n    <path d=\"M30 60 Q60 10 100 20 Q70 30 80 60 Z\" fill=\"#FFE58F\"/>\n    <text x=\"105\" y=\"50\" fill=\"#FF9B9B\" font-size=\"18\" font-weight=\"bold\">SX</text>\n  </svg>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan <details> kedua berisi pertanyaan \"Apa itu backend?\" beserta jawabannya."
+  },
+  {
+   "id": "layout",
+   "title": "Layout Halaman",
+   "level": "Lanjut",
+   "summary": "Menyusun header, sidebar, konten, dan footer.",
+   "explanation": "Layout website umumnya terdiri dari **header, navigasi, konten utama, sidebar, dan footer**. HTML menyediakan strukturnya, sedangkan CSS (Flexbox/Grid) mengatur posisinya.\n\nDi contoh ini:\n- `display: grid` membagi halaman menjadi area bernama (`grid-template-areas`).\n- `<div class=\"cards\">` memakai Flexbox agar kartu berjajar dan otomatis turun baris (`flex-wrap`).\n\nIni jembatan menuju materi **CSS** — di sana kamu akan mendalami styling.",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<style>\n  body { margin: 0; font-family: sans-serif; }\n  .page { display: grid; grid-template-areas: \"head head\" \"side main\" \"foot foot\";\n          grid-template-columns: 90px 1fr; min-height: 100vh; }\n  header { grid-area: head; background: #0B1D3A; color: #FFE58F; padding: 12px; }\n  aside  { grid-area: side; background: #FFF3C4; padding: 10px; }\n  main   { grid-area: main; padding: 10px; }\n  footer { grid-area: foot; background: #FF9B9B; padding: 10px; text-align: center; }\n  .cards { display: flex; flex-wrap: wrap; gap: 8px; }\n  .card  { flex: 1 1 120px; background: #E8EEF9; border-radius: 10px; padding: 10px; }\n</style>\n</head>\n<body>\n  <div class=\"page\">\n    <header><b>SHARX</b> Dashboard</header>\n    <aside>Menu<br>• Beranda<br>• Kelas<br>• Profil</aside>\n    <main>\n      <h3>Kelas Aktif</h3>\n      <div class=\"cards\">\n        <div class=\"card\">🎨 UI: HTML</div>\n        <div class=\"card\">⚙️ Backend: Go</div>\n        <div class=\"card\">🐍 Python</div>\n      </div>\n    </main>\n    <footer>Footer</footer>\n  </div>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Pindahkan sidebar ke sisi kanan dan tambahkan satu kartu konten lagi."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Landing Page Portofolio",
+   "level": "Proyek",
+   "summary": "Gabungkan semua materi menjadi halaman portofolio.",
+   "explanation": "Saatnya menggabungkan semua yang sudah dipelajari menjadi **landing page portofolio**:\n1. Struktur semantik: `header`, `nav`, `main`, `section`, `footer`\n2. Teks & heading yang rapi\n3. Daftar keahlian (list) dan tabel pengalaman\n4. Tombol/link ajakan (*call to action*)\n5. Sedikit CSS agar tampil menarik\n\nSetelah ini, kamu siap melanjutkan ke **CSS** dan **JavaScript** untuk membuat halaman yang lebih hidup!",
+   "code": "<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Portofolio Wijaya</title>\n<style>\n  body { margin: 0; font-family: sans-serif; color: #0B1D3A; }\n  header { background: #0B1D3A; color: white; padding: 28px 16px; text-align: center; }\n  header h1 { color: #FFE58F; margin: 0 0 6px; }\n  nav a { color: #FF9B9B; margin: 0 6px; text-decoration: none; font-weight: bold; }\n  section { padding: 16px; }\n  .skills { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }\n  .skills li { background: #FFF3C4; padding: 6px 12px; border-radius: 20px; }\n  .project { border-left: 4px solid #FF9B9B; padding: 4px 10px; margin: 10px 0; background: #F4F7FD; }\n  .cta { display: inline-block; background: #FFE58F; color: #0B1D3A; padding: 10px 18px;\n         border-radius: 10px; font-weight: bold; text-decoration: none; }\n  footer { text-align: center; padding: 12px; background: #E8EEF9; font-size: 13px; }\n</style>\n</head>\n<body>\n  <header>\n    <h1>Hai, saya Wijaya 👋</h1>\n    <p>Fullstack Developer — UI & Backend</p>\n    <nav><a href=\"#skill\">Skill</a><a href=\"#proyek\">Proyek</a><a href=\"#kontak\">Kontak</a></nav>\n  </header>\n  <main>\n    <section id=\"skill\">\n      <h2>Keahlian</h2>\n      <ul class=\"skills\">\n        <li>HTML</li><li>CSS</li><li>JavaScript</li><li>Kotlin</li><li>Python</li><li>SQL</li>\n      </ul>\n    </section>\n    <section id=\"proyek\">\n      <h2>Proyek</h2>\n      <article class=\"project\"><h3>SHARX CODE</h3><p>Aplikasi belajar coding semua bahasa.</p></article>\n      <article class=\"project\"><h3>Kasir Online</h3><p>Backend REST API + dashboard web.</p></article>\n    </section>\n    <section id=\"kontak\">\n      <h2>Kontak</h2>\n      <a class=\"cta\" href=\"#kontak\">Hubungi Saya ✉️</a>\n    </section>\n  </main>\n  <footer>© 2026 Wijaya • Dibuat dengan HTML</footer>\n</body>\n</html>",
+   "output": "",
+   "html": "",
+   "preview": "",
+   "exercise": "Personalisasi portofolio: ganti nama, tambah 1 proyek, dan tambahkan form kontak."
+  }
+ ]
+}

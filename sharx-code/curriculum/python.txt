@@ -1,0 +1,462 @@
+id: python
+name: Python
+group: BACKEND
+tag: Backend • Data Science • AI
+icon: Py
+color: #FFD966
+version: 3.13+
+runner: CONSOLE
+ext: py
+description: Bahasa paling populer untuk pemula, backend web, otomasi, data science, dan AI. Sintaks bersih dan mudah dibaca.
+library: FastAPI | Framework REST API modern & cepat | pip install fastapi uvicorn
+library: Django | Framework web lengkap (admin, ORM) | pip install django
+library: Flask | Framework web mikro | pip install flask
+library: pandas | Analisis & olah data tabel | pip install pandas
+library: NumPy | Komputasi numerik & array | pip install numpy
+library: Requests | HTTP client paling mudah | pip install requests
+
+=== lesson hello
+title: Hello Python
+level: Dasar
+summary: Program pertama dengan print().
+exercise: Cetak biodata singkat 3 baris: nama, sekolah/kampus, dan hobi.
+--- explanation
+Python dirancang agar kode **mudah dibaca seperti bahasa manusia**. Tidak perlu titik koma atau kurung kurawal — blok kode ditandai dengan **indentasi** (spasi).
+
+`print()` menampilkan teks. Komentar diawali `#`.
+--- code
+# Program pertamaku
+print("Halo, Dunia!")
+print("Belajar Python di SHARX CODE 🐍")
+print("Hasil 7 x 6 =", 7 * 6)
+print("Python", "itu", "seru", sep="-")
+
+=== lesson variabel
+title: Variabel & Tipe Data
+level: Dasar
+summary: int, float, str, bool, None, dan f-string.
+exercise: Simpan harga dan jumlah barang, lalu cetak total memakai f-string.
+--- explanation
+Variabel dibuat langsung dengan `=` — tipe ditentukan otomatis (*dynamic typing*).
+- `int` bilangan bulat, `float` desimal, `str` teks, `bool` True/False, `None` kosong
+- `type(x)` mengecek tipe; konversi dengan `int()`, `float()`, `str()`
+- **f-string** `f"Halo {nama}"` cara terbaik memformat teks
+- *Type hints* (opsional): `umur: int = 20`
+--- code
+nama = "Wijaya"
+umur: int = 20
+tinggi = 170.5
+aktif = True
+alamat = None
+
+umur += 1
+print(f"{nama} berumur {umur} tahun, tinggi {tinggi} cm")
+print(type(nama), type(umur), type(tinggi), type(aktif), type(alamat))
+print("Umur tahun depan:", umur + 1)
+print("Konversi:", int("42") + 8, str(3.5) + "!", float("2"))
+print(f"Pi kira-kira {22/7:.3f}")
+
+=== lesson operator
+title: Operator
+level: Dasar
+summary: Aritmatika, perbandingan, logika, dan keanggotaan.
+exercise: Hitung berapa jam dan menit dari 200 menit memakai // dan %.
+--- explanation
+- Aritmatika: `+ - * /` (selalu float), `//` (bagi bulat), `%` (sisa), `**` (pangkat)
+- Perbandingan: `== != > < >= <=` — bisa berantai: `0 < x < 10`
+- Logika: `and`, `or`, `not`
+- Keanggotaan: `in`, `not in`
+- Penugasan: `+=`, `-=`, `*=`
+--- code
+a, b = 17, 5
+print("a / b  =", a / b)
+print("a // b =", a // b)
+print("a % b  =", a % b)
+print("2 ** 10 =", 2 ** 10)
+
+nilai = 82
+print("Rentang 80-100:", 80 <= nilai <= 100)
+print("Lulus dan hadir:", nilai >= 75 and True)
+print("'py' in 'python':", "py" in "python")
+
+menit = 135
+print(f"{menit} menit = {menit // 60} jam {menit % 60} menit")
+
+=== lesson percabangan
+title: Percabangan
+level: Dasar
+summary: if, elif, else, dan match-case.
+exercise: Buat program penentu tarif parkir: motor 2000, mobil 5000, lainnya 10000 memakai match.
+--- explanation
+- `if` / `elif` / `else` — perhatikan titik dua `:` dan indentasi
+- *Conditional expression*: `"Lulus" if nilai >= 75 else "Remedial"`
+- `match` / `case` (Python 3.10+) — pattern matching seperti switch
+--- code
+nilai = 86
+
+if nilai >= 90:
+    predikat = "A"
+elif nilai >= 80:
+    predikat = "B"
+elif nilai >= 70:
+    predikat = "C"
+else:
+    predikat = "D"
+print(f"Nilai {nilai} → {predikat}")
+
+status = "Lulus" if nilai >= 75 else "Remedial"
+print(status)
+
+perintah = "simpan"
+match perintah:
+    case "buka":
+        print("Membuka file...")
+    case "simpan" | "save":
+        print("Menyimpan file...")
+    case _:
+        print("Perintah tidak dikenal")
+
+=== lesson perulangan
+title: Perulangan
+level: Dasar
+summary: for, range, while, break, continue.
+exercise: Cetak FizzBuzz 1-15 (kelipatan 3 = Fizz, 5 = Buzz, keduanya = FizzBuzz).
+--- explanation
+- `for x in koleksi:` mengambil setiap item
+- `range(awal, akhir, langkah)` — akhir tidak termasuk
+- `enumerate()` memberi indeks, `zip()` memasangkan dua list
+- `while kondisi:` ulang selama benar
+- `break`, `continue`, dan `else` pada loop
+--- code
+for i in range(1, 4):
+    print(f"Putaran {i}")
+
+bahasa = ["Python", "Go", "Rust"]
+for i, b in enumerate(bahasa, start=1):
+    print(i, b)
+
+nama = ["Andi", "Budi"]
+nilai = [90, 85]
+for n, v in zip(nama, nilai):
+    print(f"{n}: {v}")
+
+n = 1
+while n < 100:
+    n *= 3
+print("n =", n)
+
+for x in range(10):
+    if x % 2 == 0:
+        continue
+    if x > 7:
+        break
+    print(x, end=" ")
+print()
+
+=== lesson fungsi
+title: Fungsi
+level: Menengah
+summary: def, return, default, *args, **kwargs, lambda.
+exercise: Buat fungsi hitung_bmi(berat, tinggi) yang mengembalikan nilai BMI 1 desimal.
+--- explanation
+- `def nama(param):` membuat fungsi, `return` mengembalikan nilai
+- Parameter default `def sapa(nama="Teman")` dan argumen bernama `sapa(nama="Ani")`
+- `*args` menampung argumen posisi, `**kwargs` argumen bernama
+- `lambda x: x * 2` fungsi singkat satu baris
+- *Docstring* `"""..."""` menjelaskan fungsi
+--- code
+def luas_persegi_panjang(p: float, l: float) -> float:
+    """Menghitung luas persegi panjang."""
+    return p * l
+
+
+def sapa(nama="Teman", salam="Halo"):
+    return f"{salam}, {nama}!"
+
+
+def total(*angka):
+    return sum(angka)
+
+
+def profil(**data):
+    return ", ".join(f"{k}={v}" for k, v in data.items())
+
+
+kuadrat = lambda x: x * x
+
+print(luas_persegi_panjang(5, 3))
+print(sapa())
+print(sapa("Rina", salam="Selamat pagi"))
+print(total(1, 2, 3, 4))
+print(profil(nama="Andi", kota="Bogor"))
+print(kuadrat(12))
+print(sorted(["kiwi", "apel", "semangka"], key=len))
+
+=== lesson koleksi
+title: List, Tuple, Set & Dictionary
+level: Menengah
+summary: Struktur data utama Python dan comprehension.
+exercise: Buat dictionary stok barang lalu cetak barang yang stoknya kurang dari 5.
+--- explanation
+- `list` `[1, 2]` — urut & bisa diubah
+- `tuple` `(1, 2)` — urut & tidak bisa diubah
+- `set` `{1, 2}` — unik
+- `dict` `{"a": 1}` — kunci-nilai
+- **Comprehension**: `[x * 2 for x in data if x > 0]` — membuat koleksi dalam satu baris
+- *Slicing*: `data[1:3]`, `data[::-1]` (dibalik)
+--- code
+nilai = [80, 95, 67, 88]
+nilai.append(72)
+print("Urut:", sorted(nilai))
+print("Tertinggi:", max(nilai), "| Rata-rata:", sum(nilai) / len(nilai))
+print("Slice:", nilai[1:3], "| Dibalik:", nilai[::-1])
+
+lulus = [n for n in nilai if n >= 75]
+print("Lulus:", lulus)
+
+titik = (3, 4)
+x, y = titik
+print("Jarak:", (x**2 + y**2) ** 0.5)
+
+tag = {"python", "api", "python"}
+print("Tag unik:", len(tag))
+
+stok = {"kopi": 12, "teh": 3}
+stok["susu"] = 5
+for barang, jumlah in stok.items():
+    print(f"{barang:5} : {jumlah}")
+kuadrat = {n: n * n for n in range(1, 5)}
+print(kuadrat)
+
+=== lesson string
+title: String
+level: Menengah
+summary: Manipulasi dan format teks.
+exercise: Hitung jumlah huruf vokal dalam kalimat "belajar python itu menyenangkan".
+--- explanation
+Method string populer: `upper()`, `lower()`, `title()`, `strip()`, `split()`, `join()`, `replace()`, `find()`, `startswith()`, `count()`, `isdigit()`.
+
+String bisa di-*slice* seperti list: `teks[0:5]`, `teks[::-1]`. Format f-string: `{x:>10}` rata kanan, `{x:,}` pemisah ribuan, `{x:.2f}` 2 desimal.
+--- code
+kalimat = "  belajar python di sharx code  "
+rapi = kalimat.strip()
+print(rapi.title())
+print(rapi.upper())
+print(len(rapi), rapi.count("a"))
+print(rapi.replace("python", "Go"))
+print(rapi.split())
+print("-".join(["2026", "12", "14"]))
+print(rapi[::-1])
+print("12345".isdigit(), rapi.startswith("belajar"))
+
+harga = 1250000
+print(f"Harga: Rp{harga:,}".replace(",", "."))
+print(f"|{'kiri':<8}|{'tengah':^8}|{'kanan':>8}|")
+
+=== lesson oop
+title: Class & OOP
+level: Menengah
+summary: Class, inheritance, dan dataclass.
+exercise: Buat class Rekening dengan method setor & tarik, tolak jika saldo tidak cukup.
+--- explanation
+- `class` mendefinisikan cetak biru, `__init__` adalah constructor, `self` merujuk objek
+- **Inheritance**: `class Anak(Induk)` dan `super()`
+- **Dunder method** seperti `__str__` mengatur tampilan objek
+- `@property` membuat getter, `@dataclass` membuat class data otomatis
+--- code
+from dataclasses import dataclass
+
+
+class Hewan:
+    def __init__(self, nama):
+        self.nama = nama
+
+    def suara(self):
+        return "..."
+
+    def __str__(self):
+        return f"{self.__class__.__name__}({self.nama})"
+
+
+class Hiu(Hewan):
+    def suara(self):
+        return "blub 🦈"
+
+
+@dataclass
+class Produk:
+    nama: str
+    harga: int
+    stok: int = 0
+
+    @property
+    def tersedia(self):
+        return self.stok > 0
+
+
+h = Hiu("Sharx")
+print(h, "→", h.suara())
+p = Produk("Kopi", 15000, 3)
+print(p)
+print("Tersedia:", p.tersedia)
+print(isinstance(h, Hewan))
+
+=== lesson error
+title: Error Handling & File
+level: Lanjut
+summary: try/except/finally, raise, dan with.
+exercise: Buat fungsi baca_angka(teks) yang mengembalikan None jika teks bukan angka.
+--- explanation
+- `try:` kode berisiko, `except JenisError as e:` menangani, `else:` jika tidak error, `finally:` selalu jalan
+- `raise ValueError("pesan")` melempar error
+- Exception kustom: `class SaldoKurang(Exception): pass`
+- `with open(...) as f:` membuka file dan **otomatis menutupnya**
+--- code
+import os
+import tempfile
+
+
+class SaldoKurang(Exception):
+    pass
+
+
+def tarik(saldo, jumlah):
+    if jumlah <= 0:
+        raise ValueError("Jumlah harus positif")
+    if jumlah > saldo:
+        raise SaldoKurang(f"butuh {jumlah - saldo} lagi")
+    return saldo - jumlah
+
+
+for j in [30000, 90000, -5]:
+    try:
+        sisa = tarik(50000, j)
+    except SaldoKurang as e:
+        print("Saldo kurang:", e)
+    except ValueError as e:
+        print("Input salah:", e)
+    else:
+        print("Berhasil, sisa", sisa)
+    finally:
+        print("-- transaksi selesai --")
+
+path = os.path.join(tempfile.gettempdir(), "catatan_sharx.txt")
+with open(path, "w") as f:
+    f.write("baris 1\nbaris 2\n")
+with open(path) as f:
+    print("Isi file:", f.read().splitlines())
+os.remove(path)
+
+=== lesson lanjutan
+title: Fitur Lanjutan: Generator, Decorator & Async
+level: Lanjut
+summary: yield, decorator, dan asyncio untuk backend modern.
+exercise: Buat decorator @hitung_panggilan yang mencetak berapa kali fungsi dipanggil.
+--- explanation
+- **Generator** (`yield`) menghasilkan nilai satu per satu — hemat memori untuk data besar
+- **Decorator** `@nama` membungkus fungsi untuk menambah perilaku (logging, cache, auth). Banyak dipakai di Flask/FastAPI: `@app.get("/")`
+- **asyncio** + `async def` / `await` menjalankan banyak tugas I/O bersamaan — dasar FastAPI
+--- code
+import asyncio
+import functools
+
+
+def fibonacci(n):
+    a, b = 0, 1
+    for _ in range(n):
+        yield a
+        a, b = b, a + b
+
+
+def log(fungsi):
+    @functools.wraps(fungsi)
+    def pembungkus(*args):
+        hasil = fungsi(*args)
+        print(f"[LOG] {fungsi.__name__}{args} = {hasil}")
+        return hasil
+    return pembungkus
+
+
+@log
+def kali(a, b):
+    return a * b
+
+
+async def ambil(nama, detik):
+    await asyncio.sleep(detik)
+    return f"data {nama}"
+
+
+async def main():
+    hasil = await asyncio.gather(ambil("user", 0.2), ambil("produk", 0.1))
+    print("Async:", hasil)
+
+
+print(list(fibonacci(10)))
+kali(6, 7)
+asyncio.run(main())
+
+=== lesson proyek
+title: Proyek Akhir: Backend Sistem Perpustakaan
+level: Proyek
+summary: Dataclass, dictionary, error, dan JSON seperti REST API.
+exercise: Tambahkan fitur pencarian buku berdasarkan kata kunci judul.
+--- explanation
+Proyek akhir: **logika backend perpustakaan** yang mirip service REST API:
+1. `@dataclass` untuk model `Buku`
+2. Class `Perpustakaan` sebagai *service layer* (tambah, pinjam, kembalikan)
+3. Exception kustom untuk aturan bisnis
+4. Output JSON seperti respons API (`json.dumps`)
+
+Kode ini bisa langsung dibungkus FastAPI: `@app.post("/pinjam")` memanggil `perpus.pinjam()`.
+--- code
+import json
+from dataclasses import dataclass, asdict
+
+
+class PerpusError(Exception):
+    pass
+
+
+@dataclass
+class Buku:
+    id: int
+    judul: str
+    penulis: str
+    dipinjam_oleh: str | None = None
+
+
+class Perpustakaan:
+    def __init__(self):
+        self.buku: dict[int, Buku] = {}
+
+    def tambah(self, judul, penulis):
+        b = Buku(len(self.buku) + 1, judul, penulis)
+        self.buku[b.id] = b
+        return b
+
+    def pinjam(self, id, anggota):
+        b = self.buku.get(id)
+        if b is None:
+            raise PerpusError(f"Buku #{id} tidak ada")
+        if b.dipinjam_oleh:
+            raise PerpusError(f"'{b.judul}' sedang dipinjam {b.dipinjam_oleh}")
+        b.dipinjam_oleh = anggota
+        return {"status": 200, "pesan": f"{anggota} meminjam '{b.judul}'"}
+
+    def tersedia(self):
+        return [asdict(b) for b in self.buku.values() if not b.dipinjam_oleh]
+
+
+perpus = Perpustakaan()
+perpus.tambah("Laskar Pelangi", "Andrea Hirata")
+perpus.tambah("Bumi Manusia", "Pramoedya")
+perpus.tambah("Clean Code", "Robert C. Martin")
+
+for id, anggota in [(1, "Sari"), (1, "Doni"), (9, "Eka")]:
+    try:
+        print(perpus.pinjam(id, anggota))
+    except PerpusError as e:
+        print({"status": 400, "error": str(e)})
+
+print(json.dumps(perpus.tersedia(), indent=2, ensure_ascii=False))
