@@ -1,7 +1,13 @@
 package com.filatune.k2.ui.slicer
 
 import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.backend.slicer.FlexiContext
+import com.filatune.k2.backend.slicer.FlexiExport
+import com.filatune.k2.backend.slicer.FlexiJoint
+import com.filatune.k2.backend.slicer.FlexiLayout
 import com.filatune.k2.backend.slicer.FlexiOptions
+import com.filatune.k2.backend.slicer.FlexiPrintMode
+import com.filatune.k2.backend.slicer.SupportType
 import com.filatune.k2.backend.slicer.MeshBlocks
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshRay
@@ -219,6 +225,50 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Potong model menjadi ruas bersendi (flexi) saat slicing. */
     var flexi by mutableStateOf(FlexiOptions())
+
+    /** Pratinjau Flexi, versi parameter, dan ekspor STL/3MF. */
+    val flexiStudio = FlexiStudio(app, viewModelScope)
+
+    /** Konteks validasi Flexi dari profil aktif (lebar garis, tinggi layer, material, support). */
+    fun flexiContext(): FlexiContext {
+        val supports = support.type != SupportType.OFF
+        val v = (profile as? ProfileResult.Ready)?.values ?: return FlexiContext(supports = supports)
+        return FlexiContext(lineWidth = v.widths.outerWall, layerHeight = v.layerHeight, nozzle = v.nozzle, material = v.filament.category, supports = supports)
+    }
+
+    private fun flexiInputs(): FlexiInputs? {
+        val m = model ?: return null
+        val first = (profile as? ProfileResult.Ready)?.values?.firstLayerHeight ?: 0.2
+        val name = m.source.substringAfter("Contoh: ").substringBeforeLast('.').ifBlank { "flexi" }
+        return FlexiInputs(m.mesh, scalePercent, orientation, flexi, flexiContext(), first, name)
+    }
+
+    fun exportFlexi(uri: Uri, format: FlexiExport.Format, onDone: (String) -> Unit) {
+        val k = flexiInputs() ?: return
+        flexiStudio.export(uri, format, k, onDone)
+    }
+
+    /** Nama file ekspor yang disarankan. */
+    fun flexiFileName(format: FlexiExport.Format): String = "${flexiInputs()?.name ?: "flexi"}-flexi.${format.ext}"
+
+    /** Kupon uji celah: batang 120 mm dengan 6 sendi bercelah 0,20 → 0,45 mm. */
+    fun loadFlexiCoupon() {
+        loadSample("flexi-coupon")
+        flexi = flexi.copy(enabled = true, layout = FlexiLayout.CHAIN, joint = FlexiJoint.PIN, segments = 7, calibration = true, printMode = FlexiPrintMode.IN_PLACE).normalized()
+    }
+
+    /** Muat model contoh yang cocok untuk kategori preset (bola, panel, atau batang). */
+    fun loadFlexiSample(layout: FlexiLayout) {
+        val keep = flexi
+        loadSample(
+            when (layout) {
+                FlexiLayout.BANDS, FlexiLayout.RINGS, FlexiLayout.SPIRAL -> "flexi-sphere"
+                FlexiLayout.GRID, FlexiLayout.RADIAL -> "flexi-panel"
+                FlexiLayout.CHAIN -> "flexi"
+            },
+        )
+        flexi = keep.copy(enabled = true)
+    }
 
     /** Edit model yang sedang berjalan di latar (Auto Z0, gabung, cat); null = tidak ada. */
     var editing by mutableStateOf<String?>(null)
@@ -1268,6 +1318,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         /** Folder impor proses ini (semua view model di proses yang sama memakainya bersama). */
         private val IMPORT_DIR = "p${System.currentTimeMillis()}"
         private val importCounter = java.util.concurrent.atomic.AtomicInteger()
+    }
+
+    init {
+        // Paling akhir: semua state yang dibaca pratinjau Flexi (model, profil, support) sudah terinisialisasi.
+        flexiStudio.watch { flexiInputs() }
     }
 }
 

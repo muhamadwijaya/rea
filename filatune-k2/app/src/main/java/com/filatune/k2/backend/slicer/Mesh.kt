@@ -107,6 +107,9 @@ object SampleModels {
         Sample("bridge", "Uji jembatan & overhang", "Dua pilar dengan jembatan 40 mm") { bridge() },
         Sample("two-color", "Kubus 2 warna", "Coba cetak multi-warna CFS: bawah putih, atas merah") { twoColorCube() },
         Sample("flexi", "Ular flexi 100 mm", "Coba Flexi di Opsi slicing: lempeng dipotong jadi ruas bersendi") { flexiSnake() },
+        Sample("flexi-sphere", "Bola flexi Ø50 mm", "Untuk preset kategori Bola: pita putar, cincin, spiral") { flexiSphere() },
+        Sample("flexi-panel", "Panel flexi 80 × 80 mm", "Untuk preset Panel: kisi ubin, kelopak radial") { flexiPanel() },
+        Sample("flexi-coupon", "Kupon uji celah Flexi", "Batang 120 mm, 6 sendi dengan celah 0,20 → 0,45 mm: cetak, lalu pilih celah termulus") { flexiCoupon() },
     )
 
     fun byId(id: String) = all.firstOrNull { it.id == id }
@@ -142,6 +145,30 @@ object SampleModels {
 
     /** Lempeng panjang 100 × 18 × 6 mm untuk mencoba Flexi (ruas bersendi). */
     fun flexiSnake(): Mesh = Mesh("ular-flexi", box(0f, 0f, 0f, 100f, 18f, 6f))
+
+    /** Bola Ø50 mm (di atas plat) untuk preset bola. */
+    fun flexiSphere(r: Float = 25f, seg: Int = 72, rings: Int = 36): Mesh {
+        val out = FloatArray(seg * rings * 18)
+        var n = 0
+        fun p(i: Int, j: Int, k: Int) {
+            val th = PI * j / rings
+            val ph = 2 * PI * i / seg
+            out[n++] = (r * sin(th) * cos(ph)).toFloat()
+            out[n++] = (r * sin(th) * sin(ph)).toFloat()
+            out[n++] = (r - r * cos(th)).toFloat()
+        }
+        for (j in 0 until rings) for (i in 0 until seg) {
+            if (j > 0) { p(i, j, 0); p(i + 1, j + 1, 0); p(i + 1, j, 0) }
+            if (j < rings - 1) { p(i, j, 0); p(i, j + 1, 0); p(i + 1, j + 1, 0) }
+        }
+        return Mesh("bola-flexi", out.copyOf(n))
+    }
+
+    /** Panel 80 × 80 × 4 mm untuk preset panel. */
+    fun flexiPanel(): Mesh = Mesh("panel-flexi", box(0f, 0f, 0f, 80f, 80f, 4f))
+
+    /** Kupon kalibrasi celah: batang 120 × 18 × 6 mm (aktifkan "Uji celah" di Flexi). */
+    fun flexiCoupon(): Mesh = Mesh("kupon-celah-flexi", box(0f, 0f, 0f, 120f, 18f, 6f))
 
     fun bridge(): Mesh {
         val pillarA = box(0f, 0f, 0f, 10f, 20f, 20f)

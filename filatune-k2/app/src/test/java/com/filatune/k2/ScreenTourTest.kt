@@ -434,7 +434,7 @@ class ScreenTourTest {
             pvm.editing == null && pvm.model?.mesh?.colors == null
         }
         // Flexi: aktifkan → pilihan pola, jumlah ruas, celah & rentang tekuk dengan gambar ruas yang bergoyang.
-        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = true, pattern = com.filatune.k2.backend.slicer.FlexiPattern.CHEVRON) }
+        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = true, cut = com.filatune.k2.backend.slicer.FlexiCutShape.CHEVRON) }
         scrollTo("Rentang tekuk")
         shot("23k-slicer-flexi")
         rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = false) }

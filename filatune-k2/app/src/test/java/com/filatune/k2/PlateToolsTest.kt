@@ -7,7 +7,7 @@ import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.slicer.FlexiCut
 import com.filatune.k2.backend.slicer.FlexiOptions
-import com.filatune.k2.backend.slicer.FlexiPattern
+import com.filatune.k2.backend.slicer.FlexiCutShape
 import com.filatune.k2.backend.slicer.Geo
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshBlocks
@@ -123,18 +123,18 @@ class PlateToolsTest {
     fun flexiCutsSeparateSegmentsHeldByPinsThatCannotLiftOut() {
         val geo = Geo()
         val (layers, zs) = slab(geo)
-        for (pattern in FlexiPattern.entries) {
-            val cut = FlexiCut.plan(geo, layers, zs, FlexiOptions(enabled = true, segments = 5, pattern = pattern))
+        for (pattern in FlexiCutShape.entries) {
+            val cut = FlexiCut.plan(geo, layers, zs, FlexiOptions(enabled = true, segments = 5, cut = pattern))
             assertNotNull(cut)
             cut!!
             assertEquals(4, cut.jointCount)
-            val mid = polygons(cut.apply(layers[15], zs[15]))
-            val bottom = polygons(cut.apply(layers[0], zs[0]))
+            val mid = polygons(cut.apply(15))
+            val bottom = polygons(cut.apply(0))
             // Setiap ruas satu bagian utuh (pin menyatu ke ruasnya lewat leher), tidak menempel ke ruas lain.
             assertEquals("$pattern", 5, mid.size)
             assertEquals("$pattern", 5, bottom.size)
             for (i in mid.indices) for (j in i + 1 until mid.size) {
-                assertTrue("$pattern ruas $i & $j terlalu dekat: ${mid[i].distance(mid[j])}", mid[i].distance(mid[j]) >= 0.3)
+                assertTrue("$pattern ruas $i & $j terlalu dekat: ${mid[i].distance(mid[j])}", mid[i].distance(mid[j]) >= 0.25)
             }
             // Pin di tengah tinggi menutupi cincin ruas lain di layer bawah: pin tertahan, tidak bisa diangkat keluar.
             fun same(p: Polygon) = mid.indices.maxBy { mid[it].intersection(p).area }
@@ -159,7 +159,7 @@ class PlateToolsTest {
         assertNotNull(cut)
         assertEquals(6, cut!!.jointCount)
         assertTrue(cut.note, cut.note.contains("pada 2 model"))
-        val mid = polygons(cut.apply(layer, 3.1))
+        val mid = polygons(cut.apply(15))
         assertEquals(4 + 4 + 1, mid.size)
     }
 

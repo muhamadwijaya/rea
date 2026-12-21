@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.slicer.FlexiAxis
 import com.filatune.k2.backend.slicer.FlexiOptions
-import com.filatune.k2.backend.slicer.FlexiPattern
+import com.filatune.k2.backend.slicer.FlexiCutShape
 import com.filatune.k2.backend.slicer.PaintMode
 import com.filatune.k2.backend.slicer.PlateLayout
 import com.filatune.k2.ui.components.chipColors
@@ -282,11 +282,11 @@ fun FlexiSection(vm: SlicerViewModel) {
     if (!f.enabled) return
     Text("Pola potongan", color = TextMid, fontSize = 12.sp)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlexiPattern.entries.forEach { p ->
-            FilterChip(selected = f.pattern == p, onClick = { vm.flexi = f.copy(pattern = p) }, label = { Text(p.label) }, colors = chipColors(SharxGreen))
+        FlexiCutShape.entries.forEach { p ->
+            FilterChip(selected = f.cut == p, onClick = { vm.flexi = f.copy(cut = p) }, label = { Text(p.label) }, colors = chipColors(SharxGreen))
         }
     }
-    Text(f.pattern.note, color = TextLow, fontSize = 11.sp)
+    Text(f.cut.note, color = TextLow, fontSize = 11.sp)
     LabeledSlider("Jumlah ruas", "${f.segments}", f.segments.toFloat(), 2f..16f, steps = 13) {
         vm.flexi = f.copy(segments = it.roundToInt())
     }
@@ -334,13 +334,13 @@ private fun FlexiDiagram(f: FlexiOptions, modifier: Modifier) {
         modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Navy800)
-            .semantics { contentDescription = "Gambaran model flexi: ${f.segments} ruas, pola ${f.pattern.label}" },
+            .semantics { contentDescription = "Gambaran model flexi: ${f.segments} ruas, pola ${f.cut.label}" },
     ) {
-        val n = f.segments.coerceIn(FlexiOptions.SEGMENT_RANGE)
+        val n = f.segments.coerceIn(2, 16)
         val h = size.height * 0.36f
         val len = (size.width * 0.86f) / n
         val gap = len * 0.08f
-        val bend = if (f.pattern == FlexiPattern.CHEVRON) tan(PI / 6).toFloat() * 0.6f else 0f
+        val bend = if (f.cut == FlexiCutShape.CHEVRON) tan(PI / 6).toFloat() * 0.6f else 0f
         val amp = if (f.enabled) (f.flexAngle / 2 * PI / 180).toFloat() * 0.8f else 0f
         val body = if (f.enabled) SharxGreen else Navy600
         val joint = if (f.enabled) Amber else TextLow

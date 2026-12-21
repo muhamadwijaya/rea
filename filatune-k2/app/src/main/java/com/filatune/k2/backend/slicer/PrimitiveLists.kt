@@ -128,6 +128,13 @@ internal class LongIntMap(expected: Int = 1024) {
         return value
     }
 
+    /** Jumlah entri yang nilainya memenuhi [predicate]. */
+    fun countValues(predicate: (Int) -> Boolean): Int {
+        var n = 0
+        for (i in keys.indices) if (keys[i] != EMPTY && predicate(values[i])) n++
+        return n
+    }
+
     private fun grow() {
         val oldK = keys
         val oldV = values

@@ -12,6 +12,7 @@ import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshReader
 import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.FlexiCodec
 import com.filatune.k2.backend.slicer.FlexiOptions
 import com.filatune.k2.backend.slicer.PlateLayout
 import com.filatune.k2.backend.slicer.SliceParams
@@ -331,10 +332,7 @@ class PrintHistory(private val root: File) {
                 if (!p.plate.isDefault) put("plate", JSONObject().put("offsetX", p.plate.offsetX).put("offsetY", p.plate.offsetY).put("copies", p.plate.copies))
             }
             .apply {
-                if (p.flexi != FlexiOptions()) {
-                    put("flexi", JSONObject().put("enabled", p.flexi.enabled).put("segments", p.flexi.segments).put("pattern", p.flexi.pattern.name)
-                        .put("axis", p.flexi.axis.name).put("clearance", p.flexi.clearance).put("flexAngle", p.flexi.flexAngle))
-                }
+                if (p.flexi != FlexiOptions()) put("flexi", FlexiCodec.encode(p.flexi))
             }
 
         private fun encode(s: SupportOptions): JSONObject = JSONObject()
@@ -463,17 +461,7 @@ class PrintHistory(private val root: File) {
                         pl.optInt("copies", 1).coerceIn(1, PlateLayout.MAX_COPIES),
                     )
                 } ?: PlateLayout(),
-                flexi = j.optJSONObject("flexi")?.let { f ->
-                    val d = FlexiOptions()
-                    FlexiOptions(
-                        enabled = f.optBoolean("enabled", false),
-                        segments = f.optInt("segments", d.segments).coerceIn(FlexiOptions.SEGMENT_RANGE),
-                        pattern = f.enum("pattern", d.pattern),
-                        axis = f.enum("axis", d.axis),
-                        clearance = f.optDouble("clearance", d.clearance).takeIf { it.isFinite() }?.coerceIn(FlexiOptions.CLEARANCE_RANGE) ?: d.clearance,
-                        flexAngle = f.optDouble("flexAngle", d.flexAngle).takeIf { it.isFinite() }?.coerceIn(FlexiOptions.ANGLE_RANGE) ?: d.flexAngle,
-                    )
-                } ?: FlexiOptions(),
+                flexi = FlexiCodec.decode(j.optJSONObject("flexi")),
             )
         }
 

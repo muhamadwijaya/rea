@@ -173,23 +173,28 @@ class Slicer(
         val emptyInside = (0 until n).count { slices[it].isEmpty }
         if (emptyInside > 0) warnings += "$emptyInside layer kosong di tengah model; mesh mungkin rusak atau melayang."
 
-        // 2b. Flexi: potongan ruas + engsel print-in-place, sama di setiap layer (prisma vertikal).
+        // 2b. Flexi / artikulasi: potongan, sendi print-in-place/rakit & alur permukaan per layer.
         settings.flexi?.takeIf { it.enabled }?.let { fo ->
             if (v.spiralVase) {
                 warnings += "Flexi tidak dipakai dalam mode vas (spiral vase)."
                 return@let
             }
             val planes = DoubleArray(n) { zs[it] - hs[it] / 2 }
-            val cut = FlexiCut.plan(geo, slices.subList(0, n), planes, fo)
+            val ctx = FlexiContext(
+                lineWidth = v.widths.outerWall, layerHeight = v.layerHeight, nozzle = v.nozzle,
+                material = v.filament.category, supports = so.type != SupportType.OFF,
+            )
+            val cut = FlexiCut.plan(geo, slices.subList(0, n), planes, fo, ctx)
             if (cut == null) {
-                warnings += "Flexi: model terlalu sempit/tipis untuk dibuat ruas bersendi (perlu ±10 mm lebar & 3 mm tebal di garis potong)."
+                warnings += "Flexi: model terlalu sempit/tipis untuk ${fo.layout.label.lowercase()} (lihat validasi di panel Flexi)."
                 return@let
             }
             for (i in 0 until n) {
                 if (cancelled()) throw CancellationException()
-                slices[i] = cut.apply(slices[i], planes[i])
+                slices[i] = cut.apply(i)
             }
             warnings += cut.note
+            cut.checks.filter { it.level == FlexiCheck.Level.FAIL }.forEach { warnings += "Flexi – ${it.title}: ${it.detail}" }
         }
 
         // 3. Dinding & area isian per layer (multi-warna: per area alat).
