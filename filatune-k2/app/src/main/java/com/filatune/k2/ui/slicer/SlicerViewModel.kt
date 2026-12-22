@@ -1,5 +1,7 @@
 package com.filatune.k2.ui.slicer
 
+import com.filatune.k2.backend.slicer.SplitResult
+import com.filatune.k2.backend.slicer.SplitOptions
 import com.filatune.k2.backend.slicer.ToolPlan
 import com.filatune.k2.backend.slicer.FlexiContext
 import com.filatune.k2.backend.slicer.FlexiExport
@@ -242,6 +244,118 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pratinjau Flexi, versi parameter, dan ekspor STL/3MF. */
     val flexiStudio = FlexiStudio(app, viewModelScope)
+
+    /** Pisah per warna: bagian per filamen + sambungan puzzle, pratinjau terurai, ekspor ZIP. */
+    val splitStudio = SplitStudio(app, viewModelScope)
+
+    /** Model multi-warna asli selama mode pisah aktif (yang dimuat di slicer adalah salah satu bagiannya). */
+    class SplitOrigin(
+        val model: LoadedModel, val orientation: Orientation, val scale: Double, val plate: PlateLayout,
+        val colorSlots: List<String>, val filamentColor: String?, val plan: ToolPlan,
+    )
+
+    var splitOrigin by mutableStateOf<SplitOrigin?>(null)
+        private set
+    /** Indeks bagian yang sedang dimuat di slicer (-1 = belum ada). */
+    var splitActive by mutableIntStateOf(-1)
+        private set
+    private var splitLoaded: LoadedModel? = null
+
+    /** Mode pisah per warna (ON) atau cetak multi-warna langsung (OFF). */
+    fun setSplit(on: Boolean) {
+        splitStudio.update(splitStudio.options.copy(enabled = on))
+        syncSplit()
+    }
+
+    fun updateSplit(o: SplitOptions) = splitStudio.update(o.copy(enabled = splitStudio.options.enabled))
+
+    /** Masuk/keluar mode pisah sesuai sakelar dan model yang dimuat. */
+    private fun syncSplit() {
+        val on = splitStudio.options.enabled
+        val origin = splitOrigin
+        if (on && origin == null) {
+            val m = model ?: return
+            val plan = toolPlan() ?: return
+            if (editing != null) return
+            splitOrigin = SplitOrigin(m, orientation, scalePercent, plate, colorSlots, filamentColor, plan)
+            splitActive = -1
+        } else if (!on && origin != null) {
+            restoreSplitOrigin()
+        }
+    }
+
+    private fun splitInputs(): SplitInputs? {
+        val o = splitStudio.options
+        if (!o.enabled) return null
+        val origin = splitOrigin ?: return null
+        val v = (profile as? ProfileResult.Ready)?.values
+        return SplitInputs(
+            origin.model.mesh, origin.scale, origin.orientation, origin.plan, o,
+            v?.layerHeight ?: 0.2, v?.firstLayerHeight ?: 0.2, v?.widths?.outerWall ?: 0.42,
+        )
+    }
+
+    /** Hasil pisah baru: muat (ulang) bagian aktif ke slicer bila pengguna belum membuka model lain. */
+    private fun onSplitResult(r: SplitResult) {
+        val origin = splitOrigin ?: return
+        val cur = model
+        if (cur !== origin.model && cur !== splitLoaded) return
+        val idx = splitActive.takeIf { it in r.parts.indices } ?: 0
+        loadSplitPart(idx, keepPose = idx == splitActive)
+    }
+
+    /** Muat bagian ke-[i] sebagai model satu warna: dicetak dengan filamen warnanya, tanpa ganti filamen. */
+    fun loadSplitPart(i: Int, keepPose: Boolean = false) {
+        val origin = splitOrigin ?: return
+        val r = splitStudio.result ?: return
+        val part = r.parts.getOrNull(i) ?: return
+        viewModelScope.launch {
+            val base = origin.model.mesh.name.substringBeforeLast('.')
+            val mesh = Mesh("$base-bagian-${i + 1}", part.tris)
+            val g = try {
+                withContext(Dispatchers.Default) { Geometry.mesh(mesh) }
+            } catch (e: OutOfMemoryError) {
+                editNote = "Memori ponsel tidak cukup untuk memuat bagian ini."
+                return@launch
+            }
+            if (splitOrigin !== origin || splitStudio.result !== r) return@launch
+            val lm = LoadedModel(mesh, "Bagian ${i + 1} dari ${r.parts.size} · ${origin.model.source}", g)
+            splitLoaded = lm
+            model = lm
+            if (!keepPose) {
+                orientation = Orientation.NONE
+                scalePercent = 100.0
+                plate = PlateLayout()
+            }
+            colorSlots = emptyList()
+            selectedColor = null
+            filamentColor = origin.plan.tools.getOrNull(part.tool)?.color ?: origin.filamentColor
+            splitActive = i
+            undoStack.clear()
+            canUndo = false
+            paintMode = null
+            blockCache = null
+        }
+    }
+
+    /** Kembali ke model multi-warna asli (mode pisah dimatikan). */
+    private fun restoreSplitOrigin() {
+        val o = splitOrigin ?: return
+        val loaded = splitLoaded
+        splitOrigin = null
+        splitActive = -1
+        splitLoaded = null
+        if (model === loaded || model === o.model) {
+            model = o.model
+            orientation = o.orientation
+            scalePercent = o.scale
+            plate = o.plate
+            colorSlots = o.colorSlots
+            filamentColor = o.filamentColor
+            undoStack.clear()
+            canUndo = false
+        }
+    }
 
     /** Konteks validasi Flexi dari profil aktif (lebar garis, tinggi layer, material, support). */
     fun flexiContext(): FlexiContext {
@@ -1274,6 +1388,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Model baru dibuka: riwayat undo & mode cat dimulai dari awal. */
     private fun newModelEdits() {
+        splitOrigin = null
+        splitActive = -1
+        splitLoaded = null
         undoStack.clear()
         canUndo = false
         paintMode = null
@@ -1448,6 +1565,11 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Paling akhir: semua state yang dibaca pratinjau Flexi (model, profil, support) sudah terinisialisasi.
         flexiStudio.watch { flexiInputs() }
+        splitStudio.watch({ splitInputs() }, ::onSplitResult)
+        // Mode pisah ikut model: model multi-warna baru dibuka saat sakelar ON → langsung dipisah.
+        viewModelScope.launch {
+            snapshotFlow { Triple(splitStudio.options.enabled, model, toolPlan()) }.collect { syncSplit() }
+        }
     }
 }
 

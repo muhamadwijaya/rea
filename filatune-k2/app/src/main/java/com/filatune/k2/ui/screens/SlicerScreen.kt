@@ -640,6 +640,7 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () ->
         PaintSection(vm)
         SupportEditSection(vm)
         ColorMappingSection(vm, m)
+        com.filatune.k2.ui.slicer.SplitSection(vm)
     }
 }
 

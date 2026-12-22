@@ -155,6 +155,8 @@ class WebHolder(val site: WebSite) {
 
     /** SolidCraft: grafis ringan (kanvas 1,5×, tanpa MSAA) agar GPU tidak menahan thread render aplikasi. */
     var lightGraphics by mutableStateOf(true)
+    /** Tablet: kanvas SolidCraft tetap 2× di mode ringan agar teks tidak buram. */
+    private var largeScreen = false
         private set
 
     /**
@@ -240,6 +242,7 @@ class WebHolder(val site: WebSite) {
         if (site == WebSite.DESIGN) {
             offlineVersion = SolidcraftBundle.version(context.assets)
             lightGraphics = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LIGHT, true)
+            largeScreen = context.resources.configuration.smallestScreenWidthDp >= 600
         }
         val dir = File(context.cacheDir, "web-${site.name.lowercase()}")
         // Sisa unduhan proses sebelumnya (aplikasi ditutup saat mengunduh).
@@ -406,7 +409,7 @@ class WebHolder(val site: WebSite) {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM, lightGraphics) else null
+                if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM, lightGraphics, largeScreen) else null
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -461,7 +464,7 @@ class WebHolder(val site: WebSite) {
                 val text = message.message()
                 if (site == WebSite.DESIGN && text.contains("SolidCraft graphics:")) {
                     com.filatune.k2.backend.diag.Diagnostics.webGraphics =
-                        text.substringAfter("SolidCraft graphics:").trim().take(80) + if (lightGraphics) " · mode ringan" else " · mode tajam"
+                        text.substringAfter("SolidCraft graphics:").trim().take(80) + (if (lightGraphics) " · mode ringan" else " · mode tajam") + if (largeScreen) " · tablet 2×" else ""
                 }
                 return false
             }

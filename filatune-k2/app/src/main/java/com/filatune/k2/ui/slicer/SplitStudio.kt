@@ -1,0 +1,244 @@
+package com.filatune.k2.ui.slicer
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import com.filatune.k2.backend.printer.FilamentColors
+import com.filatune.k2.backend.slicer.ColorSplit
+import com.filatune.k2.backend.slicer.FlexiExport
+import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.MeshColors
+import com.filatune.k2.backend.slicer.ModelColor
+import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.PlateLayout
+import com.filatune.k2.backend.slicer.SplitJoint
+import com.filatune.k2.backend.slicer.SplitOptions
+import com.filatune.k2.backend.slicer.SplitResult
+import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.ui.viewer.Geometry
+import com.filatune.k2.ui.viewer.MeshGeometry
+import com.filatune.k2.ui.viewer.ViewerController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/** Masukan pisah per warna: model multi-warna asli (sebelum bagian dimuat) dan profil aktif. */
+data class SplitInputs(
+    val mesh: Mesh,
+    val scale: Double,
+    val orientation: Orientation,
+    val plan: ToolPlan,
+    val options: SplitOptions,
+    val layerHeight: Double,
+    val firstLayer: Double,
+    val lineWidth: Double,
+)
+
+/** Pratinjau terurai satu hasil pisah: geometri GPU & batasnya. */
+class SplitPreview(val result: SplitResult, val explode: Float, val geometry: MeshGeometry, val bounds: FloatArray)
+
+/** Pisah per warna di latar: hasil bagian & sambungan, pratinjau 3D terurai, opsi tersimpan, ekspor ZIP STL. */
+class SplitStudio(private val app: Application, private val scope: CoroutineScope) {
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    var options by mutableStateOf(readOptions())
+        private set
+    var result by mutableStateOf<SplitResult?>(null)
+        private set
+    /** Warna tiap alat (ARGB) untuk hasil saat ini. */
+    var colors by mutableStateOf<List<Int>>(emptyList())
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var progress by mutableFloatStateOf(0f)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    /** 0 = terpasang, 1 = terurai penuh. */
+    var explode by mutableFloatStateOf(0.6f)
+    var preview by mutableStateOf<SplitPreview?>(null)
+        private set
+    var exporting by mutableStateOf(false)
+        private set
+    val view = ViewerController()
+
+    fun update(o: SplitOptions) {
+        options = o.normalized()
+        prefs.edit()
+            .putBoolean("on", options.enabled)
+            .putString("joint", options.joint.name)
+            .putFloat("d", options.pegDiameter.toFloat())
+            .putFloat("depth", options.pegDepth.toFloat())
+            .putFloat("gap", options.clearance.toFloat())
+            .putFloat("shell", options.shell.toFloat())
+            .apply()
+    }
+
+    private fun readOptions() = runCatching {
+        SplitOptions(
+            enabled = prefs.getBoolean("on", false),
+            joint = SplitJoint.valueOf(prefs.getString("joint", SplitJoint.PUZZLE.name)!!),
+            pegDiameter = prefs.getFloat("d", 5f).toDouble(),
+            pegDepth = prefs.getFloat("depth", 4f).toDouble(),
+            clearance = prefs.getFloat("gap", 0.15f).toDouble(),
+            shell = prefs.getFloat("shell", 2f).toDouble(),
+        ).normalized()
+    }.getOrDefault(SplitOptions())
+
+    /** Hitung ulang setiap kali model asli/opsi/profil berubah (ditunda sebentar agar slider tetap mulus). */
+    fun watch(inputs: () -> SplitInputs?, onResult: (SplitResult) -> Unit) {
+        scope.launch {
+            snapshotFlow(inputs).distinctUntilChanged().collectLatest { k ->
+                if (k == null) {
+                    result = null
+                    preview = null
+                    busy = false
+                    error = null
+                    return@collectLatest
+                }
+                delay(DEBOUNCE_MS)
+                busy = true
+                error = null
+                progress = 0f
+                try {
+                    val r = withContext(Dispatchers.Default) {
+                        val ctx = currentCoroutineContext()
+                        val placed = PlateLayout().build(k.mesh, k.scale, k.orientation)
+                        ColorSplit.compute(placed, k.plan, k.options, k.layerHeight, k.firstLayer, k.lineWidth, { !ctx.isActive }) { progress = it }
+                    }
+                    if (r == null) {
+                        if (currentCoroutineContext().isActive) error = "Model tidak bisa dipisah per warna (bagian warna kosong atau mesh rusak)."
+                    } else {
+                        colors = k.plan.tools.map { t -> (MeshColors.parseHex(t.color) ?: 0xD9DDE1) or (0xFF shl 24) }
+                        result = r
+                        onResult(r)
+                    }
+                } catch (e: OutOfMemoryError) {
+                    error = "Memori ponsel tidak cukup untuk memisah model ini. Perkecil model atau tebal warna."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+        // Pratinjau terurai mengikuti hasil & slider urai.
+        scope.launch {
+            snapshotFlow { result to (explode * 20).toInt() }.distinctUntilChanged().collectLatest { (r, e) ->
+                if (r == null) {
+                    preview = null
+                    return@collectLatest
+                }
+                delay(if (preview?.result === r) 60L else 0L)
+                val f = e / 20f
+                val cols = colors
+                preview = try {
+                    withContext(Dispatchers.Default) { buildPreview(r, cols, f) }
+                } catch (ex: OutOfMemoryError) {
+                    null
+                }
+            }
+        }
+    }
+
+    fun exportZip(uri: Uri, name: String, onDone: (String) -> Unit) {
+        val r = result ?: return
+        if (exporting) return
+        exporting = true
+        val names = colors.map { FilamentColors.name("#%06X".format(it and 0xFFFFFF)) }
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openOutputStream(uri)?.use { raw ->
+                        ZipOutputStream(BufferedOutputStream(raw, 1 shl 16)).use { zip ->
+                            r.parts.forEachIndexed { i, p ->
+                                val label = names.getOrNull(p.tool)?.lowercase()?.replace(Regex("[^a-z0-9]+"), "-") ?: "warna"
+                                zip.putNextEntry(ZipEntry("$name-${i + 1}-$label.stl"))
+                                FlexiExport.writeStl(p.tris, "$name ${i + 1}", NoClose(zip))
+                                zip.closeEntry()
+                            }
+                        }
+                    } ?: error("tidak bisa menulis file")
+                    "${r.parts.size} bagian tersimpan sebagai STL (ZIP), sudah termasuk pasak & lubang."
+                }.getOrElse { if (it is OutOfMemoryError) "Memori tidak cukup untuk ekspor." else "Gagal ekspor: ${it.message}" }
+            }
+            exporting = false
+            onDone(msg)
+        }
+    }
+
+    private class NoClose(out: java.io.OutputStream) : java.io.FilterOutputStream(out) {
+        override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+        override fun close() = flush()
+    }
+
+    private companion object {
+        const val PREFS = "color_split"
+        const val DEBOUNCE_MS = 350L
+
+        /** Gabungkan semua bagian jadi satu mesh berwarna; tiap bagian digeser menjauh dari pusat sebesar [explode]. */
+        fun buildPreview(r: SplitResult, colors: List<Int>, explode: Float): SplitPreview {
+            val all = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+            for (p in r.parts) for (a in 0..2) {
+                all[a] = minOf(all[a], p.bounds[a])
+                all[a + 3] = maxOf(all[a + 3], p.bounds[a + 3])
+            }
+            val cx = (all[0] + all[3]) / 2; val cy = (all[1] + all[4]) / 2; val cz = (all[2] + all[5]) / 2
+            val size = max(all[3] - all[0], max(all[4] - all[1], all[5] - all[2]))
+            val total = r.parts.sumOf { it.tris.size }
+            val tris = FloatArray(total)
+            val ids = ByteArray(total / 9)
+            var at = 0
+            var stacked = 0
+            for ((k, p) in r.parts.withIndex()) {
+                var dx = (p.bounds[0] + p.bounds[3]) / 2 - cx
+                var dy = (p.bounds[1] + p.bounds[4]) / 2 - cy
+                var dz = (p.bounds[2] + p.bounds[5]) / 2 - cz
+                val len = sqrt(dx * dx + dy * dy + dz * dz)
+                if (len < size * 0.05f) {
+                    // Bagian sepusat (mis. kulit warna di sekeliling inti): naikkan bertingkat.
+                    dx = 0f; dy = 0f; dz = if (k == 0) 0f else (++stacked).toFloat()
+                } else {
+                    dx /= len; dy /= len; dz /= len
+                }
+                val d = explode * size * 0.45f
+                val ox = dx * d; val oy = dy * d; val oz = dz * d
+                var i = 0
+                while (i < p.tris.size) {
+                    tris[at + i] = p.tris[i] + ox
+                    tris[at + i + 1] = p.tris[i + 1] + oy
+                    tris[at + i + 2] = p.tris[i + 2] + oz
+                    i += 3
+                }
+                ids.fill(k.toByte(), at / 9, (at + p.tris.size) / 9)
+                at += p.tris.size
+            }
+            val palette = r.parts.mapIndexed { k, p -> ModelColor(colors.getOrElse(p.tool) { 0xFFD9DDE1.toInt() }, "Bagian ${k + 1}") }
+                .let { if (it.size < 2) it + ModelColor(0xFF808080.toInt(), "-") else it }
+            val mesh = Mesh("pisah-warna", tris, MeshColors(ids, palette))
+            val b = ColorSplit.boundsOf(tris)
+            // Plat ikut terlihat: bagian yang terurai di bawah plat tetap di atas z = 0.
+            if (b[2] < 0f) {
+                val lift = -b[2]
+                var i = 2
+                while (i < tris.size) { tris[i] += lift; i += 3 }
+                b[2] += lift; b[5] += lift
+            }
+            return SplitPreview(r, explode, Geometry.mesh(mesh), b)
+        }
+    }
+}

@@ -1,5 +1,8 @@
 package com.filatune.k2
 
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollToIndex
 import android.graphics.Bitmap
@@ -206,5 +209,39 @@ class LandscapeTourTest {
         rule.runOnUiThread { vm.chooseCameraLayout(2) }
         rule.waitForIdle()
         shot("48b-landscape-printer-2kamera")
+    }
+
+    @Test
+    fun colorSplitPuzzlePreview() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Belum ada model")
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Kubus 2 warna"))
+        rule.onNodeWithText("Kubus 2 warna").performClick()
+        waitFor("kubus-2-warna")
+        val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.slicer.SlicerViewModel::class.java]
+        rule.runOnUiThread {
+            if (vm.toolPlan() == null) vm.setMultiColor(true)
+            vm.setSplit(true)
+        }
+        // ON: model dipisah otomatis, bagian 1 dimuat ke slicer sebagai cetakan satu warna.
+        rule.waitUntil(120_000) { pump(); vm.splitActive == 0 && vm.splitStudio.preview != null }
+        val r = vm.splitStudio.result!!
+        assertEquals(2, r.parts.size)
+        // Bidang 20 × 20 mm: dua pasak agar bagian tidak bisa berputar.
+        assertEquals(2, r.joints.size)
+        assertTrue(vm.model!!.source.startsWith("Bagian 1"))
+        assertTrue(vm.model!!.mesh.colors == null && vm.colorSlots.isEmpty())
+        rule.onNodeWithTag("list").performScrollToNode(hasTestTag("split-preview"))
+        waitViewers()
+        shot("49-split-warna")
+        rule.onNodeWithTag("split-part-1").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(30_000) { pump(); vm.splitActive == 1 }
+        assertTrue(vm.model!!.source.startsWith("Bagian 2"))
+        // OFF: kembali ke model multi-warna asli.
+        rule.runOnUiThread { vm.setSplit(false) }
+        rule.waitUntil(30_000) { pump(); vm.model?.mesh?.colors != null }
+        assertEquals(null, vm.splitOrigin)
+        assertTrue(vm.toolPlan() != null)
     }
 }

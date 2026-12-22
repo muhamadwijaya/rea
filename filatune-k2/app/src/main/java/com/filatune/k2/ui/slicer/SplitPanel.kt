@@ -1,0 +1,305 @@
+package com.filatune.k2.ui.slicer
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.filatune.k2.backend.printer.FilamentColors
+import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.SplitJoint
+import com.filatune.k2.backend.slicer.SplitOptions
+import com.filatune.k2.backend.slicer.SplitResult
+import com.filatune.k2.ui.theme.Amber
+import com.filatune.k2.ui.theme.Navy700
+import com.filatune.k2.ui.theme.Navy900
+import com.filatune.k2.ui.theme.SharxGreen
+import com.filatune.k2.ui.theme.TextHigh
+import com.filatune.k2.ui.theme.TextLow
+import com.filatune.k2.ui.theme.TextMid
+import com.filatune.k2.ui.viewer.MeshPlacement
+import com.filatune.k2.ui.viewer.Viewer3D
+import com.filatune.k2.ui.viewer.ViewerFrame
+import java.util.Locale
+
+
+private fun mm(v: Double, digits: Int = 2) = String.format(Locale.ROOT, "%.${digits}f", v).replace('.', ',')
+
+/**
+ * Pisah per warna (ON/OFF). ON: setiap filamen jadi bagian sendiri yang dicetak satu warna (tanpa ganti filamen &
+ * tanpa purge), dengan pasak/kunci puzzle presisi untuk dirakit lalu dilem. OFF: cetak multi-warna langsung.
+ */
+@Composable
+fun SplitSection(vm: SlicerViewModel) {
+    val studio = vm.splitStudio
+    val o = studio.options
+    val origin = vm.splitOrigin
+    // Muncul untuk model multi-warna yang dipetakan ke ≥ 2 filamen, atau selama bagiannya sedang dimuat.
+    if (origin == null && vm.toolPlan() == null) return
+    Spacer(Modifier.height(8.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Navy900).padding(10.dp).testTag("color-split"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pisah per warna (puzzle)", color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(
+                    if (o.enabled) "ON · setiap warna dicetak sendiri dengan satu filamen: tanpa ganti filamen dan tanpa sisa purge. Bagian dirakit lagi dengan lem."
+                    else "OFF · model dicetak multi-warna langsung (printer ganti filamen di tiap layer, ada sisa purge).",
+                    color = TextMid,
+                    fontSize = 12.sp,
+                )
+            }
+            Switch(
+                checked = o.enabled,
+                onCheckedChange = vm::setSplit,
+                modifier = Modifier.semantics { contentDescription = "Pisah per warna" },
+                colors = SwitchDefaults.colors(checkedThumbColor = SharxGreen, checkedTrackColor = SharxGreen.copy(alpha = 0.4f)),
+            )
+        }
+        if (!o.enabled) return@Column
+        if (studio.busy) {
+            Spacer(Modifier.height(6.dp))
+            Text("Memisah warna & membuat sambungan… ${(studio.progress * 100).toInt()}%", color = TextHigh, fontSize = 12.sp)
+            LinearProgressIndicator(progress = { studio.progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), color = SharxGreen, trackColor = Navy700)
+        }
+        studio.error?.let { Text(it, color = Amber, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+        val r = studio.result
+        if (r != null) {
+            SplitPreviewView(studio)
+            PartsList(vm, r, studio.colors)
+            PairNotes(r, studio.colors)
+        }
+        SplitOptionsEditor(o, onChange = vm::updateSplit)
+        if (r != null) ExportRow(vm)
+    }
+}
+
+@Composable
+private fun SplitPreviewView(studio: SplitStudio) {
+    val p = studio.preview ?: return
+    val view = studio.view
+    LaunchedEffect(p.result) {
+        val b = p.bounds
+        view.frame(p.result, b[0], b[1], b[2], b[3], b[4], b[5])
+    }
+    LaunchedEffect(p.bounds[5]) {
+        val b = p.bounds
+        view.frame(p.result, b[0], b[1], b[2], b[3], b[4], b[5])
+    }
+    // Geometri viewer berpusat di titik asal (alas di z = 0): letakkan di pusat bagian-bagian di plat.
+    val place = remember(p) {
+        MeshPlacement.of(null, null, Orientation.NONE, 1.0, ((p.bounds[0] + p.bounds[3]) / 2).toDouble(), ((p.bounds[1] + p.bounds[4]) / 2).toDouble())
+    }
+    Spacer(Modifier.height(8.dp))
+    Viewer3D(
+        view,
+        { ViewerFrame(camera = view.camera, mesh = p.geometry, placement = place, meshColors = true, showOverhang = false, interacting = view.interacting) },
+        Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp)).testTag("split-preview"),
+        description = "Pratinjau 3D bagian per warna terurai, lengkap dengan pasak dan lubang, bisa diputar 360 derajat",
+    )
+    SliderRow(
+        label = "Urai bagian",
+        value = studio.explode.toDouble(),
+        range = 0.0..1.0,
+        step = 0.05,
+        text = if (studio.explode < 0.03f) "Terpasang" else "${(studio.explode * 100).toInt()}%",
+    ) { studio.explode = it.toFloat() }
+}
+
+@Composable
+private fun PartsList(vm: SlicerViewModel, r: SplitResult, colors: List<Int>) {
+    val plan = vm.splitOrigin?.plan
+    Text(
+        "${r.parts.size} bagian · ketuk bagian untuk memuatnya di slicer, lalu Slice & cetak satu per satu.",
+        color = TextMid,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+    )
+    r.parts.forEachIndexed { i, p ->
+        val active = vm.splitActive == i
+        val argb = colors.getOrElse(p.tool) { 0xFFD9DDE1.toInt() }
+        val name = FilamentColors.name("#%06X".format(argb and 0xFFFFFF))
+        val slot = plan?.tools?.getOrNull(p.tool)?.slot
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (active) SharxGreen.copy(alpha = 0.14f) else Color.Transparent)
+                .border(1.dp, if (active) SharxGreen else Navy700, RoundedCornerShape(8.dp))
+                .clickable { vm.loadSplitPart(i) }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("split-part-$i"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(Color(argb)).border(1.dp, TextLow, CircleShape))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Bagian ${i + 1} · $name", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                val joints = buildList {
+                    if (p.pegs > 0) add("${p.pegs} pasak")
+                    if (p.sockets > 0) add("${p.sockets} lubang")
+                }.ifEmpty { listOf("rata") }.joinToString(" · ")
+                val size = "${mm((p.bounds[3] - p.bounds[0]).toDouble(), 0)}×${mm((p.bounds[4] - p.bounds[1]).toDouble(), 0)}×${mm((p.bounds[5] - p.bounds[2]).toDouble(), 0)} mm"
+                Text(
+                    listOfNotNull(slot?.let { "Slot $it" }, "${mm(p.volume / 1000, 1)} cm³", size, joints).joinToString(" · "),
+                    color = TextLow,
+                    fontSize = 11.sp,
+                )
+            }
+            Text(
+                if (active) "Di slicer" else "Muat",
+                color = if (active) SharxGreen else TextMid,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PairNotes(r: SplitResult, colors: List<Int>) {
+    fun name(tool: Int) = FilamentColors.name("#%06X".format(colors.getOrElse(tool) { 0xD9DDE1 } and 0xFFFFFF))
+    val lines = r.pairs.map { p ->
+        val what = when {
+            p.pegs > 0 -> "${p.pegs} pasak tegak (rakit dari atas)"
+            p.keys > 0 -> "${p.keys} kunci samping wajik (rakit dari samping)"
+            else -> "bidang terlalu tipis/sempit untuk pasak, cukup dilem rata"
+        }
+        "${name(p.a)} – ${name(p.b)}: $what"
+    }
+    lines.forEach { Text("• $it", color = TextMid, fontSize = 11.sp) }
+    if (r.fallbackLayers > 0) {
+        Text("${r.fallbackLayers} layer memakai satu warna karena batas warnanya terlalu rumit.", color = Amber, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit) {
+    Spacer(Modifier.height(8.dp))
+    Text("Sambungan", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SplitJoint.entries.forEach { j ->
+            FilterChip(
+                selected = o.joint == j,
+                onClick = { onChange(o.copy(joint = j)) },
+                label = { Text(j.label, fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh),
+            )
+        }
+    }
+    Text(o.joint.detail, color = TextLow, fontSize = 11.sp)
+    if (o.joint == SplitJoint.PUZZLE) {
+        JointDiagram(o)
+        SliderRow("Diameter pasak", o.pegDiameter, SplitOptions.MIN_PEG..SplitOptions.MAX_PEG, 0.5, "${mm(o.pegDiameter, 1)} mm") {
+            onChange(o.copy(pegDiameter = it))
+        }
+        SliderRow("Panjang pasak", o.pegDepth, SplitOptions.MIN_DEPTH..SplitOptions.MAX_DEPTH, 0.5, "${mm(o.pegDepth, 1)} mm") {
+            onChange(o.copy(pegDepth = it))
+        }
+        SliderRow(
+            "Celah per sisi (toleransi)", o.clearance, 0.0..SplitOptions.MAX_CLEARANCE, 0.05, "${mm(o.clearance)} mm",
+            note = null,
+        ) { onChange(o.copy(clearance = it)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Ketat" to 0.10, "Standar" to 0.15, "Longgar" to 0.25).forEach { (label, v) ->
+                FilterChip(
+                    selected = kotlin.math.abs(o.clearance - v) < 0.001,
+                    onClick = { onChange(o.copy(clearance = v)) },
+                    label = { Text("$label ${mm(v)}", fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextMid),
+                )
+            }
+        }
+        Text("PLA biasanya pas di 0,10–0,15 mm; PETG/TPU lebih aman 0,20–0,25 mm.", color = TextLow, fontSize = 11.sp)
+    }
+    SliderRow("Tebal bagian warna", o.shell, SplitOptions.MIN_SHELL..SplitOptions.MAX_SHELL, 0.5, "${mm(o.shell, 1)} mm") {
+        onChange(o.copy(shell = it))
+    }
+    Text("Warna yang dilukis di permukaan dibuat setebal ini agar bagiannya cukup kuat untuk dicetak dan dilem.", color = TextLow, fontSize = 11.sp)
+}
+
+/** Penampang pasak di lubang: diameter, panjang, celah, dan chamfer ujung berubah mengikuti slider. */
+@Composable
+private fun JointDiagram(o: SplitOptions) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(width = 120.dp, height = 96.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0B1424))) {
+            val scale = size.height / 16f
+            val cx = size.width / 2
+            val base = size.height * 0.78f
+            val r = (o.pegDiameter / 2).toFloat() * scale
+            val gap = (o.clearance.toFloat() * scale * 4).coerceAtLeast(1.5f)
+            val depth = o.pegDepth.toFloat() * scale
+            val upper = Color(0xFF5B8DEF)
+            val lower = Color(0xFFE0A33A)
+            // Bagian atas (berlubang).
+            drawRect(upper.copy(alpha = 0.55f), Offset(0f, 0f), Size(size.width, base))
+            drawRect(Color(0xFF0B1424), Offset(cx - r - gap, base - depth - gap * 1.5f), Size(2 * (r + gap), depth + gap * 1.5f))
+            // Bagian bawah + pasak.
+            drawRect(lower.copy(alpha = 0.75f), Offset(0f, base), Size(size.width, size.height - base))
+            drawRect(lower, Offset(cx - r, base - depth + 3f), Size(2 * r, depth - 3f))
+            drawRect(lower, Offset(cx - r + 3f, base - depth), Size(2 * r - 6f, 3f))
+            drawLine(Color.White.copy(alpha = 0.7f), Offset(0f, base), Offset(size.width, base), 1f)
+            drawRect(Color.White.copy(alpha = 0.25f), Offset(cx - r - gap, base - depth - gap * 1.5f), Size(2 * (r + gap), depth + gap * 1.5f), style = Stroke(1f))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text("Pasak Ø${mm(o.pegDiameter, 1)} × ${mm(o.pegDepth, 1)} mm", color = TextHigh, fontSize = 12.sp)
+            Text("Lubang Ø${mm(o.pegDiameter + 2 * o.clearance)} mm (celah ${mm(o.clearance)} mm per sisi)", color = TextMid, fontSize = 11.sp)
+            Text("Ujung pasak di-chamfer agar mudah masuk; lubang 1 layer lebih dalam agar bidang lem rapat.", color = TextLow, fontSize = 11.sp)
+            Text("Bidang tegak memakai kunci wajik 45° (tanpa support).", color = TextLow, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun ExportRow(vm: SlicerViewModel) {
+    val studio = vm.splitStudio
+    var note by remember { mutableStateOf<String?>(null) }
+    val base = vm.splitOrigin?.model?.mesh?.name?.substringBeforeLast('.')?.ifBlank { null } ?: "model"
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) studio.exportZip(uri, base) { note = it }
+    }
+    Spacer(Modifier.height(6.dp))
+    OutlinedButton(onClick = { launcher.launch("$base-pisah-warna.zip") }, enabled = !studio.exporting) {
+        Text(if (studio.exporting) "Menyimpan…" else "Ekspor semua bagian (ZIP STL)", fontSize = 13.sp)
+    }
+    note?.let { Text(it, color = TextMid, fontSize = 11.sp) }
+}

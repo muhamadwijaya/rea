@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +88,11 @@ class SolidcraftBundleTest {
         assertTrue(light.indexOf("Math.min(d.get.call(window),${SolidcraftBundle.LIGHT_PIXEL_RATIO})") in 0 until app)
         assertTrue(light.indexOf(SolidcraftBundle.WEBGL_ONLY) in 0 until app)
         assertTrue(light.indexOf(SolidcraftBundle.NO_MSAA) in 0 until app)
+        // Tablet: mode ringan tetap 2× (teks egui tidak buram), WebGPU & MSAA tetap mati.
+        val tablet = SolidcraftBundle.patchIndex(html, "window.shim=1;", light = true, largeScreen = true)
+        assertTrue(tablet.contains("Math.min(d.get.call(window),${SolidcraftBundle.MAX_PIXEL_RATIO})"))
+        assertFalse(tablet.contains("Math.min(d.get.call(window),${SolidcraftBundle.LIGHT_PIXEL_RATIO})"))
+        assertTrue(tablet.contains(SolidcraftBundle.NO_MSAA))
     }
 
     @Test
