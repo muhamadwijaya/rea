@@ -63,7 +63,7 @@ Clipper:            topik (AI) -> sumber -> transkrip -> pilih momen (AI) -> tin
 ```
 
 - **Animasi** berarti ilustrasi AI yang digerakkan (kamera, melayang, transisi), bukan karakter yang bergerak penuh. Belum ada API pembuat video AI gratis yang cukup untuk produksi harian.
-- **Clipper** memakai video Anda sendiri lebih dulu. Bila kosong, ia mengambil dari Internet Archive yang berlabel domain publik, CC BY, atau CC BY-SA. Label itu diisi pengunggahnya dan bisa keliru, jadi periksa sebelum menerbitkan. Video YouTube atau TikTok orang lain tidak didukung.
+- **Clipper** memakai video Anda sendiri lebih dulu. Bila kosong, ia mengambil dari dua koleksi Internet Archive yang dikurasi (Prelinger Archives dan FedFlix) yang berlabel domain publik, CC BY, atau CC BY-SA. Arsip umum sengaja tidak dipakai karena label lisensinya sering keliru. Video YouTube atau TikTok orang lain tidak didukung.
 - Jadwal yang terlewat karena komputer mati dikejar bila belum lewat 3 jam.
 - Tautan di deskripsi YouTube Shorts tidak bisa diklik. Taruh alamat toko di profil kanal.
 - YouTube dapat menolak monetisasi konten massal yang berulang. Beberapa video yang Anda periksa lebih aman daripada banyak video mirip.

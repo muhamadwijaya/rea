@@ -4,21 +4,24 @@ import { ambil, unduh, perintah, periksa } from './media.mjs';
 import { Galat } from './konten.mjs';
 
 const ARSIP = 'https://archive.org';
+// Label lisensi di arsip umum sering keliru (acara TV baru ditandai domain publik),
+// jadi hanya koleksi yang dikurasi lembaga: film Prelinger dan film pemerintah AS.
+const KOLEKSI = 'prelinger OR FedFlix';
 // Hanya lisensi yang mengizinkan karya turunan dan pemakaian komersial.
-const LISENSI_BEBAS = /creativecommons\.org\/(publicdomain\/|licenses\/(by|by-sa)\/)/;
+const LISENSI_BEBAS = /creativecommons\.org\/(publicdomain\/|licenses\/(publicdomain|by|by-sa)\/)/;
 
 export async function cariArsip(kataKunci, sudahDipakai) {
   const kata = kataKunci.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/).slice(0, 4);
   // Bila pencarian lengkap kosong, kata terakhir dilepas satu per satu.
   for (let n = kata.length; n > 0; n--) {
     const q = new URLSearchParams({
-      q: `mediatype:movies AND licenseurl:(*publicdomain* OR *licenses\\/by*) AND ${kata.slice(0, n).join(' AND ')}`,
-      rows: '40', output: 'json', 'sort[]': 'downloads desc',
+      q: `mediatype:movies AND collection:(${KOLEKSI}) AND licenseurl:(*publicdomain* OR *licenses\\/by\\/* OR *licenses\\/by-sa\\/*) AND ${kata.slice(0, n).join(' AND ')}`,
+      rows: '100', output: 'json', 'sort[]': 'downloads desc',
     });
     for (const f of ['identifier', 'title', 'licenseurl']) q.append('fl[]', f);
     const docs = (await (await ambil(`${ARSIP}/advancedsearch.php?${q}`)).json()).response?.docs ?? [];
     const layak = docs.filter((d) => LISENSI_BEBAS.test(d.licenseurl) && !sudahDipakai(d.identifier));
-    for (const d of layak.slice(0, 8)) {
+    for (const d of layak.slice(0, 20)) {
       const m = await (await ambil(`${ARSIP}/metadata/${encodeURIComponent(d.identifier)}`)).json();
       const detik = (x) => String(x).split(':').reduce((t, v) => t * 60 + Number(v), 0);
       const f = (m.files ?? []).find((x) => /\.mp4$/i.test(x.name) && Number(x.size) < 400e6 && detik(x.length) > 60 && detik(x.length) < 3600);

@@ -130,7 +130,7 @@ const divisi = {
 <section><h2>Catatan kerja</h2><div id="log"></div></section></div>
 <div><h2>Pengaturan</h2>${formSetelan(d.setelan)}
 <section><h2>Kanal YouTube</h2><div class="baris" id="kanal"></div></section>
-<section><h2>${tab === 'clipper' ? 'Antrean sumber' : 'Bank ide'}</h2><p class="redup">${tab === 'clipper' ? 'Dipakai lebih dulu. Bila kosong, tim mencari sendiri video berlisensi bebas di Internet Archive.' : 'Dipakai lebih dulu. Bila kosong, tim riset mencari ide sendiri.'}</p><div id="ide" style="margin:10px 0 16px"></div>${FORM_IDE[tab] ?? FORM_IDE.lain}</section></div></section></div>`;
+<section><h2>${tab === 'clipper' ? 'Antrean sumber' : 'Bank ide'}</h2><p class="redup">${tab === 'clipper' ? 'Dipakai lebih dulu. Bila kosong, tim mengambil film klasik berlisensi bebas dari Prelinger Archives dan FedFlix.' : 'Dipakai lebih dulu. Bila kosong, tim riset mencari ide sendiri.'}</p><div id="ide" style="margin:10px 0 16px"></div>${FORM_IDE[tab] ?? FORM_IDE.lain}</section></div></section></div>`;
   },
   async hidup() {
     const minta = tab, r = await api(`divisi/${tab}`);
