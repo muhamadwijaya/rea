@@ -1,5 +1,6 @@
 package com.filatune.k2
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollToIndex
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -178,10 +179,32 @@ class LandscapeTourTest {
         rule.waitForIdle()
         tab("Printer")
         rule.waitForIdle()
-        shot("48-landscape-printer")
+        shot("48a-landscape-printer-kosong")
         tab("Panduan")
         shot("49-landscape-panduan")
         tab("Akun")
         shot("50-landscape-akun")
+    }
+
+    @Test
+    fun printerDesktopFrame() {
+        waitFor("FilaTune K2")
+        val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.printer.PrinterViewModel::class.java]
+        rule.runOnUiThread {
+            vm.savePrinter(null, "K2 Pro", "127.0.0.1:1", null, com.filatune.k2.ui.printer.PhotoChange.Keep)
+            vm.printers.forEach { it.disconnect() }
+        }
+        rule.waitUntil(30_000) { pump(); vm.printers.isNotEmpty() && vm.printers.none { it.connecting } }
+        rule.onAllNodesWithText("Printer")[0].performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        // Kiri satu bingkai tanpa gulir: live print + kamera terlihat bersamaan, tidak ada daftar gulir di kiri.
+        rule.onNodeWithTag("printer-stage").assertExists()
+        rule.onNodeWithTag("live-print").assertIsDisplayed()
+        rule.onNodeWithTag("camera-grid").assertIsDisplayed()
+        shot("48-landscape-printer")
+        rule.runOnUiThread { vm.chooseCameraLayout(2) }
+        rule.waitForIdle()
+        shot("48b-landscape-printer-2kamera")
     }
 }

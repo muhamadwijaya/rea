@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.components
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -121,6 +122,19 @@ fun Panel(modifier: Modifier = Modifier, accent: Color? = null, content: @Compos
         border = BorderStroke(1.dp, accent?.copy(alpha = 0.55f) ?: Navy700),
     ) {
         Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+/** [Panel] untuk tata letak desktop: mengisi tinggi yang diberikan (mis. `weight`), isi memakai `weight` sendiri. */
+@Composable
+fun FillPanel(modifier: Modifier = Modifier, accent: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Navy850,
+        border = BorderStroke(1.dp, accent?.copy(alpha = 0.55f) ?: Navy700),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), content = content)
     }
 }
 

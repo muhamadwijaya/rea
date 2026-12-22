@@ -224,10 +224,12 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
     val navRail: @Composable () -> Unit = {
         Surface(color = Navy900) {
             androidx.compose.foundation.layout.Column(
-                Modifier.fillMaxHeight().width(76.dp)
+                // Inset (kamera/poni di sisi kiri saat miring) ditambahkan di luar lebar rel agar label tidak terpotong.
+                Modifier.fillMaxHeight()
                     .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
                         androidx.compose.foundation.layout.WindowInsetsSides.Start + androidx.compose.foundation.layout.WindowInsetsSides.Vertical,
                     ))
+                    .width(80.dp)
                     .verticalScroll(rememberScrollState()).selectableGroup(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -243,7 +245,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                                 TabIcon.Avatar -> AccountAvatar(22.dp)
                             }
                         },
-                        label = { Text(tab.label, fontSize = 9.sp, maxLines = 1, softWrap = false) },
+                        label = { Text(tab.label, fontSize = 9.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
                             selectedIconColor = SharxGreen,
                             selectedTextColor = SharxGreen,

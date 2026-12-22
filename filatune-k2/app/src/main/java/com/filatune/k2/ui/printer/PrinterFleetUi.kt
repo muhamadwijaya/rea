@@ -1,5 +1,7 @@
 package com.filatune.k2.ui.printer
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.filatune.k2.ui.components.FillPanel
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -424,7 +426,11 @@ private fun UriPhoto(p: PhotoChange.New, modifier: Modifier) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CameraGridPanel(vm: PrinterViewModel) {
+fun CameraGridPanel(vm: PrinterViewModel, modifier: Modifier = Modifier, fill: Boolean = false) {
+    if (fill) {
+        CameraGridFill(vm, modifier)
+        return
+    }
     var settings by remember { mutableStateOf(false) }
     Panel(Modifier.testTag("camera-grid"), accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -493,6 +499,99 @@ fun CameraGridPanel(vm: PrinterViewModel) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** Kamera versi desktop: kotak kamera 16:9 mengisi sisa tinggi panel; pengaturan kamera ada di kolom kanan. */
+@Composable
+private fun CameraGridFill(vm: PrinterViewModel, modifier: Modifier) {
+    FillPanel(modifier.testTag("camera-grid"), accent = SharxGreen) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(VideoCamIcon, contentDescription = null, tint = SharxGreen, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Kamera printer", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
+            if (vm.printers.isNotEmpty()) {
+                val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
+                (1..PrinterStore.MAX_CAMERAS).forEach { n ->
+                    FilterChip(
+                        selected = vm.cameraLayout == n,
+                        onClick = { vm.chooseCameraLayout(n) },
+                        label = { Text("$n", fontSize = 12.sp) },
+                        colors = colors,
+                        modifier = Modifier.padding(start = 4.dp).height(30.dp).semantics { contentDescription = "Tampilan $n kamera" },
+                    )
+                }
+            }
+        }
+        if (vm.printers.isEmpty()) {
+            Text("Tambahkan printer di daftar printer untuk melihat kameranya.", color = TextMid, fontSize = 12.sp)
+            return@FillPanel
+        }
+        Spacer(Modifier.height(4.dp))
+        val n = vm.cameraLayout
+        val tile: @Composable (Int, Modifier) -> Unit = { i, m -> CameraTile(vm, i, m, compact = n > 1) }
+        val grid = Modifier.fillMaxWidth().weight(1f)
+        when (n) {
+            1 -> tile(0, grid)
+            2, 3 -> Row(grid, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(n) { tile(it, Modifier.weight(1f).fillMaxHeight()) }
+            }
+            else -> Column(grid, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (r in 0..1) Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    tile(2 * r, Modifier.weight(1f).fillMaxHeight())
+                    tile(2 * r + 1, Modifier.weight(1f).fillMaxHeight())
+                }
+            }
+        }
+    }
+}
+
+/** Satu kotak kamera desktop: video 16:9 sebesar mungkin di ruangnya, pemilih printer melayang di sudut. */
+@Composable
+private fun CameraTile(vm: PrinterViewModel, index: Int, modifier: Modifier, compact: Boolean) {
+    val s = vm.session(vm.cameraSlots.getOrNull(index))
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (s == null) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Navy950), contentAlignment = Alignment.Center) {
+                Text("Kotak kosong", color = TextLow, fontSize = 12.sp)
+            }
+        } else {
+            key(s.id) {
+                CameraView(s.camera, s.link?.host ?: s.host, Modifier.testTag("camera-slot-$index"), title = s.name, compact = compact)
+            }
+        }
+        Box(Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(8.dp)).background(Navy950.copy(alpha = 0.7f))) {
+            TextButton(onClick = { menu = true }, contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.height(30.dp)) {
+                Text("${index + 1} · ${s?.name ?: "Pilih printer"} ▾", color = if (s != null) TextHigh else TextLow, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                vm.printers.forEach { p ->
+                    DropdownMenuItem(text = { Text(p.name) }, onClick = { menu = false; vm.setCameraSlot(index, p.id) })
+                }
+                DropdownMenuItem(text = { Text("Kosongkan", color = TextMid) }, onClick = { menu = false; vm.setCameraSlot(index, null) })
+            }
+        }
+        if (s != null) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { CameraStatePill(s.camera) }
+    }
+}
+
+/** Pengaturan kamera printer aktif (kolom kanan tata letak desktop). */
+@Composable
+fun CameraSettingsPanel(vm: PrinterViewModel) {
+    val active = vm.active ?: return
+    Panel(Modifier.testTag("camera-settings")) {
+        Text("Pengaturan kamera · ${active.name}", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(6.dp))
+        key(active.id) {
+            val status by active.status.collectAsState()
+            CameraControls(
+                cam = active.camera,
+                host = active.link?.host ?: active.host,
+                light = status.light.takeIf { status.connected },
+                onLight = { active.setLight(it) },
+            )
         }
     }
 }

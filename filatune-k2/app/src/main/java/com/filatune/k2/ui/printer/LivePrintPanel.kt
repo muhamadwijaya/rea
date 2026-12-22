@@ -1,5 +1,9 @@
 package com.filatune.k2.ui.printer
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
+import com.filatune.k2.ui.components.FillPanel
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -56,16 +60,19 @@ import androidx.compose.ui.text.style.TextOverflow
  * bergerak mengikuti posisi nozzle printer. Digambar terus-menerus mengikuti refresh rate layar.
  */
 @Composable
-fun LivePrintPanel(fleet: PrinterViewModel) {
+fun LivePrintPanel(fleet: PrinterViewModel, modifier: Modifier = Modifier, fill: Boolean = false) {
     val session = fleet.liveSession
     if (session == null) {
-        Panel(Modifier.testTag("live-print")) {
+        val body: @Composable ColumnScope.() -> Unit = {
             Text("Live print 3D", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-            Text("Tambahkan printer di daftar di atas. Saat printer mencetak, jalurnya tampil di sini secara realtime.", color = TextMid, fontSize = 12.sp)
+            Text("Tambahkan printer di daftar printer. Saat printer mencetak, jalurnya tampil di sini secara realtime.", color = TextMid, fontSize = 12.sp)
         }
+        if (fill) FillPanel(modifier.testTag("live-print"), content = body) else Panel(modifier.testTag("live-print"), content = body)
         return
     }
-    LivePrintPanel(session) { if (fleet.printers.size > 1) LiveSelector(fleet) }
+    LivePrintPanel(session.name, session.live, session.status, remote = false, modifier = modifier, fill = fill) {
+        if (fleet.printers.size > 1) LiveSelector(fleet)
+    }
 }
 
 /** Pilih printer yang ditampilkan live (satu tampilan); printer yang sedang mencetak ditandai. */
@@ -105,6 +112,9 @@ fun LivePrintPanel(
     live: LivePrintController,
     statusFlow: kotlinx.coroutines.flow.StateFlow<com.filatune.k2.backend.printer.PrinterStatus>,
     remote: Boolean,
+    modifier: Modifier = Modifier,
+    /** Tata letak desktop: mengisi tinggi [modifier] tanpa gulir (viewer memakai sisa ruang). */
+    fill: Boolean = false,
     selector: @Composable () -> Unit = {},
 ) {
     val status by statusFlow.collectAsState()
@@ -114,7 +124,11 @@ fun LivePrintPanel(
     }
     val pick = { picker.launch(arrayOf("*/*")) }
     val printing = status.state == PrintState.PRINTING
-    Panel(Modifier.testTag("live-print"), accent = if (printing) SharxGreen else null) {
+    if (fill) {
+        LiveFillPanel(name, live, status, remote, modifier, pick, selector)
+        return
+    }
+    Panel(modifier.testTag("live-print"), accent = if (printing) SharxGreen else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (remote) "Live dari akun · $name" else "Live print 3D · $name", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             when (status.state) {
@@ -176,8 +190,95 @@ fun LivePrintPanel(
     }
 }
 
+/** Live print versi desktop: judul + tombol ringkas di satu baris, viewer mengisi sisa tinggi panel. */
 @Composable
-private fun LiveViewer(live: LivePrintController, scene: LiveScene, printing: Boolean) {
+private fun LiveFillPanel(
+    name: String,
+    live: LivePrintController,
+    status: com.filatune.k2.backend.printer.PrinterStatus,
+    remote: Boolean,
+    modifier: Modifier,
+    pick: () -> Unit,
+    selector: @Composable () -> Unit,
+) {
+    val printing = status.state == PrintState.PRINTING
+    FillPanel(modifier.testTag("live-print"), accent = if (printing) SharxGreen else null) {
+        val src = live.source
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (remote) "Live dari akun · $name" else "Live print 3D · $name", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when (status.state) {
+                PrintState.PRINTING -> Pill("● LIVE", SharxGreen, filled = true)
+                PrintState.PAUSED -> Pill("Dijeda", Amber)
+                PrintState.FINISHED -> Pill("Selesai", SharxGreen)
+                else -> Unit
+            }
+            if (src is LiveSource.Ready) {
+                MiniToggle("Sisa model", live.ghost) { live.ghost = it }
+                MiniToggle("Ikuti layer", live.followLayer) { live.followLayer = it }
+                TextButton(onClick = pick, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Ganti file", fontSize = 12.sp) }
+            }
+        }
+        selector()
+        when (src) {
+            LiveSource.Idle -> FillCenter {
+                Notice(
+                    if (remote) "Printer ini sedang tidak mencetak."
+                    else if (!status.connected) "Sambungkan printer di kolom kanan. Saat printer mencetak, jalurnya tampil di sini."
+                    else "Belum ada cetakan berjalan. Kirim G-code dari tab Slicer, atau muat file G-code untuk dipantau.",
+                )
+                OutlinedButton(onClick = pick) { Text("Muat file G-code…") }
+            }
+            is LiveSource.Loading -> FillCenter {
+                Text("${src.stage} ${(src.progress * 100).toInt()}%", color = TextHigh, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(progress = { src.progress }, modifier = Modifier.fillMaxWidth(), color = SharxGreen, trackColor = Navy900)
+                Text(src.name, color = TextLow, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            is LiveSource.Missing -> FillCenter {
+                Notice("Printer sedang mencetak ${src.name}, tetapi file itu tidak ada di HP ini. Muat file yang sama dari penyimpanan HP.", Amber)
+                Button(onClick = pick) { Text("Muat file G-code…") }
+            }
+            is LiveSource.Failed -> FillCenter {
+                Notice("${src.name}: ${src.message}", Amber)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { live.retry() }) { Text("Coba lagi") }
+                    Button(onClick = pick) { Text("Muat file…") }
+                }
+            }
+            is LiveSource.Ready -> {
+                Spacer(Modifier.height(4.dp))
+                LiveViewer(live, src.scene, printing, box = Modifier.fillMaxWidth().weight(1f), fill = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.FillCenter(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, content = content)
+    }
+}
+
+@Composable
+private fun MiniToggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    FilterChip(
+        selected = on,
+        onClick = { onChange(!on) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextMid),
+        modifier = Modifier.padding(start = 4.dp).height(28.dp),
+    )
+}
+
+@Composable
+private fun LiveViewer(
+    live: LivePrintController,
+    scene: LiveScene,
+    printing: Boolean,
+    box: Modifier = Modifier.fillMaxWidth().height(340.dp),
+    fill: Boolean = false,
+) {
     val viewer = live.viewer
     val frame = {
         // Membaca readout: status berubah (mis. selesai/jeda) → gambar ulang walau tidak beranimasi.
@@ -189,12 +290,24 @@ private fun LiveViewer(live: LivePrintController, scene: LiveScene, printing: Bo
         )
     }
     val description = "Cetak live 3D ${scene.name}: jalur tercetak dan printhead mengikuti printer, bisa diputar 360 derajat"
-    val box = Modifier.fillMaxWidth().height(340.dp)
     if (viewer.fullscreen) {
         ViewerPlaceholder(box) { viewer.fullscreen = false }
         FullscreenViewer(viewer, "Live · ${scene.name}", frame, description) { LiveControls(live, compact = true) }
     } else {
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
+    }
+    if (fill) {
+        // Desktop: satu baris status di bawah viewer (sakelar ada di baris judul).
+        live.readout?.let { r ->
+            val parts = buildList {
+                if (r.layer != null) add("Layer ${r.layer}${r.totalLayers?.let { " / $it" } ?: ""}")
+                r.progress?.let { add("$it%") }
+                add(r.state.label)
+                if (r.x != null && r.y != null) add("X ${f1(r.x)} Y ${f1(r.y)} Z ${r.z?.let { f2(it) } ?: "–"}")
+            }
+            Text(parts.joinToString(" · "), color = TextHigh, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        }
+        return
     }
     Spacer(Modifier.height(6.dp))
     LiveControls(live, compact = false)

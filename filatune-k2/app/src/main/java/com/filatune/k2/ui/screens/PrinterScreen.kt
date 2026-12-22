@@ -1,5 +1,8 @@
 package com.filatune.k2.ui.screens
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Column
+import com.filatune.k2.ui.printer.CameraSettingsPanel
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,13 +58,8 @@ fun PrinterScreen(
     PrinterMessages(printer)
     // null = dialog tertutup; "" = tambah printer; id = ubah printer itu.
     var editing by remember { mutableStateOf<String?>(null) }
-    // Tegak: satu daftar. Miring: kiri live print 3D (atas) + kamera (bawah), kanan daftar printer & pengaturan.
-    AdaptiveList(
-        Modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        spacing = 10.dp,
-        sideWeight = 0.56f,
-    ) {
+    val wide = com.filatune.k2.ui.components.LocalWide.current
+    val settings: com.filatune.k2.ui.components.AdaptiveListScope.() -> Unit = {
         item {
             Text("Printer", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
             Text("Daftar printer di LAN, status & kontrol, live print 3D, kamera, dan sumber filamen", color = TextMid, style = MaterialTheme.typography.bodyMedium)
@@ -70,9 +68,14 @@ fun PrinterScreen(
         printer.active?.let { s ->
             item(key = "lan-${s.id}") { PrinterLanPanel(s, onEdit = { editing = s.id }) }
         }
-        item(side = true) { LivePrintPanel(printer) }
-        item(side = true) { com.filatune.k2.ui.account.CloudLivePanel() }
-        item(side = true) { CameraGridPanel(printer) }
+        if (!wide) {
+            item { LivePrintPanel(printer) }
+            item { com.filatune.k2.ui.account.CloudLivePanel() }
+            item { CameraGridPanel(printer) }
+        } else {
+            item { com.filatune.k2.ui.account.CloudLivePanel() }
+            item { CameraSettingsPanel(printer) }
+        }
         printer.active?.let { s ->
             item(key = "source-${s.id}") { FilamentSourcePanel(s, filament) }
         }
@@ -83,6 +86,29 @@ fun PrinterScreen(
                 color = TextLow,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+    val top = padding.calculateTopPadding() + 12.dp
+    val bottom = padding.calculateBottomPadding()
+    if (!wide) {
+        AdaptiveList(Modifier, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top, bottom = bottom + 24.dp), spacing = 10.dp, content = settings)
+    } else {
+        // Desktop (HP miring): kiri satu bingkai tanpa gulir (live print 3D di atas, kamera di bawah),
+        // kanan daftar printer & pengaturan yang digulir.
+        Row(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(0.58f).fillMaxHeight().padding(start = 16.dp, end = 6.dp, top = top, bottom = bottom + 12.dp).testTag("printer-stage"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LivePrintPanel(printer, Modifier.weight(0.58f), fill = true)
+                CameraGridPanel(printer, Modifier.weight(0.42f), fill = true)
+            }
+            AdaptiveList(
+                Modifier.weight(0.42f),
+                contentPadding = PaddingValues(start = 6.dp, end = 16.dp, top = top, bottom = bottom + 24.dp),
+                spacing = 10.dp,
+                content = settings,
             )
         }
     }
