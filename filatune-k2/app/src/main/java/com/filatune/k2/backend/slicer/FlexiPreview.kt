@@ -303,7 +303,7 @@ object FlexiExport {
      * Antarmuka di tinggi [z] antara layer bawah [a] dan layer atas [b]: noding snap-rounding kontur keduanya,
      * tutup atas (a − b) & tutup bawah (b − a) dari muka graf planar. Mengembalikan kontur bernoda (a, b).
      */
-    private fun iface(a: Slab?, b: Slab?, z: Double, tri: (Coordinate, Coordinate, Coordinate, Double, Double, Double) -> Unit): Pair<List<Array<Coordinate>>?, List<Array<Coordinate>>?> {
+    private fun iface(a: Slab?, b: Slab?, z: Double, delaunay: Boolean, tri: (Coordinate, Coordinate, Coordinate, Double, Double, Double) -> Unit): Pair<List<Array<Coordinate>>?, List<Array<Coordinate>>?> {
         if (a != null && b != null && a.g.equalsExact(b.g)) return a.rings to b.rings
         val strings = ArrayList<NodedSegmentString>()
         a?.rings?.forEachIndexed { r, cs -> strings += NodedSegmentString(cs.map { Coordinate(it) }.toTypedArray(), intArrayOf(0, r)) }
@@ -346,7 +346,9 @@ object FlexiExport {
             val inA = side(face, dirs[0], locA)
             val inB = side(face, dirs[1], locB)
             if (inA == inB) continue
-            val t = runCatching { PolygonTriangulator.triangulate(face) }.getOrNull() ?: continue
+            // Delaunay: segitiga lokal (tanpa segitiga panjang melintang), perlu untuk penghalusan anak tangga.
+            val t = (if (delaunay) runCatching { org.locationtech.jts.triangulate.polygon.ConstrainedDelaunayTriangulator.triangulate(face) }.getOrNull() else null)
+                ?: runCatching { PolygonTriangulator.triangulate(face) }.getOrNull() ?: continue
             for (k in 0 until t.numGeometries) {
                 val cs = t.getGeometryN(k).coordinates
                 if (cs.size < 3) continue
@@ -428,7 +430,7 @@ object FlexiExport {
         return out
     }
 
-    internal fun stack(geo: Geo, layers: List<Geometry>, bottoms: DoubleArray, tops: DoubleArray, cancelled: () -> Boolean = { false }): FloatArray? {
+    internal fun stack(geo: Geo, layers: List<Geometry>, bottoms: DoubleArray, tops: DoubleArray, cancelled: () -> Boolean = { false }, delaunay: Boolean = false): FloatArray? {
         val f = FloatChunks()
         fun tri(a: Coordinate, b: Coordinate, c: Coordinate, za: Double, zb: Double, zc: Double) {
             f.add(a.x.toFloat()); f.add(a.y.toFloat()); f.add(za.toFloat())
@@ -444,7 +446,7 @@ object FlexiExport {
             val a = if (k > 0) slabs[k - 1].takeIf { it.rings.isNotEmpty() } else null
             val b = if (k < n) slabs[k].takeIf { it.rings.isNotEmpty() } else null
             val z = if (k < n) bottoms[k] else tops[n - 1]
-            val (na, nb) = iface(a, b, z, ::tri)
+            val (na, nb) = iface(a, b, z, delaunay, ::tri)
             if (k > 0) upper[k - 1] = na
             if (k < n) lower[k] = nb
         }

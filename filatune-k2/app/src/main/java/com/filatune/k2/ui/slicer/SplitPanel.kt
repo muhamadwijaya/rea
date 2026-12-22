@@ -109,7 +109,7 @@ fun SplitSection(vm: SlicerViewModel) {
             PartsList(vm, r, studio.colors)
             PairNotes(r, studio.colors)
         }
-        SplitOptionsEditor(o, onChange = vm::updateSplit)
+        SplitOptionsEditor(o, onChange = vm::updateSplit, onLayout = vm::setSplitAutoLayout)
         if (r != null) ExportRow(vm)
     }
 }
@@ -131,12 +131,26 @@ private fun SplitPreviewView(studio: SplitStudio) {
         MeshPlacement.of(null, null, Orientation.NONE, 1.0, ((p.bounds[0] + p.bounds[3]) / 2).toDouble(), ((p.bounds[1] + p.bounds[4]) / 2).toDouble())
     }
     Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(false to "Terurai", true to "Tata letak cetak").forEach { (layout, label) ->
+            FilterChip(
+                selected = studio.layoutView == layout,
+                onClick = { studio.layoutView = layout },
+                label = { Text(label, fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh),
+            )
+        }
+    }
     Viewer3D(
         view,
         { ViewerFrame(camera = view.camera, mesh = p.geometry, placement = place, meshColors = true, showOverhang = false, interacting = view.interacting) },
         Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp)).testTag("split-preview"),
         description = "Pratinjau 3D bagian per warna terurai, lengkap dengan pasak dan lubang, bisa diputar 360 derajat",
     )
+    if (studio.layoutView) {
+        Text("Tiap bagian di posisi cetaknya, rebah di plat. Bagian tetap dicetak satu per satu (satu filamen per cetakan).", color = TextLow, fontSize = 11.sp)
+        return
+    }
     SliderRow(
         label = "Urai bagian",
         value = studio.explode.toDouble(),
@@ -183,6 +197,20 @@ private fun PartsList(vm: SlicerViewModel, r: SplitResult, colors: List<Int>) {
                     color = TextLow,
                     fontSize = 11.sp,
                 )
+                val pose = vm.splitPose(i)
+                val now = if (pose == p.best) p.overhang else if (pose.isNone) p.overhangUpright else null
+                Text(
+                    when {
+                        now == null -> "Posisi diatur manual"
+                        !pose.isNone && p.overhang < 5 -> "Rebah otomatis · tanpa support (posisi asli ±${mm(p.overhangUpright / 100, 1)} cm²)"
+                        !pose.isNone -> "Rebah otomatis · area support ${mm(p.overhangUpright / 100, 1)} → ${mm(p.overhang / 100, 1)} cm²"
+                        p.overhangUpright < 50 -> "Posisi asli · hampir tanpa support"
+                        p.overhang < p.overhangUpright - 50 -> "Posisi asli · area support ±${mm(p.overhangUpright / 100, 1)} cm² (otomatis: ${mm(p.overhang / 100, 1)} cm²)"
+                        else -> "Posisi asli · area support ±${mm(p.overhangUpright / 100, 1)} cm²"
+                    },
+                    color = if (now != null && now < 50) SharxGreen else TextMid,
+                    fontSize = 11.sp,
+                )
             }
             Text(
                 if (active) "Di slicer" else "Muat",
@@ -212,7 +240,7 @@ private fun PairNotes(r: SplitResult, colors: List<Int>) {
 }
 
 @Composable
-private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit) {
+private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit, onLayout: (Boolean) -> Unit) {
     Spacer(Modifier.height(8.dp))
     Text("Sambungan", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,6 +277,36 @@ private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit
             }
         }
         Text("PLA biasanya pas di 0,10–0,15 mm; PETG/TPU lebih aman 0,20–0,25 mm.", color = TextLow, fontSize = 11.sp)
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("Tata letak cetak", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(true to "Otomatis (minim support)", false to "Manual").forEach { (auto, label) ->
+            FilterChip(
+                selected = o.autoLayout == auto,
+                onClick = { onLayout(auto) },
+                label = { Text(label, fontSize = 12.sp) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh),
+            )
+        }
+    }
+    Text(
+        if (o.autoLayout) "Tiap bagian direbahkan otomatis ke posisi dengan overhang paling sedikit (bidang lebar di plat). Masih bisa diputar manual; posisinya diingat per bagian."
+        else "Bagian dimuat di posisi aslinya. Putar atau rebahkan bagian yang dimuat dengan kontrol Rotasi di atas; posisinya diingat per bagian.",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Haluskan permukaan", color = TextHigh, fontSize = 13.sp)
+            Text("Permukaan luar mengikuti model asli, tanpa anak tangga per layer.", color = TextLow, fontSize = 11.sp)
+        }
+        Switch(
+            checked = o.smooth,
+            onCheckedChange = { onChange(o.copy(smooth = it)) },
+            modifier = Modifier.semantics { contentDescription = "Haluskan permukaan" },
+            colors = SwitchDefaults.colors(checkedThumbColor = SharxGreen, checkedTrackColor = SharxGreen.copy(alpha = 0.4f)),
+        )
     }
     SliderRow("Tebal bagian warna", o.shell, SplitOptions.MIN_SHELL..SplitOptions.MAX_SHELL, 0.5, "${mm(o.shell, 1)} mm") {
         onChange(o.copy(shell = it))

@@ -260,6 +260,27 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var splitActive by mutableIntStateOf(-1)
         private set
     private var splitLoaded: LoadedModel? = null
+    /** Posisi cetak yang diatur pengguna per bagian (mode manual, atau ubahan setelah otomatis). */
+    private val splitPoses = androidx.compose.runtime.mutableStateMapOf<Int, Orientation>()
+
+    /** Posisi cetak bagian ke-[i]: yang sedang dimuat, ubahan pengguna, rebah otomatis, atau posisi asli. */
+    fun splitPose(i: Int): Orientation {
+        if (i == splitActive && model === splitLoaded && splitLoaded != null) return orientation
+        splitPoses[i]?.let { return it }
+        val part = splitStudio.result?.parts?.getOrNull(i) ?: return Orientation.NONE
+        return if (splitStudio.options.autoLayout) part.best else Orientation.NONE
+    }
+
+    /** Tata letak cetak otomatis (rebah, minim support) atau manual; ubahan per bagian dihapus. */
+    fun setSplitAutoLayout(on: Boolean) {
+        splitStudio.update(splitStudio.options.copy(autoLayout = on))
+        splitPoses.clear()
+        val part = splitStudio.result?.parts?.getOrNull(splitActive) ?: return
+        if (model === splitLoaded) {
+            orientation = if (on) part.best else Orientation.NONE
+            plate = PlateLayout()
+        }
+    }
 
     /** Mode pisah per warna (ON) atau cetak multi-warna langsung (OFF). */
     fun setSplit(on: Boolean) {
@@ -290,7 +311,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val origin = splitOrigin ?: return null
         val v = (profile as? ProfileResult.Ready)?.values
         return SplitInputs(
-            origin.model.mesh, origin.scale, origin.orientation, origin.plan, o,
+            // Tata letak tidak mengubah bentuk bagian: tidak perlu memisah ulang.
+            origin.model.mesh, origin.scale, origin.orientation, origin.plan, o.copy(autoLayout = true),
             v?.layerHeight ?: 0.2, v?.firstLayerHeight ?: 0.2, v?.widths?.outerWall ?: 0.42,
         )
     }
@@ -319,11 +341,14 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (splitOrigin !== origin || splitStudio.result !== r) return@launch
+            // Ingat posisi bagian sebelumnya sebelum berganti bagian.
+            if (splitActive >= 0 && splitActive != i && model === splitLoaded && splitLoaded != null) splitPoses[splitActive] = orientation
+            val pose = splitPoses[i] ?: if (splitStudio.options.autoLayout) part.best else Orientation.NONE
             val lm = LoadedModel(mesh, "Bagian ${i + 1} dari ${r.parts.size} · ${origin.model.source}", g)
             splitLoaded = lm
             model = lm
             if (!keepPose) {
-                orientation = Orientation.NONE
+                orientation = pose
                 scalePercent = 100.0
                 plate = PlateLayout()
             }
@@ -342,6 +367,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     private fun restoreSplitOrigin() {
         val o = splitOrigin ?: return
         val loaded = splitLoaded
+        splitPoses.clear()
         splitOrigin = null
         splitActive = -1
         splitLoaded = null
@@ -1388,6 +1414,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Model baru dibuka: riwayat undo & mode cat dimulai dari awal. */
     private fun newModelEdits() {
+        splitPoses.clear()
         splitOrigin = null
         splitActive = -1
         splitLoaded = null
@@ -1565,7 +1592,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Paling akhir: semua state yang dibaca pratinjau Flexi (model, profil, support) sudah terinisialisasi.
         flexiStudio.watch { flexiInputs() }
-        splitStudio.watch({ splitInputs() }, ::onSplitResult)
+        splitStudio.watch({ splitInputs() }, ::onSplitResult, ::splitPose)
         // Mode pisah ikut model: model multi-warna baru dibuka saat sakelar ON → langsung dipisah.
         viewModelScope.launch {
             snapshotFlow { Triple(splitStudio.options.enabled, model, toolPlan()) }.collect { syncSplit() }

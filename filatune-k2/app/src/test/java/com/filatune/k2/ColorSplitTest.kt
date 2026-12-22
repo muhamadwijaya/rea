@@ -81,4 +81,73 @@ class ColorSplitTest {
         assertTrue(r.parts.all { it.tris.isNotEmpty() && it.tris.size % 9 == 0 })
         assertTrue(r.joints.isNotEmpty())
     }
+
+    /** Benda putar tertutup: jari-jari [r0] di z0 sampai [r1] di z1, dengan tutup bawah & atas. */
+    private fun frustum(r0: Float, z0: Float, r1: Float, z1: Float, cx: Float = 150f, cy: Float = 150f, seg: Int = 96): FloatArray {
+        val out = ArrayList<Float>()
+        fun p(r: Float, a: Int, z: Float) = floatArrayOf(cx + r * kotlin.math.cos(2 * Math.PI * a / seg).toFloat(), cy + r * kotlin.math.sin(2 * Math.PI * a / seg).toFloat(), z)
+        fun tri(a: FloatArray, b: FloatArray, c: FloatArray) { a.forEach { out += it }; b.forEach { out += it }; c.forEach { out += it } }
+        for (a in 0 until seg) {
+            val b0 = p(r0, a, z0); val b1 = p(r0, a + 1, z0); val t0 = p(r1, a, z1); val t1 = p(r1, a + 1, z1)
+            tri(b0, b1, t1); tri(b0, t1, t0)
+            tri(floatArrayOf(cx, cy, z0), b1, b0)
+            tri(floatArrayOf(cx, cy, z1), t0, t1)
+        }
+        return out.toFloatArray()
+    }
+
+    /** Selisih terbesar jari-jari titik permukaan luar bagian atas dari kerucut aslinya. */
+    private fun coneError(tris: FloatArray, r0: Float, z0: Float, r1: Float, z1: Float): Double {
+        var worst = 0.0
+        var k = 0
+        while (k < tris.size) {
+            val x = tris[k] - 150.0; val y = tris[k + 1] - 150.0; val z = tris[k + 2].toDouble()
+            k += 3
+            if (z < z0 + 0.5 || z > z1 - 0.5) continue
+            val ideal = r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+            val r = kotlin.math.hypot(x, y)
+            if (r < ideal - 0.6) continue // titik dalam (lubang pasak, bidang sambungan)
+            worst = maxOf(worst, kotlin.math.abs(r - ideal))
+        }
+        return worst
+    }
+
+    @Test
+    fun smoothingFollowsTheOriginalSurfaceInsteadOfLayerSteps() {
+        val lower = frustum(15f, 0f, 15f, 10f)
+        val upper = frustum(15f, 10f, 3f, 25f)
+        val mesh = colored(lower + upper, lower.size / 9)
+        val smooth = split(mesh)
+        val stepped = split(mesh, SplitOptions(enabled = true, smooth = false))
+        val top = { r: SplitResult -> r.parts.first { it.tool == 1 }.tris }
+        val eSmooth = coneError(top(smooth), 15f, 10f, 3f, 25f)
+        val eStep = coneError(top(stepped), 15f, 10f, 3f, 25f)
+        assertTrue("bertangga $eStep", eStep > 0.06)
+        assertTrue("halus $eSmooth", eSmooth < 0.03)
+        // Volume & sambungan sama: penghalusan hanya menggeser permukaan luar.
+        assertEquals(stepped.joints.size, smooth.joints.size)
+    }
+
+    @Test
+    fun autoLayoutFlipsAnOverhangingPartOntoItsWideFace() {
+        // Bagian atas melebar seperti corong (overhang 56°): dibalik agar sisi lebarnya di plat.
+        val lower = frustum(5f, 0f, 5f, 10f)
+        val upper = frustum(5f, 10f, 20f, 20f)
+        val r = split(colored(lower + upper, lower.size / 9))
+        val funnel = r.parts.first { it.tool == 1 }
+        assertTrue("overhang tegak ${funnel.overhangUpright}", funnel.overhangUpright > 500)
+        assertTrue("overhang ${funnel.overhang}", funnel.overhang < funnel.overhangUpright * 0.1)
+        assertTrue(!funnel.best.isNone)
+        // Bagian halus yang dibalik tetap utuh saat dipotong ulang: penampang sesuai corong (sisi lebar di plat).
+        val placed = Mesh("corong", funnel.tris).placed(100.0, funnel.best, 150.0, 150.0)
+        val geo = com.filatune.k2.backend.slicer.Geo()
+        val ms = com.filatune.k2.backend.slicer.MeshSlicer(placed)
+        for (z in listOf(1.0, 3.0, 4.5)) {
+            val area = geo.clean(com.filatune.k2.backend.slicer.PolygonBuilder.build(ms.slice(z), geo.gf, 0.01), minArea = 0.05).area
+            val r = 20 - 1.5 * z
+            assertTrue("z=$z luas $area", abs(area - Math.PI * r * r) < Math.PI * r * r * 0.02)
+        }
+        // Bagian bawah (silinder dengan pasak di atas) sudah baik dalam posisi tegak.
+        assertTrue(r.parts.first { it.tool == 0 }.best.isNone)
+    }
 }

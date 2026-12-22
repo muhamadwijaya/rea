@@ -36,6 +36,10 @@ data class SplitOptions(
     val clearance: Double = 0.15,
     /** Tebal minimal bagian warna yang dilukis di permukaan model (mm). */
     val shell: Double = 2.0,
+    /** Permukaan luar bagian ditarik ke permukaan model asli (tanpa tangga per layer). */
+    val smooth: Boolean = true,
+    /** Tata letak cetak otomatis: tiap bagian direbahkan ke posisi dengan support paling sedikit. */
+    val autoLayout: Boolean = true,
 ) {
     fun normalized() = copy(
         pegDiameter = pegDiameter.coerceIn(MIN_PEG, MAX_PEG),
@@ -68,6 +72,11 @@ class SplitPart(
     val sockets: Int,
     /** minX, minY, minZ, maxX, maxY, maxZ. */
     val bounds: FloatArray,
+    /** Posisi rebah dengan luas overhang terkecil (tata letak cetak otomatis). */
+    val best: Orientation = Orientation.NONE,
+    /** Luas overhang (mm², perlu support) pada [best] dan pada posisi aslinya. */
+    val overhang: Double = 0.0,
+    val overhangUpright: Double = 0.0,
 )
 
 /** Satu sambungan: [peg] = bagian yang membawa pasak, [socket] = bagian yang berlubang. */
@@ -127,11 +136,13 @@ object ColorSplit {
         )
         val ms = MeshSlicer(mesh)
         val regions = Array(toolCount) { Array(n) { geo.empty } }
+        val outlines = arrayOfNulls<Geometry>(n)
         for (i in 0 until n) {
             if (cancelled()) return null
             val cut = ms.sliceTools((bottoms[i] + tops[i]) / 2, cr::toolOfTri, toolCount)
             val slice = geo.clean(PolygonBuilder.build(cut.all, geo.gf, 0.01), minArea = 0.05)
             if (!slice.isEmpty) {
+                outlines[i] = slice.boundary
                 val areas = cr.regions(i, slice, cut.compact(0.01))
                 for (t in 0 until toolCount) regions[t][i] = areas[t]
             }
@@ -147,6 +158,7 @@ object ColorSplit {
         progress(0.6f)
 
         val parts = ArrayList<SplitPart>()
+        val skin = if (opt.smooth) Skin(geo, ms, outlines, tops, bottoms) else null
         val used = (0 until toolCount).filter { t -> regions[t].any { !it.isEmpty } }
         for ((k, t) in used.withIndex()) {
             if (cancelled()) return null
@@ -154,13 +166,213 @@ object ColorSplit {
             var volume = 0.0
             for (i in 0 until n) volume += layers[i].area * (tops[i] - bottoms[i])
             if (volume < 1.0) continue
-            val tris = FlexiExport.stack(geo, layers, bottoms, tops, cancelled) ?: return null
-            if (tris.isEmpty()) continue
-            parts += SplitPart(t, tris, volume, joiner.pegsOf[t], joiner.socketsOf[t], boundsOf(tris))
+            val stacked = FlexiExport.stack(geo, layers, bottoms, tops, cancelled, delaunay = skin != null) ?: return null
+            if (stacked.isEmpty()) continue
+            val tris = skin?.smooth(stacked, cancelled) ?: stacked
+            if (cancelled()) return null
+            val upright = overhangArea(tris, Orientation.NONE)
+            val (best, area) = if (upright < 1.0) Orientation.NONE to upright else bestOrientation(tris, upright)
+            parts += SplitPart(t, tris, volume, joiner.pegsOf[t], joiner.socketsOf[t], boundsOf(tris), best, area, upright)
             progress(0.6f + 0.4f * (k + 1) / used.size)
         }
         if (parts.isEmpty()) return null
         return SplitResult(parts, joiner.joints, joiner.pairs(), layerHeight, cr.fallbackLayers)
+    }
+
+    /** Sudut overhang yang masih tercetak tanpa support (dari tegak). */
+    private const val OVERHANG_DEG = 50.0
+
+    /** Luas overhang (mm², perlu support) setelah diputar [o] dan diletakkan di plat. */
+    fun overhangArea(tris: FloatArray, o: Orientation): Double = poseStats(tris, o)[0]
+
+    /**
+     * [overhang, alas]: luas permukaan menghadap ke bawah yang lebih landai dari [OVERHANG_DEG] (perlu support;
+     * bidang yang menempel di plat tidak dihitung) dan luas bidang yang menempel di plat (kestabilan & daya rekat).
+     */
+    private fun poseStats(tris: FloatArray, o: Orientation): DoubleArray {
+        val m = o.matrix
+        var minZ = Double.MAX_VALUE
+        var k = 0
+        while (k < tris.size) {
+            val z = m[6] * tris[k] + m[7] * tris[k + 1] + m[8] * tris[k + 2]
+            if (z < minZ) minZ = z
+            k += 3
+        }
+        val limit = -kotlin.math.sin(Math.toRadians(90.0 - OVERHANG_DEG))
+        val onPlate = minZ + 0.3
+        var area = 0.0
+        var base = 0.0
+        val p = DoubleArray(9)
+        k = 0
+        while (k < tris.size) {
+            for (v in 0..2) {
+                val x = tris[k + 3 * v].toDouble(); val y = tris[k + 3 * v + 1].toDouble(); val z = tris[k + 3 * v + 2].toDouble()
+                p[3 * v] = m[0] * x + m[1] * y + m[2] * z
+                p[3 * v + 1] = m[3] * x + m[4] * y + m[5] * z
+                p[3 * v + 2] = m[6] * x + m[7] * y + m[8] * z
+            }
+            k += 9
+            val ux = p[3] - p[0]; val uy = p[4] - p[1]; val uz = p[5] - p[2]
+            val vx = p[6] - p[0]; val vy = p[7] - p[1]; val vz = p[8] - p[2]
+            val cx = uy * vz - uz * vy; val cy = uz * vx - ux * vz; val cz = ux * vy - uy * vx
+            val len = sqrt(cx * cx + cy * cy + cz * cz)
+            if (len < 1e-12) continue
+            if (p[2] < onPlate && p[5] < onPlate && p[8] < onPlate) {
+                if (cz / len < -0.99) base += len / 2
+                continue
+            }
+            if (cz / len < limit) area += len / 2
+        }
+        return doubleArrayOf(area, base)
+    }
+
+    /**
+     * Posisi cetak dengan support paling sedikit. Kandidat: 6 sisi kotak (tegak, terbalik, 4 rebah) dan sisi datar
+     * terluas menghadap plat. Dari posisi yang support-nya hampir sama, dipilih yang alasnya paling luas (stabil,
+     * tidak berdiri di ujung runcing), lalu yang paling rendah; posisi asli dipertahankan bila sama baiknya.
+     */
+    fun bestOrientation(tris: FloatArray, upright: Double = overhangArea(tris, Orientation.NONE)): Pair<Orientation, Double> {
+        val candidates = linkedSetOf(
+            Orientation.NONE,
+            Orientation(180.0, 0.0, 0.0), Orientation(90.0, 0.0, 0.0), Orientation(-90.0, 0.0, 0.0),
+            Orientation(0.0, 90.0, 0.0), Orientation(0.0, -90.0, 0.0),
+        )
+        runCatching { candidates += Orientation.layFlat(Mesh("bagian", tris)) }
+        val bounds = boundsOf(tris)
+        class Pose(val o: Orientation, val overhang: Double, val base: Double, val height: Double)
+        val poses = candidates.map { o ->
+            val st = if (o.isNone) doubleArrayOf(upright, poseStats(tris, o)[1]) else poseStats(tris, o)
+            Pose(o, st[0], st[1], heightOf(bounds, o))
+        }
+        val least = poses.minOf { it.overhang }
+        val fine = poses.filter { it.overhang <= least + max(10.0, 0.1 * upright) }
+        val widest = fine.maxOf { it.base }
+        val stable = fine.filter { it.base >= widest * 0.8 - 1.0 }
+        val pick = stable.firstOrNull { it.o.isNone } ?: stable.minBy { it.height }
+        return pick.o to pick.overhang
+    }
+
+    private fun heightOf(b: FloatArray, o: Orientation): Double {
+        val m = o.matrix
+        var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
+        for (cx in 0..1) for (cy in 0..1) for (cz in 0..1) {
+            val x = b[cx * 3].toDouble(); val y = b[1 + cy * 3].toDouble(); val z = b[2 + cz * 3].toDouble()
+            val zz = m[6] * x + m[7] * y + m[8] * z
+            lo = min(lo, zz); hi = max(hi, zz)
+        }
+        return hi - lo
+    }
+
+    /**
+     * Penghalus permukaan: bagian dibangun per layer (dinding tegak + anak tangga). Titik yang berada di permukaan
+     * luar model ditarik ke kontur model asli tepat di tinggi titik itu, sehingga dinding mengikuti kemiringan
+     * aslinya dan anak tangga menyusut menjadi nol. Titik di bidang sambungan, pasak & lubang tidak diubah.
+     * Irisan di tengah layer tetap sama, jadi hasil slicing posisi tegak tidak berubah.
+     */
+    private class Skin(
+        private val geo: Geo,
+        private val ms: MeshSlicer,
+        private val outlines: Array<Geometry?>,
+        tops: DoubleArray,
+        bottoms: DoubleArray,
+    ) {
+        private val n = tops.size
+        private val levels = FloatArray(n + 1) { k -> (if (k < n) bottoms[k] else tops[n - 1]).toFloat() }
+        private val levelsD = DoubleArray(n + 1) { k -> if (k < n) bottoms[k] else tops[n - 1] }
+        private val maxMove = TREAD / 2
+        private val outlineIndex = arrayOfNulls<org.locationtech.jts.operation.distance.IndexedFacetDistance>(n)
+        private val contour = HashMap<Int, org.locationtech.jts.operation.distance.IndexedFacetDistance?>()
+
+        private fun outline(i: Int) = outlines[i]?.let { g ->
+            outlineIndex[i] ?: org.locationtech.jts.operation.distance.IndexedFacetDistance(g).also { outlineIndex[i] = it }
+        }
+
+        /** Kontur model asli sedikit di bawah (side = 0) atau di atas (side = 1) batas layer ke-[k]. */
+        private fun contourAt(k: Int, side: Int) = contour.getOrPut(k * 2 + side) {
+            val z = levelsD[k] + if (side == 0) -EPS else EPS
+            val rings = ms.slice(z)
+            if (rings.isEmpty()) null else {
+                val lines = rings.mapNotNull { r ->
+                    if (r.xy.size < 4) null else {
+                        val cs = Array(r.xy.size / 2 + 1) { j -> val q = (j % (r.xy.size / 2)) * 2; Coordinate(r.xy[q], r.xy[q + 1]) }
+                        geo.gf.createLineString(cs)
+                    }
+                }
+                if (lines.isEmpty()) null else org.locationtech.jts.operation.distance.IndexedFacetDistance(geo.gf.createMultiLineString(lines.toTypedArray()))
+            }
+        }
+
+        private fun level(z: Float): Int {
+            var lo = 0; var hi = n
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val v = levels[mid]
+                if (abs(v - z) < 1e-4f) return mid
+                if (v < z) lo = mid + 1 else hi = mid - 1
+            }
+            return -1
+        }
+
+        private fun project(k: Int, side: Int, p: Geometry): Coordinate? {
+            val idx = contourAt(k, side) ?: return null
+            val pts = idx.nearestPoints(p) ?: return null
+            val q = pts[0]
+            val c = p.coordinate
+            return if (hypot(q.x - c.x, q.y - c.y) <= maxMove) q else null
+        }
+
+        /**
+         * Geser titik kulit luar; semua segitiga dipertahankan (mesh tetap tertutup rapat). Anak tangga yang
+         * ditriangulasi Delaunay menyusut menjadi irisan setipis-tipisnya di permukaan, tanpa lipatan melintang.
+         */
+        fun smooth(tris: FloatArray, cancelled: () -> Boolean): FloatArray? {
+            val cache = HashMap<Long, Moved>()
+            val out = tris.copyOf()
+            var k = 0
+            var count = 0
+            while (k < tris.size) {
+                if ((++count and 0xFFFF) == 0 && cancelled()) return null
+                val x = tris[k]; val y = tris[k + 1]; val z = tris[k + 2]
+                val key = (java.lang.Float.floatToIntBits(x).toLong() shl 32) xor
+                    (java.lang.Float.floatToIntBits(y).toLong() * 31L) xor java.lang.Float.floatToIntBits(z).toLong()
+                var m = cache[key]
+                if (m == null || m.x != x || m.y != y || m.z != z) {
+                    m = target(x, y, z)
+                    cache[key] = m
+                }
+                out[k] = m.nx
+                out[k + 1] = m.ny
+                k += 3
+            }
+            return out
+        }
+
+        private class Moved(val x: Float, val y: Float, val z: Float, val nx: Float, val ny: Float)
+
+        private fun target(x: Float, y: Float, z: Float): Moved {
+            val lv = level(z)
+            if (lv < 0) return Moved(x, y, z, x, y)
+            val p = geo.gf.createPoint(Coordinate(x.toDouble(), y.toDouble()))
+            val onBelow = lv - 1 >= 0 && outline(lv - 1)?.isWithinDistance(p, ON_SKIN) == true
+            val onAbove = lv < n && outline(lv)?.isWithinDistance(p, ON_SKIN) == true
+            val a = if (onBelow) project(lv, 0, p) else null
+            val b = if (onAbove) project(lv, 1, p) else null
+            val q = when {
+                a != null && b != null -> Coordinate((a.x + b.x) / 2, (a.y + b.y) / 2)
+                else -> a ?: b
+            } ?: return Moved(x, y, z, x, y)
+            return Moved(x, y, z, q.x.toFloat(), q.y.toFloat())
+        }
+
+        private companion object {
+            const val EPS = 0.002
+            const val ON_SKIN = 0.03
+            /**
+             * Lebar anak tangga terlebar yang dihaluskan (kemiringan sampai ±80° dari tegak pada layer 0,2 mm).
+             * Lebih kecil dari jarak pasak ke tepi bagian (celah + dinding ≥ 1,2 mm) agar bidang sambungan utuh.
+             */
+            const val TREAD = 1.15
+        }
     }
 
     internal fun boundsOf(tris: FloatArray): FloatArray {

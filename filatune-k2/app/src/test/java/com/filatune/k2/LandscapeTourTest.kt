@@ -238,6 +238,23 @@ class LandscapeTourTest {
         rule.onNodeWithTag("split-part-1").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(30_000) { pump(); vm.splitActive == 1 }
         assertTrue(vm.model!!.source.startsWith("Bagian 2"))
+        // Tata letak otomatis: bagian atas (lubang di bawah) dibalik agar lubangnya menghadap ke atas, tanpa support.
+        val upper = r.parts[1]
+        assertTrue(!upper.best.isNone && upper.overhang < 1.0)
+        assertEquals(upper.best, vm.orientation)
+        rule.runOnUiThread { vm.splitStudio.layoutView = true }
+        rule.waitUntil(30_000) { pump(); (vm.splitStudio.preview?.explode ?: 0f) < 0f }
+        rule.onNodeWithTag("list").performScrollToNode(hasTestTag("split-preview"))
+        waitViewers()
+        shot("49b-split-tata-letak")
+        rule.onNodeWithTag("list").performScrollToNode(hasTestTag("split-part-1"))
+        rule.waitForIdle()
+        shot("49c-split-bagian")
+        // Manual: kembali ke posisi asli.
+        rule.runOnUiThread { vm.setSplitAutoLayout(false) }
+        rule.waitForIdle()
+        assertTrue(vm.orientation.isNone)
+        rule.runOnUiThread { vm.setSplitAutoLayout(true) }
         // OFF: kembali ke model multi-warna asli.
         rule.runOnUiThread { vm.setSplit(false) }
         rule.waitUntil(30_000) { pump(); vm.model?.mesh?.colors != null }

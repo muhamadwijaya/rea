@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.printer.FilamentColors
 import com.filatune.k2.backend.slicer.ColorSplit
 import com.filatune.k2.backend.slicer.FlexiExport
@@ -74,6 +75,8 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
     var explode by mutableFloatStateOf(0.6f)
     var preview by mutableStateOf<SplitPreview?>(null)
         private set
+    /** Pratinjau: false = bagian terurai di posisi asli, true = tata letak cetak (tiap bagian rebah di plat). */
+    var layoutView by mutableStateOf(false)
     var exporting by mutableStateOf(false)
         private set
     val view = ViewerController()
@@ -87,6 +90,8 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
             .putFloat("depth", options.pegDepth.toFloat())
             .putFloat("gap", options.clearance.toFloat())
             .putFloat("shell", options.shell.toFloat())
+            .putBoolean("smooth", options.smooth)
+            .putBoolean("auto", options.autoLayout)
             .apply()
     }
 
@@ -98,11 +103,13 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
             pegDepth = prefs.getFloat("depth", 4f).toDouble(),
             clearance = prefs.getFloat("gap", 0.15f).toDouble(),
             shell = prefs.getFloat("shell", 2f).toDouble(),
+            smooth = prefs.getBoolean("smooth", true),
+            autoLayout = prefs.getBoolean("auto", true),
         ).normalized()
     }.getOrDefault(SplitOptions())
 
     /** Hitung ulang setiap kali model asli/opsi/profil berubah (ditunda sebentar agar slider tetap mulus). */
-    fun watch(inputs: () -> SplitInputs?, onResult: (SplitResult) -> Unit) {
+    fun watch(inputs: () -> SplitInputs?, onResult: (SplitResult) -> Unit, poseOf: (Int) -> Orientation) {
         scope.launch {
             snapshotFlow(inputs).distinctUntilChanged().collectLatest { k ->
                 if (k == null) {
@@ -136,9 +143,13 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
                 }
             }
         }
-        // Pratinjau terurai mengikuti hasil & slider urai.
+        // Pratinjau mengikuti hasil, slider urai, mode tata letak, dan posisi cetak tiap bagian.
         scope.launch {
-            snapshotFlow { result to (explode * 20).toInt() }.distinctUntilChanged().collectLatest { (r, e) ->
+            snapshotFlow {
+                val r = result
+                val poses = if (layoutView && r != null) r.parts.indices.map(poseOf) else null
+                Triple(r, (explode * 20).toInt(), poses)
+            }.distinctUntilChanged().collectLatest { (r, e, poses) ->
                 if (r == null) {
                     preview = null
                     return@collectLatest
@@ -147,7 +158,7 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
                 val f = e / 20f
                 val cols = colors
                 preview = try {
-                    withContext(Dispatchers.Default) { buildPreview(r, cols, f) }
+                    withContext(Dispatchers.Default) { if (poses != null) buildLayout(r, cols, poses) else buildPreview(r, cols, f) }
                 } catch (ex: OutOfMemoryError) {
                     null
                 }
@@ -190,6 +201,48 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
         const val PREFS = "color_split"
         const val DEBOUNCE_MS = 350L
 
+        /** Tata letak cetak: tiap bagian diputar ke posisinya, diletakkan di plat, berjajar dengan jarak 8 mm. */
+        fun buildLayout(r: SplitResult, colors: List<Int>, poses: List<Orientation>): SplitPreview {
+            val placed = r.parts.mapIndexed { k, p -> Mesh("bagian", p.tris).placed(100.0, poses.getOrElse(k) { Orientation.NONE }, 0.0, 0.0) }
+            val gap = 8.0
+            val maxRow = K2Pro.BUILD_X - 20.0
+            val offsets = ArrayList<DoubleArray>()
+            var x = 0.0; var y = 0.0; var rowDepth = 0.0
+            for (m in placed) {
+                val b = m.bounds
+                if (x > 0 && x + b.sizeX > maxRow) {
+                    x = 0.0; y += rowDepth + gap; rowDepth = 0.0
+                }
+                offsets += doubleArrayOf(x + b.sizeX / 2, y + b.sizeY / 2)
+                x += b.sizeX + gap
+                rowDepth = max(rowDepth, b.sizeY)
+            }
+            val width = offsets.indices.maxOf { offsets[it][0] + placed[it].bounds.sizeX / 2 }
+            val depth = y + rowDepth
+            val ox = K2Pro.BUILD_X / 2.0 - width / 2
+            val oy = K2Pro.BUILD_Y / 2.0 - depth / 2
+            val total = placed.sumOf { it.tris.size }
+            val tris = FloatArray(total)
+            val ids = ByteArray(total / 9)
+            var at = 0
+            for ((k, m) in placed.withIndex()) {
+                val dx = (ox + offsets[k][0]).toFloat(); val dy = (oy + offsets[k][1]).toFloat()
+                var i = 0
+                while (i < m.tris.size) {
+                    tris[at + i] = m.tris[i] + dx
+                    tris[at + i + 1] = m.tris[i + 1] + dy
+                    tris[at + i + 2] = m.tris[i + 2]
+                    i += 3
+                }
+                ids.fill(k.toByte(), at / 9, (at + m.tris.size) / 9)
+                at += m.tris.size
+            }
+            val palette = r.parts.mapIndexed { k, p -> ModelColor(colors.getOrElse(p.tool) { 0xFFD9DDE1.toInt() }, "Bagian ${k + 1}") }
+                .let { if (it.size < 2) it + ModelColor(0xFF808080.toInt(), "-") else it }
+            val mesh = Mesh("tata-letak", tris, MeshColors(ids, palette))
+            return SplitPreview(r, -1f, Geometry.mesh(mesh), ColorSplit.boundsOf(tris))
+        }
+
         /** Gabungkan semua bagian jadi satu mesh berwarna; tiap bagian digeser menjauh dari pusat sebesar [explode]. */
         fun buildPreview(r: SplitResult, colors: List<Int>, explode: Float): SplitPreview {
             val all = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
@@ -229,15 +282,16 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
             }
             val palette = r.parts.mapIndexed { k, p -> ModelColor(colors.getOrElse(p.tool) { 0xFFD9DDE1.toInt() }, "Bagian ${k + 1}") }
                 .let { if (it.size < 2) it + ModelColor(0xFF808080.toInt(), "-") else it }
-            val mesh = Mesh("pisah-warna", tris, MeshColors(ids, palette))
             val b = ColorSplit.boundsOf(tris)
-            // Plat ikut terlihat: bagian yang terurai di bawah plat tetap di atas z = 0.
+            // Plat ikut terlihat: bagian yang terurai di bawah plat tetap di atas z = 0. Diangkat sebelum Mesh dibuat,
+            // karena batas mesh (dasar kuantisasi tampilan) dihitung dari segitiganya.
             if (b[2] < 0f) {
                 val lift = -b[2]
                 var i = 2
                 while (i < tris.size) { tris[i] += lift; i += 3 }
                 b[2] += lift; b[5] += lift
             }
+            val mesh = Mesh("pisah-warna", tris, MeshColors(ids, palette))
             return SplitPreview(r, explode, Geometry.mesh(mesh), b)
         }
     }
