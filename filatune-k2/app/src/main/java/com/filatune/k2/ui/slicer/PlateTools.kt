@@ -255,61 +255,6 @@ fun PaintSection(vm: SlicerViewModel) {
     )
 }
 
-// ---------------------------------------------------------------- Flexi
-
-/** Flexi cutter: model dipotong menjadi ruas bersendi print-in-place. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun FlexiSection(vm: SlicerViewModel) {
-    val f = vm.flexi
-    Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Flexi · ruas bersendi", color = TextHigh, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Karakter dipotong menjadi ruas yang tetap menyatu lewat sendi print-in-place, jadi bisa ditekuk seperti mainan flexi / gantungan kunci.",
-                color = TextLow,
-                fontSize = 11.sp,
-            )
-        }
-        Switch(
-            checked = f.enabled,
-            onCheckedChange = { vm.flexi = f.copy(enabled = it) },
-            colors = SwitchDefaults.colors(checkedThumbColor = SharxGreen, checkedTrackColor = SharxGreen.copy(alpha = 0.4f)),
-        )
-    }
-    FlexiDiagram(f, Modifier.fillMaxWidth().height(96.dp).padding(vertical = 4.dp))
-    if (!f.enabled) return
-    Text("Pola potongan", color = TextMid, fontSize = 12.sp)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlexiCutShape.entries.forEach { p ->
-            FilterChip(selected = f.cut == p, onClick = { vm.flexi = f.copy(cut = p) }, label = { Text(p.label) }, colors = chipColors(SharxGreen))
-        }
-    }
-    Text(f.cut.note, color = TextLow, fontSize = 11.sp)
-    LabeledSlider("Jumlah ruas", "${f.segments}", f.segments.toFloat(), 2f..16f, steps = 13) {
-        vm.flexi = f.copy(segments = it.roundToInt())
-    }
-    Text("Arah ruas", color = TextMid, fontSize = 12.sp)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlexiAxis.entries.forEach { a ->
-            FilterChip(selected = f.axis == a, onClick = { vm.flexi = f.copy(axis = a) }, label = { Text(a.label) }, colors = chipColors(SharxGreen))
-        }
-    }
-    LabeledSlider("Celah sendi", String.format(Locale.US, "%.2f mm", f.clearance).replace('.', ','), f.clearance.toFloat(), 0.25f..0.6f, steps = 6) {
-        vm.flexi = f.copy(clearance = (it * 20).roundToInt() / 20.0)
-    }
-    LabeledSlider("Rentang tekuk", "±${(f.flexAngle / 2).roundToInt()}°", f.flexAngle.toFloat(), 20f..60f, steps = 7) {
-        vm.flexi = f.copy(flexAngle = (it / 5).roundToInt() * 5.0)
-    }
-    Text(
-        "Tips: cetak tanpa support, PLA/PETG, layer ≤ 0,2 mm. Tiap garis potong butuh model ±10 mm lebar & 3 mm tebal. " +
-            "Celah lebih besar = sendi lebih longgar & mudah lepas dari plat; lebih kecil = lebih rapat tapi bisa menyatu.",
-        color = TextLow,
-        fontSize = 11.sp,
-    )
-}
-
 @Composable
 private fun LabeledSlider(label: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -323,60 +268,5 @@ private fun LabeledSlider(label: String, value: String, v: Float, range: ClosedF
             colors = SliderDefaults.colors(thumbColor = SharxGreen, activeTrackColor = SharxGreen),
         )
         Text(value, color = TextHigh, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp), textAlign = TextAlign.End)
-    }
-}
-
-/** Gambaran ruas & sendi yang bergoyang (pola, jumlah ruas & rentang tekuk mengikuti pilihan). */
-@Composable
-private fun FlexiDiagram(f: FlexiOptions, modifier: Modifier) {
-    val phase by loopPhase(0f, (2 * PI).toFloat(), 2600, "flexi")
-    Canvas(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Navy800)
-            .semantics { contentDescription = "Gambaran model flexi: ${f.segments} ruas, pola ${f.cut.label}" },
-    ) {
-        val n = f.segments.coerceIn(2, 16)
-        val h = size.height * 0.36f
-        val len = (size.width * 0.86f) / n
-        val gap = len * 0.08f
-        val bend = if (f.cut == FlexiCutShape.CHEVRON) tan(PI / 6).toFloat() * 0.6f else 0f
-        val amp = if (f.enabled) (f.flexAngle / 2 * PI / 180).toFloat() * 0.8f else 0f
-        val body = if (f.enabled) SharxGreen else Navy600
-        val joint = if (f.enabled) Amber else TextLow
-        // Rantai ruas bergelombang seperti ular: arah tiap ruas mengikuti gelombang, beda antar ruas = tekukan sendi.
-        var x = 0f; var y = 0f
-        val pts = ArrayList<Triple<Float, Float, Float>>()
-        for (k in 0 until n) {
-            val a = amp * 0.5f * sin(phase - k * 1.1f)
-            pts += Triple(x, y, a)
-            x += len * cos(a); y += len * sin(a)
-        }
-        val minX = minOf(0f, pts.minOf { it.first }, x); val maxX = maxOf(pts.maxOf { it.first }, x)
-        val minY = minOf(pts.minOf { it.second }, y); val maxY = maxOf(pts.maxOf { it.second }, y)
-        val ox = (size.width - (maxX - minX)) / 2 - minX
-        val oy = size.height / 2 - (minY + maxY) / 2
-        for ((k, p) in pts.withIndex()) {
-            translate(ox + p.first, oy + p.second) {
-                rotate(Math.toDegrees(p.third.toDouble()).toFloat(), pivot = Offset.Zero) {
-                    val e = h / 2 * bend
-                    val path = Path().apply {
-                        moveTo(if (k == 0) 0f else e, -h / 2)
-                        lineTo(if (k == 0) 0f else gap / 2, 0f)
-                        lineTo(if (k == 0) 0f else e, h / 2)
-                        lineTo(len - gap / 2 + if (k == n - 1) 0f else e, h / 2)
-                        lineTo(len - gap / 2 + if (k == n - 1) 0f else 0f, 0f)
-                        lineTo(len - gap / 2 + if (k == n - 1) 0f else e, -h / 2)
-                        close()
-                    }
-                    drawPath(path, body.copy(alpha = 0.85f))
-                    drawPath(path, Color.Black.copy(alpha = 0.25f), style = Stroke(1.5f))
-                    if (k > 0) {
-                        drawCircle(joint, radius = h * 0.22f, center = Offset(0f, 0f), style = Stroke(h * 0.08f))
-                        drawCircle(joint, radius = h * 0.1f, center = Offset(0f, 0f))
-                    }
-                }
-            }
-        }
     }
 }

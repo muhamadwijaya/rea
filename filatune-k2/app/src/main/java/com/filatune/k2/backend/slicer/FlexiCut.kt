@@ -567,7 +567,7 @@ internal class FlexiCut private constructor(
         var out = geo.diff(layer, static)
         if (rem.isNotEmpty()) out = geo.diff(out, shapes.union(rem))
         if (add.isNotEmpty()) out = geo.union(out, geo.inter(shapes.union(add), layer))
-        surface?.let { val gr = it.grooves(i, layer); if (!gr.isEmpty) out = geo.diff(out, gr) }
+        surface?.let { val gr = it.grooves(i, layer); if (!gr.isEmpty) out = dropCrumbs(out, geo.diff(out, gr)) }
         out = geo.clean(out, minArea = 0.05)
         return if (separate) explode?.apply(out, geo) ?: out else out
     }
@@ -575,10 +575,28 @@ internal class FlexiCut private constructor(
     /** Layer asli (sebelum dipotong). */
     fun original(i: Int): Geometry = layers[i]
 
+    /**
+     * Alur permukaan bisa memotong ujung kecil di sudut menjadi serpih lepas. Buang potongan < [CRUMB] mm² yang berasal
+     * dari bagian jauh lebih besar; bagian kecil yang memang ada sebelum alur (ujung pin/bola) tetap dipertahankan.
+     */
+    private fun dropCrumbs(before: Geometry, after: Geometry): Geometry {
+        val pieces = geo.polygons(after)
+        if (pieces.none { it.area < CRUMB }) return after
+        val sources = geo.polygons(before)
+        val keep = pieces.filter { q ->
+            if (q.area >= CRUMB) return@filter true
+            val pt = q.interiorPoint
+            val src = sources.firstOrNull { it.covers(pt) } ?: return@filter true
+            src.area < q.area * 3
+        }
+        return geo.gf.buildGeometry(keep)
+    }
+
     companion object {
         private const val RING = 1.2
         private const val WALL = 1.0
         private const val MAX_R = 5.0
+        private const val CRUMB = 1.0
 
         /** [layers] = bentuk tiap layer, [zs] = tinggi bidang potongnya. Null bila tidak ada yang bisa dibuat. */
         fun plan(geo: Geo, layers: List<Geometry>, zs: DoubleArray, options: FlexiOptions, ctx: FlexiContext = FlexiContext(), samples: Int = 32): FlexiCut? {

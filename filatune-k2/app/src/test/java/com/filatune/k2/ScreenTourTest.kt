@@ -52,6 +52,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
@@ -135,6 +136,13 @@ class ScreenTourTest {
                 .map { it.text }
             throw AssertionError("Teks \"$text\" tidak muncul. Terlihat: ${shown.take(80)}", e)
         }
+    }
+
+    /** Gulir sampai node teks benar-benar terlihat (juga di dalam item daftar yang panjang). */
+    private fun scrollInto(text: String, substring: Boolean = false) {
+        scrollTo(text, substring)
+        rule.onNodeWithText(text, substring = substring).performScrollTo()
+        rule.waitForIdle()
     }
 
     private fun scrollTo(text: String, substring: Boolean = false) {
@@ -433,11 +441,39 @@ class ScreenTourTest {
             rule.onAllNodesWithText("Cat warna model", substring = true).fetchSemanticsNodes()
             pvm.editing == null && pvm.model?.mesh?.colors == null
         }
-        // Flexi: aktifkan → pilihan pola, jumlah ruas, celah & rentang tekuk dengan gambar ruas yang bergoyang.
-        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = true, cut = com.filatune.k2.backend.slicer.FlexiCutShape.CHEVRON) }
-        scrollTo("Rentang tekuk")
-        shot("23k-slicer-flexi")
-        rule.runOnUiThread { pvm.flexi = pvm.flexi.copy(enabled = false) }
+        // Flexi: preset Flexi Dragon pada batang contoh → pratinjau model, segmentasi, sendi, celah, validasi.
+        rule.runOnUiThread {
+            pvm.loadSample("flexi")
+            pvm.flexi = com.filatune.k2.backend.slicer.FlexiOptions(enabled = true).withPreset(com.filatune.k2.backend.slicer.FlexiPreset.DRAGON)
+        }
+        rule.waitUntil(timeoutMillis = 90_000) {
+            rule.onAllNodesWithText("Flexi · model bersendi").fetchSemanticsNodes()
+            pvm.flexiStudio.preview != null && !pvm.flexiStudio.busy
+        }
+        scrollInto("Flexi Dragon")
+        shot("23k-flexi-preset")
+        scrollInto("sendi · tiap warna", substring = true)
+        shot("23l-flexi-pratinjau")
+        tapText("Exploded")
+        scrollInto("sendi · bagian direnggangkan", substring = true)
+        shot("23m-flexi-exploded")
+        tapText("Penampang")
+        scrollInto("Layer")
+        shot("23n-flexi-penampang")
+        scrollInto("Sebaran ruas")
+        shot("23o-flexi-segmentasi")
+        scrollInto("Celah & toleransi")
+        shot("23p-flexi-sendi")
+        scrollInto("Tabel celah PRD (mm per sisi)")
+        shot("23q-flexi-celah")
+        scrollInto("Rakit (multi-part)")
+        shot("23r-flexi-gerak")
+        scrollInto("Simpan versi")
+        shot("23s-flexi-validasi")
+        rule.runOnUiThread {
+            pvm.flexi = pvm.flexi.copy(enabled = false)
+            pvm.loadSample("cube")
+        }
         rule.waitForIdle()
         scrollTo("Setting yang dipakai slicer")
         shot("24-slicer-profil")
