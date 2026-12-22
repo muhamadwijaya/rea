@@ -62,6 +62,11 @@ class LandscapeTourTest {
         rule.waitForIdle()
     }
 
+    /** Membaca semantik memompa thread utama, sehingga coroutine ViewModel (Main) ikut berjalan selama menunggu. */
+    private fun pump() {
+        rule.onAllNodesWithText("Slicer").fetchSemanticsNodes()
+    }
+
     private fun shot(name: String) {
         rule.waitForIdle()
         rule.runOnUiThread {
@@ -112,14 +117,14 @@ class LandscapeTourTest {
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true).performTouchInput { click(center) }
         val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.slicer.SlicerViewModel::class.java]
-        rule.waitUntil(20_000) { vm.supportMarks.count { it.enforce } == 1 }
+        rule.waitUntil(20_000) { pump(); vm.supportMarks.count { it.enforce } == 1 }
         rule.onAllNodesWithText("Penghalang")[0].performSemanticsAction(SemanticsActions.OnClick)
         // Jeda agar ketukan berikutnya tidak terbaca sebagai ketuk-2× (reset kamera).
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true).performTouchInput { click(Offset(width * 0.36f, height * 0.5f)) }
-        rule.waitUntil(20_000) { vm.supportMarks.size == 2 || vm.editNote != null }
+        rule.waitUntil(20_000) { pump(); vm.supportMarks.size == 2 || vm.editNote != null }
         rule.onNodeWithText("Iso").performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(20_000) { (vm.supportMap?.enforcedArea ?: 0.0) > 0 }
+        rule.waitUntil(20_000) { pump(); (vm.supportMap?.enforcedArea ?: 0.0) > 0 }
         Thread.sleep(500)
         waitViewers()
         shot("43a-landscape-edit-support-iso")
@@ -137,7 +142,7 @@ class LandscapeTourTest {
         // Sama dengan tombol contoh "Batang" di panel Flexi: model ular + Flexi aktif.
         rule.runOnUiThread { vm.loadFlexiSample(com.filatune.k2.backend.slicer.FlexiLayout.CHAIN) }
         rule.waitUntil(90_000) {
-            rule.onAllNodesWithText("Slice").fetchSemanticsNodes() // memompa thread utama (debounce pratinjau)
+            pump()
             vm.flexi.enabled && vm.flexiStudio.preview != null && !vm.flexiStudio.busy
         }
         rule.onNodeWithText("Slice").performClick()
