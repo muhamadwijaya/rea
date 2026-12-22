@@ -78,6 +78,9 @@ class MultiColorSliceTest {
         val p = PurgeOptions()
         assertTrue(p.volume("#000000", "#FFFFFF") > 2 * p.volume("#FFFFFF", "#000000"))
         assertEquals(PurgeOptions.AUTO_MIN, p.volume("#FF0000", "#FF0000"), 1e-9)
+        // Saluran belakang printer: volume nozzle + minimum; tanpa prime tower pembersihan warna ikut ke saluran.
+        assertEquals(243, p.chuteVolume("#000000", "#FFFFFF", towerOn = true))
+        assertEquals(243 + Math.round(p.volume("#000000", "#FFFFFF")).toInt(), p.chuteVolume("#000000", "#FFFFFF", towerOn = false))
     }
 
     @Test
@@ -91,6 +94,13 @@ class MultiColorSliceTest {
         assertTrue("ganti filamen K2", g.contains("G1 X0 Y160 F30000\n"))
         assertTrue(g.contains(";TYPE:Prime tower"))
         assertTrue(g.contains("; filament_colour = #E53935;#1E88E5"))
+        // Firmware K2 (metadata.py Klipper K2) membaca warna & matriks buangan ini saat menjalankan T0/T1.
+        assertTrue(g.contains("; default_filament_colour = #E53935;#1E88E5\n"))
+        assertTrue(Regex("flush_multiplier\\s*=\\s*([\\d.]+)").containsMatchIn(g))
+        val matrix = Regex("flush_volumes_matrix\\s*=\\s*([^;]+)").find(g)!!.groupValues[1].trim().split(',').map { it.toInt() }
+        // Prime tower aktif: saluran hanya membuang volume nozzle + minimum Creality Print.
+        assertEquals(listOf(0, 243, 243, 0), matrix)
+        assertEquals(r.stats.toolChanges * 243 / (Math.PI * 0.875 * 0.875), r.stats.chuteFilamentMm, 1e-6)
         // Tiap layer memakai kedua warna; urutan berselang agar satu ganti per layer.
         assertEquals(r.stats.layers, r.stats.toolChanges)
         assertEquals(2, r.stats.toolFilamentMm.size)

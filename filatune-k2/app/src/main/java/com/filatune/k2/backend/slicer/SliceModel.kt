@@ -460,9 +460,22 @@ data class PurgeOptions(
         return (AUTO_MIN + 55 * Math.sqrt(lighter) + 25 * diff).coerceIn(AUTO_MIN, AUTO_MAX)
     }
 
+    /**
+     * Volume (mm³) yang dibuang makro ganti filamen printer di saluran belakang saat ganti dari [from] ke [to].
+     * Firmware K2 membaca angka ini dari G-code (`flush_volumes_matrix`). Paling sedikit volume nozzle K2 Pro
+     * ditambah [CHUTE_MIN], batas bawah rumus Creality Print. Tanpa prime tower ([towerOn] false), pembersihan
+     * per warna ([volume]) ikut dibuang di saluran.
+     */
+    fun chuteVolume(from: String?, to: String?, towerOn: Boolean = tower): Int =
+        Math.round(NOZZLE_VOLUME + CHUTE_MIN + if (towerOn) 0.0 else volume(from, to)).toInt()
+
     companion object {
         const val AUTO_MIN = 12.0
         const val AUTO_MAX = 85.0
+        /** `nozzle_volume` profil mesin K2 Pro Creality Print (mm³): sisa filamen lama antara pisau dan ujung nozzle. */
+        const val NOZZLE_VOLUME = 183.0
+        /** Pembersihan warna minimum di atas volume nozzle (mm³), seperti FlushVolCalc Creality Print. */
+        const val CHUTE_MIN = 60.0
     }
 }
 
@@ -516,6 +529,8 @@ data class SliceStats(
     val toolFilamentGrams: List<Double> = emptyList(),
     /** Jumlah ganti filamen selama cetak. */
     val toolChanges: Int = 0,
+    /** Filamen (mm) yang dibuang makro ganti filamen printer di saluran belakang (dari `flush_volumes_matrix`). */
+    val chuteFilamentMm: Double = 0.0,
 )
 
 /**

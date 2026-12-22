@@ -283,7 +283,12 @@ class Slicer(
         val body = File(outDir, "$safeName.body.tmp")
         val preview = PreviewBuilder(multiTool = plan != null)
         val total = raftCount + n
-        val writer = GcodeWriter(settings, total, initialTool, plan)
+        // Buangan makro ganti filamen printer per pasangan alat; tanpa prime tower pembersihan warna ikut ke saluran.
+        val flushMatrix = plan?.takeIf { it.count > 1 }?.let { p ->
+            val k = p.count
+            IntArray(k * k) { i -> if (i / k == i % k) 0 else purge.chuteVolume(colorOf(i / k), colorOf(i % k), towerOn = tower != null) }
+        }
+        val writer = GcodeWriter(settings, total, initialTool, plan, flushMatrix)
         var pos = doubleArrayOf(150.0, 0.0)
         val firstLayerBounds = doubleArrayOf(Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE)
         fun trackFirstLayer(paths: List<ExtrusionPath>) {
@@ -397,7 +402,8 @@ class Slicer(
             val towerG = towerMm * v.widths.innerWall * v.layerHeight / (Math.PI * 0.875 * 0.875) * gpm
             val startG = settings.purge.start.filamentMm * gpm
             val infillG = purged / (Math.PI * 0.875 * 0.875) * gpm
-            if (towerG + startG > 0.05) warnings += "Buangan filamen: ± ${f1(towerG + startG)} g (garis awal ${settings.purge.start.filamentMm.roundToInt()} mm${if (tower != null) ", prime tower ${f1(towerG)} g" else ""}${if (infillG > 0.05) "; ${f1(infillG)} g pembersihan dialihkan ke infill" else ""})${if (plan != null && stats.toolChanges > 0) "; makro printer juga membuang sedikit filamen di saluran belakang tiap ganti warna" else ""}."
+            val chuteG = stats.chuteFilamentMm * gpm
+            if (towerG + startG + chuteG > 0.05) warnings += "Buangan filamen: ± ${f1(towerG + startG + chuteG)} g (garis awal ${settings.purge.start.filamentMm.roundToInt()} mm${if (tower != null) ", prime tower ${f1(towerG)} g" else ""}${if (chuteG > 0.05) ", saluran belakang printer ${f1(chuteG)} g untuk ${stats.toolChanges}× ganti warna" else ""}${if (infillG > 0.05) "; ${f1(infillG)} g pembersihan dialihkan ke infill" else ""})."
         }
         return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern, plan?.tools ?: emptyList())
     }

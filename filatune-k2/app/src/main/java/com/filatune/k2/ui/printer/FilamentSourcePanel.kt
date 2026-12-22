@@ -152,7 +152,7 @@ fun FilamentSourceContent(
         if (!moonraker) {
             val cfsTarget = target as? FeedTarget.Cfs
             when {
-                info != null && info.detected -> (1..info.boxCount).forEach { box ->
+                info != null && info.detected -> info.boxes.forEach { box ->
                     SlotRow("CFS $box", source, cfsTarget, filament, box, onChoose) { i -> info.slot(box, i) ?: CfsSlot(box, i, false, null, "", "", "", null, null) }
                 }
                 info == null -> {

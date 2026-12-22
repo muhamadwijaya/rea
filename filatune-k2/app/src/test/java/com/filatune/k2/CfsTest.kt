@@ -7,6 +7,8 @@ import com.filatune.k2.backend.printer.FeedPlan
 import com.filatune.k2.backend.printer.FeedTarget
 import com.filatune.k2.backend.printer.FilamentRouting
 import com.filatune.k2.backend.printer.FilamentSource
+import com.filatune.k2.backend.printer.K2Errors
+import com.filatune.k2.backend.slicer.ToolSpec
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,30 +47,32 @@ class CfsTest {
     """.trimIndent()
 
     @Test
-    fun parsesBoxesRenumbersAndNormalizesColors() {
+    fun parsesBoxesKeepsPrinterIdsAndNormalizesColors() {
         val i = info(twoBoxes)
         assertTrue(i.detected)
         assertEquals(2, i.boxCount)
+        assertEquals(listOf(2, 3), i.boxes)
         assertEquals(8, i.slots.size) // slot yang tidak dilaporkan tetap ada sebagai kosong
-        // Unit id 2 → CFS 1, unit id 3 → CFS 2 (urut id, yang nonaktif dilewati).
-        val s1b = i.slot(1, 1)!!
-        assertTrue(s1b.loaded)
-        assertEquals("PLA-CF", s1b.type)
-        assertEquals("#333333", s1b.color)
-        assertEquals("1B", s1b.label)
-        assertFalse(i.slot(1, 0)!!.loaded)
-        val s2a = i.slot(2, 0)!!
+        // Nomor unit = id dari printer (boxId colorMatch Creality Print); unit id 1 nonaktif dilewati.
+        assertNull(i.slot(1, 0))
+        val s2b = i.slot(2, 1)!!
+        assertTrue(s2b.loaded)
+        assertEquals("PLA-CF", s2b.type)
+        assertEquals("#333333", s2b.color)
+        assertEquals("2B", s2b.label)
+        assertFalse(i.slot(2, 0)!!.loaded)
+        val s2a = i.slot(3, 0)!!
         assertEquals("Hyper PLA", s2a.content)
         assertEquals("#FF0000", s2a.color)
         assertEquals(80, s2a.percent)
-        assertFalse(i.slot(2, 1)!!.loaded) // tidak dilaporkan
-        assertEquals("Hyper PETG", i.slot(2, 2)!!.name)
+        assertFalse(i.slot(3, 1)!!.loaded) // tidak dilaporkan
+        assertEquals("Hyper PETG", i.slot(3, 2)!!.name)
         assertNull("firmware lama: status dipilih tidak diketahui", s2a.selected)
         val ext = i.external!!
         assertTrue(ext.external)
         assertEquals("Spool holder", ext.label)
         assertEquals("#112233", ext.color)
-        assertEquals(listOf("1B", "1C", "2A", "2C"), i.loaded.map { it.label })
+        assertEquals(listOf("2B", "2C", "3A", "3C"), i.loaded.map { it.label })
         // Diagnosis: data mentah & jumlah kotak yang dilaporkan disimpan.
         assertEquals(4, i.reportedBoxes)
         assertTrue(i.raw!!.contains("materialBoxs"))
@@ -148,12 +152,12 @@ class CfsTest {
     @Test
     fun automaticRoutingPicksMatchingSlotOrBlocks() {
         val i = info(twoBoxes)
-        // Nama persis (skor 3) mengalahkan jenis sama (skor 2): PETG → 2C, bukan 1C.
+        // Nama persis (skor 3) mengalahkan jenis sama (skor 2): PETG → 3C, bukan 2C.
         val p = FilamentRouting.plan(FilamentSource.Auto, i, petg) as FeedPlan.Ready
-        assertEquals(FeedTarget.Cfs(2, 2, "PETG", "#00FF00"), p.target)
+        assertEquals(FeedTarget.Cfs(3, 2, "PETG", "#00FF00"), p.target)
         // Serat karbon harus sama: PLA-CF tidak boleh masuk slot PLA biasa.
         val cf = FilamentRouting.plan(FilamentSource.Auto, i, plaCf) as FeedPlan.Ready
-        assertEquals(FeedTarget.Cfs(1, 1, "PLA-CF", "#333333"), cf.target)
+        assertEquals(FeedTarget.Cfs(2, 1, "PLA-CF", "#333333"), cf.target)
         val abs = FilamentRouting.plan(FilamentSource.Auto, i, FilamentCatalog.byId("hyper-abs")!!)
         assertTrue(abs is FeedPlan.Blocked)
         assertTrue(abs.summary.contains("ABS"))
@@ -164,11 +168,12 @@ class CfsTest {
     fun manualChoices() {
         val i = info(twoBoxes)
         assertEquals(FeedTarget.SpoolHolder, (FilamentRouting.plan(FilamentSource.SpoolHolder, i, pla) as FeedPlan.Ready).target)
-        assertTrue(FilamentRouting.plan(FilamentSource.Slot(1, 0), i, pla) is FeedPlan.Blocked) // kosong
-        assertTrue(FilamentRouting.plan(FilamentSource.Slot(3, 0), i, pla) is FeedPlan.Blocked) // unit tidak ada
+        assertTrue(FilamentRouting.plan(FilamentSource.Slot(2, 0), i, pla) is FeedPlan.Blocked) // kosong
+        assertTrue(FilamentRouting.plan(FilamentSource.Slot(1, 0), i, pla) is FeedPlan.Blocked) // unit nonaktif
+        assertTrue(FilamentRouting.plan(FilamentSource.Slot(4, 0), i, pla) is FeedPlan.Blocked) // unit tidak ada
         assertTrue(FilamentRouting.plan(FilamentSource.Slot(1, 0), CfsInfo.NONE, pla) is FeedPlan.Blocked)
-        val mismatch = FilamentRouting.plan(FilamentSource.Slot(1, 2), i, pla) as FeedPlan.Ready
-        assertEquals(FeedTarget.Cfs(1, 2, "PETG", "#0000FF"), mismatch.target)
+        val mismatch = FilamentRouting.plan(FilamentSource.Slot(2, 2), i, pla) as FeedPlan.Ready
+        assertEquals(FeedTarget.Cfs(2, 2, "PETG", "#0000FF"), mismatch.target)
         assertNotNull(mismatch.warning)
         val unknown = FilamentRouting.plan(FilamentSource.Slot(2, 3), null, pla) as FeedPlan.Ready
         assertEquals(FeedTarget.Cfs(2, 3, "PLA", "#FFFFFF"), unknown.target)
@@ -202,5 +207,26 @@ class CfsTest {
             listOf("""{"method":"set","params":{"opGcodeFile":"printprt:$path"}}"""),
             CrealityLink.startCommands(path, FeedTarget.SpoolHolder, multiColor = false),
         )
+    }
+
+    @Test
+    fun multiColourMatchUsesPrinterBoxIds() {
+        // Seperti Creality Print: boxId/materialId = nomor asli dari printer, alat G-code T0 → T1A, T1 → T1B.
+        val tools = listOf(ToolSpec("3A", "#FF0000", "PLA"), ToolSpec("2B", "#333333", "PLA-CF"))
+        val ready = FilamentRouting.planTools(tools, info(twoBoxes), pla) as FeedPlan.Ready
+        assertEquals(
+            """{"method":"set","params":{"colorMatch":{"path":"/p.gcode","list":[""" +
+                """{"id":"T1A","type":"PLA","color":"#FF0000","boxId":3,"materialId":0},""" +
+                """{"id":"T1B","type":"PLA-CF","color":"#333333","boxId":2,"materialId":1}]}}}""",
+            CrealityLink.startCommands("/p.gcode", ready.target, multiColor = true)[0],
+        )
+    }
+
+    @Test
+    fun printerErrorsAreExplained() {
+        assertNull(K2Errors.describe(JSONObject("""{"errcode":0,"key":0}""")))
+        assertNull(K2Errors.describe(null))
+        assertEquals("kode error 2, key 841: pisau pemotong filamen tidak kembali", K2Errors.describe(JSONObject("""{"errcode":2,"key":841}""")))
+        assertEquals("kode error 7", K2Errors.describe(JSONObject("""{"errcode":7}""")))
     }
 }

@@ -23,6 +23,11 @@ internal class GcodeWriter(
     private val initialTool: Int = 0,
     /** Pemetaan alat multi-warna yang benar-benar dipakai (null = satu warna). */
     private val toolPlan: ToolPlan? = null,
+    /**
+     * Multi-warna: volume buangan (mm³) makro ganti filamen printer, baris = alat lama, kolom = alat baru
+     * (`flush_volumes_matrix` Creality Print), dihitung [Slicer] dari [PurgeOptions.chuteVolume].
+     */
+    flushMatrix: IntArray? = null,
 ) {
     private val v = s.profile
     private val toolCount = toolPlan?.count?.takeIf { it > 1 } ?: 1
@@ -30,6 +35,9 @@ internal class GcodeWriter(
     private val startPurge = s.purge.start
     private val toolFilament = DoubleArray(toolCount).also { it[initialTool.coerceIn(0, toolCount - 1)] = startPurge.filamentMm }
     private var toolChanges = 0
+    private val flushMatrix: IntArray? = flushMatrix?.takeIf { toolCount > 1 && it.size == toolCount * toolCount }
+    /** Total volume (mm³) yang dibuang makro printer di saluran belakang. */
+    private var chuteMm3 = 0.0
     /** Posisi nozzle tidak pasti setelah makro ganti filamen: travel berikutnya selalu angkat Z. */
     private var afterChange = false
     private lateinit var out: Writer
@@ -330,6 +338,7 @@ internal class GcodeWriter(
         afterChange = true
         time += TOOL_CHANGE_SECONDS
         toolChanges++
+        chuteMm3 += flushMatrix?.getOrNull(tool * toolCount + to) ?: 0
         tool = to
     }
 
@@ -378,6 +387,7 @@ internal class GcodeWriter(
             toolFilamentMm = if (multi) toolFilament.toList() else emptyList(),
             toolFilamentGrams = if (multi) toolFilament.map { it * gramsPerMm } else emptyList(),
             toolChanges = toolChanges,
+            chuteFilamentMm = chuteMm3 / filamentArea,
         )
     }
 
@@ -410,9 +420,23 @@ internal class GcodeWriter(
             append("; initial_layer_height = ").append(num(p.firstLayerHeight, 3)).append('\n')
             append("; sparse_infill_density = ").append(s.infillPercentOverride ?: p.infillPercent).append("%\n")
             toolPlan?.takeIf { it.count > 1 }?.let { tp ->
-                append("; filament_colour = ").append(tp.tools.joinToString(";") { it.color }).append('\n')
-                append("; filament_type = ").append(tp.tools.joinToString(";") { it.type.ifBlank { "PLA" } }).append('\n')
+                // Kunci yang sama dengan blok konfigurasi Creality Print. Firmware K2 membaca warna, matriks
+                // buangan, dan kecepatan buang dari file ini saat menjalankan T0..Tn (ganti filamen lewat CFS).
+                fun clean(v: String) = v.filterNot { it.isWhitespace() || it == ';' || it == ',' }
+                val colours = tp.tools.joinToString(";") { clean(it.color) }
+                val perTool = { v: Any -> List(tp.count) { v.toString() }.joinToString(",") }
+                append("; printer_model = Creality K2 Pro\n")
+                append("; default_filament_colour = ").append(colours).append('\n')
+                append("; filament_colour = ").append(colours).append('\n')
+                append("; filament_type = ").append(tp.tools.joinToString(";") { clean(it.type).ifBlank { "PLA" } }).append('\n')
                 append("; filament_slot = ").append(tp.tools.joinToString(";") { it.slot }).append('\n')
+                append("; nozzle_temperature = ").append(perTool(p.nozzleTemp)).append('\n')
+                append("; nozzle_temperature_initial_layer = ").append(perTool(p.nozzleTempFirstLayer)).append('\n')
+                append("; filament_max_volumetric_speed = ").append(perTool(num(p.maxVolumetricSpeed, 1))).append('\n')
+                append("; nozzle_volume = ").append(PurgeOptions.NOZZLE_VOLUME.roundToInt()).append('\n')
+                append("; flush_multiplier = 1\n")
+                // Firmware mengambil teks sesudah '=' sampai ';' berikutnya: baris setelahnya harus komentar.
+                append("; flush_volumes_matrix = ").append(flushMatrix?.joinToString(",") ?: "0").append('\n')
             }
             for (line in extra) append("; ").append(line).append('\n')
             append("; SET PRINT AREA MIN AND MAX COORDINATES TO ENABLE ADAPTIVE PROBING\n")

@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * Satu slot filamen yang dilaporkan printer lewat `boxsInfo`.
- * [box] 1..n = unit CFS aktif (dinomori ulang berurutan seperti Creality Print), 0 = spool holder luar.
+ * [box] 1..4 = nomor unit CFS seperti dilaporkan printer (boxId colorMatch Creality Print), 0 = spool holder luar.
  * [slot] 0..3 = A..D di dalam unit.
  */
 data class CfsSlot(
@@ -52,6 +52,8 @@ data class CfsInfo(
 ) {
     val detected get() = boxCount > 0
     val loaded get() = slots.filter { it.loaded }
+    /** Nomor unit CFS aktif seperti dilaporkan printer (mis. [1] atau [1, 2]; tidak selalu mulai dari 1). */
+    val boxes get() = slots.map { it.box }.distinct().sorted()
     /** Printer hanya melaporkan cfsConnect = 0, tanpa daftar kotak. */
     val disconnectedFlag get() = raw == null && boxCount == 0
 
@@ -86,7 +88,10 @@ data class CfsInfo(
                     continue
                 }
                 if (type != 0 || b.optInt("state", 0) != 1) continue
-                val box = ++count
+                // Nomor unit asli dari printer (sama dengan boxId colorMatch Creality Print); urutan hanya bila id aneh.
+                val id = b.optInt("id", -1)
+                val box = if (id in 1..4 && slots.none { it.box == id }) id else (1..4).firstOrNull { n -> slots.none { it.box == n } } ?: continue
+                count++
                 for (i in 0 until mats.length()) {
                     val m = mats.optJSONObject(i) ?: continue
                     val idx = m.optInt("id", i).coerceIn(0, 3)

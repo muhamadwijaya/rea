@@ -183,8 +183,8 @@ private fun SlotPicker(slot: String, cfs: CfsInfo?, onSlot: (String) -> Unit) {
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = TextMid)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            val units = cfs?.boxCount?.takeIf { cfs.detected } ?: 4
-            ColorMapping.SLOTS.filter { (FilamentRouting.parseSlot(it)?.first ?: 1) <= units || it == slot }.forEach { label ->
+            val units = cfs?.boxes?.takeIf { cfs.detected } ?: (1..4).toList()
+            ColorMapping.SLOTS.filter { (FilamentRouting.parseSlot(it)?.first ?: 1) in units || it == slot }.forEach { label ->
                 val s = cfsSlot(cfs, label)
                 DropdownMenuItem(
                     leadingIcon = {
