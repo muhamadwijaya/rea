@@ -153,6 +153,10 @@ class WebHolder(val site: WebSite) {
     var desktop by mutableStateOf(site.desktopByDefault)
         private set
 
+    /** SolidCraft: grafis ringan (kanvas 1,5×, tanpa MSAA) agar GPU tidak menahan thread render aplikasi. */
+    var lightGraphics by mutableStateOf(true)
+        private set
+
     /**
      * Halaman berhenti karena mesin web (renderer WebView) mati: crash, ditutup sistem saat memori penuh, atau
      * dihentikan karena macet. WebView lama sudah dibuang; null = normal. Semua WebView aplikasi berbagi satu
@@ -233,7 +237,10 @@ class WebHolder(val site: WebSite) {
     fun resume() { web?.onResume() }
 
     fun obtain(context: Context): WebView = web ?: run {
-        if (site == WebSite.DESIGN) offlineVersion = SolidcraftBundle.version(context.assets)
+        if (site == WebSite.DESIGN) {
+            offlineVersion = SolidcraftBundle.version(context.assets)
+            lightGraphics = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LIGHT, true)
+        }
         val dir = File(context.cacheDir, "web-${site.name.lowercase()}")
         // Sisa unduhan proses sebelumnya (aplikasi ditutup saat mengunduh).
         thread(name = "web-cleanup", isDaemon = true) { dir.listFiles()?.forEach { it.delete() } }
@@ -330,6 +337,14 @@ class WebHolder(val site: WebSite) {
         }
     }
 
+    /** Ganti mode grafis SolidCraft; halaman dimuat ulang (SolidCraft menawarkan pemulihan desain). */
+    fun toggleLightGraphics(context: Context, on: Boolean) {
+        lightGraphics = on
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_LIGHT, on).apply()
+        status = if (on) "Grafis ringan: kanvas 1,5×, tanpa MSAA (lebih lancar)" else "Grafis tajam: kanvas 2× dengan MSAA (lebih berat)"
+        web?.reload()
+    }
+
     fun toggleDesktop(on: Boolean) {
         desktop = on
         web?.let { applyMode(it); it.reload() }
@@ -391,7 +406,7 @@ class WebHolder(val site: WebSite) {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM) else null
+                if (offlineVersion != null) SolidcraftBundle.intercept(view.context.assets, request, SHIM, lightGraphics) else null
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -441,6 +456,15 @@ class WebHolder(val site: WebSite) {
         w.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress / 100f }
             override fun onReceivedTitle(view: WebView, title: String?) { pageTitle = title.orEmpty() }
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                // Backend & MSAA SolidCraft dicatat di laporan masalah (diagnosis macet di tab Desain 3D).
+                val text = message.message()
+                if (site == WebSite.DESIGN && text.contains("SolidCraft graphics:")) {
+                    com.filatune.k2.backend.diag.Diagnostics.webGraphics =
+                        text.substringAfter("SolidCraft graphics:").trim().take(80) + if (lightGraphics) " · mode ringan" else " · mode tajam"
+                }
+                return false
+            }
             override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 val chooser = onChooseFiles ?: return false
                 chooser(callback)
@@ -602,6 +626,8 @@ class WebHolder(val site: WebSite) {
     }
 
     companion object {
+        private const val PREFS = "web"
+        private const val KEY_LIGHT = "design_light_graphics"
         const val BRIDGE = "FilaTuneBridge"
 
         /** Ukuran potongan model Edit 3D yang dibaca halaman lewat jembatan. */
@@ -971,8 +997,14 @@ private fun WebToolbar(holder: WebHolder) {
                     ?: holder.pageTitle.ifBlank { holder.site.home }
                 Text(sub, color = TextLow, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { holder.toggleDesktop(!holder.desktop) }) {
-                Text(if (holder.desktop) "Desktop" else "Mobile", color = SharxGreen, fontSize = 12.sp)
+            if (holder.offlineVersion != null) {
+                TextButton(onClick = { holder.toggleLightGraphics(context, !holder.lightGraphics) }, modifier = Modifier.testTag("design-graphics")) {
+                    Text(if (holder.lightGraphics) "Ringan" else "Tajam", color = SharxGreen, fontSize = 12.sp)
+                }
+            } else {
+                TextButton(onClick = { holder.toggleDesktop(!holder.desktop) }) {
+                    Text(if (holder.desktop) "Desktop" else "Mobile", color = SharxGreen, fontSize = 12.sp)
+                }
             }
             IconButton(onClick = { holder.reload() }) { Icon(Icons.Filled.Refresh, contentDescription = "Muat ulang", tint = TextHigh) }
             TextButton(onClick = { holder.openExternally(context) }) { Text("Chrome", color = TextMid, fontSize = 12.sp) }

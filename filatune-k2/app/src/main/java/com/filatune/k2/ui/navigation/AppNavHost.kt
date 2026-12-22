@@ -266,6 +266,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         Row(Modifier.fillMaxSize()) {
         if (wide && currentTab != null && route != Routes.DESIGN) navRail()
         androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+        androidx.compose.runtime.CompositionLocalProvider(com.filatune.k2.ui.components.LocalWide provides wide) {
         NavHost(nav, startDestination = Routes.HOME) {
             composable(Routes.HOME) {
                 HomeScreen(
@@ -351,6 +352,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
                 )
             }
+        }
         }
         }
         }

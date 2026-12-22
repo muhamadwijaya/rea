@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,12 +62,12 @@ fun HomeScreen(
     onGuide: (String) -> Unit,
 ) {
     val printable = FilamentCatalog.all.count { it.printable }
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        spacing = 12.dp,
     ) {
-        item {
+        item(side = true) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 SharxLogo(Modifier.fillMaxWidth(0.86f).testTag("sharx-logo"))
                 Spacer(Modifier.height(10.dp))
@@ -75,15 +75,15 @@ fun HomeScreen(
                 Text("Setting filamen profesional untuk ${K2Pro.NAME}", style = MaterialTheme.typography.bodyMedium, color = TextMid)
             }
         }
-        item {
+        item(side = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatTile("$printable", "filamen siap cetak", Mint, Modifier.weight(1f))
                 StatTile("${ResultOption.entries.size}", "opsi hasil", SharxGreen, Modifier.weight(1f))
                 StatTile("${K2Pro.nozzles.size}", "ukuran nozzle", Amber, Modifier.weight(1f))
             }
         }
-        item { SectionTitle("Akses cepat", "Filamen yang paling sering dipakai") }
-        item {
+        item(side = true) { SectionTitle("Akses cepat", "Filamen yang paling sering dipakai") }
+        item(side = true) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(FilamentCatalog.quickPicks.mapNotNull { FilamentCatalog.byId(it) }) { f ->
                     val b = f.base!!
@@ -105,9 +105,9 @@ fun HomeScreen(
                 }
             }
         }
-        item { SectionTitle("Kategori material", "Ketuk untuk melihat daftar filamen") }
+        item(side = true) { SectionTitle("Kategori material", "Ketuk untuk melihat daftar filamen") }
         val categories = FilamentCategory.entries.map { c -> c to FilamentCatalog.all.count { it.category == c } }
-        items(categories.chunked(2)) { pair ->
+        items(categories.chunked(2), side = true) { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { (c, count) ->
                     val color = categoryColor(c)

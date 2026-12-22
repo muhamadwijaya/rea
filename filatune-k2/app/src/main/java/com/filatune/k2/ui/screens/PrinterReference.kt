@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +32,7 @@ import com.filatune.k2.ui.theme.TextMid
  * Referensi printer di tab Panduan: keamanan koneksi LAN, spesifikasi K2 Pro yang dipakai sebagai batas
  * perhitungan, cara aplikasi menghitung, catatan penting, sumber data, dan versi aplikasi.
  */
-fun LazyListScope.printerReferenceItems() {
+fun com.filatune.k2.ui.components.AdaptiveListScope.printerReferenceItems() {
     item(key = "ref-title") { SectionTitle("Printer ${K2Pro.NAME}", "Keamanan koneksi, spesifikasi, dan dasar perhitungan") }
     item(key = "ref-safety") { PrinterSafetyNote() }
     items(K2Pro.specs.groupBy { it.group }.toList(), key = { "ref-spec-${it.first}" }) { (group, specs) ->

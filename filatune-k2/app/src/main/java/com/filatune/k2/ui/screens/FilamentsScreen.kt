@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -125,13 +125,13 @@ fun FilamentsScreen(padding: PaddingValues, initialCategory: FilamentCategory?, 
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
-        LazyColumn(
+        AdaptiveList(
             state = listState,
-            modifier = Modifier.testTag("list"),
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            spacing = 10.dp,
         ) {
-            items(results, key = { it.id }) { f -> FilamentRow(f) { onFilament(f.id) } }
+            itemsSplit(results, key = { it.id }) { f -> FilamentRow(f) { onFilament(f.id) } }
             if (results.isEmpty()) {
                 item {
                     Text(

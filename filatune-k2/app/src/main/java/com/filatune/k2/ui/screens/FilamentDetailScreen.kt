@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -125,17 +125,17 @@ fun FilamentDetailScreen(
                 }
             }
         }
-        LazyColumn(
-            modifier = Modifier.testTag("list"),
+        AdaptiveList(
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            spacing = 12.dp,
         ) {
-            item { OverviewPanel(filament) }
+            item(side = true) { OverviewPanel(filament) }
             if (!filament.printable) {
                 item { NotSupportedPanel(filament) }
                 item { MaterialPanel(filament) }
             } else {
-                item {
+                item(side = true) {
                     ConfiguratorPanel(
                         filament = filament,
                         nozzle = nozzle,
@@ -145,9 +145,9 @@ fun FilamentDetailScreen(
                     )
                 }
                 when (val r = result) {
-                    is ProfileResult.Blocked -> item { BlockedPanel(r) }
+                    is ProfileResult.Blocked -> item(side = true) { BlockedPanel(r) }
                     is ProfileResult.Ready -> {
-                        item { SummaryPanel(r) }
+                        item(side = true) { SummaryPanel(r) }
                         item { TemperaturePanel(r.values) }
                         item {
                             Button(

@@ -48,6 +48,9 @@ object Diagnostics {
     /** Tab yang sedang dibuka, dicatat di setiap laporan. */
     @Volatile var screen: String = "-"
 
+    /** Backend grafis SolidCraft yang terakhir dilaporkan halaman (mis. "Gl, MSAA 1x (saved 4x) · mode ringan"). */
+    @Volatile var webGraphics: String? = null
+
     const val STALL_MS = 3_000L
     private const val KEEP = 12
     private const val MAX_REPORT_CHARS = 48_000
@@ -146,6 +149,7 @@ object Diagnostics {
             append("Perangkat: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                 .append(" · Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
             append("Tab: ").append(screen).append('\n')
+            webGraphics?.let { append("Grafis SolidCraft: ").append(it).append('\n') }
             append(memory(c)).append("\n\n")
         }
     }
@@ -239,13 +243,18 @@ object Diagnostics {
         val main = blocks.firstOrNull { it.first().startsWith("\"main\"") } ?: return head.joinToString("\n")
         val holders = Regex("held by (?:thread|tid=)\\s*(\\d+)").findAll(main.joinToString("\n")).map { it.groupValues[1] }.toSet()
         val related = blocks.filter { b -> holders.any { b.first().contains(" tid=$it ") } }
+        // Thread utama sering menunggu thread render (syncAndDrawFrame), yang menunggu GPU WebView: sertakan keduanya.
+        val render = RENDER_THREADS.mapNotNull { name -> blocks.firstOrNull { it.first().startsWith("\"$name\"") } }
         return buildString {
             head.forEach { append(it).append('\n') }
             append('\n')
             main.take(160).forEach { append(it).append('\n') }
             for (b in related.take(3)) { append('\n'); b.take(80).forEach { append(it).append('\n') } }
+            for (b in render) { append('\n'); b.take(40).forEach { append(it).append('\n') } }
         }
     }
+
+    private val RENDER_THREADS = listOf("RenderThread", "Chrome_InProcGpuThread", "CrGpuMain", "VizCompositorThread", "hwuiTask0")
 
     private fun threadBlocks(lines: List<String>): List<List<String>> {
         val out = ArrayList<List<String>>()

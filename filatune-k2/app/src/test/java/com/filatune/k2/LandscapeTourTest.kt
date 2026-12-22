@@ -1,5 +1,6 @@
 package com.filatune.k2
 
+import androidx.compose.ui.test.performScrollToIndex
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -154,5 +155,33 @@ class LandscapeTourTest {
         rule.onNodeWithTag("flexi-motion").performTouchInput { swipeLeft() }
         rule.waitForIdle()
         shot("44b-landscape-flexi-geser")
+    }
+
+    @Test
+    fun allTabsSideBySide() {
+        waitFor("FilaTune K2")
+        rule.waitForIdle()
+        shot("45-landscape-beranda")
+        fun tab(label: String) {
+            rule.onAllNodesWithText(label)[0].performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeBy(1_000)
+            rule.waitForIdle()
+        }
+        tab("Filamen")
+        shot("46-landscape-filamen")
+        rule.onAllNodesWithTag("list")[0].performScrollToIndex(0)
+        rule.onAllNodesWithText("PLA", substring = true)[1].performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        shot("47-landscape-filamen-detail")
+        rule.onNodeWithContentDescription("Kembali").performClick()
+        rule.waitForIdle()
+        tab("Printer")
+        rule.waitForIdle()
+        shot("48-landscape-printer")
+        tab("Panduan")
+        shot("49-landscape-panduan")
+        tab("Akun")
+        shot("50-landscape-akun")
     }
 }

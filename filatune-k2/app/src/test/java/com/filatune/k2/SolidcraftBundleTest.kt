@@ -80,6 +80,13 @@ class SolidcraftBundleTest {
         val size = patched.indexOf(SolidcraftBundle.CANVAS_SIZE_FROM_CAP)
         assertTrue(size in cap until patched.indexOf("app.js"))
         assertTrue(SolidcraftBundle.patchIndex("<p>x</p>", "s").startsWith("<script>"))
+        assertTrue(!patched.contains(SolidcraftBundle.NO_MSAA))
+        // Mode ringan: kanvas 1,5×, WebGL2 tanpa MSAA, semuanya sebelum skrip halaman.
+        val light = SolidcraftBundle.patchIndex(html, "window.shim=1;", light = true)
+        val app = light.indexOf("app.js")
+        assertTrue(light.indexOf("Math.min(d.get.call(window),${SolidcraftBundle.LIGHT_PIXEL_RATIO})") in 0 until app)
+        assertTrue(light.indexOf(SolidcraftBundle.WEBGL_ONLY) in 0 until app)
+        assertTrue(light.indexOf(SolidcraftBundle.NO_MSAA) in 0 until app)
     }
 
     @Test

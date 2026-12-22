@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -60,12 +60,12 @@ fun DiagnosticsScreen(padding: PaddingValues, onBack: () -> Unit) {
     var open by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader("Laporan masalah", onBack)
-        LazyColumn(
-            modifier = Modifier.testTag("list"),
+        AdaptiveList(
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            spacing = 10.dp,
         ) {
-            item {
+            item(side = true) {
                 Text(
                     "Catatan saat aplikasi macet, tidak menanggapi (ANR), crash, atau halaman web berhenti. Tersimpan hanya di ponsel ini " +
                         "(maks. 12 laporan terbaru) dan tidak dikirim ke mana pun kecuali Anda membagikannya.",

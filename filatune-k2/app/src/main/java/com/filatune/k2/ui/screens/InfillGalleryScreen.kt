@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -64,12 +64,12 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
     val patterns = InfillPattern.entries.filter(filter.keep)
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader("Galeri Pola Infill", onBack)
-        LazyColumn(
-            modifier = Modifier.testTag("list"),
+        AdaptiveList(
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            spacing = 12.dp,
         ) {
-            item {
+            item(side = true) {
                 Panel(accent = SharxGreen) {
                     Text("Sparse infill density: $percent%", color = TextHigh, style = MaterialTheme.typography.titleSmall)
                     Slider(
@@ -88,7 +88,7 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
                     )
                 }
             }
-            item {
+            item(side = true) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PatternFilter.entries.forEachIndexed { i, f ->
                         FilterChip(
@@ -100,7 +100,7 @@ fun InfillGalleryScreen(padding: PaddingValues, onBack: () -> Unit) {
                     }
                 }
             }
-            items(patterns, key = { it.name }) { p ->
+            itemsSplit(patterns, key = { it.name }) { p ->
                 val shown = if (p.sparse) percent else 100
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically) {

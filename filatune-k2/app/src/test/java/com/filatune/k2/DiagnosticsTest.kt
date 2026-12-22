@@ -55,6 +55,10 @@ class DiagnosticsTest {
         "slicer" prio=5 tid=23 Runnable
           at com.filatune.k2.backend.slicer.Busy.run(Busy.kt:5)
         
+        "RenderThread" sysTid=4300
+          native: #00 pc 0009a6dc  /apex/com.android.runtime/lib64/bionic/libc.so (syscall+28)
+          native: #01 pc 00123456  /system/lib64/libhwui.so (android::uirenderer::WebViewFunctor::drawGl+40)
+        
     """.trimIndent()
 
     @Test
@@ -92,6 +96,7 @@ class DiagnosticsTest {
         assertTrue(text, text.contains("Foo.draw"))
         assertTrue("thread pemegang kunci ikut dicatat: $text", text.contains("Busy.run"))
         assertFalse(text.contains("Signal Catcher"))
+        assertTrue("thread render (GPU WebView) ikut dicatat: $text", text.contains("WebViewFunctor::drawGl"))
         assertTrue(text.contains("PSS 400 MB"))
         assertEquals(r.file, Diagnostics.unseen.value?.file)
         assertEquals(listOf(r.file), Diagnostics.reports().map { it.file })

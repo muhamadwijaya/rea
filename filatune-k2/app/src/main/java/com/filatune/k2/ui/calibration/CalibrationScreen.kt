@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.calibration
 
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -106,12 +106,12 @@ fun CalibrationScreen(
     val test = vm.test
     BackHandler(enabled = test != null) { vm.select(null, null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-gcode")) { uri -> uri?.let { vm.saveGcode(it) } }
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        spacing = 12.dp,
     ) {
-        item {
+        item(side = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { if (test != null) vm.select(null, null) else onBack() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali", tint = TextHigh)
@@ -122,15 +122,16 @@ fun CalibrationScreen(
                 }
             }
         }
-        item { FilamentCard(vm, slicer) }
+        item(side = true) { FilamentCard(vm, slicer) }
         if (values == null) {
             item { Text("Profil filamen ini belum bisa dipakai untuk mencetak. Pilih filamen lain di tab Slicer.", color = Coral) }
-            return@LazyColumn
+            return@AdaptiveList
         }
         if (test == null) {
             val groups = CalibrationTest.entries.groupBy { it.group }
-            groups.forEach { (group, tests) ->
-                item(key = group) {
+            val half = (groups.size + 1) / 2
+            groups.entries.forEachIndexed { gi, (group, tests) ->
+                item(key = group, side = gi < half) {
                     Text(group, color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,9 +147,9 @@ fun CalibrationScreen(
                     fontSize = 12.sp,
                 )
             }
-            return@LazyColumn
+            return@AdaptiveList
         }
-        item {
+        item(side = true) {
             Panel(accent = SharxGreen) {
                 CalibrationVisual(test, Modifier.fillMaxWidth().height(170.dp))
                 Spacer(Modifier.height(8.dp))

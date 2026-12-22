@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.history
 
+import com.filatune.k2.ui.components.AdaptiveList
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -129,12 +129,12 @@ fun HistoryScreen(padding: PaddingValues, history: HistoryViewModel, onBack: () 
     HistoryMessages(history)
     var confirm by remember { mutableStateOf<HistoryEntry?>(null) }
     val entries = history.entries
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        spacing = 10.dp,
     ) {
-        item {
+        item(side = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali") }
                 Column(Modifier.weight(1f)) {
@@ -149,11 +149,11 @@ fun HistoryScreen(padding: PaddingValues, history: HistoryViewModel, onBack: () 
             }
         }
         if (!history.loaded) {
-            item {
+            item(side = true) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SharxGreen) }
             }
         } else if (entries.isEmpty()) {
-            item {
+            item(side = true) {
                 Panel(accent = SharxGreen) {
                     Text("Riwayat masih kosong", color = TextHigh, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
@@ -167,7 +167,7 @@ fun HistoryScreen(padding: PaddingValues, history: HistoryViewModel, onBack: () 
                 }
             }
         }
-        items(entries, key = { it.id }) { e ->
+        itemsSplit(entries, key = { it.id }) { e ->
             HistoryRow(e, onOpen = { onOpen(e.id) }, onDelete = { confirm = e })
         }
     }
@@ -371,12 +371,12 @@ fun HistoryDetailScreen(
     val p = e.params
     val s = e.summary
 
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        spacing = 12.dp,
     ) {
-        item {
+        item(side = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali") }
                 Column(Modifier.weight(1f)) {
@@ -385,7 +385,7 @@ fun HistoryDetailScreen(
                 }
             }
         }
-        item {
+        item(side = true) {
             if (hasGcode) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                     val colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SharxGreen.copy(alpha = 0.22f), selectedLabelColor = SharxGreen, labelColor = TextHigh)
@@ -405,7 +405,7 @@ fun HistoryDetailScreen(
                 }
             }
         }
-        item {
+        item(side = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatTile(durationText(s.printSeconds), "Waktu cetak", SharxGreen, Modifier.weight(1f))
                 StatTile("${"%.0f".format(Locale.US, s.grams)} g", "Filamen", Amber, Modifier.weight(1f))

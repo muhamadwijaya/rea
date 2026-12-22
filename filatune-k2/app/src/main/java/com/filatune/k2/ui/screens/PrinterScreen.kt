@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Icon
@@ -55,10 +55,12 @@ fun PrinterScreen(
     PrinterMessages(printer)
     // null = dialog tertutup; "" = tambah printer; id = ubah printer itu.
     var editing by remember { mutableStateOf<String?>(null) }
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    // Tegak: satu daftar. Miring: kiri live print 3D (atas) + kamera (bawah), kanan daftar printer & pengaturan.
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        spacing = 10.dp,
+        sideWeight = 0.56f,
     ) {
         item {
             Text("Printer", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
@@ -68,9 +70,9 @@ fun PrinterScreen(
         printer.active?.let { s ->
             item(key = "lan-${s.id}") { PrinterLanPanel(s, onEdit = { editing = s.id }) }
         }
-        item { LivePrintPanel(printer) }
-        item { com.filatune.k2.ui.account.CloudLivePanel() }
-        item { CameraGridPanel(printer) }
+        item(side = true) { LivePrintPanel(printer) }
+        item(side = true) { com.filatune.k2.ui.account.CloudLivePanel() }
+        item(side = true) { CameraGridPanel(printer) }
         printer.active?.let { s ->
             item(key = "source-${s.id}") { FilamentSourcePanel(s, filament) }
         }

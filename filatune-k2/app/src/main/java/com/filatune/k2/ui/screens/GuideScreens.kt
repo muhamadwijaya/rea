@@ -1,5 +1,6 @@
 package com.filatune.k2.ui.screens
 
+import com.filatune.k2.ui.components.AdaptiveList
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,16 +55,16 @@ fun GuidesScreen(padding: PaddingValues, onGuide: (String) -> Unit) {
     ) +
         Guides.all.map { Triple(it.id, it.title, it.subtitle) } +
         Triple(DIAGNOSTICS_ID, "Laporan masalah", "Catatan macet, ANR, crash & halaman web berhenti · bagikan ke pengembang")
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("list"),
+    AdaptiveList(
+        Modifier,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        spacing = 10.dp,
     ) {
-        item {
+        item(side = true) {
             Text("Panduan", style = MaterialTheme.typography.headlineSmall, color = TextHigh)
             Text("Kalibrasi, troubleshooting, dan praktik terbaik ${com.filatune.k2.backend.model.K2Pro.NAME}", color = TextMid, style = MaterialTheme.typography.bodyMedium)
         }
-        items(entries, key = { it.first }) { (id, title, subtitle) ->
+        itemsSplit(entries, key = { it.first }) { (id, title, subtitle) ->
             Surface(
                 Modifier.fillMaxWidth().clickable { onGuide(id) },
                 shape = RoundedCornerShape(14.dp),
@@ -100,13 +100,13 @@ fun GuideDetailScreen(padding: PaddingValues, id: String, onBack: () -> Unit) {
     val guide = Guides.byId(id) ?: return
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader(guide.title, onBack)
-        LazyColumn(
-            modifier = Modifier.testTag("list"),
+        AdaptiveList(
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            spacing = 10.dp,
         ) {
-            item { Text(guide.subtitle, color = TextMid, style = MaterialTheme.typography.bodyMedium) }
-            items(guide.sections) { section ->
+            item(side = true) { Text(guide.subtitle, color = TextMid, style = MaterialTheme.typography.bodyMedium) }
+            itemsSplit(guide.sections) { section ->
                 Panel {
                     Text(section.heading, color = SharxGreen, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(4.dp))
@@ -127,12 +127,12 @@ fun DryingScreen(padding: PaddingValues, onBack: () -> Unit) {
         .sortedWith(compareBy({ !it.second.mandatory }, { it.second.tempMin }))
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
         DetailHeader("Tabel Pengeringan", onBack)
-        LazyColumn(
-            modifier = Modifier.testTag("list"),
+        AdaptiveList(
+            modifier = Modifier,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = padding.calculateBottomPadding() + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            spacing = 10.dp,
         ) {
-            item {
+            item(side = true) {
                 Panel(accent = Amber) {
                     Text("Prinsip dasar: makin kering filamen, makin baik hasilnya.", color = TextHigh, fontWeight = FontWeight.SemiBold)
                     Bullet("Filamen lembap menghasilkan gelembung, stringing, lubang, permukaan kasar, beda warna, dan part lebih lemah.", color = Amber)
