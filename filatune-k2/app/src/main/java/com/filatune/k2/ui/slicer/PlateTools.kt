@@ -210,7 +210,7 @@ fun PaintSection(vm: SlicerViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = vm.paintMode == null, onClick = { vm.paintMode = null }, label = { Text("Mati") }, colors = chipColors(SharxGreen))
         PaintMode.entries.forEach { m ->
-            FilterChip(selected = vm.paintMode == m, onClick = { vm.paintMode = m }, label = { Text(m.label) }, colors = chipColors(Cyan))
+            FilterChip(selected = vm.paintMode == m, onClick = { vm.supportBrush = null; vm.paintMode = m }, label = { Text(m.label) }, colors = chipColors(Cyan))
         }
     }
     val mode = vm.paintMode

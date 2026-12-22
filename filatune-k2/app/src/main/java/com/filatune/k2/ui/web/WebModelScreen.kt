@@ -46,6 +46,7 @@ import android.webkit.WebViewRenderProcessClient
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -192,6 +193,39 @@ class WebHolder(val site: WebSite) {
     /** Folder unduhan situs ini di cache; file dipindah/dihapus oleh penerimanya setelah dibaca. */
     private var downloadDir: File? = null
     private val downloadCounter = AtomicInteger()
+
+    /** Model dari Slicer yang menunggu dibuka di halaman (Edit 3D). File milik holder sampai halaman selesai membacanya. */
+    private class Outgoing(val token: String, val name: String, val file: File, val parts: Int)
+    @Volatile private var outgoing: Outgoing? = null
+    /** Nama model yang sedang dikirim ke halaman desain (Edit 3D), null = tidak ada. */
+    var importing by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * Edit 3D: buka [file] di halaman desain seperti file yang diseret ke kanvas SolidCraft. Bila halaman belum
+     * dibuka/dimuat, dikirim begitu halaman selesai dimuat; skrip halaman menunggu SolidCraft siap.
+     */
+    fun importModel(name: String, file: File) {
+        outgoing?.let { old -> if (old.file != file) old.file.delete() }
+        val parts = ((file.length() + IMPORT_PART - 1) / IMPORT_PART).toInt().coerceAtLeast(1)
+        outgoing = Outgoing(java.util.UUID.randomUUID().toString(), name, file, parts)
+        importing = name
+        error = null
+        web?.let { pushImport(it) }
+    }
+
+    private fun pushImport(w: WebView) {
+        val o = outgoing ?: return
+        w.evaluateJavascript("window.__ftImport && window.__ftImport(${js(o.token)}, ${js(o.name)}, ${o.parts});", null)
+    }
+
+    private fun finishImport(token: String, message: String) {
+        val o = outgoing?.takeIf { it.token == token } ?: return
+        outgoing = null
+        o.file.delete()
+        importing = null
+        status = if (message.isEmpty()) "${o.name} dibuka di SolidCraft" else "Edit 3D gagal: $message"
+    }
 
     /** Hentikan gambar & animasi halaman (tab lain dibuka / aplikasi ke latar); halaman tetap tersimpan. */
     fun pause() { web?.onPause() }
@@ -391,6 +425,7 @@ class WebHolder(val site: WebSite) {
             override fun onPageFinished(view: WebView, url: String?) {
                 pageHost = url?.let { Uri.parse(it).host }
                 view.evaluateJavascript(SHIM, null)
+                pushImport(view)
                 CookieManager.getInstance().flush()
             }
 
@@ -533,6 +568,31 @@ class WebHolder(val site: WebSite) {
         }
 
         private fun drop(id: String) = dropIncoming(id)
+
+        /** Potongan ke-[index] (base64) model Edit 3D; null bila token sudah tidak berlaku. */
+        @JavascriptInterface
+        fun importPart(token: String, index: Int): String? {
+            if (!allowed()) return null
+            val o = outgoing?.takeIf { it.token == token } ?: return null
+            return try {
+                java.io.RandomAccessFile(o.file, "r").use { raf ->
+                    val off = index.toLong() * IMPORT_PART
+                    val n = (raf.length() - off).coerceIn(0, IMPORT_PART.toLong()).toInt()
+                    val buf = ByteArray(n)
+                    raf.seek(off)
+                    raf.readFully(buf)
+                    Base64.encodeToString(buf, Base64.NO_WRAP)
+                }
+            } catch (e: IOException) {
+                null
+            }
+        }
+
+        @JavascriptInterface
+        fun importDone(token: String, message: String) {
+            if (!allowed()) return
+            main.post { finishImport(token, message) }
+        }
     }
 
     private fun dropIncoming(id: String) {
@@ -543,6 +603,9 @@ class WebHolder(val site: WebSite) {
 
     companion object {
         const val BRIDGE = "FilaTuneBridge"
+
+        /** Ukuran potongan model Edit 3D yang dibaca halaman lewat jembatan. */
+        private const val IMPORT_PART = 512 * 1024
 
         /** Halaman dihentikan otomatis bila tidak merespons DAN thread utama sudah macet selama ini. */
         private const val RESCUE_STALL_MS = 2_000L
@@ -591,6 +654,44 @@ class WebHolder(val site: WebSite) {
                 return false;
               }
               window.__ftFetch = grab;
+              // Edit 3D: model dari Slicer dibaca per potongan lewat jembatan, lalu "dijatuhkan" ke kanvas
+              // seperti file yang diseret (SolidCraft membuka file yang di-drop ke kanvasnya).
+              window.__ftImport = function(token, name, parts){
+                if (window.__ftImportToken === token) return; window.__ftImportToken = token;
+                var tries = 0;
+                function canvas(){ return document.getElementById('solidcraft_canvas') || document.querySelector('canvas'); }
+                function ready(){ return canvas() && !document.getElementById('solidcraft_loading'); }
+                function read(){
+                  var chunks = [], i = 0;
+                  function step(){
+                    if (i >= parts) { drop(new File(chunks, name, { type: 'model/stl' })); return; }
+                    var s = B.importPart(token, i);
+                    if (s == null) { B.importDone(token, 'model tidak tersedia lagi'); return; }
+                    var bin = atob(s), u = new Uint8Array(bin.length);
+                    for (var k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+                    chunks.push(u); i++;
+                    setTimeout(step, 0);
+                  }
+                  step();
+                }
+                function drop(file){
+                  try {
+                    var c = canvas(), r = c.getBoundingClientRect(), dt = new DataTransfer();
+                    dt.items.add(file);
+                    var o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+                    c.dispatchEvent(new DragEvent('dragenter', o));
+                    c.dispatchEvent(new DragEvent('dragover', o));
+                    c.dispatchEvent(new DragEvent('drop', o));
+                    B.importDone(token, '');
+                  } catch (e) { B.importDone(token, String(e)); }
+                }
+                function wait(){
+                  if (ready()) { setTimeout(read, 600); return; }
+                  if (++tries > 1500) { B.importDone(token, 'SolidCraft belum siap'); return; }
+                  setTimeout(wait, 400);
+                }
+                wait();
+              };
               function handle(a){
                 var href = a.href || '';
                 if (href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) return false;
@@ -754,6 +855,19 @@ private fun WebPage(holder: WebHolder, modifier: Modifier) {
         }
         if (holder.busy && stopped == null) {
             BusyBanner(holder, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        }
+        holder.importing?.let { name ->
+            Surface(
+                color = Navy800,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.align(Alignment.Center).padding(24.dp).testTag("design-import"),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Membuka $name di SolidCraft…", color = TextHigh, fontSize = 13.sp)
+                }
+            }
         }
     }
 }

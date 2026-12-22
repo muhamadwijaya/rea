@@ -79,6 +79,10 @@ object ViewerColors {
     val model = Rgba.of(0xFF22D3EE)
     val modelTooBig = Rgba.of(0xFFF87171)
     val overhang = Rgba.of(0xFFFB923C)
+    val ruler = Rgba(0.62f, 0.70f, 0.80f, 0.9f)
+    /** Watermark SHARX di pegangan plat (transparan). */
+    val logoGreen = Rgba(0.596f, 0.976f, 0.165f, 0.55f)
+    val logoWhite = Rgba(1f, 1f, 1f, 0.42f)
 
     /** Warna fitur, sama dengan legenda di layar. */
     fun feature(f: Feature): Rgba = Rgba.of(
@@ -341,6 +345,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
 
     private var bedLines = 0
     private var bedPlate = 0
+    private var bedDecal = 0
     private var meshBuf = 0
     private var meshSrc: MeshGeometry? = null
     /** Buffer GPU per kelompok jalur, urutan sama dengan [ToolpathGeometry.features]. */
@@ -374,7 +379,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         buildSrc = null
         for (u in listOf(buildOutlines, buildPaths)) { u.ids.clear(); u.counts.clear() }
         headBufs.fill(0)
-        bedLines = 0; bedPlate = 0
+        bedLines = 0; bedPlate = 0; bedDecal = 0
         mesh = program(Shaders.MESH_VS, Shaders.MESH_FS, "a_pos", "a_nrm", "a_mat")
         path = program(Shaders.PATH_VS, Shaders.PATH_FS, "a_pos")
         flat = program(Shaders.FLAT_VS, Shaders.FLAT_FS, "a_pos")
@@ -765,6 +770,11 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
             bedPlate = gl.genBuffer()
             gl.bindBuffer(GL.ARRAY_BUFFER, bedPlate)
             gl.bufferData(GL.ARRAY_BUFFER, bed.plate.limit(), bed.plate.duplicate(), GL.STATIC_DRAW)
+            bed.decal?.let { d ->
+                bedDecal = gl.genBuffer()
+                gl.bindBuffer(GL.ARRAY_BUFFER, bedDecal)
+                gl.bufferData(GL.ARRAY_BUFFER, d.limit(), d.duplicate(), GL.STATIC_DRAW)
+            }
         }
         gl.useProgram(p.id)
         gl.uniformMatrix4(p.u("u_mvp"), vp)
@@ -778,6 +788,18 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         val plate = ViewerColors.plate
         gl.uniform4f(p.u("u_color"), plate.r, plate.g, plate.b, if (fromBelow) 0.30f else plate.a)
         gl.drawArrays(GL.TRIANGLES, 0, bed.plateCount)
+        if (bedDecal != 0) {
+            // Pegangan depan (warna plat) + watermark logo SHARX.
+            gl.bindBuffer(GL.ARRAY_BUFFER, bedDecal)
+            gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 12, 0)
+            gl.drawArrays(GL.TRIANGLES, 0, bed.handleCount)
+            val fade = if (fromBelow) 0.4f else 1f
+            val lg = ViewerColors.logoGreen; val lw = ViewerColors.logoWhite
+            gl.uniform4f(p.u("u_color"), lg.r, lg.g, lg.b, lg.a * fade)
+            gl.drawArrays(GL.TRIANGLES, bed.handleCount, bed.greenCount)
+            gl.uniform4f(p.u("u_color"), lw.r, lw.g, lw.b, lw.a * fade)
+            gl.drawArrays(GL.TRIANGLES, bed.handleCount + bed.greenCount, bed.whiteCount)
+        }
         gl.bindBuffer(GL.ARRAY_BUFFER, bedLines)
         gl.vertexAttribPointer(0, 3, GL.FLOAT, false, 12, 0)
         val w = max(1f, density * 0.75f).coerceAtMost(lineMax)
@@ -785,6 +807,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         color(p, ViewerColors.gridMinor); gl.drawArrays(GL.LINES, bed.minorFirst, bed.minorCount)
         color(p, ViewerColors.gridMajor); gl.drawArrays(GL.LINES, bed.majorFirst, bed.majorCount)
         color(p, ViewerColors.volume); gl.drawArrays(GL.LINES, bed.volumeFirst, bed.volumeCount)
+        color(p, ViewerColors.ruler); gl.drawArrays(GL.LINES, bed.rulerFirst, bed.rulerCount)
         gl.lineWidth(min(lineMax, w * 1.6f))
         color(p, ViewerColors.frame); gl.drawArrays(GL.LINES, bed.frameFirst, bed.frameCount)
         color(p, ViewerColors.front); gl.drawArrays(GL.LINES, bed.frontFirst, bed.frontCount)

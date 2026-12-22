@@ -105,7 +105,24 @@ class BedGeometry internal constructor(
     val volumeFirst: Int, val volumeCount: Int,
     val plate: ByteBuffer,
     val plateCount: Int,
+    /** Penggaris mm di tepi depan & kiri plat (garis skala + angka tiap 50 mm). */
+    val rulerFirst: Int = 0, val rulerCount: Int = 0,
+    /** Segitiga pegangan depan plat lalu watermark logo SHARX (hijau, putih), xyz float. */
+    val decal: ByteBuffer? = null,
+    val handleCount: Int = 0,
+    val greenCount: Int = 0,
+    val whiteCount: Int = 0,
 ) {
+    /** Salinan float segitiga decal mulai vertex [first] sebanyak [count]. */
+    fun decalFloats(first: Int, count: Int): FloatArray {
+        val out = FloatArray(count * 3)
+        val d = decal ?: return out
+        val fb = d.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
+        (fb as Buffer).position(first * 3)
+        fb.get(out)
+        return out
+    }
+
     /** Salinan float untuk renderer perangkat lunak. */
     fun lineFloats(first: Int, count: Int): FloatArray {
         val out = FloatArray(count * 3)
@@ -346,7 +363,9 @@ object Geometry {
         val vol = ArrayList<Float>()
         for ((x, y) in listOf(0f to 0f, bx to 0f, bx to by, 0f to by)) seg(vol, x, y, 0f, x, y, bz)
         seg(vol, 0f, 0f, bz, bx, 0f, bz); seg(vol, bx, 0f, bz, bx, by, bz); seg(vol, bx, by, bz, 0f, by, bz); seg(vol, 0f, by, bz, 0f, 0f, bz)
-        val all = minor + major + frame + front + vol
+        val ruler = ArrayList<Float>()
+        rulerLines(ruler, z)
+        val all = minor + major + frame + front + vol + ruler
         val lines = direct(all.size * 4)
         all.forEach { lines.putFloat(it) }
         lines.ready()
@@ -358,9 +377,118 @@ object Geometry {
         var first = 0
         fun range(list: List<Float>): Pair<Int, Int> = (first to list.size / 3).also { first += list.size / 3 }
         val (mf, mc) = range(minor); val (jf, jc) = range(major); val (ff, fc) = range(frame)
-        val (tf, tc) = range(front); val (vf, vc) = range(vol)
-        return BedGeometry(lines, mf, mc, jf, jc, ff, fc, tf, tc, vf, vc, plate, 6)
+        val (tf, tc) = range(front); val (vf, vc) = range(vol); val (rf, rc) = range(ruler)
+        // Pegangan depan + watermark logo.
+        val handle = handleTriangles(pz)
+        val green = decalTriangles(SharxDecal.GREEN, -0.045f)
+        val white = decalTriangles(SharxDecal.WHITE, -0.04f)
+        val decal = direct((handle.size + green.size + white.size) * 4)
+        handle.forEach { decal.putFloat(it) }; green.forEach { decal.putFloat(it) }; white.forEach { decal.putFloat(it) }
+        decal.ready()
+        return BedGeometry(
+            lines, mf, mc, jf, jc, ff, fc, tf, tc, vf, vc, plate, 6, rf, rc,
+            decal, handle.size / 3, green.size / 3, white.size / 3,
+        )
     }
+
+    /** Pegangan di depan plat (mm): lebar [HANDLE_W], menjorok [HANDLE_D], sudut depan membulat. */
+    const val HANDLE_W = 112f
+    const val HANDLE_D = 26f
+    /** Logo watermark: lebar (mm) dan pusat Y di pegangan. */
+    private const val LOGO_W = 72f
+    private const val LOGO_CY = -14.5f
+
+    private fun handleTriangles(z: Float): FloatArray {
+        val cx = K2Pro.BUILD_X.toFloat() / 2
+        val x0 = cx - HANDLE_W / 2; val x1 = cx + HANDLE_W / 2
+        val r = 7f
+        // Kontur searah jarum jam dari kiri-belakang: sisi belakang menempel ke tepi depan plat (y = 0).
+        val pts = ArrayList<Float>()
+        pts += x0; pts += 0f
+        for (k in 0..6) { val a = Math.PI + k / 6.0 * Math.PI / 2; pts += (x0 + r + r * cos(a)).toFloat(); pts += (-HANDLE_D + r + r * sin(a)).toFloat() }
+        for (k in 0..6) { val a = 1.5 * Math.PI + k / 6.0 * Math.PI / 2; pts += (x1 - r + r * cos(a)).toFloat(); pts += (-HANDLE_D + r + r * sin(a)).toFloat() }
+        pts += x1; pts += 0f
+        // Kipas dari titik tengah (bentuknya cembung).
+        val mx = cx; val my = -HANDLE_D / 2
+        val n = pts.size / 2
+        val out = FloatArray(n * 9)
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val o = i * 9
+            out[o] = mx; out[o + 1] = my; out[o + 2] = z
+            out[o + 3] = pts[2 * i]; out[o + 4] = pts[2 * i + 1]; out[o + 5] = z
+            out[o + 6] = pts[2 * j]; out[o + 7] = pts[2 * j + 1]; out[o + 8] = z
+        }
+        return out
+    }
+
+    /** Rentang sel logo → persegi panjang (2 segitiga) di pegangan; baris atas logo ke arah belakang plat. */
+    private fun decalTriangles(runs: ShortArray, z: Float): FloatArray {
+        val cell = LOGO_W / SharxDecal.COLUMNS
+        val left = K2Pro.BUILD_X.toFloat() / 2 - LOGO_W / 2
+        val top = LOGO_CY + SharxDecal.ROWS * cell / 2
+        val out = FloatArray(runs.size / 3 * 18)
+        var o = 0
+        for (k in 0 until runs.size / 3) {
+            val row = runs[3 * k]; val c0 = runs[3 * k + 1]; val c1 = runs[3 * k + 2]
+            val xa = left + c0 * cell; val xb = left + c1 * cell
+            val ya = top - (row + 1) * cell; val yb = top - row * cell
+            for (v in floatArrayOf(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb).toList().chunked(2)) {
+                out[o++] = v[0]; out[o++] = v[1]; out[o++] = z
+            }
+        }
+        return out
+    }
+
+    /**
+     * Penggaris: garis skala tiap 10 mm (panjang tiap 50 mm) di luar tepi depan & kiri plat, dan angka 7-segmen
+     * tiap 50 mm (angka depan di bawah pegangan dilewati agar tidak menimpa logo).
+     */
+    private fun rulerLines(out: MutableList<Float>, z: Float) {
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) { out += x1; out += y1; out += z; out += x2; out += y2; out += z }
+        val bx = K2Pro.BUILD_X.toFloat(); val by = K2Pro.BUILD_Y.toFloat()
+        val hx0 = bx / 2 - HANDLE_W / 2; val hx1 = bx / 2 + HANDLE_W / 2
+        var g = 0
+        while (g <= K2Pro.BUILD_X) {
+            val len = if (g % 50 == 0) 4f else 2f
+            line(g.toFloat(), 0f, g.toFloat(), -len)
+            if (g % 50 == 0 && (g < hx0 - 8 || g > hx1 + 8)) digits(out, g, g.toFloat(), -6f, z, center = true)
+            g += 10
+        }
+        g = 0
+        while (g <= K2Pro.BUILD_Y) {
+            val len = if (g % 50 == 0) 4f else 2f
+            line(0f, g.toFloat(), -len, g.toFloat())
+            if (g % 50 == 0 && g > 0) digits(out, g, -6f, g.toFloat() + 1.6f, z, center = false)
+            g += 10
+        }
+        line(0f, -0.01f, 0f, by)
+    }
+
+    /** Angka 7-segmen tinggi [DIGIT_H] mm; [center] = tengah di x, selain itu rata kanan di x; y = sisi atas. */
+    private fun digits(out: MutableList<Float>, value: Int, x: Float, yTop: Float, z: Float, center: Boolean) {
+        val text = value.toString()
+        val w = DIGIT_W; val gap = 1.2f
+        val total = text.length * w + (text.length - 1) * gap
+        var left = if (center) x - total / 2 else x - total
+        for (ch in text) {
+            val segs = SEGMENTS[ch - '0']
+            val l = left; val r = left + w; val t = yTop; val m = yTop - DIGIT_H / 2; val b = yTop - DIGIT_H
+            fun seg(x1: Float, y1: Float, x2: Float, y2: Float) { out += x1; out += y1; out += z; out += x2; out += y2; out += z }
+            if ('a' in segs) seg(l, t, r, t)
+            if ('b' in segs) seg(r, t, r, m)
+            if ('c' in segs) seg(r, m, r, b)
+            if ('d' in segs) seg(l, b, r, b)
+            if ('e' in segs) seg(l, m, l, b)
+            if ('f' in segs) seg(l, t, l, m)
+            if ('g' in segs) seg(l, m, r, m)
+            left += w + gap
+        }
+    }
+
+    private const val DIGIT_W = 2.4f
+    private const val DIGIT_H = 4.2f
+    private val SEGMENTS = listOf("abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abcdfg")
 
     private fun quant(v: Float, c: Float, h: Float): Short =
         ((v - c) / h * Q).roundToInt().coerceIn(-32767, 32767).toShort()

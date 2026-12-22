@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Done
@@ -136,6 +140,7 @@ import com.filatune.k2.ui.slicer.SurfaceSection
 import com.filatune.k2.ui.slicer.TuneSection
 import com.filatune.k2.ui.slicer.PlateSection
 import com.filatune.k2.ui.slicer.PaintSection
+import com.filatune.k2.ui.slicer.SupportEditSection
 import com.filatune.k2.ui.slicer.FlexiSection
 import com.filatune.k2.ui.slicer.EditStatus
 import com.filatune.k2.ui.viewer.Picking
@@ -176,8 +181,10 @@ fun SlicerScreen(
     onOpenPrinter: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenHistoryEntry: (String) -> Unit = {},
+    onEditDesign: ((String, java.io.File) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val onEdit: (() -> Unit)? = onEditDesign?.let { go -> { vm.exportForDesign(go) } }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri) }
     val combineFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.loadFile(uri, combine = true) }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -197,8 +204,23 @@ fun SlicerScreen(
         if (activePrinter == null) vm.updateCfs(null) else activePrinter.cfs.collect { vm.updateCfs(it) }
     }
     HistoryMessages(history)
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val wide = config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 560
     // Selama slicing animasi hiasan dihentikan agar UI & build 3D tetap mulus.
     CompositionLocalProvider(LocalMotionPaused provides (job is SliceJob.Running)) {
+    if (wide) {
+        SlicerWide(
+            padding, vm, printer, history, profile,
+            onOpen = { openFile.launch(arrayOf("*/*")) },
+            onCombine = { combineFile.launch(arrayOf("*/*")) },
+            onPickFilament = { pickFilament = true },
+            onSave = { r -> saveFile.launch(r.fileName) },
+            onSend = { sendDialog = true },
+            onOpenHistory = onOpenHistory,
+            onOpenHistoryEntry = onOpenHistoryEntry,
+            onEdit = onEdit,
+        )
+    } else
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"),
         state = listState,
@@ -217,7 +239,7 @@ fun SlicerScreen(
                 Text("Hasil kalibrasi dipakai: ${cal.summary} (kalibrasi ada di tab Printer)", color = Mint, fontSize = 12.sp)
             }
         }
-        item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }, onCombine = { combineFile.launch(arrayOf("*/*")) }) }
+        item { ModelPanel(vm, onOpen = { openFile.launch(arrayOf("*/*")) }, onCombine = { combineFile.launch(arrayOf("*/*")) }, onEdit = onEdit) }
         item { ProfilePanel(vm, profile, onPickFilament = { pickFilament = true }) }
         item { OptionsPanel(vm, profile) }
         (profile as? ProfileResult.Ready)?.values?.let { tuned ->
@@ -245,23 +267,9 @@ fun SlicerScreen(
                 items(done.result.warnings) { w -> WarningRow(w) }
             }
             item(key = "preview") { PreviewPanel(vm, done) }
+            if (vm.flexi.enabled) item(key = "flexi-motion") { com.filatune.k2.ui.slicer.FlexiMotionCard(vm) }
             item(key = "actions") {
-                val savedId = history.savedIdFor(done.result.gcode)
-                ActionsPanel(
-                    result = done.result,
-                    printer = printer,
-                    filament = vm.filament,
-                    onSave = { saveFile.launch(done.result.fileName) },
-                    onSend = { sendDialog = true },
-                    savedToHistory = savedId != null,
-                    savingHistory = history.saving,
-                    onHistory = {
-                        if (savedId != null) onOpenHistory()
-                        else vm.historyDraft(done)?.let { d ->
-                            history.save(d, printed = false)
-                        }
-                    },
-                )
+                ActionsFor(done, vm, printer, history, onSave = { saveFile.launch(done.result.fileName) }, onSend = { sendDialog = true }, onOpenHistory = onOpenHistory)
             }
         }
         // Riwayat cetak di bawah hasil slice: kartu geser ke samping dengan gambar 3D model.
@@ -343,11 +351,211 @@ private fun previewIndex(sections: Boolean, warnings: Int): Int {
     return i
 }
 
+@Composable
+private fun ActionsFor(
+    done: SliceJob.Done,
+    vm: SlicerViewModel,
+    printer: PrinterViewModel,
+    history: HistoryViewModel,
+    onSave: () -> Unit,
+    onSend: () -> Unit,
+    onOpenHistory: () -> Unit,
+) {
+    val savedId = history.savedIdFor(done.result.gcode)
+    ActionsPanel(
+        result = done.result,
+        printer = printer,
+        filament = vm.filament,
+        onSave = onSave,
+        onSend = onSend,
+        savedToHistory = savedId != null,
+        savingHistory = history.saving,
+        onHistory = {
+            if (savedId != null) onOpenHistory()
+            else vm.historyDraft(done)?.let { d -> history.save(d, printed = false) }
+        },
+    )
+}
+
+// ---------------------------------------------------------------- Landscape
+
+/**
+ * Tata letak landscape seperti slicer desktop: satu layar tanpa gulir di kiri (tampilan 3D model / hasil slice,
+ * tombol slice & kirim) dan semua pengaturan di panel kanan yang bisa digulir.
+ */
+@Composable
+private fun SlicerWide(
+    padding: PaddingValues,
+    vm: SlicerViewModel,
+    printer: PrinterViewModel,
+    history: HistoryViewModel,
+    profile: ProfileResult,
+    onOpen: () -> Unit,
+    onCombine: () -> Unit,
+    onPickFilament: () -> Unit,
+    onSave: (SliceResult) -> Unit,
+    onSend: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenHistoryEntry: (String) -> Unit,
+    onEdit: (() -> Unit)?,
+) {
+    val job = vm.job
+    val done = job as? SliceJob.Done
+    var showModel by rememberSaveable { mutableStateOf(done == null) }
+    // Hasil baru → tampilkan jalur; model baru (belum di-slice) → tampilkan model.
+    LaunchedEffect(done?.result) { if (done != null) showModel = false }
+    LaunchedEffect(vm.model) { if (done == null || done.key.model != vm.model) showModel = true }
+    Row(
+        Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()).testTag("wide"),
+    ) {
+        Column(
+            Modifier.weight(0.56f).fillMaxHeight().padding(start = 10.dp, end = 5.dp, top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Slicer", style = MaterialTheme.typography.titleMedium, color = TextHigh)
+                Spacer(Modifier.width(10.dp))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = showModel || done == null, onClick = { showModel = true }, label = { Text("Model 3D") }, colors = chipColors(SharxGreen))
+                    if (done != null) {
+                        PreviewMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = !showModel && vm.previewMode == m,
+                                onClick = {
+                                    if (vm.previewMode == PreviewMode.SIMULATION && m != PreviewMode.SIMULATION) vm.sim.pause()
+                                    vm.previewMode = m
+                                    showModel = false
+                                },
+                                label = { Text(m.label) },
+                                colors = chipColors(SharxGreen),
+                            )
+                        }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    job is SliceJob.Running -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        SliceProgressCard(job.progress, vm.buildView, onCancel = { vm.cancelSlice() })
+                    }
+                    showModel || done == null -> {
+                        val m = vm.model
+                        if (m == null) {
+                            Box(
+                                Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Navy900),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (vm.loadingModel) "Membaca model…" else "Belum ada model", color = TextMid)
+                                    Spacer(Modifier.height(8.dp))
+                                    Button(onClick = onOpen, enabled = !vm.loadingModel) {
+                                        Icon(Icons.Filled.Add, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Buka file STL / 3MF / OBJ")
+                                    }
+                                    Text("Model contoh ada di panel kanan.", color = TextLow, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
+                        } else {
+                            val size = vm.placedSize()!!
+                            val fits = vm.scalePercent <= vm.maxScale() + 1e-6
+                            ModelViewer(vm, m, size, fits, Modifier.fillMaxWidth().weight(1f))
+                            Text(
+                                "${m.mesh.name} · ${fmt1(size.first)} × ${fmt1(size.second)} × ${fmt1(size.third)} mm" + if (fits) "" else " · tidak muat di plat",
+                                color = if (fits) TextMid else Coral,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    else -> PreviewStage(vm, done, Modifier.fillMaxWidth().weight(1f), compact = true)
+                }
+            }
+            WideBar(vm, profile, done, onSend)
+        }
+        LazyColumn(
+            Modifier.weight(0.44f).fillMaxHeight().testTag("list"),
+            contentPadding = PaddingValues(start = 5.dp, end = 12.dp, top = 6.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item { ModelPanel(vm, onOpen = onOpen, onCombine = onCombine, showViewer = false, onEdit = onEdit) }
+            item { ProfilePanel(vm, profile, onPickFilament = onPickFilament) }
+            item { OptionsPanel(vm, profile) }
+            (profile as? ProfileResult.Ready)?.values?.let { tuned ->
+                item(key = "opt-infill") { InfillSection(vm, tuned) }
+                item(key = "opt-surface") { SurfaceSection(vm, tuned) }
+                item(key = "opt-tune") {
+                    val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
+                    TuneSection(vm, base, tuned)
+                }
+            }
+            if (done != null) {
+                item(key = "result") {
+                    ResultPanel(done.result, done.key != vm.key) {
+                        vm.startPrintPreview()
+                        showModel = false
+                    }
+                }
+                if (vm.flexi.enabled) item(key = "flexi-motion") { com.filatune.k2.ui.slicer.FlexiMotionCard(vm, height = 220.dp) }
+                item(key = "legend") {
+                    Panel {
+                        Text("Jenis jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
+                        if (done.result.tools.size > 1 || vm.filamentColor != null) ToolColorChips(vm)
+                        FeatureLegend(vm, done.result, compact = false)
+                    }
+                }
+                if (done.result.warnings.isNotEmpty()) {
+                    item { SectionTitle("Catatan slicing", "${done.result.warnings.size} hal") }
+                    items(done.result.warnings) { w -> WarningRow(w) }
+                }
+                item(key = "actions") { ActionsFor(done, vm, printer, history, onSave = { onSave(done.result) }, onSend = onSend, onOpenHistory = onOpenHistory) }
+            }
+            item(key = "history") { HistoryStrip(history, onOpen = onOpenHistoryEntry, onAll = onOpenHistory) }
+            item { LimitsPanel() }
+        }
+    }
+}
+
+/** Bilah bawah panel kiri landscape: slice, ringkasan hasil, dan kirim ke printer. */
+@Composable
+private fun WideBar(vm: SlicerViewModel, profile: ProfileResult, done: SliceJob.Done?, onSend: () -> Unit) {
+    val job = vm.job
+    val ready = profile is ProfileResult.Ready && vm.model != null && vm.scalePercent <= vm.maxScale() + 1e-6 && job !is SliceJob.Running
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { vm.slice() }, enabled = ready, modifier = Modifier.height(44.dp)) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+            Spacer(Modifier.width(4.dp))
+            Text(if (done != null) "Slice ulang" else "Slice", fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.weight(1f)) {
+            when {
+                job is SliceJob.Failed -> Text(job.message, color = Coral, fontSize = 11.sp, maxLines = 2)
+                done != null -> {
+                    val st = done.result.stats
+                    Text("${durationText(st.printSeconds)} · ${fmt1(st.filamentGrams)} g · ${st.layers} layer", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (done.key != vm.key) Text("Setting berubah: slice ulang", color = Amber, fontSize = 11.sp, maxLines = 1)
+                    else Text(done.result.fileName, color = TextLow, fontSize = 11.sp, maxLines = 1)
+                }
+                vm.model == null -> Text("Pilih model dulu.", color = TextLow, fontSize = 12.sp)
+                else -> Text("Atur di panel kanan, lalu slice.", color = TextLow, fontSize = 12.sp)
+            }
+        }
+        if (done != null) {
+            Button(onClick = onSend, modifier = Modifier.height(44.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Kirim", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Model
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () -> Unit) {
+private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () -> Unit, showViewer: Boolean = true, onEdit: (() -> Unit)? = null) {
     Panel(accent = SharxGreen) {
         Text("1 · Model", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(6.dp))
@@ -385,12 +593,25 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () ->
         val m = vm.model ?: return@Panel
         val size = vm.placedSize()!!
         Spacer(Modifier.height(10.dp))
-        Text(m.mesh.name, color = TextHigh, fontWeight = FontWeight.SemiBold)
-        Text(
-            "${fmt1(size.first)} × ${fmt1(size.second)} × ${fmt1(size.third)} mm · ${count(m.mesh.triangleCount.toLong())} segitiga · ${m.source}",
-            color = TextMid,
-            fontSize = 12.sp,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(m.mesh.name, color = TextHigh, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${fmt1(size.first)} × ${fmt1(size.second)} × ${fmt1(size.third)} mm · ${count(m.mesh.triangleCount.toLong())} segitiga · ${m.source}",
+                    color = TextMid,
+                    fontSize = 12.sp,
+                )
+            }
+            if (onEdit != null) {
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = onEdit, enabled = !vm.exportingDesign, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                    if (vm.exportingDesign) CircularProgressIndicator(Modifier.size(16.dp), color = SharxGreen, strokeWidth = 2.dp)
+                    else Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Edit 3D")
+                }
+            }
+        }
         m.deviation?.let { dev ->
             Spacer(Modifier.height(4.dp))
             val mean = m.meanError?.let { "rata-rata ${fmtMm(it)} mm, " } ?: ""
@@ -405,7 +626,7 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () ->
         Spacer(Modifier.height(8.dp))
         val maxScale = vm.maxScale()
         val fits = vm.scalePercent <= maxScale + 1e-6
-        ModelViewer(vm, m, size, fits)
+        if (showViewer) ModelViewer(vm, m, size, fits)
         if (m.geometry.decimated) {
             Text(
                 "Tampilan memakai ${count(m.geometry.shownTriangles.toLong())} segitiga agar tetap mulus; slicing memakai ${count(m.mesh.triangleCount.toLong())} segitiga.",
@@ -417,6 +638,7 @@ private fun ModelPanel(vm: SlicerViewModel, onOpen: () -> Unit, onCombine: () ->
         ModelControls(vm, maxScale, fits)
         PlateSection(vm, onCombine)
         PaintSection(vm)
+        SupportEditSection(vm)
         ColorMappingSection(vm, m)
     }
 }
@@ -454,7 +676,7 @@ private fun fmtMm(v: Double) = when {
 }
 
 @Composable
-private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double, Double, Double>, fits: Boolean) {
+private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double, Double, Double>, fits: Boolean, box: Modifier = Modifier.fillMaxWidth().height(280.dp)) {
     val viewer = vm.modelView
     val g = m.geometry
     LaunchedEffect(m, size) {
@@ -463,31 +685,35 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
         viewer.frame(m, cx - hx, cy - hy, 0f, cx + hx, cy + hy, size.third.toFloat())
     }
     val placements = vm.placements()
+    val supportMap = vm.supportMap.takeIf { vm.supportBrush != null }
     val frame = {
         ViewerFrame(
             camera = viewer.camera,
-            mesh = g,
+            mesh = supportMap?.geometry ?: g,
             placement = placements.first(),
             copies = placements.drop(1),
             meshFits = fits,
             modelColor = vm.filamentColor?.let { ViewerColors.hex(it) },
-            showOverhang = vm.showOverhang && vm.paintMode == null,
-            meshColors = vm.colorSlots.isNotEmpty() || (vm.paintMode != null && m.mesh.colors != null),
-            highlight = vm.selectedColor ?: -1,
+            showOverhang = vm.showOverhang && vm.paintMode == null && vm.supportBrush == null,
+            meshColors = supportMap != null || vm.colorSlots.isNotEmpty() || (vm.paintMode != null && m.mesh.colors != null),
+            highlight = if (supportMap != null) -1 else vm.selectedColor ?: -1,
             interacting = viewer.interacting,
         )
     }
     val description = "Pratinjau 3D model di plat K2 Pro, bisa diputar 360 derajat"
     // Mode cat: ketukan menjadi sinar dari kamera ke model.
     val onTap: ((androidx.compose.ui.geometry.Offset, androidx.compose.ui.unit.IntSize) -> Unit)? =
-        if (vm.paintMode == null) null else { pos, size ->
+        if (vm.paintMode == null && vm.supportBrush == null) null else { pos, size ->
             val (o, d) = Picking.ray(viewer.camera, pos.x, pos.y, size.width, size.height)
-            vm.paintAt(o, d)
+            if (vm.supportBrush != null) vm.supportAt(o, d) else vm.paintAt(o, d)
         }
     if (viewer.fullscreen) {
-        ViewerPlaceholder(Modifier.fillMaxWidth().height(280.dp)) { viewer.fullscreen = false }
+        ViewerPlaceholder(box) { viewer.fullscreen = false }
         FullscreenViewer(viewer, m.mesh.name, frame, description, onTap = onTap) {
-            if (vm.paintMode != null) {
+            if (vm.supportBrush != null) {
+                SupportEditSection(vm)
+                EditStatus(vm)
+            } else if (vm.paintMode != null) {
                 PaintSection(vm)
                 EditStatus(vm)
             } else {
@@ -496,9 +722,19 @@ private fun ModelViewer(vm: SlicerViewModel, m: LoadedModel, size: Triple<Double
         }
     } else {
         Viewer3D(
-            viewer, frame, Modifier.fillMaxWidth().height(280.dp), description, onFullscreen = { viewer.fullscreen = true }, onTap = onTap,
+            viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true }, onTap = onTap,
             overlay = {
-                if (vm.paintMode != null) {
+                if (vm.supportBrush != null) {
+                    Text(
+                        "Edit support: ${vm.supportBrush?.label?.lowercase()} — ketuk model",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (vm.supportBrush == com.filatune.k2.ui.slicer.SupportBrush.BLOCK) Coral else SharxGreen)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                } else if (vm.paintMode != null) {
                     Text(
                         "Mode cat: ketuk bagian model",
                         color = Color.Black,
@@ -701,6 +937,7 @@ private fun OptionsPanel(vm: SlicerViewModel, profile: ProfileResult) {
         SupportPanel(vm.support, v?.support) { vm.support = it }
         Spacer(Modifier.height(4.dp))
         BrimSection(vm, v)
+        com.filatune.k2.ui.slicer.PurgeSection(vm)
         FlexiSection(vm)
     }
 }
@@ -800,10 +1037,51 @@ private fun ToolUsage(r: SliceResult) {
 @Composable
 private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
     val r = done.result
+    // Multi-warna: warna tiap alat; satu warna: warna filamen pilihan (bila dipilih).
+    val toolColors = remember(r, vm.filamentColor) {
+        r.tools.takeIf { it.size > 1 }?.map { ViewerColors.hex(it.color) } ?: vm.filamentColor?.let { listOf(ViewerColors.hex(it)) }
+    }
+    Panel {
+        Text("Pratinjau jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
+        PreviewModeChips(vm)
+        if (toolColors != null && vm.previewMode == PreviewMode.PATHS_3D) ToolColorChips(vm)
+        PreviewStage(vm, done, Modifier.fillMaxWidth().height(320.dp), compact = false)
+    }
+}
+
+@Composable
+private fun PreviewModeChips(vm: SlicerViewModel) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PreviewMode.entries.forEach { m ->
+                FilterChip(
+                    selected = vm.previewMode == m,
+                    onClick = {
+                        if (vm.previewMode == PreviewMode.SIMULATION && m != PreviewMode.SIMULATION) vm.sim.pause()
+                        vm.previewMode = m
+                    },
+                    label = { Text(m.label) },
+                    colors = chipColors(SharxGreen),
+                )
+            }
+        }
+}
+
+@Composable
+private fun ToolColorChips(vm: SlicerViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Warna jalur:", color = TextMid, fontSize = 12.sp)
+        FilterChip(selected = vm.colorByTool, onClick = { vm.colorByTool = true }, label = { Text("Filamen") }, colors = chipColors(SharxGreen))
+        FilterChip(selected = !vm.colorByTool, onClick = { vm.colorByTool = false }, label = { Text("Fitur") }, colors = chipColors(SharxGreen))
+    }
+}
+
+/** Isi pratinjau (layer 2D, jalur 3D, atau simulasi) dalam kotak [box]; [compact] = kontrol ringkas (tata letak landscape). */
+@Composable
+private fun PreviewStage(vm: SlicerViewModel, done: SliceJob.Done, box: Modifier, compact: Boolean) {
+    val r = done.result
     val viewer = vm.pathView
     val paths = done.paths
     LaunchedEffect(paths) { viewer.frame(paths, paths.minX, paths.minY, 0f, paths.maxX, paths.maxY, paths.maxZ) }
-    // Multi-warna: warna tiap alat; satu warna: warna filamen pilihan (bila dipilih).
     val toolColors = remember(r, vm.filamentColor) {
         r.tools.takeIf { it.size > 1 }?.map { ViewerColors.hex(it.color) } ?: vm.filamentColor?.let { listOf(ViewerColors.hex(it)) }
     }
@@ -818,51 +1096,27 @@ private fun PreviewPanel(vm: SlicerViewModel, done: SliceJob.Done) {
         )
     }
     val description = "Pratinjau 3D jalur cetak sampai layer ${vm.previewLayer + 1}, bisa diputar 360 derajat"
-    Panel {
-        Text("Pratinjau jalur", color = SharxGreen, style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PreviewMode.entries.forEach { m ->
-                FilterChip(
-                    selected = vm.previewMode == m,
-                    onClick = {
-                        if (vm.previewMode == PreviewMode.SIMULATION && m != PreviewMode.SIMULATION) vm.sim.pause()
-                        vm.previewMode = m
-                    },
-                    label = { Text(m.label) },
-                    colors = chipColors(SharxGreen),
-                )
-            }
+    when (vm.previewMode) {
+        PreviewMode.LAYER -> {
+            LayerView2D(r, vm.previewLayer, vm.hiddenFeatures, box)
+            PreviewControls(vm, r, compact = compact, legend = !compact)
         }
-        if (toolColors != null && vm.previewMode == PreviewMode.PATHS_3D) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Warna jalur:", color = TextMid, fontSize = 12.sp)
-                FilterChip(selected = vm.colorByTool, onClick = { vm.colorByTool = true }, label = { Text("Filamen") }, colors = chipColors(SharxGreen))
-                FilterChip(selected = !vm.colorByTool, onClick = { vm.colorByTool = false }, label = { Text("Fitur") }, colors = chipColors(SharxGreen))
+        PreviewMode.PATHS_3D -> {
+            if (viewer.fullscreen) {
+                ViewerPlaceholder(box) { viewer.fullscreen = false }
+                FullscreenViewer(viewer, r.fileName, frame, description) { PreviewControls(vm, r, compact = true) }
+            } else {
+                Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
             }
+            PreviewControls(vm, r, compact = compact, legend = !compact)
         }
-        val box = Modifier.fillMaxWidth().height(320.dp)
-        when (vm.previewMode) {
-            PreviewMode.LAYER -> {
-                LayerView2D(r, vm.previewLayer, vm.hiddenFeatures, box)
-                PreviewControls(vm, r, compact = false)
-            }
-            PreviewMode.PATHS_3D -> {
-                if (viewer.fullscreen) {
-                    ViewerPlaceholder(box) { viewer.fullscreen = false }
-                    FullscreenViewer(viewer, r.fileName, frame, description) { PreviewControls(vm, r, compact = true) }
-                } else {
-                    Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
-                }
-                PreviewControls(vm, r, compact = false)
-            }
-            PreviewMode.SIMULATION -> SimulationView(vm, done, box)
-        }
+        PreviewMode.SIMULATION -> SimulationView(vm, done, box, compact)
     }
 }
 
 /** Print preview: printhead 3D berjalan di sepanjang jalur G-code, kecepatan bisa dipilih & bisa digeser. */
 @Composable
-private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifier) {
+private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifier, compact: Boolean = false) {
     val sim = vm.sim
     val r = done.result
     val viewer = vm.simView
@@ -910,8 +1164,8 @@ private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifi
     } else {
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
     }
-    SimulationControls(vm, r, scene, compact = false)
-    MergeNote(scene.timeline)
+    SimulationControls(vm, r, scene, compact = compact)
+    if (!compact) MergeNote(scene.timeline)
 }
 
 /** G-code melebihi kapasitas memori: gerakan hampir segaris digabung untuk tampilan (tanpa batas jumlah gerakan). */
@@ -1002,7 +1256,7 @@ private fun clock(sec: Double): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolean) {
+private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolean, legend: Boolean = true) {
     val layer = vm.previewLayer.coerceIn(0, r.preview.lastIndex.coerceAtLeast(0))
     if (r.preview.size > 1) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1019,6 +1273,13 @@ private fun PreviewControls(vm: SlicerViewModel, r: SliceResult, compact: Boolea
     }
     val pl = r.preview.getOrNull(layer)
     if (pl != null) Text("Layer ${layer + 1} / ${r.preview.size} · Z ${fmt(pl.z)} mm · tebal ${fmt(pl.height)} mm", color = TextMid, fontSize = 12.sp)
+    if (legend) FeatureLegend(vm, r, compact)
+}
+
+/** Daftar jenis jalur (warna + panjang); ketuk untuk menyembunyikan/menampilkan. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FeatureLegend(vm: SlicerViewModel, r: SliceResult, compact: Boolean) {
     Spacer(Modifier.height(6.dp))
     if (!compact) Text("Ketuk jenis jalur untuk menyembunyikan/menampilkan:", color = TextLow, fontSize = 11.sp)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

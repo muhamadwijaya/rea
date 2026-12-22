@@ -13,6 +13,10 @@ import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshReader
 import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.FlexiCodec
+import com.filatune.k2.backend.slicer.PurgeLevel
+import com.filatune.k2.backend.slicer.PurgeOptions
+import com.filatune.k2.backend.slicer.SupportMark
+import com.filatune.k2.backend.slicer.StartPurge
 import com.filatune.k2.backend.slicer.FlexiOptions
 import com.filatune.k2.backend.slicer.PlateLayout
 import com.filatune.k2.backend.slicer.SliceParams
@@ -334,6 +338,23 @@ class PrintHistory(private val root: File) {
             .apply {
                 if (p.flexi != FlexiOptions()) put("flexi", FlexiCodec.encode(p.flexi))
             }
+            .apply {
+                if (p.purge != PurgeOptions()) put(
+                    "purge",
+                    JSONObject().put("start", p.purge.start.name).put("level", p.purge.level.name)
+                        .put("intoInfill", p.purge.intoInfill).put("tower", p.purge.tower),
+                )
+            }
+            .apply {
+                if (p.supportMarks.isNotEmpty()) put(
+                    "supportMarks",
+                    org.json.JSONArray().apply {
+                        p.supportMarks.forEach { m ->
+                            put(JSONObject().put("x", m.x).put("y", m.y).put("z", m.z).put("r", m.radius).put("enforce", m.enforce))
+                        }
+                    },
+                )
+            }
 
         private fun encode(s: SupportOptions): JSONObject = JSONObject()
             .put("type", s.type.name)
@@ -462,6 +483,22 @@ class PrintHistory(private val root: File) {
                     )
                 } ?: PlateLayout(),
                 flexi = FlexiCodec.decode(j.optJSONObject("flexi")),
+                purge = j.optJSONObject("purge")?.let { pg ->
+                    PurgeOptions(
+                        start = pg.enum("start", StartPurge.ECO),
+                        level = pg.enum("level", PurgeLevel.AUTO),
+                        intoInfill = pg.optBoolean("intoInfill", true),
+                        tower = pg.optBoolean("tower", true),
+                    )
+                } ?: PurgeOptions(),
+                supportMarks = j.optJSONArray("supportMarks")?.let { a ->
+                    (0 until minOf(a.length(), SupportMark.MAX_MARKS)).mapNotNull { k ->
+                        val m = a.optJSONObject(k) ?: return@mapNotNull null
+                        val x = m.optDouble("x"); val y = m.optDouble("y"); val z = m.optDouble("z"); val r = m.optDouble("r")
+                        if (!x.isFinite() || !y.isFinite() || !z.isFinite() || !r.isFinite()) null
+                        else SupportMark(x, y, z, r.coerceIn(SupportMark.RADIUS_RANGE), m.optBoolean("enforce", true))
+                    }
+                } ?: emptyList(),
             )
         }
 

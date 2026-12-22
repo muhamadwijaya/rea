@@ -278,11 +278,20 @@ class CrealityLink(
         val path = resolvePath(name)
         val socket = ws ?: throw PrinterException("Belum terhubung ke printer.")
         if (_status.value.active) throw PrinterException("Printer sedang mencetak. Hentikan atau tunggu selesai dulu.")
+        val errBefore = (merged["err"] as? JSONObject)?.optInt("errcode", 0) ?: 0
         startCommands(path, feed, multiColor = _cfs.value != null).forEach { socket.send(it) }
-        val confirmed = withTimeoutOrNull(20_000) {
-            status.first { s -> s.state == PrintState.PRINTING || s.state == PrintState.STARTING }
-        } != null
-        return StartResult(path, confirmed)
+        val reached = withTimeoutOrNull(20_000) {
+            status.first { s ->
+                val code = (merged["err"] as? JSONObject)?.optInt("errcode", 0) ?: 0
+                s.state == PrintState.PRINTING || s.state == PrintState.STARTING || s.state == PrintState.ERROR || (code != 0 && code != errBefore)
+            }
+        }
+        val code = (merged["err"] as? JSONObject)?.optInt("errcode", 0) ?: 0
+        if (reached != null && reached.state != PrintState.PRINTING && (reached.state == PrintState.ERROR || (code != 0 && code != errBefore))) {
+            val hint = if (feed is FeedTarget.CfsTools) " Periksa di layar printer: slot CFS untuk tiap warna terisi, jenis filamen cocok, dan tidak ada filamen tersangkut." else ""
+            throw PrinterException("Printer menolak mulai cetak${if (code != 0) " (kode error $code)" else ""}.$hint")
+        }
+        return StartResult(path, reached != null)
     }
 
     private fun set(key: String, value: Int) {

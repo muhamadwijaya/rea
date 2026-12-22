@@ -86,7 +86,7 @@ class SlicerTest {
         assertTrue("feedrate $maxFeed mm/s melebihi batas", maxFeed <= K2Pro.MAX_SPEED)
         // Retraksi harus seimbang: semua E negatif dikembalikan.
         val eSum = ms.sumOf { it.e ?: 0.0 }
-        val printed = r.stats.filamentMm - 30.0
+        val printed = r.stats.filamentMm - com.filatune.k2.backend.slicer.StartPurge.ECO.filamentMm
         assertTrue("E total $eSum vs statistik $printed", abs(eSum - printed) < p.retractLength + 0.01)
 
         // Volume ekstrusi masuk akal: kubus 20 mm dengan dinding + infill 15% -> 1,5..5 cm³.

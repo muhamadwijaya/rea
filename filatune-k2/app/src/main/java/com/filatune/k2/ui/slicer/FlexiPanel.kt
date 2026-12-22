@@ -116,6 +116,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import kotlin.math.PI
 
 /** Mode pratinjau model (PRD §10). */
 enum class FlexiView(val label: String, val note: String) {
@@ -521,6 +525,66 @@ private fun FlexiPreviewCard(vm: SlicerViewModel, phase: State<Float>) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TextButton(onClick = { vm.loadFlexiSample(p.options.layout) }) { Text("Ganti ke model contoh ${p.options.layout.label.lowercase()}", fontSize = 11.sp) }
         }
+    }
+}
+
+/**
+ * Setelah slice (Flexi aktif): animasi artikulasi hasil potongan — memperlihatkan bagaimana model bergerak
+ * setelah dicetak. Berputar otomatis, atau geser jari / slider untuk menggerakkannya sendiri.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FlexiMotionCard(vm: SlicerViewModel, height: androidx.compose.ui.unit.Dp = 250.dp) {
+    if (!vm.flexi.enabled) return
+    val p = vm.flexiStudio.preview ?: return
+    var playing by rememberSaveable { mutableStateOf(true) }
+    var view by rememberSaveable { mutableStateOf(FlexiView.MOTION) }
+    val auto = flexiPhase()
+    // Posisi manual: sin(t) = -1..1 (tekuk penuh ke satu sisi .. sisi lain).
+    val manual = remember { androidx.compose.runtime.mutableFloatStateOf((PI / 2).toFloat()) }
+    val phase: State<Float> = if (playing) auto else manual
+    com.filatune.k2.ui.components.Panel(accent = Cyan) {
+        Text("Animasi artikulasi", color = Cyan, style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+        Text(
+            "Begini ${p.parts.size} bagian & ${p.joints.size} sendi hasil slice bergerak setelah dicetak " +
+                "(${p.options.motion.label.lowercase()}, ±${p.options.flexAngle / 2}°). Geser gambar untuk menggerakkan.",
+            color = TextMid,
+            fontSize = 11.sp,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(FlexiView.MOTION, FlexiView.EXPLODED, FlexiView.JOINT, FlexiView.PRINT).forEach { v ->
+                FilterChip(selected = view == v, onClick = { view = v }, label = { Text(v.label) }, colors = chipColors(Cyan))
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                .padding(vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Navy900)
+                .testTag("flexi-motion")
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, dx ->
+                        change.consume()
+                        playing = false
+                        manual.floatValue = (manual.floatValue + dx / size.width * PI.toFloat()).coerceIn((-PI / 2).toFloat(), (PI / 2).toFloat())
+                    }
+                },
+        ) {
+            FlexiModelView(p, view, 0, phase, Modifier.fillMaxSize())
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { playing = !playing }) { Text(if (playing) "Jeda" else "Putar otomatis") }
+            Slider(
+                value = sin(phase.value),
+                onValueChange = { playing = false; manual.floatValue = kotlin.math.asin(it.coerceIn(-1f, 1f)) },
+                valueRange = -1f..1f,
+                colors = SliderDefaults.colors(thumbColor = Cyan, activeTrackColor = Cyan),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (vm.flexi != p.options) Text("Pengaturan Flexi berubah sejak pratinjau ini; slice ulang untuk hasil terbaru.", color = TextLow, fontSize = 11.sp)
     }
 }
 

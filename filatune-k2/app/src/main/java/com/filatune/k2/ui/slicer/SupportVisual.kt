@@ -285,7 +285,7 @@ private fun DrawScope.drawColumn(
 ) {
     if (x1 - x0 < 2f || bottom - top < 2f) return
     val g = SharxGreen.copy(alpha = alpha)
-    val grid = o.style == SupportStyle.GRID
+    val grid = o.style == SupportStyle.GRID || o.style == SupportStyle.BLOCK
     val l = if (grid) x0 - 2f else x0; val r = if (grid) x1 + 2f else x1
     val bodyTop = ifaceBand(o, s, l, r, top, unit, focus, pulse)
     val walls = if (o.pattern == SupportPattern.HOLLOW) max(1, o.wallLoops) else o.wallLoops

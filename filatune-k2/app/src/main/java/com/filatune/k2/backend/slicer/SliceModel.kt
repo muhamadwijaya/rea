@@ -72,6 +72,14 @@ enum class SupportStyle(
         "Organic", SupportType.TREE, "Cabang halus yang cepat menebal dan saling menyatu menjadi batang besar: kuat untuk figur, bekas kecil.", 1,
         TreeOptions(branchAngle = 50, branchDistance = 4.0, branchDiameter = 4.0, tipDiameter = 1.0),
     ),
+    BLOCK(
+        "Block", SupportType.NORMAL,
+        "Balok kotak penuh selebar overhang + 1 mm di tiap sisi, berdinding: paling kokoh untuk overhang lebar & berat.", 1,
+    ),
+    TREE_FINE(
+        "Tree Fine", SupportType.TREE, "Ujung cabang sangat kecil (0,6 mm) dan rapat: bekas paling halus untuk miniatur & wajah figur.", 1,
+        TreeOptions(branchAngle = 50, branchDistance = 3.0, branchDiameter = 2.4, tipDiameter = 0.6),
+    ),
     ;
 
     /** Gaya yang memakai simpul cabang/tiang (tree & pillar). */
@@ -162,6 +170,91 @@ data class SupportOptions(
         val FOOT_MARGIN_RANGE = 0.0..5.0
         /** Radius penyambung foot: celah ≤ 8 mm antar kaki support ditutup. */
         const val FOOT_JOIN = 4.0
+    }
+}
+
+/**
+ * Tanda support yang dilukis pengguna (Edit support): bola berjari-jari [radius] mm di titik ([x], [y], [z]).
+ * [enforce] true = wajib diberi support (penguat), false = dilarang (penghalang). Di parameter slicer koordinatnya
+ * koordinat mesh asli; di [SliceSettings.supportMarks] sudah koordinat plat (setelah putar, skala & letak).
+ */
+data class SupportMark(val x: Double, val y: Double, val z: Double, val radius: Double, val enforce: Boolean) {
+    companion object {
+        val RADIUS_RANGE = 1.0..15.0
+        const val MAX_MARKS = 400
+
+        /**
+         * Tanda di koordinat mesh asli → koordinat plat untuk tiap salinan, persis seperti [Mesh.placed] dan
+         * [PlateLayout.build]: putar [o], skala, lalu geser pusat kotak ke [centers] dan Z minimum ke 0.
+         */
+        fun place(marks: List<SupportMark>, mesh: Mesh, scalePercent: Double, o: Orientation, centers: List<DoubleArray>): List<SupportMark> {
+            if (marks.isEmpty()) return emptyList()
+            val s = scalePercent / 100.0
+            val r = o.matrix
+            val b = mesh.orientedBounds(o)
+            return centers.flatMap { c ->
+                val dx = c[0] - s * (b.minX + b.maxX) / 2
+                val dy = c[1] - s * (b.minY + b.maxY) / 2
+                val dz = -s * b.minZ
+                marks.map { m ->
+                    SupportMark(
+                        s * (r[0] * m.x + r[1] * m.y + r[2] * m.z) + dx,
+                        s * (r[3] * m.x + r[4] * m.y + r[5] * m.z) + dy,
+                        s * (r[6] * m.x + r[7] * m.y + r[8] * m.z) + dz,
+                        m.radius,
+                        m.enforce,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Preset support siap pakai: jarak Z/XY, lapisan antarmuka & pola diatur sekaligus untuk tujuan tertentu
+ * (permukaan bawah rata, mudah dilepas, kokoh, hemat). Gaya & tipe support tidak diubah kecuali [style] diisi.
+ */
+enum class SupportPreset(val label: String, val note: String, val style: SupportStyle? = null, val apply: (SupportOptions) -> SupportOptions) {
+    SMOOTH_EASY(
+        "Rata & mudah lepas", "Seimbang (disarankan): atap antarmuka 3 lapis rapat bersilang, jarak Z 0,2 mm — bawah model rata, support tetap mudah dicabut.",
+        apply = { it.copy(topZ = 0.2, xyDistance = 0.7, topInterfaceLayers = 3, bottomInterfaceLayers = 2, interfacePattern = InterfacePattern.INTERLACED, interfaceSpacing = 0.3) },
+    ),
+    SMOOTH(
+        "Permukaan bawah halus", "Atap 4 lapis sangat rapat (0,15 mm) dan jarak Z 0,16 mm: permukaan di atas support paling rata, sedikit lebih susah dilepas.",
+        apply = { it.copy(topZ = 0.16, xyDistance = 0.6, topInterfaceLayers = 4, bottomInterfaceLayers = 2, interfacePattern = InterfacePattern.INTERLACED, interfaceSpacing = 0.15) },
+    ),
+    EASY(
+        "Paling mudah dilepas", "Jarak Z 0,28 mm, jarak XY 0,9 mm, atap 2 lapis renggang, tanpa dinding: support terlepas dengan jari, bawah sedikit bergaris.",
+        apply = { it.copy(topZ = 0.28, xyDistance = 0.9, topInterfaceLayers = 2, bottomInterfaceLayers = 0, interfacePattern = InterfacePattern.RECTILINEAR, interfaceSpacing = 0.6, wallLoops = 0, patternSpacing = 3.0) },
+    ),
+    PETG(
+        "PETG / TPU anti-lengket", "PETG & TPU menempel kuat ke support: jarak Z 0,3 mm dan XY 1 mm, atap konsentris 2 lapis agar tidak menyatu.",
+        apply = { it.copy(topZ = 0.3, xyDistance = 1.0, topInterfaceLayers = 2, bottomInterfaceLayers = 0, interfacePattern = InterfacePattern.CONCENTRIC, interfaceSpacing = 0.4) },
+    ),
+    STURDY(
+        "Kokoh (model tinggi)", "Isi kisi 2 mm berdinding, foot 2 lapis di plat: support tidak goyang/roboh pada model tinggi & berat.",
+        apply = { it.copy(pattern = SupportPattern.RECTILINEAR_GRID, patternSpacing = 2.0, wallLoops = 1, footLayers = 2, topInterfaceLayers = 3, interfaceSpacing = 0.3) },
+    ),
+    SAVER(
+        "Hemat filamen", "Tree Slim dengan isi renggang 4 mm dan atap 2 lapis: filamen & waktu paling sedikit.",
+        style = SupportStyle.TREE_SLIM,
+        apply = { it.copy(patternSpacing = 4.0, topInterfaceLayers = 2, interfaceSpacing = 0.5, wallLoops = 0) },
+    ),
+    MINI(
+        "Miniatur & figur", "Tree Fine: ujung cabang 0,6 mm, jarak Z 0,18 mm — bekas sentuh paling kecil di wajah & detail halus.",
+        style = SupportStyle.TREE_FINE,
+        apply = { it.copy(topZ = 0.18, xyDistance = 0.6, topInterfaceLayers = 2, interfaceSpacing = 0.25, interfacePattern = InterfacePattern.CONCENTRIC) },
+    ),
+    ;
+
+    /** Terapkan ke [o]; bila support mati, gaya preset (atau Snug) diaktifkan. */
+    fun applyTo(o: SupportOptions): SupportOptions {
+        val styled = when {
+            style != null -> o.withStyle(style)
+            !o.enabled -> o.withStyle(SupportStyle.SNUG)
+            else -> o
+        }
+        return apply(styled)
     }
 }
 
@@ -321,7 +414,57 @@ data class SliceSettings(
     val tools: ToolPlan? = null,
     /** Potong model menjadi ruas bersendi (flexi); null/nonaktif = model utuh. */
     val flexi: FlexiOptions? = null,
+    /** Hemat filamen: garis purge awal & pembersihan saat ganti warna. */
+    val purge: PurgeOptions = PurgeOptions(),
+    /** Tanda support yang dilukis (koordinat plat, sudah termasuk semua salinan). */
+    val supportMarks: List<SupportMark> = emptyList(),
 )
+
+/** Garis pembersih nozzle di awal cetak (setelah START_PRINT). [filamentMm] = panjang filamen yang dibuang. */
+enum class StartPurge(val label: String, val note: String, val filamentMm: Double, val seconds: Double) {
+    ECO("Hemat", "Satu garis pendek 60 mm di tepi kiri plat (±8 mm filamen). Nozzle tetap terisi sebelum skirt/model.", 8.0, 5.0),
+    STANDARD("Standar K2", "Dua garis 150 mm seperti profil resmi K2 Pro (±30 mm filamen).", 30.0, 12.0),
+    OFF("Mati", "Tanpa garis: nozzle diisi oleh skirt/brim. Paling hemat, tetapi garis pertama model bisa tipis.", 0.0, 0.0),
+}
+
+/** Banyaknya pembersihan (purge) di prime tower setiap ganti warna. */
+enum class PurgeLevel(val label: String, val note: String, val volume: Double) {
+    AUTO("Otomatis per warna", "Dihitung dari pasangan warna: gelap → terang butuh lebih banyak, terang → gelap sedikit.", 0.0),
+    LOW("Hemat", "15 mm³ per ganti: paling sedikit buangan, sisa warna lama bisa terlihat tipis.", 15.0),
+    STANDARD("Standar", "45 mm³ per ganti seperti profil K2 Creality Print.", 45.0),
+    HIGH("Bersih", "75 mm³ per ganti: warna paling bersih untuk transisi gelap ke terang.", 75.0),
+}
+
+/**
+ * Pengaturan hemat filamen. [intoInfill] = setelah ganti warna, isian (infill) tersembunyi warna baru dicetak lebih dulu
+ * sehingga sisa warna lama terbuang ke dalam model, dan pembersihan di prime tower dikurangi sebesar volume itu.
+ */
+data class PurgeOptions(
+    val start: StartPurge = StartPurge.ECO,
+    val level: PurgeLevel = PurgeLevel.AUTO,
+    val intoInfill: Boolean = true,
+    /** false = tanpa prime tower (sisa warna hanya dibuang makro ganti filamen printer). */
+    val tower: Boolean = true,
+) {
+    /** Volume pembersihan (mm³) saat ganti dari warna [from] ke [to] ("#RRGGBB"). */
+    fun volume(from: String?, to: String?): Double {
+        if (level != PurgeLevel.AUTO) return level.volume
+        val a = MeshColors.parseHex(from ?: "") ?: return PurgeLevel.STANDARD.volume
+        val b = MeshColors.parseHex(to ?: "") ?: return PurgeLevel.STANDARD.volume
+        fun lum(c: Int): Double {
+            fun ch(v: Int): Double { val x = v / 255.0; return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4) }
+            return 0.2126 * ch(c shr 16 and 255) + 0.7152 * ch(c shr 8 and 255) + 0.0722 * ch(c and 255)
+        }
+        val lighter = (lum(b) - lum(a)).coerceAtLeast(0.0)
+        val diff = (MeshColors.distance(a, b) / 765.0).coerceIn(0.0, 1.0)
+        return (AUTO_MIN + 55 * Math.sqrt(lighter) + 25 * diff).coerceIn(AUTO_MIN, AUTO_MAX)
+    }
+
+    companion object {
+        const val AUTO_MIN = 12.0
+        const val AUTO_MAX = 85.0
+    }
+}
 
 /**
  * Nilai yang berubah selama satu cetakan uji kalibrasi (menara suhu, flow per petak, PA per tinggi, dst.).

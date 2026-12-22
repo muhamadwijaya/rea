@@ -27,7 +27,8 @@ internal class GcodeWriter(
     private val v = s.profile
     private val toolCount = toolPlan?.count?.takeIf { it > 1 } ?: 1
     private var tool = initialTool
-    private val toolFilament = DoubleArray(toolCount).also { it[initialTool.coerceIn(0, toolCount - 1)] = PURGE_E }
+    private val startPurge = s.purge.start
+    private val toolFilament = DoubleArray(toolCount).also { it[initialTool.coerceIn(0, toolCount - 1)] = startPurge.filamentMm }
     private var toolChanges = 0
     /** Posisi nozzle tidak pasti setelah makro ganti filamen: travel berikutnya selalu angkat Z. */
     private var afterChange = false
@@ -51,7 +52,7 @@ internal class GcodeWriter(
     private var accel = -1
     private var feature: Feature? = null
     private var time = 0.0
-    private var filament = PURGE_E
+    private var filament = startPurge.filamentMm
     private val featureMm = EnumMap<Feature, Double>(Feature::class.java)
     private var minX = Double.MAX_VALUE; private var minY = Double.MAX_VALUE
     private var maxX = -Double.MAX_VALUE; private var maxY = -Double.MAX_VALUE
@@ -369,7 +370,7 @@ internal class GcodeWriter(
         val multi = toolCount > 1
         return SliceStats(
             layers = totalLayers,
-            printSeconds = time + PURGE_SECONDS,
+            printSeconds = time + startPurge.seconds,
             filamentMm = mm,
             filamentGrams = grams,
             minX = minX, minY = minY, maxX = maxX, maxY = maxY, maxZ = layerZ,
@@ -433,9 +434,19 @@ internal class GcodeWriter(
             append("M204 S2000\n")
             append("G1 Z3 F600\n")
             append("G90\nM83\n")
-            // Garis purge di tepi depan plat (sama dengan profil mesin K2 Pro).
-            append("G1 Y150 F12000\nG1 X0 F12000\nG1 Z0.2 F600\nG1 X0 Y150 F6000\n")
-            append("G1 X0 Y0 E15 F6000\nG1 X150 Y0 E15 F6000\nG92 E0\nG1 Z1 F600\n")
+            when (startPurge) {
+                // Garis purge di tepi kiri & depan plat (sama dengan profil mesin K2 Pro).
+                StartPurge.STANDARD -> {
+                    append("G1 Y150 F12000\nG1 X0 F12000\nG1 Z0.2 F600\nG1 X0 Y150 F6000\n")
+                    append("G1 X0 Y0 E15 F6000\nG1 X150 Y0 E15 F6000\nG92 E0\nG1 Z1 F600\n")
+                }
+                // Hemat: satu garis 60 mm di tepi kiri + ekor pendek di tepi depan (±8 mm filamen).
+                StartPurge.ECO -> {
+                    append("G1 Y60 F12000\nG1 X0 F12000\nG1 Z0.2 F600\n")
+                    append("G1 X0 Y0 E6 F3000\nG1 X20 Y0 E2 F3000\nG1 X40 Y0 F6000\nG92 E0\nG1 Z1 F600\n")
+                }
+                StartPurge.OFF -> append("G92 E0\n")
+            }
             if (p.pressureAdvance > 0) append("SET_PRESSURE_ADVANCE ADVANCE=").append(num(p.pressureAdvance, 4)).append('\n')
             append("M106 S0\n")
             append("SET_PRINT_STATS_INFO TOTAL_LAYER=").append(st.layers).append('\n')
@@ -454,9 +465,6 @@ internal class GcodeWriter(
     }
 
     companion object {
-        /** E total garis purge (15 + 15 mm filamen). */
-        const val PURGE_E = 30.0
-        const val PURGE_SECONDS = 12.0
         /** Kecepatan ironing bila profil filamen tidak memakai ironing tetapi pengguna menyalakannya (mm/s). */
         const val IRONING_SPEED = 30
         /** Kecepatan maksimum prime tower (mm/s). */

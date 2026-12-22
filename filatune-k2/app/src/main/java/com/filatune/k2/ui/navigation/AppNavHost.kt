@@ -1,6 +1,13 @@
 package com.filatune.k2.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.net.Uri
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.LaunchedEffect
@@ -211,11 +218,54 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         }
     }
 
+    // Landscape (layar lebar): menu tab menjadi rel vertikal di kiri agar tinggi layar dipakai penuh oleh konten.
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val wide = config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 560
+    val navRail: @Composable () -> Unit = {
+        Surface(color = Navy900) {
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxHeight().width(76.dp)
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
+                        androidx.compose.foundation.layout.WindowInsetsSides.Start + androidx.compose.foundation.layout.WindowInsetsSides.Vertical,
+                    ))
+                    .verticalScroll(rememberScrollState()).selectableGroup(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            ) {
+                tabs.forEach { tab ->
+                    androidx.compose.material3.NavigationRailItem(
+                        selected = tab == currentTab,
+                        onClick = { openTab(tab.route) },
+                        icon = {
+                            when (val i = tab.icon) {
+                                is TabIcon.Vector -> Icon(i.image, contentDescription = null, modifier = Modifier.size(22.dp))
+                                is TabIcon.Drawable -> Icon(painterResource(i.id), contentDescription = null, modifier = Modifier.size(22.dp))
+                                TabIcon.Avatar -> AccountAvatar(22.dp)
+                            }
+                        },
+                        label = { Text(tab.label, fontSize = 9.sp, maxLines = 1, softWrap = false) },
+                        colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                            selectedIconColor = SharxGreen,
+                            selectedTextColor = SharxGreen,
+                            indicatorColor = SharxGreen.copy(alpha = 0.16f),
+                            unselectedIconColor = TextMid,
+                            unselectedTextColor = TextMid,
+                        ),
+                        modifier = Modifier.height(46.dp),
+                    )
+                }
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         // Desain 3D berjalan layar penuh: menu tab melayang di dalam layarnya sendiri dan bisa disembunyikan.
-        bottomBar = { if (currentTab != null && route != Routes.DESIGN) navBar() },
+        bottomBar = { if (!wide && currentTab != null && route != Routes.DESIGN) navBar() },
     ) { padding ->
+        Row(Modifier.fillMaxSize()) {
+        if (wide && currentTab != null && route != Routes.DESIGN) navRail()
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
         NavHost(nav, startDestination = Routes.HOME) {
             composable(Routes.HOME) {
                 HomeScreen(
@@ -258,6 +308,10 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     onOpenPrinter = { openTab(Routes.PRINTER) },
                     onOpenHistory = { nav.navigate(Routes.HISTORY) },
                     onOpenHistoryEntry = { nav.navigate("history/$it") },
+                    onEditDesign = { name, file ->
+                        design.importModel(name, file)
+                        openTab(Routes.DESIGN)
+                    },
                 )
             }
             composable(Routes.HISTORY) {
@@ -297,6 +351,8 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     onOpenCalibration = { nav.navigate(Routes.CALIBRATION) },
                 )
             }
+        }
+        }
         }
     }
     ProblemNotice(onOpenReports = { nav.navigate("guide/$DIAGNOSTICS_ID") })

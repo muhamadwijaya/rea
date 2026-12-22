@@ -1,0 +1,153 @@
+package com.filatune.k2
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.ViewModelProvider
+import java.io.File
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Slicer di layar landscape: tampilan 3D & hasil di kiri (tanpa gulir), pengaturan di kanan (bisa digulir). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w892dp-h412dp-land-xhdpi")
+class LandscapeTourTest {
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    @get:Rule
+    val chain: RuleChain = RuleChain.outerRule(FreshViewModelFactory).around(rule)
+
+    private object FreshViewModelFactory : ExternalResource() {
+        override fun before() {
+            ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
+                .apply { isAccessible = true }.set(null, null)
+        }
+    }
+
+    private val outDir = File("build/screenshots").apply { mkdirs() }
+
+    private fun waitFor(text: String, timeout: Long = 20_000) {
+        rule.waitUntil(timeoutMillis = timeout) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun waitViewers() {
+        rule.waitUntil(timeoutMillis = 30_000) {
+            val nodes = rule.onAllNodesWithTag("viewer-sw", useUnmergedTree = true).fetchSemanticsNodes()
+            nodes.isNotEmpty() && nodes.all { it.config.getOrNull(SemanticsProperties.StateDescription) == "siap" }
+        }
+        Thread.sleep(200)
+        rule.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            val view = rule.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test
+    fun slicerSideBySide() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Belum ada model")
+        rule.onNodeWithTag("wide").fetchSemanticsNode()
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Kubus kalibrasi 20 mm"))
+        rule.onNodeWithText("Kubus kalibrasi 20 mm").performClick()
+        waitFor("kubus-20mm")
+        waitViewers()
+        shot("40-landscape-model")
+        // Seluruh plat: pegangan depan dengan watermark SHARX dan penggaris mm.
+        rule.onNodeWithText("Plat").performSemanticsAction(SemanticsActions.OnClick)
+        waitViewers()
+        shot("40b-landscape-plat")
+        rule.onNodeWithText("Slice").performClick()
+        waitFor("Slice ulang", 120_000)
+        waitViewers()
+        shot("41-landscape-hasil")
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Jenis jalur"))
+        rule.waitForIdle()
+        shot("42-landscape-pengaturan")
+    }
+
+    @Test
+    fun supportEditShowsLiveMap() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Belum ada model")
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Uji jembatan & overhang"))
+        rule.onNodeWithText("Uji jembatan & overhang").performClick()
+        waitViewers()
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Edit support (lukis di model)"))
+        rule.onNodeWithText("Penguat").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Perkiraan permukaan", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Dari bawah: ketuk tengah sisi bawah jembatan (overhang) → penguat.
+        rule.onNodeWithText("Bawah").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true).performTouchInput { click(center) }
+        val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.slicer.SlicerViewModel::class.java]
+        rule.waitUntil(20_000) { vm.supportMarks.count { it.enforce } == 1 }
+        rule.onAllNodesWithText("Penghalang")[0].performSemanticsAction(SemanticsActions.OnClick)
+        // Jeda agar ketukan berikutnya tidak terbaca sebagai ketuk-2× (reset kamera).
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithContentDescription("Pratinjau 3D model", substring = true).performTouchInput { click(Offset(width * 0.36f, height * 0.5f)) }
+        rule.waitUntil(20_000) { vm.supportMarks.size == 2 || vm.editNote != null }
+        rule.onNodeWithText("Iso").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(20_000) { (vm.supportMap?.enforcedArea ?: 0.0) > 0 }
+        Thread.sleep(500)
+        waitViewers()
+        shot("43a-landscape-edit-support-iso")
+        rule.onNodeWithText("Bawah").performSemanticsAction(SemanticsActions.OnClick)
+        waitViewers()
+        shot("43-landscape-edit-support")
+    }
+
+    @Test
+    fun flexiMotionAfterSlice() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Belum ada model")
+        val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.slicer.SlicerViewModel::class.java]
+        // Sama dengan tombol contoh "Batang" di panel Flexi: model ular + Flexi aktif.
+        rule.runOnUiThread { vm.loadFlexiSample(com.filatune.k2.backend.slicer.FlexiLayout.CHAIN) }
+        rule.waitUntil(90_000) {
+            rule.onAllNodesWithText("Slice").fetchSemanticsNodes() // memompa thread utama (debounce pratinjau)
+            vm.flexi.enabled && vm.flexiStudio.preview != null && !vm.flexiStudio.busy
+        }
+        rule.onNodeWithText("Slice").performClick()
+        waitFor("Slice ulang", 180_000)
+        rule.onNodeWithTag("list").performScrollToNode(androidx.compose.ui.test.hasTestTag("flexi-motion"))
+        rule.waitForIdle()
+        shot("44-landscape-flexi-gerak")
+        // Geser jari: animasi berhenti dan model ikut tertekuk.
+        rule.onNodeWithTag("flexi-motion").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        shot("44b-landscape-flexi-geser")
+    }
+}

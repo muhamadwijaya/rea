@@ -40,4 +40,8 @@ data class SliceParams(
     val plate: PlateLayout = PlateLayout(),
     /** Potong jadi ruas bersendi (flexi / articulated). */
     val flexi: FlexiOptions = FlexiOptions(),
+    /** Hemat filamen: garis purge awal & pembersihan ganti warna. */
+    val purge: PurgeOptions = PurgeOptions(),
+    /** Support lukis (Edit support), koordinat mesh asli. */
+    val supportMarks: List<SupportMark> = emptyList(),
 )

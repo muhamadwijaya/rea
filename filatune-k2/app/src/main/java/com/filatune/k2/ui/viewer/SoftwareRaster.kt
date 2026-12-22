@@ -300,9 +300,33 @@ class SoftwareRenderer {
                 k += 6
             }
         }
+        // Pegangan depan + watermark logo SHARX.
+        fun tris(first: Int, count: Int, c: Rgba, a: Float) {
+            if (count <= 0) return
+            val v = bed.decalFloats(first, count)
+            val color = argb(c, 1f)
+            var k = 0
+            while (k + 8 < v.size) {
+                var visible = true
+                for (q in 0..2) {
+                    Mat4.transform(vp, v[k + 3 * q], v[k + 3 * q + 1], v[k + 3 * q + 2], clip)
+                    if (clip[3] <= 1e-3f) { visible = false; break }
+                    sx[q] = (clip[0] / clip[3] * 0.5f + 0.5f) * r.w
+                    sy[q] = (0.5f - clip[1] / clip[3] * 0.5f) * r.h
+                    sz[q] = clip[2] / clip[3]
+                }
+                if (visible) r.triangle(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], color, a, false)
+                k += 9
+            }
+        }
+        val fade = if (fromBelow) 0.4f else 1f
+        tris(0, bed.handleCount, p, alpha)
+        tris(bed.handleCount, bed.greenCount, ViewerColors.logoGreen, ViewerColors.logoGreen.a * fade)
+        tris(bed.handleCount + bed.greenCount, bed.whiteCount, ViewerColors.logoWhite, ViewerColors.logoWhite.a * fade)
         lines(bed.minorFirst, bed.minorCount, ViewerColors.gridMinor, 1)
         lines(bed.majorFirst, bed.majorCount, ViewerColors.gridMajor, 1)
         lines(bed.volumeFirst, bed.volumeCount, ViewerColors.volume, 1)
+        lines(bed.rulerFirst, bed.rulerCount, ViewerColors.ruler, 1)
         lines(bed.frameFirst, bed.frameCount, ViewerColors.frame, 1)
         lines(bed.frontFirst, bed.frontCount, ViewerColors.front, 2)
     }

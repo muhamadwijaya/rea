@@ -9,6 +9,9 @@ import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.ModelColor
 import com.filatune.k2.backend.slicer.Orientation
+import com.filatune.k2.backend.slicer.PurgeLevel
+import com.filatune.k2.backend.slicer.PurgeOptions
+import com.filatune.k2.backend.slicer.StartPurge
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceResult
 import com.filatune.k2.backend.slicer.SliceSettings
@@ -45,6 +48,36 @@ class MultiColorSliceTest {
         val xy = l.lines[feature] ?: return emptyList()
         val tools = l.tools!![feature]!!
         return tools.indices.map { k -> tools[k].toInt() to (xy[4 * k] + xy[4 * k + 2]) / 2 }
+    }
+
+    @Test
+    fun startPurgeLineIsShortByDefaultAndStandardOnRequest() {
+        val cube = Mesh("kubus", SampleModels.box(0f, 0f, 0f, 10f, 10f, 2f))
+        val eco = Slicer(settings).slice(cube.placed(100.0, Orientation.NONE, 150.0, 150.0), out).gcode.readText()
+        assertTrue(eco.contains("G1 X0 Y0 E6 F3000\n"))
+        assertFalse(eco.contains("E15 F6000"))
+        val std = Slicer(settings.copy(purge = PurgeOptions(start = StartPurge.STANDARD))).slice(cube.placed(100.0, Orientation.NONE, 150.0, 150.0), out).gcode.readText()
+        assertTrue(std.contains("G1 X0 Y0 E15 F6000\nG1 X150 Y0 E15 F6000\n"))
+        val off = Slicer(settings.copy(purge = PurgeOptions(start = StartPurge.OFF))).slice(cube.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+        assertFalse(off.gcode.readText().contains("G1 X0 Y0 E"))
+    }
+
+    @Test
+    fun flushIntoInfillAndColourAwarePurgeShrinkThePrimeTower() {
+        val a = SampleModels.box(0f, 0f, 0f, 30f, 30f, 8f)
+        val b = SampleModels.box(36f, 0f, 0f, 66f, 30f, 8f)
+        val mesh = colored("infill", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
+        fun tower(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out).stats.featureMm[Feature.PRIME_TOWER] ?: 0.0
+        val standard = tower(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = false))
+        val infill = tower(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = true))
+        val auto = tower(PurgeOptions(level = PurgeLevel.AUTO, intoInfill = true))
+        assertTrue("infill menyerap pembersihan: $infill < $standard", infill < standard * 0.9)
+        assertTrue("otomatis per warna (merah ↔ biru) lebih hemat: $auto <= $infill", auto <= infill + 1e-6)
+        assertEquals(0.0, tower(PurgeOptions(tower = false)), 0.0)
+        // Gelap → terang butuh pembersihan lebih banyak daripada terang → gelap.
+        val p = PurgeOptions()
+        assertTrue(p.volume("#000000", "#FFFFFF") > 2 * p.volume("#FFFFFF", "#000000"))
+        assertEquals(PurgeOptions.AUTO_MIN, p.volume("#FF0000", "#FF0000"), 1e-9)
     }
 
     @Test

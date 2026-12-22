@@ -141,7 +141,31 @@ internal class ColorRegions(
      * Area per alat untuk layer [i] dengan penampang [slice] dan hasil potong [cut].
      * Hasil: array sepanjang jumlah alat; area kosong untuk alat yang tidak dipakai di layer ini.
      */
-    fun regions(i: Int, slice: Geometry, cut: ToolCut): Array<Geometry> {
+    fun regions(i: Int, slice: Geometry, cut: ToolCut): Array<Geometry> = try {
+        exactRegions(i, slice, cut)
+    } catch (e: RuntimeException) {
+        // Geometri warna yang rumit (tepi hampir berimpit) bisa ditolak JTS: layer ini memakai satu warna saja
+        // daripada seluruh slicing gagal.
+        fallbackLayers++
+        Array(toolCount) { geo.empty }.also { it[layerDominant(cut, BooleanArray(toolCount) { true })] = slice }
+    }
+
+    /** Jumlah layer yang warnanya disederhanakan karena geometri warna gagal dihitung. */
+    @Volatile
+    var fallbackLayers = 0
+        private set
+
+    private fun unionAll(list: List<Geometry>): Geometry = when (list.size) {
+        0 -> geo.empty
+        1 -> list[0]
+        else -> try {
+            UnaryUnionOp.union(list)
+        } catch (e: RuntimeException) {
+            list.fold(geo.empty) { acc, g -> geo.union(acc, g) }
+        }
+    }
+
+    private fun exactRegions(i: Int, slice: Geometry, cut: ToolCut): Array<Geometry> {
         val out = Array(toolCount) { geo.empty }
         if (slice.isEmpty) return out
         val present = BooleanArray(toolCount)
@@ -181,7 +205,7 @@ internal class ColorRegions(
         footprints.mapIndexedNotNull { tool, list ->
             list?.let {
                 val mask = islands.filterIndexed { k, _ -> dominant[k] != tool }
-                if (mask.isEmpty()) null else tool to geo.inter(UnaryUnionOp.union(it), if (mask.size == islands.size) slice else UnaryUnionOp.union(mask))
+                if (mask.isEmpty()) null else tool to geo.inter(unionAll(it), if (mask.size == islands.size) slice else unionAll(mask))
             }
         }
             .filter { !it.second.isEmpty }
@@ -214,7 +238,7 @@ internal class ColorRegions(
         val merged = Array(toolCount) { ArrayList<Geometry>() }
         for (tool in 0 until toolCount) {
             if (parts[tool].isEmpty()) continue
-            val g = if (parts[tool].size == 1) parts[tool][0] else UnaryUnionOp.union(parts[tool])
+            val g = unionAll(parts[tool])
             for (p in geo.polygons(g)) {
                 val k = islandOf(islands, p)
                 val home = if (k >= 0) dominant[k] else fallback
@@ -224,7 +248,7 @@ internal class ColorRegions(
         }
         for (tool in 0 until toolCount) {
             if (merged[tool].isEmpty()) continue
-            val g = if (merged[tool].size == 1) merged[tool][0] else UnaryUnionOp.union(merged[tool])
+            val g = unionAll(merged[tool])
             out[tool] = geo.clean(g, minArea = 0.02)
         }
         return out
@@ -398,8 +422,13 @@ internal class PrimeTower(
     val slotDepth: Double,
     val slots: Int,
     private val lineWidth: Double,
+    /** Volume pembersihan (mm³) satu slot padat penuh. */
+    val volume: Double = PRIME_VOLUME,
 ) {
     val depth get() = slotDepth * slots
+
+    /** Titik tengah menara (perkiraan posisi nozzle setelah membersihkan). */
+    fun center() = doubleArrayOf(x0 + width / 2, y0 + depth / 2)
 
     /** Kotak menara (+ brim) untuk pemeriksaan area & travel. */
     fun envelope(margin: Double = 0.0) = Envelope(x0 - margin, x0 + width + margin, y0 - margin, y0 + depth + margin)
@@ -407,8 +436,9 @@ internal class PrimeTower(
     /**
      * Jalur satu kunjungan. [dense] = slot yang dipadatkan (purge), [sparse] = slot yang diisi jarang,
      * [perimeter] = keliling menara (sekali per layer), [first] = layer pertama (padat + brim).
+     * [fill] = bagian slot padat yang dibersihkan (0..1): pembersihan lebih sedikit = garis lebih renggang.
      */
-    fun visit(h: Double, dense: IntRange?, sparse: IntRange?, perimeter: Boolean, first: Boolean, tool: Int): List<ExtrusionPath> {
+    fun visit(h: Double, dense: IntRange?, sparse: IntRange?, perimeter: Boolean, first: Boolean, tool: Int, fill: Double = 1.0): List<ExtrusionPath> {
         val w = lineWidth
         val sp = w - h * (1 - Math.PI / 4)
         val out = ArrayList<ExtrusionPath>()
@@ -440,7 +470,13 @@ internal class PrimeTower(
         if (first && perimeter) {
             for (k in BRIM_LOOPS downTo 1) out += ExtrusionPath(Feature.BRIM, rect(w / 2 - k * sp, w), w, tool = tool)
         }
-        if (dense != null) slotLines(dense, sp, alongX = true)
+        if (dense != null) {
+            when {
+                first || fill >= 0.999 -> slotLines(dense, sp, alongX = true)
+                fill <= MIN_FILL -> slotLines(dense, SPARSE_PITCH, alongX = false)
+                else -> slotLines(dense, (sp / fill).coerceAtMost(SPARSE_PITCH), alongX = true)
+            }
+        }
         if (sparse != null) {
             if (first) slotLines(sparse, sp, alongX = true) else slotLines(sparse, SPARSE_PITCH, alongX = false)
         }
@@ -459,7 +495,8 @@ internal class PrimeTower(
         /** Volume pembersihan per ganti filamen (mm³), sama dengan profil K2 Creality Print. */
         const val PRIME_VOLUME = 45.0
         private const val SPARSE_PITCH = 3.0
-        private const val BRIM_LOOPS = 4
+        private const val MIN_FILL = 0.12
+        private const val BRIM_LOOPS = 3
         /** Jarak menara dari model/skirt (mm). */
         const val GAP = 12.0
 
@@ -467,10 +504,10 @@ internal class PrimeTower(
          * Letak menara di area kosong plat: kiri model (dekat posisi ganti filamen X0), lalu belakang, kanan, depan.
          * [model] = kotak semua jalur model (termasuk support, skirt & brim). null bila tidak ada tempat.
          */
-        fun place(model: Envelope, layerHeight: Double, lineWidth: Double, slots: Int): PrimeTower? {
+        fun place(model: Envelope, layerHeight: Double, lineWidth: Double, slots: Int, volume: Double = PRIME_VOLUME): PrimeTower? {
             val sp = lineWidth - layerHeight * (1 - Math.PI / 4)
             val inner = WIDTH - 2 * lineWidth
-            val raw = PRIME_VOLUME / (inner * layerHeight)
+            val raw = volume / (inner * layerHeight)
             val slotDepth = max(ceil(raw / sp) * sp + 2 * lineWidth, 3 * sp + 2 * lineWidth)
             val depth = slotDepth * slots
             val margin = 4.0 // brim menara
@@ -490,7 +527,7 @@ internal class PrimeTower(
                 if (x < lo || y < lo || x + WIDTH > hiX || y + depth > hiY) continue
                 val env = Envelope(x - margin, x + WIDTH + margin, y - margin, y + depth + margin)
                 if (env.intersects(model)) continue
-                return PrimeTower(x, y, WIDTH, slotDepth, slots, lineWidth)
+                return PrimeTower(x, y, WIDTH, slotDepth, slots, lineWidth, volume)
             }
             return null
         }

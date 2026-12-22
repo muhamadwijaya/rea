@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.model.SupportSettings
 import com.filatune.k2.backend.slicer.InterfacePattern
 import com.filatune.k2.backend.slicer.SupportOptions
+import com.filatune.k2.backend.slicer.SupportPreset
 import com.filatune.k2.backend.slicer.SupportPattern
 import com.filatune.k2.backend.slicer.SupportStyle
 import com.filatune.k2.backend.slicer.SupportType
@@ -92,6 +93,23 @@ fun SupportPanel(options: SupportOptions, profile: SupportSettings?, onChange: (
         }
     }
     Text("Support", color = TextHigh, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    Label("Preset support (permukaan rata & mudah dilepas)")
+    var preset by rememberSaveable { mutableStateOf<String?>(null) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SupportPreset.entries.forEach { p ->
+            FilterChip(
+                selected = preset == p.name && p.applyTo(o) == o,
+                onClick = {
+                    preset = p.name
+                    set(SupportFocus.TOP_Z, p.applyTo(o))
+                },
+                label = { Text(p.label) },
+                colors = chipColors(Mint),
+            )
+        }
+    }
+    SupportPreset.entries.firstOrNull { it.name == preset && it.applyTo(o) == o }?.let { Note(it.note) }
+    Visual(SupportFocus.TOP_Z)
     Label("Type")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SupportType.entries.forEach { t ->

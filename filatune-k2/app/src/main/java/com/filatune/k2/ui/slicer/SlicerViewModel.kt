@@ -11,6 +11,7 @@ import com.filatune.k2.backend.slicer.SupportType
 import com.filatune.k2.backend.slicer.MeshBlocks
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.MeshRay
+import com.filatune.k2.backend.slicer.SupportMark
 import com.filatune.k2.backend.slicer.ModelColor
 import com.filatune.k2.backend.slicer.ModelEdits
 import com.filatune.k2.backend.slicer.PaintMode
@@ -97,6 +98,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.sqrt
 import kotlinx.coroutines.withContext
 
 /**
@@ -212,6 +214,18 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var surface by mutableStateOf(SurfaceOptions())
     /** Penyesuaian layer, dinding, atap/alas, dan kecepatan di atas profil. */
     var tune by mutableStateOf(TuneOptions())
+    /** Hemat filamen: garis purge awal & pembersihan ganti warna. */
+    var purge by mutableStateOf(com.filatune.k2.backend.slicer.PurgeOptions())
+
+    /** Support lukis (Edit support): tanda penguat/penghalang di koordinat mesh asli. */
+    var supportMarks by mutableStateOf<List<SupportMark>>(emptyList())
+    /** Kuas Edit support aktif (null = mode edit support mati). */
+    var supportBrush by mutableStateOf<SupportBrush?>(null)
+    /** Jari-jari kuas support (mm di model tercetak). */
+    var supportRadius by mutableDoubleStateOf(4.0)
+    /** Peta support langsung di model: segitiga diwarnai otomatis/penguat/penghalang (null = belum dihitung). */
+    var supportMap by mutableStateOf<SupportMap?>(null)
+        private set
     var focus by mutableStateOf<ParamFocus?>(null)
     var scalePercent by mutableDoubleStateOf(100.0)
     /** Orientasi model (putar X/Y/Z); slicer dan viewer memakai nilai yang sama. */
@@ -428,6 +442,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        watchSupportMap()
         // Saran Auto Z0: hitung bagian melayang di latar setelah model/orientasi berubah.
         viewModelScope.launch {
             snapshotFlow { Triple(model, orientation, scalePercent) }
@@ -482,6 +497,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         surface = p.surface
         tune = p.tune
         flexi = p.flexi
+        purge = p.purge
+        supportMarks = p.supportMarks
         val v = saved.view
         previewMode = PreviewMode.entries.firstOrNull { it.name == v.optString("previewMode") } ?: previewMode
         showOverhang = v.optBoolean("showOverhang", showOverhang)
@@ -570,7 +587,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     val params: SliceParams
         get() = SliceParams(
             filamentId, nozzle, option, temps, support, brim, infillOverride, infillPercent, surface, tune, scalePercent, orientation,
-            calibration, colorSlots, filamentColor, plate = effectivePlate(), flexi = flexi,
+            calibration, colorSlots, filamentColor, plate = effectivePlate(), flexi = flexi, purge = purge,
+            supportMarks = supportMarks,
         )
 
     /** Warna filamen tidak mengubah G-code, jadi mengganti warna tidak membuat hasil slice usang. */
@@ -611,6 +629,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         surface = p.surface
         tune = p.tune
         flexi = p.flexi
+        purge = p.purge
+        supportMarks = p.supportMarks
         focus = null
         sliceJob?.cancel()
         sim.clear()
@@ -678,10 +698,38 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         this.option = option
     }
 
+    /** Model sedang diekspor untuk tab Desain 3D (Edit 3D). */
+    var exportingDesign by mutableStateOf(false)
+        private set
+
+    /**
+     * Edit 3D: tulis model yang terbuka (bentuk asli, tanpa skala/putaran slicer) sebagai STL biner di cache,
+     * lalu serahkan ke [onReady] di thread utama. File jadi milik penerimanya.
+     */
+    fun exportForDesign(onReady: (String, File) -> Unit) {
+        val m = model ?: return
+        if (exportingDesign) return
+        exportingDesign = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = m.mesh.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "model" } + ".stl"
+            val file = try {
+                val dir = File(getApplication<Application>().cacheDir, "design-out").apply { mkdirs() }
+                File(dir, "${System.currentTimeMillis()}-$name").also { com.filatune.k2.backend.history.PrintHistory.writeStl(m.mesh, it) }
+            } catch (e: java.io.IOException) {
+                null
+            }
+            withContext(Dispatchers.Main) {
+                exportingDesign = false
+                if (file == null) modelError = "Gagal menyiapkan model untuk Desain 3D (penyimpanan penuh?)." else onReady(name, file)
+            }
+        }
+    }
+
     fun loadSample(id: String) {
         val s = SampleModels.byId(id) ?: return
         val mesh = s.build()
         model = LoadedModel(mesh, "Contoh: ${s.label}", Geometry.mesh(mesh))
+        supportMarks = emptyList()
         resetColors(model)
         modelError = null
         scalePercent = 100.0
@@ -861,6 +909,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                         val oldPalette = base.mesh.colors?.palette
                         val oldSlots = colorSlots
                         model = merged
+                        supportMarks = emptyList()
                         scalePercent = 100.0
                         orientation = Orientation.NONE
                         plate = plate.copy(copies = 1)
@@ -870,6 +919,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } else {
                     model = loaded
+                    supportMarks = emptyList()
                     resetColors(loaded)
                     scalePercent = 100.0
                     orientation = Orientation.NONE
@@ -1028,6 +1078,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 pushUndo(m)
                 model = r.second
+                supportMarks = emptyList()
                 orientation = Orientation.NONE
                 floatingParts = 0
                 editNote = "Auto Z0: ${r.first} bagian melayang diturunkan ke plat / ke bagian di bawahnya."
@@ -1070,6 +1121,73 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Mode cat: sinar ketukan (koordinat plat) mengenai model → blok yang kena diwarnai [paintColor]. */
+    /**
+     * Edit support: ketukan menjadi sinar ke model. Penguat/penghalang menambah tanda di titik kena;
+     * hapus membuang tanda yang tersentuh kuas. Dihitung di thread latar.
+     */
+    fun supportAt(origin: DoubleArray, dir: DoubleArray) {
+        val m = model ?: return
+        val brush = supportBrush ?: return
+        val places = placements()
+        val radius = supportRadius
+        val s = scalePercent / 100.0
+        viewModelScope.launch {
+            val hit = withContext(Dispatchers.Default) {
+                var best: Pair<DoubleArray, Double>? = null
+                for (p in places) {
+                    val (o, d) = Picking.toMesh(p, m.mesh.bounds, origin, dir)
+                    val h = MeshRay.first(m.mesh.tris, o, d) ?: continue
+                    if (best == null || h.second < best.second) best = doubleArrayOf(o[0] + d[0] * h.second, o[1] + d[1] * h.second, o[2] + d[2] * h.second) to h.second
+                }
+                best?.first
+            }
+            if (model !== m) return@launch
+            if (hit == null) {
+                editNote = "Ketuk tepat di permukaan model untuk menandai support."
+                return@launch
+            }
+            editNote = null
+            supportMarks = when (brush) {
+                SupportBrush.ERASE -> supportMarks.filterNot { mk ->
+                    val dx = mk.x - hit[0]; val dy = mk.y - hit[1]; val dz = mk.z - hit[2]
+                    sqrt(dx * dx + dy * dy + dz * dz) * s <= mk.radius + radius
+                }
+                else -> if (supportMarks.size >= SupportMark.MAX_MARKS) {
+                    editNote = "Maksimal ${SupportMark.MAX_MARKS} tanda support."
+                    supportMarks
+                } else supportMarks + SupportMark(hit[0], hit[1], hit[2], radius, brush == SupportBrush.ENFORCE)
+            }
+        }
+    }
+
+    fun clearSupportMarks(enforce: Boolean? = null) {
+        supportMarks = if (enforce == null) emptyList() else supportMarks.filterNot { it.enforce == enforce }
+    }
+
+    /** Hitung ulang peta support langsung setiap model, putaran, skala, sudut atau tanda berubah (mode edit support). */
+    private fun watchSupportMap() {
+        viewModelScope.launch {
+            snapshotFlow {
+                if (supportBrush == null) null
+                else model?.let { m -> SupportMap.Key(m.mesh, orientation, scalePercent, support.thresholdAngle, support.enabled, supportMarks, support.onPlateOnly) }
+            }.collectLatest { key ->
+                if (key == null) {
+                    supportMap = null
+                    return@collectLatest
+                }
+                val m = model ?: return@collectLatest
+                val map = withContext(Dispatchers.Default) {
+                    try {
+                        SupportMap.build(key, m.geometry)
+                    } catch (e: OutOfMemoryError) {
+                        null
+                    }
+                }
+                supportMap = map
+            }
+        }
+    }
+
     fun paintAt(origin: DoubleArray, dir: DoubleArray) {
         val m = model ?: return
         val mode = paintMode ?: return
@@ -1223,7 +1341,9 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             appVersion = BuildConfig.VERSION_NAME,
             tools = toolPlan(),
             flexi = flexi.takeIf { it.enabled },
+            purge = purge,
         )
+        val marks = supportMarks
         val k = key
         val scale = scalePercent
         val rot = orientation
@@ -1242,12 +1362,17 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         sliceJob = viewModelScope.launch(slicerDispatcher) {
             try {
                 val placed = lay.build(m.mesh, scale, rot)
+                val sliceSettings = if (marks.isEmpty()) settings else {
+                    val b = m.mesh.orientedBounds(rot)
+                    val s = scale / 100.0
+                    settings.copy(supportMarks = SupportMark.place(marks, m.mesh, scale, rot, lay.centers(b.sizeX * s, b.sizeY * s)))
+                }
                 val dir = File(getApplication<Application>().cacheDir, "gcode").apply {
                     mkdirs()
                     listFiles()?.forEach { it.delete() }
                 }
                 var lastReport = 0L
-                val result = Slicer(settings, sliceThreads(), ::lowerSlicerPriority).slice(
+                val result = Slicer(sliceSettings, sliceThreads(), ::lowerSlicerPriority).slice(
                     placed,
                     dir,
                     progress = { p ->

@@ -16,6 +16,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.random.Random
 import org.locationtech.jts.algorithm.MinimumDiameter
@@ -38,7 +39,11 @@ class Slicer(
     private val threadInit: () -> Unit = {},
 ) {
     private val v = settings.profile
-    private val so = settings.support
+    /** Tanda support yang dilukis pengguna (koordinat plat). */
+    private val marks = settings.supportMarks
+    /** Support mati tetapi ada penguat yang dilukis: hanya area penguat yang diberi support (Snug, dari mana saja). */
+    private val enforcersOnly = !settings.support.enabled && marks.any { it.enforce }
+    private val so = if (enforcersOnly) settings.support.withStyle(SupportStyle.SNUG).copy(onPlateOnly = false) else settings.support
     private val geo = Geo()
     private val warnings = ArrayList<String>()
 
@@ -255,11 +260,16 @@ class Slicer(
         // Multi-warna: alat pertama = warna terluas di layer pertama; urutan alat per layer & prime tower.
         val initialTool = layers[0].toolArea?.let { a -> a.indices.maxBy { a[it] } } ?: 0
         val schedule = plan?.let { ToolSchedule(layers.map { it.tools() }, initialTool) }
-        val tower = if (schedule != null && schedule.maxChanges > 0) {
-            placeTower(layers, support, raftArea, schedule.maxChanges).also {
+        val purge = settings.purge
+        fun colorOf(t: Int) = plan?.tools?.getOrNull(t)?.color
+        // Slot menara cukup untuk pembersihan terbesar di antara pasangan warna yang dipakai.
+        val towerVolume = plan?.let { p -> p.tools.indices.flatMap { a -> p.tools.indices.filter { it != a }.map { b -> purge.volume(colorOf(a), colorOf(b)) } }.maxOrNull() } ?: PrimeTower.PRIME_VOLUME
+        val tower = if (schedule != null && schedule.maxChanges > 0 && purge.tower) {
+            placeTower(layers, support, raftArea, schedule.maxChanges, towerVolume).also {
                 if (it == null) warnings += "Tidak ada tempat kosong untuk prime tower; sisa warna lama hanya dibuang makro ganti filamen printer. Geser model ke tengah atau perkecil skala."
             }
         } else null
+        if (schedule != null && schedule.maxChanges > 0 && !purge.tower) warnings += "Prime tower dimatikan: sisa warna lama hanya dibuang makro ganti filamen printer${if (purge.intoInfill) " dan ke infill" else ""}."
         val towerTop = if (tower != null && schedule != null) raftCount + schedule.lastChangeLayer else -1
         if (plan != null) {
             val types = plan.tools.map { it.type.uppercase() }.filter { it.isNotBlank() }.distinct()
@@ -282,6 +292,7 @@ class Slicer(
                 firstLayerBounds[2] = max(firstLayerBounds[2], p.xy[2 * k]); firstLayerBounds[3] = max(firstLayerBounds[3], p.xy[2 * k + 1])
             }
         }
+        var purged = 0.0
         body.bufferedWriter(bufferSize = 1 shl 16).use { out ->
             writer.attach(out)
             var raftZ = 0.0
@@ -323,20 +334,29 @@ class Slicer(
                     var change = 0
                     var towerDone = false
                     for (t in order) {
-                        if (t != current) {
+                        val changing = t != current
+                        val group = ArrayList<ExtrusionPath>()
+                        val gpos = islandPaths(lg, i, prep, if (changing && tower != null) tower.center() else pos, t, group)
+                        // Buang ke infill: isian tersembunyi warna baru dicetak dulu sehingga sisa warna lama masuk ke dalam model.
+                        val absorbed = if (changing && purge.intoInfill && wi > 0) sparseFirst(group, lg.h) else 0.0
+                        if (changing) {
                             if (tower != null) {
                                 val last = t == order.last()
                                 val sparse = if (last && change + 1 < tower.slots) (change + 1) until tower.slots else null
-                                paths += tower.visit(lg.h, change..change, sparse, perimeter = !towerDone, first = wi == 0, tool = t)
+                                val need = (purge.volume(colorOf(current), colorOf(t)) - absorbed).coerceAtLeast(0.0)
+                                paths += tower.visit(lg.h, change..change, sparse, perimeter = !towerDone, first = wi == 0, tool = t, fill = need / tower.volume)
                                 towerDone = true
                                 pos = endOf(paths.last())
                             }
+                            purged += absorbed
                             change++
                             current = t
                         }
-                        val from = paths.size
-                        pos = islandPaths(lg, i, prep, pos, t, paths)
-                        retag(paths, from, t)
+                        if (group.isNotEmpty()) {
+                            retag(group, 0, t)
+                            paths += group
+                            pos = if (absorbed > 0) endOf(group.last()) else gpos
+                        }
                     }
                     if (tower != null && wi <= towerTop && !towerDone) {
                         paths += tower.visit(lg.h, null, 0 until tower.slots, perimeter = true, first = wi == 0, tool = current)
@@ -358,7 +378,8 @@ class Slicer(
                 "filament_count = ${plan.count}",
                 "enable_prime_tower = ${if (tower != null) 1 else 0}",
                 "prime_tower_width = ${f1(PrimeTower.WIDTH)}",
-                "prime_volume = ${f1(PrimeTower.PRIME_VOLUME)}",
+                "prime_volume = ${f1(tower?.volume ?: towerVolume)}",
+                "flush_into_infill = ${if (purge.intoInfill) 1 else 0}",
             ) else emptyList()
             out.write(writer.header(stats, firstLayerBounds, mesh.name, supportHeader(raftCount) + colorHeader + settings.calibration?.header.orEmpty()))
             body.bufferedReader(bufferSize = 1 shl 16).use { it.copyTo(out) }
@@ -369,6 +390,15 @@ class Slicer(
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
         if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen (± ${(stats.toolChanges * GcodeWriter.TOOL_CHANGE_SECONDS / 60).roundToInt()} menit termasuk dalam estimasi waktu)."
+        colorRegions?.fallbackLayers?.takeIf { it > 0 }?.let { warnings += "$it layer memakai satu warna karena batas warnanya terlalu rumit untuk dipisah." }
+        run {
+            val gpm = stats.filamentGrams / stats.filamentMm.coerceAtLeast(1e-9)
+            val towerMm = (stats.featureMm[Feature.PRIME_TOWER] ?: 0.0)
+            val towerG = towerMm * v.widths.innerWall * v.layerHeight / (Math.PI * 0.875 * 0.875) * gpm
+            val startG = settings.purge.start.filamentMm * gpm
+            val infillG = purged / (Math.PI * 0.875 * 0.875) * gpm
+            if (towerG + startG > 0.05) warnings += "Buangan filamen: ± ${f1(towerG + startG)} g (garis awal ${settings.purge.start.filamentMm.roundToInt()} mm${if (tower != null) ", prime tower ${f1(towerG)} g" else ""}${if (infillG > 0.05) "; ${f1(infillG)} g pembersihan dialihkan ke infill" else ""})${if (plan != null && stats.toolChanges > 0) "; makro printer juga membuang sedikit filamen di saluran belakang tiap ganti warna" else ""}."
+        }
         return SliceResult(gcode, gcode.name, stats, preview.layers, warnings.toList(), infillPattern, plan?.tools ?: emptyList())
     }
 
@@ -378,7 +408,25 @@ class Slicer(
     }
 
     /** Prime tower di area kosong plat, di luar model, support, raft, skirt, dan brim. */
-    private fun placeTower(layers: List<LayerGeom>, support: SupportPlan?, raft: Geometry?, slots: Int): PrimeTower? {
+    /**
+     * Pindahkan jalur infill jarang ke depan [group] (dicetak pertama setelah ganti filamen).
+     * Hasil: volume (mm³) infill itu, yang menggantikan sebagian pembersihan di prime tower.
+     */
+    private fun sparseFirst(group: MutableList<ExtrusionPath>, h: Double): Double {
+        val sparse = group.filter { it.feature == Feature.SPARSE }
+        if (sparse.isEmpty()) return 0.0
+        group.removeAll { it.feature == Feature.SPARSE }
+        group.addAll(0, sparse)
+        var vol = 0.0
+        for (p in sparse) {
+            var len = 0.0
+            for (k in 1 until p.xy.size / 2) len += kotlin.math.hypot(p.xy[2 * k] - p.xy[2 * k - 2], p.xy[2 * k + 1] - p.xy[2 * k - 1])
+            vol += len * (p.width - h * (1 - Math.PI / 4)) * h
+        }
+        return vol
+    }
+
+    private fun placeTower(layers: List<LayerGeom>, support: SupportPlan?, raft: Geometry?, slots: Int, volume: Double): PrimeTower? {
         val env = org.locationtech.jts.geom.Envelope()
         for (l in layers) if (!l.slice.isEmpty) env.expandToInclude(l.slice.envelopeInternal)
         support?.area?.forEach { if (!it.isEmpty) env.expandToInclude(it.envelopeInternal) }
@@ -391,7 +439,7 @@ class Slicer(
         }
         // Skirt: 5 mm dari model/brim + 2 putaran.
         env.expandBy(brimMm + v.brimObjectGap + 5.0 + 2 * v.widths.firstLayer)
-        return PrimeTower.place(env, v.layerHeight, v.widths.innerWall, slots)
+        return PrimeTower.place(env, v.layerHeight, v.widths.innerWall, slots, volume)
     }
 
     /**
@@ -959,13 +1007,22 @@ class Slicer(
         val over = lanes.map(n, cancelled, onDone = { if (it % 8 == 0) report(0.3f * it / n, it) }) { i ->
             if (i == 0) return@map none
             val d = layers[i].h / tan(threshold * PI / 180)
-            var o = geo.clean(geo.diff(layers[i].slice, geo.offsetRound(layers[i - 1].slice, d)), minArea = minOverhang)
+            var o = if (enforcersOnly) geo.empty else geo.clean(geo.diff(layers[i].slice, geo.offsetRound(layers[i - 1].slice, d)), minArea = minOverhang)
             var skipped = 0
             if (!so.supportBridges && !o.isEmpty) {
                 val parts = geo.polygons(o)
                 val kept = parts.filterNot { isShortBridge(it, layers[i - 1].slice, d) }
                 skipped = parts.size - kept.size
                 o = multi(kept)
+            }
+            if (marks.isNotEmpty()) {
+                // Penguat: semua bagian layer di dalam bola penguat yang tidak tepat di atas layer bawahnya
+                // (sudut overhang diabaikan). Penghalang: overhang di dalam bola penghalang dibuang.
+                markDisks(layers[i].z, enforce = true)?.let { disk ->
+                    val forced = geo.clean(geo.diff(geo.inter(layers[i].slice, disk), geo.offsetRound(layers[i - 1].slice, ENFORCE_TOLERANCE)), minArea = 0.1)
+                    if (!forced.isEmpty) o = if (o.isEmpty) forced else geo.union(o, forced)
+                }
+                if (!o.isEmpty) markDisks(layers[i].z, enforce = false)?.let { disk -> o = geo.clean(geo.diff(o, disk), minArea = 0.1) }
             }
             when {
                 o.isEmpty -> Over(false, geo.empty, geo.empty, skipped)
@@ -1121,15 +1178,38 @@ class Slicer(
                 warnings += "Overhang hanya ada di atas permukaan model, jadi tidak diberi support (On build plate only aktif)."
             so.onPlateOnly -> warnings += "Support hanya dibuat dari plat (On build plate only)."
         }
+        if (marks.isNotEmpty()) {
+            val e = marks.count { it.enforce }; val b = marks.size - e
+            warnings += "Support lukis diterapkan: " + listOfNotNull(
+                if (e > 0) "$e titik penguat" else null,
+                if (b > 0) "$b titik penghalang" else null,
+            ).joinToString(" & ") + if (enforcersOnly) " (support otomatis mati: hanya area penguat yang diberi support)." else "."
+        }
         if (bridgesSkipped > 0) warnings += "$bridgesSkipped jembatan ≤ ${MAX_BRIDGE.roundToInt()} mm dicetak tanpa support (Don't support bridges)."
         if (droppedBranches > 0) warnings += "$droppedBranches cabang tree dibuang karena tidak bisa mencapai plat tanpa menabrak model."
         return SupportPlan(area, body, parts.map { it.roof }, parts.map { it.floor }, foot.toList())
     }
 
-    /** Bentuk support normal: Grid = kolom cembung per pulau, Snug = persis overhang; lalu horizontal expansion. */
+    /** Irisan bola tanda support ([enforce] = penguat/penghalang) pada tinggi [z], null bila tidak ada. */
+    private fun markDisks(z: Double, enforce: Boolean): Geometry? {
+        var out: Geometry? = null
+        for (m in marks) {
+            if (m.enforce != enforce) continue
+            val dz = z - m.z
+            if (dz * dz > m.radius * m.radius) continue
+            val r = sqrt(m.radius * m.radius - dz * dz).coerceAtLeast(0.5)
+            val disk = geo.gf.createPoint(Coordinate(m.x, m.y)).buffer(r, 8)
+            out = out?.let { geo.union(it, disk) } ?: disk
+        }
+        return out
+    }
+
+    /** Bentuk support normal: Grid = kolom cembung per pulau, Block = kolom cembung + 1 mm, Snug = persis overhang; lalu horizontal expansion. */
     private fun normalShape(o: Geometry): Geometry {
         if (o.isEmpty) return o
-        var g = if (so.style == SupportStyle.GRID) multi(geo.polygons(o).map { it.convexHull() as? Polygon ?: it }) else o
+        val hull = so.style == SupportStyle.GRID || so.style == SupportStyle.BLOCK
+        var g = if (hull) multi(geo.polygons(o).map { it.convexHull() as? Polygon ?: it }) else o
+        if (so.style == SupportStyle.BLOCK) g = geo.offsetRound(g, BLOCK_MARGIN)
         val e = so.expansion.coerceIn(SupportOptions.EXPANSION_RANGE)
         if (e > 0) g = geo.offsetRound(g, e)
         return g
@@ -1383,6 +1463,10 @@ class Slicer(
         /** Bentang jembatan terpanjang yang boleh tanpa support saat "Don't support bridges" (mm). */
         const val MAX_BRIDGE = 10.0
 
+        /** Toleransi penguat (mm): selisih numerik layer di dinding tegak tidak dihitung overhang. */
+        private const val ENFORCE_TOLERANCE = 0.03
+        /** Gaya Block: kolom diperlebar sejauh ini di luar overhang (mm). */
+        private const val BLOCK_MARGIN = 1.0
         /** Hybrid: overhang seluas/selebar ini memakai support normal. */
         private const val HYBRID_AREA = 25.0
         private const val HYBRID_WIDTH = 4.0
