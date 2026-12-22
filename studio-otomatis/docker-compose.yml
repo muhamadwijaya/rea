@@ -1,0 +1,52 @@
+name: studio-otomatis
+services:
+  studio:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - studio-data:/data
+    ports:
+      # Dashboard tidak punya login, jadi hanya dibuka untuk komputer ini.
+      - "127.0.0.1:8080:8080"
+      # Toko affiliate. Taruh di belakang reverse proxy bila ingin dibuka ke publik.
+      - "127.0.0.1:8081:8081"
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.18
+    restart: unless-stopped
+    depends_on: [studio]
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      STUDIO_URL: http://studio:8080
+      GENERIC_TIMEZONE: ${TZ:-Asia/Jakarta}
+      TZ: ${TZ:-Asia/Jakarta}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Tanpa ini n8n gagal menyala di mesin yang IPv6-nya dimatikan.
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    ports:
+      - "127.0.0.1:5678:5678"
+    # Workflow diimpor sekali saja supaya perubahan Anda di n8n tidak tertimpa.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        T=/home/node/.n8n/.studio-terimpor
+        if [ ! -f $$T ]; then
+          n8n import:workflow --separate --input=/workflows
+          for d in affiliate clipper anak masak; do n8n publish:workflow --id=studio-$$d; done
+          touch $$T
+        fi
+        exec n8n start
+
+volumes:
+  studio-data:
+  n8n-data:

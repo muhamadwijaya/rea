@@ -1,0 +1,600 @@
+{
+  "id": "studio-affiliate",
+  "name": "Divisi Affiliate",
+  "active": true,
+  "nodes": [
+    {
+      "id": "affiliate-1",
+      "position": [
+        0,
+        300
+      ],
+      "name": "Cek jadwal tiap menit",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "affiliate-2",
+      "position": [
+        240,
+        300
+      ],
+      "name": "Absen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/absen",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ divisi: 'affiliate' }) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-3",
+      "position": [
+        480,
+        300
+      ],
+      "name": "Ada tugas?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "ada",
+              "leftValue": "={{ $json.ada }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "affiliate-4",
+      "position": [
+        720,
+        300
+      ],
+      "name": "AI Analis Produk: cari ide",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LLM_BASE_URL }}/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, temperature: 0.9, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"Kamu Analis Produk. Cari satu sudut promosi yang segar untuk produk di bawah: masalah sehari-hari yang diselesaikan produk itu.\\nBalas HANYA JSON: {\\\"judul\\\":\\\"maksimal 80 karakter\\\",\\\"ringkasan\\\":\\\"2 kalimat\\\",\\\"kata_kunci\\\":\\\"1-3 kata bahasa Inggris\\\"}\" }, { role: 'user', content: \"Topik kanal: \" + ($('Absen').first().json.niche) + \"\\nGaya bahasa: \" + ($('Absen').first().json.gaya) + \"\\nTanggal: \" + ($('Absen').first().json.tanggal) + \"\\nProduk: \" + ($('Absen').first().json.produk || '-') + \"\\nUsulan dari direktur (utamakan bila ada): \" + ($('Absen').first().json.usulan || '-') + \"\\nPencarian populer hari ini (abaikan bila tidak cocok): \" + ($('Absen').first().json.tren.join(', ') || '-') + \"\\nJudul yang sudah pernah dibuat, jangan diulang: \" + ($('Absen').first().json.riwayat.join(' | ') || '-') }] }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "affiliate-5",
+      "position": [
+        960,
+        300
+      ],
+      "name": "Analis Produk: cari ide",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/ide",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ teks: $('AI Analis Produk: cari ide').first().json.choices[0].message.content }) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-6",
+      "position": [
+        1200,
+        300
+      ],
+      "name": "AI Copywriter: tulis naskah",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LLM_BASE_URL }}/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, temperature: 0.9, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"Kamu Copywriter video pendek. Adegan pertama adalah hook yang menyebut masalah penonton. Lalu manfaat, cara pakai, dan ajakan mengecek tautan. Pakai hanya fakta produk yang diberikan. Jangan mengarang harga, diskon, testimoni, atau khasiat, dan jangan mengaku pernah memakainya. Tulis dalam bahasa Indonesia yang wajar diucapkan.\\nBalas HANYA JSON: {\\\"judul\\\":\\\"maksimal 80 karakter\\\",\\\"deskripsi\\\":\\\"deskripsi YouTube\\\",\\\"tagar\\\":[\\\"tanpa tanda pagar\\\"],\\\"tokoh\\\":\\\"bahasa Inggris: ciri fisik tetap setiap tokoh, kosongkan bila tidak ada\\\",\\\"adegan\\\":[{\\\"narasi\\\":\\\"1-2 kalimat untuk dibacakan\\\",\\\"visual\\\":\\\"bahasa Inggris: apa yang terlihat, detail, tanpa tulisan\\\",\\\"kata_kunci\\\":\\\"bahasa Inggris: 2-3 kata pencarian stok video\\\",\\\"teks_layar\\\":\\\"maksimal 5 kata\\\"}]}\" }, { role: 'user', content: \"Topik kanal: \" + ($('Absen').first().json.niche) + \"\\nGaya bahasa: \" + ($('Absen').first().json.gaya) + \"\\nTanggal: \" + ($('Absen').first().json.tanggal) + \"\\nProduk: \" + ($('Absen').first().json.produk || '-') + \"\\nUsulan dari direktur (utamakan bila ada): \" + ($('Absen').first().json.usulan || '-') + \"\\nPencarian populer hari ini (abaikan bila tidak cocok): \" + ($('Absen').first().json.tren.join(', ') || '-') + \"\\nJudul yang sudah pernah dibuat, jangan diulang: \" + ($('Absen').first().json.riwayat.join(' | ') || '-') + \"\\nJudul ide: \" + ($('Analis Produk: cari ide').first().json.judul) + \"\\nRingkasan ide: \" + ($('Analis Produk: cari ide').first().json.ringkasan) + \"\\nJumlah adegan: \" + ($('Absen').first().json.jumlahAdegan) + \"\\nTotal durasi: \" + ($('Absen').first().json.durasi) + \" detik\" }] }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "affiliate-7",
+      "position": [
+        1440,
+        300
+      ],
+      "name": "Copywriter: tulis naskah",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/naskah",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ teks: $('AI Copywriter: tulis naskah').first().json.choices[0].message.content }) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-8",
+      "position": [
+        1680,
+        300
+      ],
+      "name": "AI QC & Kepatuhan: tinjau naskah",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LLM_BASE_URL }}/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL, temperature: 0.1, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: \"Kamu petugas kepatuhan iklan. Tolak bila ada klaim yang tidak ada di data produk, testimoni palsu, janji kesehatan atau penghasilan, atau tren yang menyinggung tragedi.\\nBalas HANYA JSON: {\\\"lolos\\\":true atau false,\\\"alasan\\\":\\\"kosong bila lolos, bila tidak: satu kalimat\\\"}\" }, { role: 'user', content: \"Data produk: \" + ($('Absen').first().json.produk || '-') + \"\\nNaskah:\\n\" + (JSON.stringify($('Copywriter: tulis naskah').first().json.naskah)) }] }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LLM_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "affiliate-9",
+      "position": [
+        1920,
+        300
+      ],
+      "name": "QC & Kepatuhan: tinjau naskah",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/tinjau",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ teks: $('AI QC & Kepatuhan: tinjau naskah').first().json.choices[0].message.content }) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-10",
+      "position": [
+        2160,
+        300
+      ],
+      "name": "Pengisi Suara: rekam narasi",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/suara",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-11",
+      "position": [
+        2400,
+        300
+      ],
+      "name": "Sinematografer: siapkan visual",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/visual",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-12",
+      "position": [
+        2640,
+        300
+      ],
+      "name": "Editor Video: susun video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/render",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-13",
+      "position": [
+        2880,
+        300
+      ],
+      "name": "QC & Kepatuhan: periksa video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/qc",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-14",
+      "position": [
+        3120,
+        300
+      ],
+      "name": "Manajer Kanal: unggah",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/tahap/terbit",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    },
+    {
+      "id": "affiliate-15",
+      "position": [
+        1200,
+        560
+      ],
+      "name": "Lapor kendala",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.STUDIO_URL }}/api/otak/{{ $('Absen').first().json.id }}/lapor",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ pesan: 'n8n: ' + ($json.error?.message ?? $json.error ?? 'node gagal') }) }}",
+        "options": {
+          "timeout": 1800000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Cek jadwal tiap menit": {
+      "main": [
+        [
+          {
+            "node": "Absen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Absen": {
+      "main": [
+        [
+          {
+            "node": "Ada tugas?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ada tugas?": {
+      "main": [
+        [
+          {
+            "node": "AI Analis Produk: cari ide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Analis Produk: cari ide": {
+      "main": [
+        [
+          {
+            "node": "Analis Produk: cari ide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analis Produk: cari ide": {
+      "main": [
+        [
+          {
+            "node": "AI Copywriter: tulis naskah",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Copywriter: tulis naskah": {
+      "main": [
+        [
+          {
+            "node": "Copywriter: tulis naskah",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Copywriter: tulis naskah": {
+      "main": [
+        [
+          {
+            "node": "AI QC & Kepatuhan: tinjau naskah",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI QC & Kepatuhan: tinjau naskah": {
+      "main": [
+        [
+          {
+            "node": "QC & Kepatuhan: tinjau naskah",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QC & Kepatuhan: tinjau naskah": {
+      "main": [
+        [
+          {
+            "node": "Pengisi Suara: rekam narasi",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pengisi Suara: rekam narasi": {
+      "main": [
+        [
+          {
+            "node": "Sinematografer: siapkan visual",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sinematografer: siapkan visual": {
+      "main": [
+        [
+          {
+            "node": "Editor Video: susun video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Editor Video: susun video": {
+      "main": [
+        [
+          {
+            "node": "QC & Kepatuhan: periksa video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QC & Kepatuhan: periksa video": {
+      "main": [
+        [
+          {
+            "node": "Manajer Kanal: unggah",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manajer Kanal: unggah": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Lapor kendala",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "executionTimeout": 7200
+  }
+}
