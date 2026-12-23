@@ -533,3 +533,55 @@ internal class PrimeTower(
         }
     }
 }
+
+/**
+ * Pembagian sisa warna lama per ganti filamen antara prime tower dan saluran belakang printer.
+ * [pair] = indeks pasangan (alat lama × jumlah alat + alat baru) tiap ganti, [short] = volume (mm³) yang masih
+ * harus dibersihkan setelah buang ke infill. Saluran hanya bisa diatur per pasangan warna (`flush_volumes_matrix`
+ * dibaca firmware sekali), sedangkan menara bisa berbeda tiap ganti tetapi mencetak slot jarang di setiap layer.
+ */
+internal class FlushPlan(private val pair: IntArray, private val short: DoubleArray, private val pairs: Int) {
+    init { require(pair.size == short.size) }
+
+    val isEmpty get() = pair.isEmpty()
+
+    /** Tambahan buangan saluran per pasangan bila slot menara menampung [towerVolume] mm³. */
+    fun chuteExtra(towerVolume: Double): DoubleArray {
+        val out = DoubleArray(pairs)
+        for (e in pair.indices) out[pair[e]] = max(out[pair[e]], short[e] - towerVolume)
+        return out
+    }
+
+    /**
+     * Volume slot menara (mm³) dengan perkiraan buangan total terkecil: saluran + isi menara + slot jarang
+     * [towerLayers] layer setinggi [h] dengan [slots] slot. Hasil di antara [minVolume] dan [maxVolume].
+     */
+    fun towerVolume(towerLayers: Int, slots: Int, h: Double, lineWidth: Double, minVolume: Double, maxVolume: Double): Double {
+        if (isEmpty) return minVolume
+        val sorted = short.copyOf().also { it.sort() }
+        val candidates = (0..CANDIDATES).map { sorted[((sorted.size - 1) * it) / CANDIDATES].coerceIn(minVolume, maxVolume) }.distinct()
+        val sp = lineWidth - h * (1 - Math.PI / 4)
+        val inner = PrimeTower.WIDTH - 2 * lineWidth
+        return candidates.minBy { v -> waste(v) + towerLayers * overhead(v, slots, h, sp, inner) }
+    }
+
+    /** Buangan saluran + isi menara (tanpa slot jarang) untuk slot [towerVolume]. */
+    fun waste(towerVolume: Double): Double {
+        val extra = chuteExtra(towerVolume)
+        var sum = 0.0
+        for (e in pair.indices) sum += max(extra[pair[e]], short[e])
+        return sum
+    }
+
+    private fun overhead(v: Double, slots: Int, h: Double, sp: Double, inner: Double): Double {
+        val depth = v / (inner * h)
+        val sparse = slots * (inner / SPARSE_PITCH) * depth * sp * h
+        val perimeter = 2 * (PrimeTower.WIDTH + slots * depth) * sp * h
+        return sparse + perimeter
+    }
+
+    private companion object {
+        const val CANDIDATES = 16
+        const val SPARSE_PITCH = 3.0
+    }
+}

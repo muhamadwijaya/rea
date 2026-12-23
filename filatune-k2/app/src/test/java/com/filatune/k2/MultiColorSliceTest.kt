@@ -62,25 +62,59 @@ class MultiColorSliceTest {
         assertFalse(off.gcode.readText().contains("G1 X0 Y0 E"))
     }
 
+    /** Matriks `flush_volumes_matrix` yang dibaca firmware K2. */
+    private fun matrix(g: String) = Regex("flush_volumes_matrix\\s*=\\s*([^;]+)").find(g)!!.groupValues[1].trim().split(',').map { it.toInt() }
+
+    /** Filamen terbuang (mm³): prime tower + saluran belakang printer. */
+    private fun waste(r: SliceResult): Double {
+        val w = settings.profile.widths.innerWall
+        return (r.stats.featureMm[Feature.PRIME_TOWER] ?: 0.0) * w * settings.profile.layerHeight + r.stats.chuteFilamentMm * Math.PI * 0.875 * 0.875
+    }
+
     @Test
-    fun flushIntoInfillAndColourAwarePurgeShrinkThePrimeTower() {
-        val a = SampleModels.box(0f, 0f, 0f, 30f, 30f, 8f)
-        val b = SampleModels.box(36f, 0f, 0f, 66f, 30f, 8f)
+    fun flushIntoInfillAndColourAwarePurgeCutWaste() {
+        val a = SampleModels.box(0f, 0f, 0f, 50f, 50f, 12f)
+        val b = SampleModels.box(56f, 0f, 0f, 106f, 50f, 12f)
         val mesh = colored("infill", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
-        fun tower(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out).stats.featureMm[Feature.PRIME_TOWER] ?: 0.0
-        val standard = tower(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = false))
-        val infill = tower(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = true))
-        val auto = tower(PurgeOptions(level = PurgeLevel.AUTO, intoInfill = true))
-        assertTrue("infill menyerap pembersihan: $infill < $standard", infill < standard * 0.9)
-        assertTrue("otomatis per warna (merah ↔ biru) lebih hemat: $auto <= $infill", auto <= infill + 1e-6)
-        assertEquals(0.0, tower(PurgeOptions(tower = false)), 0.0)
+        // File G-code bernama sama ditimpa slice berikutnya, jadi matriks dibaca langsung.
+        fun run(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+            .let { it to matrix(it.gcode.readText()) }
+        val (standard, standardMatrix) = run(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = false))
+        val (infill, infillMatrix) = run(PurgeOptions(level = PurgeLevel.STANDARD, intoInfill = true))
+        val auto = run(PurgeOptions(level = PurgeLevel.AUTO, intoInfill = true)).first
+        assertEquals(standard.stats.toolChanges, infill.stats.toolChanges)
+        // Tanpa buang ke infill: saluran membuang sisa nozzle + minimum Creality Print di setiap ganti.
+        assertEquals(listOf(0, 243, 243, 0), standardMatrix)
+        // Buang ke infill: isian jarang cukup luas, jadi saluran hanya membuang minimum; sisa nozzle masuk ke model.
+        assertEquals(listOf(0, 60, 60, 0), infillMatrix)
+        assertTrue(infill.warnings.any { it.contains("dialihkan ke infill") })
+        assertTrue("infill menyerap sisa warna: ${waste(infill)} < ${waste(standard)}", waste(infill) < waste(standard) * 0.6)
+        assertTrue("otomatis per warna (merah ↔ biru) lebih hemat: ${waste(auto)} <= ${waste(infill)}", waste(auto) <= waste(infill) + 1e-6)
+        assertEquals(0.0, run(PurgeOptions(tower = false)).first.stats.featureMm[Feature.PRIME_TOWER] ?: 0.0, 0.0)
         // Gelap → terang butuh pembersihan lebih banyak daripada terang → gelap.
         val p = PurgeOptions()
         assertTrue(p.volume("#000000", "#FFFFFF") > 2 * p.volume("#FFFFFF", "#000000"))
         assertEquals(PurgeOptions.AUTO_MIN, p.volume("#FF0000", "#FF0000"), 1e-9)
-        // Saluran belakang printer: volume nozzle + minimum; tanpa prime tower pembersihan warna ikut ke saluran.
-        assertEquals(243, p.chuteVolume("#000000", "#FFFFFF", towerOn = true))
-        assertEquals(243 + Math.round(p.volume("#000000", "#FFFFFF")).toInt(), p.chuteVolume("#000000", "#FFFFFF", towerOn = false))
+        // Total per ganti tetap sama: saluran + yang dicetak slicer = volume nozzle + minimum + pembersihan warna.
+        for (q in listOf(p, p.copy(intoInfill = false))) {
+            assertEquals(243 + p.volume("#000000", "#FFFFFF"), q.chuteBase + q.slicerVolume("#000000", "#FFFFFF"), 1e-9)
+        }
+        assertEquals(60.0, p.chuteBase, 0.0)
+    }
+
+    @Test
+    fun nozzleIsWipedAfterEveryFilamentChangeUnlessTurnedOff() {
+        val a = SampleModels.box(0f, 0f, 0f, 15f, 15f, 3f)
+        val b = SampleModels.box(20f, 0f, 0f, 35f, 15f, 3f)
+        val mesh = colored("lap", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
+        fun run(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+        val on = run(PurgeOptions())
+        val g = on.gcode.readText()
+        // Makro printer sendiri: ke posisi saluran lalu lap di sikat silikon, tepat setelah T.
+        assertEquals(on.stats.toolChanges, Regex("\nT\\d\n; WIPE_NOZZLE\nG90\nG1 Z[\\d.]+ F600\nBOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n").findAll(g).count())
+        val off = run(PurgeOptions(wipe = false))
+        assertFalse(off.gcode.readText().contains("BOX_NOZZLE_CLEAN"))
+        assertTrue(on.stats.printSeconds > off.stats.printSeconds)
     }
 
     @Test
@@ -97,10 +131,13 @@ class MultiColorSliceTest {
         // Firmware K2 (metadata.py Klipper K2) membaca warna & matriks buangan ini saat menjalankan T0/T1.
         assertTrue(g.contains("; default_filament_colour = #E53935;#1E88E5\n"))
         assertTrue(Regex("flush_multiplier\\s*=\\s*([\\d.]+)").containsMatchIn(g))
-        val matrix = Regex("flush_volumes_matrix\\s*=\\s*([^;]+)").find(g)!!.groupValues[1].trim().split(',').map { it.toInt() }
-        // Prime tower aktif: saluran hanya membuang volume nozzle + minimum Creality Print.
-        assertEquals(listOf(0, 243, 243, 0), matrix)
-        assertEquals(r.stats.toolChanges * 243 / (Math.PI * 0.875 * 0.875), r.stats.chuteFilamentMm, 1e-6)
+        // Model kecil: isian jarang tidak cukup untuk semua sisa warna, sisanya ke prime tower atau saluran.
+        val m = matrix(g)
+        assertEquals(0, m[0]); assertEquals(0, m[3])
+        assertTrue("saluran paling sedikit minimum Creality Print: $m", m[1] >= 60 && m[2] >= 60)
+        val changes01 = Regex("\nT1\n").findAll(g).count()
+        val changes10 = r.stats.toolChanges - changes01
+        assertEquals((changes01 * m[1] + changes10 * m[2]) / (Math.PI * 0.875 * 0.875), r.stats.chuteFilamentMm, 1e-6)
         // Tiap layer memakai kedua warna; urutan berselang agar satu ganti per layer.
         assertEquals(r.stats.layers, r.stats.toolChanges)
         assertEquals(2, r.stats.toolFilamentMm.size)

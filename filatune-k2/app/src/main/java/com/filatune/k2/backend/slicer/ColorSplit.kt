@@ -171,7 +171,7 @@ object ColorSplit {
             val tris = skin?.smooth(stacked, cancelled) ?: stacked
             if (cancelled()) return null
             val upright = overhangArea(tris, Orientation.NONE)
-            val (best, area) = if (upright < 1.0) Orientation.NONE to upright else bestOrientation(tris, upright)
+            val (best, area) = bestOrientation(tris, upright)
             parts += SplitPart(t, tris, volume, joiner.pegsOf[t], joiner.socketsOf[t], boundsOf(tris), best, area, upright)
             progress(0.6f + 0.4f * (k + 1) / used.size)
         }
@@ -181,6 +181,9 @@ object ColorSplit {
 
     /** Sudut overhang yang masih tercetak tanpa support (dari tegak). */
     private const val OVERHANG_DEG = 50.0
+
+    /** Alas paling sempit (bagian dari alas terluas di antara posisi lurus) yang masih dianggap rebah datar. */
+    private const val MIN_BASE_SHARE = 0.35
 
     /** Luas overhang (mm², perlu support) setelah diputar [o] dan diletakkan di plat. */
     fun overhangArea(tris: FloatArray, o: Orientation): Double = poseStats(tris, o)[0]
@@ -227,9 +230,10 @@ object ColorSplit {
     }
 
     /**
-     * Posisi cetak dengan support paling sedikit. Kandidat: 6 sisi kotak (tegak, terbalik, 4 rebah) dan sisi datar
-     * terluas menghadap plat. Dari posisi yang support-nya hampir sama, dipilih yang alasnya paling luas (stabil,
-     * tidak berdiri di ujung runcing), lalu yang paling rendah; posisi asli dipertahankan bila sama baiknya.
+     * Posisi cetak dengan support paling sedikit, selalu rebah lurus di plat (putaran kelipatan 90°, tidak miring).
+     * Kandidat: 6 sisi kotak (tegak, terbalik, 4 rebah). Posisi yang bidang alasnya jauh lebih sempit daripada alas
+     * terluas (berdiri di ujung atau tepi) dibuang dulu; dari sisanya yang support-nya hampir sama, dipilih alas
+     * paling luas, lalu yang paling rendah; posisi asli dipertahankan bila sama baiknya.
      */
     fun bestOrientation(tris: FloatArray, upright: Double = overhangArea(tris, Orientation.NONE)): Pair<Orientation, Double> {
         val candidates = linkedSetOf(
@@ -237,13 +241,14 @@ object ColorSplit {
             Orientation(180.0, 0.0, 0.0), Orientation(90.0, 0.0, 0.0), Orientation(-90.0, 0.0, 0.0),
             Orientation(0.0, 90.0, 0.0), Orientation(0.0, -90.0, 0.0),
         )
-        runCatching { candidates += Orientation.layFlat(Mesh("bagian", tris)) }
         val bounds = boundsOf(tris)
         class Pose(val o: Orientation, val overhang: Double, val base: Double, val height: Double)
-        val poses = candidates.map { o ->
+        val all = candidates.map { o ->
             val st = if (o.isNone) doubleArrayOf(upright, poseStats(tris, o)[1]) else poseStats(tris, o)
             Pose(o, st[0], st[1], heightOf(bounds, o))
         }
+        val flattest = all.maxOf { it.base }
+        val poses = all.filter { it.base >= flattest * MIN_BASE_SHARE }
         val least = poses.minOf { it.overhang }
         val fine = poses.filter { it.overhang <= least + max(10.0, 0.1 * upright) }
         val widest = fine.maxOf { it.base }

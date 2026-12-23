@@ -402,6 +402,8 @@ class WebHolder(val site: WebSite) {
             false
         }
         if (Build.VERSION.SDK_INT >= 29) RendererWatch.attach(w, this)
+        // Proses renderer halaman tidak diturunkan prioritasnya selama terlihat (gambar SolidCraft tidak tertunda).
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         w.webViewClient = object : WebViewClient() {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 onRendererGone(view, detail)
@@ -808,6 +810,15 @@ fun WebModelScreen(
         onDispose {
             lifecycle.removeObserver(obs)
             holder.pause()
+        }
+    }
+    // Desain 3D: layar dikunci ±60 Hz selama tab terbuka (SolidCraft tidak sanggup 90/120 fps, jadi zoom & putar
+    // tersendat); tab lain kembali ke refresh rate tercepat.
+    if (holder.site == WebSite.DESIGN) {
+        val activity = context as? android.app.Activity
+        DisposableEffect(activity) {
+            activity?.let { com.filatune.k2.ui.DisplayRate.prefer60(it) }
+            onDispose { activity?.let { com.filatune.k2.ui.DisplayRate.prefer(it) } }
         }
     }
 

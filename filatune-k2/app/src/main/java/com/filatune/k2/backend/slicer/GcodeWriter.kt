@@ -25,7 +25,8 @@ internal class GcodeWriter(
     private val toolPlan: ToolPlan? = null,
     /**
      * Multi-warna: volume buangan (mm³) makro ganti filamen printer, baris = alat lama, kolom = alat baru
-     * (`flush_volumes_matrix` Creality Print), dihitung [Slicer] dari [PurgeOptions.chuteVolume].
+     * (`flush_volumes_matrix` Creality Print), dihitung [Slicer] dari [PurgeOptions.chuteBase] dan kekurangan
+     * kapasitas infill/prime tower.
      */
     flushMatrix: IntArray? = null,
 ) {
@@ -33,6 +34,7 @@ internal class GcodeWriter(
     private val toolCount = toolPlan?.count?.takeIf { it > 1 } ?: 1
     private var tool = initialTool
     private val startPurge = s.purge.start
+    private val wipe = s.purge.wipe
     private val toolFilament = DoubleArray(toolCount).also { it[initialTool.coerceIn(0, toolCount - 1)] = startPurge.filamentMm }
     private var toolChanges = 0
     private val flushMatrix: IntArray? = flushMatrix?.takeIf { toolCount > 1 && it.size == toolCount * toolCount }
@@ -329,6 +331,15 @@ internal class GcodeWriter(
         sb.append('T').append(to).append('\n')
         x = 0.0; y = 160.0; z = layerTop
         hopped = false
+        if (wipe) {
+            // Lap nozzle di sikat silikon belakang dengan makro printer sendiri (urutan sama dengan RESUME firmware K2):
+            // ke posisi saluran, lalu lap. Z diangkat dulu agar tidak menyeret layer yang sudah dicetak.
+            sb.append("; WIPE_NOZZLE\nG90\nG1 Z").append(num(layerTop + WIPE_LIFT, 3)).append(" F600\n")
+            sb.append("BOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n")
+            x = WIPE_EXIT[0]; y = WIPE_EXIT[1]; z = layerTop + WIPE_LIFT
+            hopped = true
+            time += WIPE_SECONDS
+        }
         // Filamen baru sudah dimuat & dibersihkan oleh makro.
         retracted = false
         retractedBy = 0.0
@@ -495,6 +506,14 @@ internal class GcodeWriter(
         const val PRIME_TOWER_SPEED = 120
         /** Perkiraan lama satu ganti filamen CFS (potong, tarik, muat, buang sisa), detik. */
         const val TOOL_CHANGE_SECONDS = 86.0
+        /** Perkiraan lama lap nozzle setelah ganti filamen (detik). */
+        const val WIPE_SECONDS = 12.0
+        private const val WIPE_LIFT = 0.4
+        /** Perkiraan posisi nozzle sesudah lap (sikat silikon belakang K2 Pro). */
+        val WIPE_EXIT = doubleArrayOf(162.0, 327.0)
+
+        /** Perkiraan posisi nozzle sesudah ganti filamen (titik awal jalur berikutnya). */
+        fun afterChange(wipe: Boolean): DoubleArray = if (wipe) WIPE_EXIT.copyOf() else doubleArrayOf(0.0, 160.0)
 
         fun duration(sec: Double): String {
             val t = sec.roundToInt()

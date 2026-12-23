@@ -291,7 +291,7 @@ private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit
         }
     }
     Text(
-        if (o.autoLayout) "Tiap bagian direbahkan otomatis ke posisi dengan overhang paling sedikit (bidang lebar di plat). Masih bisa diputar manual; posisinya diingat per bagian."
+        if (o.autoLayout) "Tiap bagian diletakkan rebah lurus di plat (putaran kelipatan 90°, tidak miring) dengan bidang datar terlebar di bawah dan support paling sedikit; bagian yang tadinya berdiri di atas bagian lain ikut menempel di plat. Masih bisa diputar manual; posisinya diingat per bagian."
         else "Bagian dimuat di posisi aslinya. Putar atau rebahkan bagian yang dimuat dengan kontrol Rotasi di atas; posisinya diingat per bagian.",
         color = TextLow,
         fontSize = 11.sp,

@@ -149,5 +149,32 @@ class ColorSplitTest {
         }
         // Bagian bawah (silinder dengan pasak di atas) sudah baik dalam posisi tegak.
         assertTrue(r.parts.first { it.tool == 0 }.best.isNone)
+        assertStraight(r)
+    }
+
+    /** Semua posisi otomatis rebah lurus di plat: putaran kelipatan 90°, tidak miring. */
+    private fun assertStraight(r: SplitResult) {
+        for (p in r.parts) for (a in listOf(p.best.x, p.best.y, p.best.z)) assertEquals("sudut $a", 0.0, Math.IEEEremainder(a, 90.0), 1e-9)
+    }
+
+    @Test
+    fun tallPartStandingOnTopIsLaidFlatOnThePlate() {
+        // Tiang tinggi di atas alas lebar: berdiri tegak hanya bertumpu di bidang sambungan kecil, jadi direbahkan
+        // ke sisi datarnya yang lebar (tetap tanpa support).
+        val base = SampleModels.box(0f, 0f, 0f, 40f, 40f, 4f)
+        val pillar = SampleModels.box(14f, 14f, 4f, 26f, 26f, 44f)
+        val r = split(colored(base + pillar, base.size / 9))
+        val top = r.parts.first { it.tool == 1 }
+        assertTrue(!top.best.isNone)
+        // Hanya langit-langit lubang pasak yang perlu support, kira-kira sama dengan posisi tegak.
+        assertTrue("overhang ${top.overhang} vs ${top.overhangUpright}", top.overhang <= top.overhangUpright + 25.0)
+        assertTrue(r.parts.first { it.tool == 0 }.best.isNone)
+        assertStraight(r)
+        // Rebah: tinggi cetak sama dengan lebar tiang, bukan tingginya.
+        val placed = Mesh("tiang", top.tris).placed(100.0, top.best, 150.0, 150.0)
+        var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
+        for (k in 2 until placed.tris.size step 3) { lo = minOf(lo, placed.tris[k]); hi = maxOf(hi, placed.tris[k]) }
+        assertEquals(0f, lo, 1e-3f)
+        assertEquals(12f, hi - lo, 0.5f)
     }
 }

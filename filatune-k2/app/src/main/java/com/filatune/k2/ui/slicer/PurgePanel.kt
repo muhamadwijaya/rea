@@ -34,6 +34,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.slicer.PurgeLevel
+import com.filatune.k2.backend.slicer.GcodeWriter
 import com.filatune.k2.backend.slicer.PurgeOptions
 import com.filatune.k2.backend.slicer.StartPurge
 import com.filatune.k2.ui.components.chipColors
@@ -74,7 +75,12 @@ fun PurgeSection(vm: SlicerViewModel) {
         }
         Note(p.level.note)
         SwitchRow("Buang sisa warna ke infill", p.intoInfill) { vm.purge = p.copy(intoInfill = it) }
-        Note("Setelah ganti warna, infill di dalam model dicetak dulu sehingga sisa warna lama tersembunyi di dalam dan pembersihan di prime tower berkurang.")
+        Note(
+            if (p.intoInfill) "Sisa filamen lama di nozzle dan transisi warna dicetak ke infill di dalam model (dipadatkan seperlunya), jadi tidak terbuang. Saluran belakang printer hanya membuang minimum; prime tower atau saluran menampung sisanya bila infill di layer itu kurang (mis. layer alas & atap)."
+            else "Mati: printer membuang seluruh sisa filamen lama di saluran belakang di setiap ganti warna.",
+        )
+        SwitchRow("Lap nozzle setelah ganti warna", p.wipe) { vm.purge = p.copy(wipe = it) }
+        Note("Nozzle digosok di sikat silikon belakang printer (makro lap bawaan K2) sebelum kembali ke model, agar tetesan filamen lama tidak terbawa ke permukaan model. Tambah ± ${GcodeWriter.WIPE_SECONDS.toInt()} detik per ganti.")
         SwitchRow("Prime tower", p.tower) { vm.purge = p.copy(tower = it) }
         if (!p.tower) Note("Tanpa prime tower: paling hemat, tetapi tetesan & sisa warna bisa menempel di model. Makro printer tetap membuang filamen di saluran belakang.")
     }

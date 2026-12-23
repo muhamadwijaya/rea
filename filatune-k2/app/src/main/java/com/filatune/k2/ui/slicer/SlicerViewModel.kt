@@ -116,6 +116,8 @@ class LoadedModel(
     val sourceTriangles: Long = mesh.triangleCount.toLong(),
     val deviation: Double? = null,
     val meanError: Double? = null,
+    /** Warna dipulihkan dari model asal (hasil Edit 3D tanpa warna). */
+    val recolored: Boolean = false,
 ) {
     val simplified: Boolean get() = deviation != null
 
@@ -842,6 +844,10 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     var exportingDesign by mutableStateOf(false)
         private set
 
+    /** Model berwarna terakhir yang dikirim ke Desain 3D (bentuk asli) dan pemetaan slotnya. */
+    private class DesignOrigin(val mesh: Mesh, val slots: List<String>)
+    private var designOrigin: DesignOrigin? = null
+
     /**
      * Edit 3D: tulis model yang terbuka (bentuk asli, tanpa skala/putaran slicer) sebagai STL biner di cache,
      * lalu serahkan ke [onReady] di thread utama. File jadi milik penerimanya.
@@ -850,6 +856,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
         val m = model ?: return
         if (exportingDesign) return
         exportingDesign = true
+        // STL tidak membawa warna: model berwarna diingat agar warnanya dipulihkan saat hasil edit kembali.
+        designOrigin = m.mesh.takeIf { it.colors != null }?.let { DesignOrigin(it, colorSlots) }
         viewModelScope.launch(Dispatchers.IO) {
             val name = m.mesh.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "model" } + ".stl"
             val file = try {
@@ -956,8 +964,8 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
      * File model yang sudah diunduh ke penyimpanan aplikasi (tab Desain 3D / 3D Models): STL/3MF/OBJ, atau ZIP
      * berisi model. [file] menjadi milik view model dan dihapus setelah dibaca.
      */
-    fun loadDownloaded(name: String, file: File) {
-        startLoad { _, temps ->
+    fun loadDownloaded(name: String, file: File, fromDesign: Boolean = false) {
+        startLoad(recolor = if (fromDesign) designOrigin else null) { _, temps ->
             val own = importFile(name)
             val f = if (file.renameTo(own)) own else file
             temps += f
@@ -988,6 +996,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     private fun startLoad(
         chosen: ModelArchive.Entry? = null,
         combine: Boolean = false,
+        recolor: DesignOrigin? = null,
         open: suspend (ModelLoadProgress, MutableList<File>) -> Pair<String, File>,
     ) {
         loadJob?.cancel()
@@ -1028,7 +1037,7 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     // Pendamping (mis. warna .mtl untuk OBJ) dibaca langsung dari arsip; file tunggal tidak punya pendamping.
                     val resource: (String) -> java.io.InputStream? = if (entry.zipName == null) { _ -> null } else ModelArchive.resource(file, entry)
-                    readModel(entry.name, src, progress, worker, resource)
+                    readModel(entry.name, src, progress, worker, resource, recolor?.mesh)
                 }
                 val base = model
                 if (combine && base != null) {
@@ -1060,7 +1069,15 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     model = loaded
                     supportMarks = emptyList()
-                    resetColors(loaded)
+                    if (recolor != null && loaded.recolored) {
+                        remapSlots(recolor.mesh.colors?.palette, recolor.slots, loaded)
+                        editNote = "Warna model asli dipulihkan pada hasil Edit 3D (STL dari Desain 3D tidak membawa warna)."
+                    } else {
+                        resetColors(loaded)
+                        if (recolor != null && loaded.mesh.colors == null) {
+                            editNote = "Warna tidak bisa dipulihkan: bentuk hasil edit terlalu berbeda dari model asli. Cat ulang dengan Cat warna."
+                        }
+                    }
                     scalePercent = 100.0
                     orientation = Orientation.NONE
                     plate = PlateLayout()
@@ -1090,13 +1107,24 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Baca file model (di thread latar) beserta tampilan GPU-nya; model terlalu detail disederhanakan otomatis. */
-    private fun readModel(name: String, file: File, progress: ModelLoadProgress, worker: Job?, resource: (String) -> java.io.InputStream?): LoadedModel {
+    /**
+     * Baca file model (di thread latar) beserta tampilan GPU-nya; model terlalu detail disederhanakan otomatis.
+     * [recolor] = model berwarna asal hasil edit tanpa warna: warnanya dipindah ke permukaan terdekat.
+     */
+    private fun readModel(
+        name: String, file: File, progress: ModelLoadProgress, worker: Job?, resource: (String) -> java.io.InputStream?,
+        recolor: Mesh? = null,
+    ): LoadedModel {
         val load = MeshReader.read(file, name, resource = resource) { phase, f ->
             worker?.ensureActive()
             progress.set(if (phase == LoadPhase.READ) ModelLoadStage.READ else ModelLoadStage.SIMPLIFY, f)
         }
         progress.set(ModelLoadStage.DISPLAY, -1f)
-        return LoadedModel(load.mesh, sourceName(name, load.format), Geometry.mesh(load.mesh), load.sourceTriangles, load.deviation, load.meanError)
+        val colored = if (recolor != null && load.mesh.colors == null) {
+            com.filatune.k2.backend.slicer.ColorTransfer.transfer(recolor, load.mesh) { worker?.isActive == false }
+        } else null
+        val mesh = colored ?: load.mesh
+        return LoadedModel(mesh, sourceName(name, load.format), Geometry.mesh(mesh), load.sourceTriangles, load.deviation, load.meanError, recolored = colored != null)
     }
 
     /** Nama sumber dengan ekstensi format sebenarnya (unduhan sering bernama .bin atau tanpa ekstensi). */

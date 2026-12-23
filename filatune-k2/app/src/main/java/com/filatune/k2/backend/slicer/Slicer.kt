@@ -72,6 +72,10 @@ class Slicer(
         val toolInfill: Array<Geometry>? = null,
         /** Multi-warna: luas area per alat (mm²). */
         val toolArea: DoubleArray? = null,
+        /** Multi-warna: area yang tertutup layer atas & bawah (isian jarang boleh di sini); null = hitung saat isian. */
+        val cover: Geometry? = null,
+        /** Multi-warna: perkiraan luas isian jarang per alat (mm²), untuk kapasitas buang ke infill. */
+        val toolSparse: DoubleArray? = null,
     ) {
         /** Alat yang dipakai layer ini (urut naik). */
         fun tools(): IntArray {
@@ -231,7 +235,10 @@ class Slicer(
                     }
                 }
                 for (g in toolInfill) infill = geo.union(infill, g)
-                LayerGeom(zs[i], h, slices[i], islands, infill, toolInfill, toolArea)
+                val cover = if (density >= 0.999 || infillPattern == null) geo.empty
+                    else geo.inter(coverAbove(slices, i, topCount), coverBelow(slices, i, bottomCount))
+                val toolSparse = DoubleArray(toolCount) { t -> if (toolInfill[t].isEmpty || cover.isEmpty) 0.0 else geo.inter(toolInfill[t], cover).area }
+                LayerGeom(zs[i], h, slices[i], islands, infill, toolInfill, toolArea, cover, toolSparse)
             } else {
                 val polys = geo.polygons(region)
                 val vasePolys = if (vaseBody) polys.sortedByDescending { it.area }.take(1) else polys
@@ -262,8 +269,26 @@ class Slicer(
         val schedule = plan?.let { ToolSchedule(layers.map { it.tools() }, initialTool) }
         val purge = settings.purge
         fun colorOf(t: Int) = plan?.tools?.getOrNull(t)?.color
-        // Slot menara cukup untuk pembersihan terbesar di antara pasangan warna yang dipakai.
-        val towerVolume = plan?.let { p -> p.tools.indices.flatMap { a -> p.tools.indices.filter { it != a }.map { b -> purge.volume(colorOf(a), colorOf(b)) } }.maxOrNull() } ?: PrimeTower.PRIME_VOLUME
+        // Pembersihan yang dicetak slicer di tiap ganti warna dikurangi perkiraan isian jarang warna baru di layer itu
+        // (buang ke infill). Sisanya dibagi antara prime tower dan saluran belakang printer (per pasangan warna)
+        // dengan ukuran slot menara yang paling sedikit membuang filamen.
+        val k = plan?.count ?: 1
+        val flush = if (schedule != null && k > 1) {
+            val pairs = DoubleList(); val shorts = DoubleList()
+            var cur = initialTool
+            for (i in 0 until n) for (t in schedule.order[i]) {
+                if (t == cur) continue
+                val sparse = if (purge.intoInfill && raftCount + i > 0) layers[i].toolSparse?.getOrNull(t) ?: 0.0 else 0.0
+                pairs.add((cur * k + t).toDouble())
+                shorts.add((purge.slicerVolume(colorOf(cur), colorOf(t)) - sparse * layers[i].h * INFILL_FLUSH_SAFETY).coerceAtLeast(0.0))
+                cur = t
+            }
+            FlushPlan(IntArray(pairs.size) { pairs[it].toInt() }, shorts.toArray(), k * k)
+        } else null
+        val towerVolume = flush?.towerVolume(
+            towerLayers = raftCount + (schedule?.lastChangeLayer ?: 0) + 1, slots = schedule?.maxChanges ?: 1,
+            h = v.layerHeight, lineWidth = v.widths.innerWall, minVolume = PurgeOptions.AUTO_MIN, maxVolume = TOWER_VOLUME_MAX,
+        ) ?: PrimeTower.PRIME_VOLUME
         val tower = if (schedule != null && schedule.maxChanges > 0 && purge.tower) {
             placeTower(layers, support, raftArea, schedule.maxChanges, towerVolume).also {
                 if (it == null) warnings += "Tidak ada tempat kosong untuk prime tower; sisa warna lama hanya dibuang makro ganti filamen printer. Geser model ke tengah atau perkecil skala."
@@ -283,11 +308,9 @@ class Slicer(
         val body = File(outDir, "$safeName.body.tmp")
         val preview = PreviewBuilder(multiTool = plan != null)
         val total = raftCount + n
-        // Buangan makro ganti filamen printer per pasangan alat; tanpa prime tower pembersihan warna ikut ke saluran.
-        val flushMatrix = plan?.takeIf { it.count > 1 }?.let { p ->
-            val k = p.count
-            IntArray(k * k) { i -> if (i / k == i % k) 0 else purge.chuteVolume(colorOf(i / k), colorOf(i % k), towerOn = tower != null) }
-        }
+        // Buangan makro ganti filamen printer per pasangan alat: dasar + kekurangan yang tidak muat di infill & menara.
+        val chuteExtra = flush?.chuteExtra(tower?.volume ?: 0.0) ?: DoubleArray(k * k)
+        val flushMatrix = if (k > 1) IntArray(k * k) { i -> if (i / k == i % k) 0 else ceil(purge.chuteBase + chuteExtra[i]).toInt() } else null
         val writer = GcodeWriter(settings, total, initialTool, plan, flushMatrix)
         var pos = doubleArrayOf(150.0, 0.0)
         val firstLayerBounds = doubleArrayOf(Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE)
@@ -320,7 +343,7 @@ class Slicer(
             }
             // Geometri tiap layer (isian, support, area travel) disiapkan paralel di depan;
             // urutan jalur yang bergantung posisi nozzle tetap ditentukan berurutan di sini.
-            val prepared = lanes.stream(n, cancelled) { i -> prepareLayer(layers, i, support, raftCount + i, topCount, bottomCount) }
+            val prepared = lanes.stream(n, cancelled) { i -> prepareLayer(layers, i, support, raftCount + i, topCount, bottomCount, slices) }
             var current = initialTool
             for (i in 0 until n) {
                 val prep = prepared.next()
@@ -341,17 +364,31 @@ class Slicer(
                     for (t in order) {
                         val changing = t != current
                         val group = ArrayList<ExtrusionPath>()
-                        val gpos = islandPaths(lg, i, prep, if (changing && tower != null) tower.center() else pos, t, group)
-                        // Buang ke infill: isian tersembunyi warna baru dicetak dulu sehingga sisa warna lama masuk ke dalam model.
-                        val absorbed = if (changing && purge.intoInfill && wi > 0) sparseFirst(group, lg.h) else 0.0
+                        islandPaths(lg, i, prep, if (changing && tower != null) tower.center() else pos, t, group)
                         if (changing) {
+                            // Sisa warna lama yang masih harus dibersihkan slicer (sisanya sudah dibuang makro printer).
+                            val need = (purge.slicerVolume(colorOf(current), colorOf(t)) - chuteExtra[current * k + t]).coerceAtLeast(0.0)
+                            // Buang ke infill: isian tersembunyi warna baru dicetak dulu (dipadatkan seperlunya) sehingga
+                            // sisa warna lama masuk ke dalam model; prime tower hanya menampung kekurangannya.
+                            val flushPaths = if (purge.intoInfill && wi > 0) {
+                                takeFlushInfill(group, prep.sparse.getOrElse(t) { geo.empty }, need, lg.h, i, GcodeWriter.afterChange(purge.wipe))
+                            } else emptyList()
+                            val absorbed = flushPaths.sumOf { volumeOf(it, lg.h) }
+                            if (flushPaths.isNotEmpty()) {
+                                paths += flushPaths.map { it.withTool(t) }
+                                pos = endOf(flushPaths.last())
+                            }
                             if (tower != null) {
                                 val last = t == order.last()
                                 val sparse = if (last && change + 1 < tower.slots) (change + 1) until tower.slots else null
-                                val need = (purge.volume(colorOf(current), colorOf(t)) - absorbed).coerceAtLeast(0.0)
-                                paths += tower.visit(lg.h, change..change, sparse, perimeter = !towerDone, first = wi == 0, tool = t, fill = need / tower.volume)
+                                paths += tower.visit(lg.h, change..change, sparse, perimeter = !towerDone, first = wi == 0, tool = t, fill = (need - absorbed).coerceAtLeast(0.0) / tower.volume)
                                 towerDone = true
                                 pos = endOf(paths.last())
+                            } else if (flushPaths.isNotEmpty() && group.isNotEmpty()) {
+                                // Urutan pulau dihitung ulang dari ujung isian pembersih.
+                                group.clear()
+                                islandPaths(lg, i, prep, pos, t, group)
+                                group.removeAll { it.feature == Feature.SPARSE }
                             }
                             purged += absorbed
                             change++
@@ -360,7 +397,7 @@ class Slicer(
                         if (group.isNotEmpty()) {
                             retag(group, 0, t)
                             paths += group
-                            pos = if (absorbed > 0) endOf(group.last()) else gpos
+                            pos = endOf(group.last())
                         }
                     }
                     if (tower != null && wi <= towerTop && !towerDone) {
@@ -394,7 +431,7 @@ class Slicer(
         progress(SliceProgress(1f, SliceStage.PATHS, total, total))
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
-        if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen (± ${(stats.toolChanges * GcodeWriter.TOOL_CHANGE_SECONDS / 60).roundToInt()} menit termasuk dalam estimasi waktu)."
+        if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen${if (purge.wipe) " + lap nozzle" else ""} (± ${(stats.toolChanges * (GcodeWriter.TOOL_CHANGE_SECONDS + if (purge.wipe) GcodeWriter.WIPE_SECONDS else 0.0) / 60).roundToInt()} menit termasuk dalam estimasi waktu)."
         colorRegions?.fallbackLayers?.takeIf { it > 0 }?.let { warnings += "$it layer memakai satu warna karena batas warnanya terlalu rumit untuk dipisah." }
         run {
             val gpm = stats.filamentGrams / stats.filamentMm.coerceAtLeast(1e-9)
@@ -415,21 +452,29 @@ class Slicer(
 
     /** Prime tower di area kosong plat, di luar model, support, raft, skirt, dan brim. */
     /**
-     * Pindahkan jalur infill jarang ke depan [group] (dicetak pertama setelah ganti filamen).
-     * Hasil: volume (mm³) infill itu, yang menggantikan sebagian pembersihan di prime tower.
+     * Buang ke infill: jalur isian jarang dikeluarkan dari [group] untuk dicetak pertama setelah ganti filamen.
+     * Bila volumenya kurang dari [target] mm³, isian di [region] (area isian jarang alat ini) diganti garis yang
+     * dipadatkan seperlunya, paling padat 100 %. Hasil: jalur isian pembersih, urut dari [start].
      */
-    private fun sparseFirst(group: MutableList<ExtrusionPath>, h: Double): Double {
+    private fun takeFlushInfill(group: MutableList<ExtrusionPath>, region: Geometry, target: Double, h: Double, layer: Int, start: DoubleArray): List<ExtrusionPath> {
         val sparse = group.filter { it.feature == Feature.SPARSE }
-        if (sparse.isEmpty()) return 0.0
+        val current = sparse.sumOf { volumeOf(it, h) }
+        val capacity = region.area * h
         group.removeAll { it.feature == Feature.SPARSE }
-        group.addAll(0, sparse)
-        var vol = 0.0
-        for (p in sparse) {
-            var len = 0.0
-            for (k in 1 until p.xy.size / 2) len += kotlin.math.hypot(p.xy[2 * k] - p.xy[2 * k - 2], p.xy[2 * k + 1] - p.xy[2 * k - 1])
-            vol += len * (p.width - h * (1 - Math.PI / 4)) * h
-        }
-        return vol
+        if (target <= current || region.isEmpty || capacity <= current * 1.05) return sparse
+        val w = v.widths.sparseInfill
+        val fill = (target / capacity).coerceAtMost(1.0)
+        val lines = Fill.hatch(geo, region, if (layer % 2 == 0) 45.0 else 135.0, spacing(w, h) / fill)
+        val out = ArrayList<ExtrusionPath>()
+        emit(listOf(Batch(lines, Feature.SPARSE, w)), start, out)
+        return if (out.sumOf { volumeOf(it, h) } > current) out else sparse
+    }
+
+    /** Volume (mm³) satu jalur ekstrusi setinggi [h]. */
+    private fun volumeOf(p: ExtrusionPath, h: Double): Double {
+        var len = 0.0
+        for (k in 1 until p.xy.size / 2) len += hypot(p.xy[2 * k] - p.xy[2 * k - 2], p.xy[2 * k + 1] - p.xy[2 * k - 1])
+        return len * spacing(p.width, h) * h
     }
 
     private fun placeTower(layers: List<LayerGeom>, support: SupportPlan?, raft: Geometry?, slots: Int, volume: Double): PrimeTower? {
@@ -501,9 +546,11 @@ class Slicer(
         val islandInfill: Array<List<Batch>>,
         val loose: List<List<Batch>>,
         val travel: TravelGuard,
+        /** Area isian jarang per alat (buang ke infill). */
+        val sparse: List<Geometry>,
     )
 
-    private fun prepareLayer(layers: List<LayerGeom>, i: Int, support: SupportPlan?, wi: Int, topCount: Int, bottomCount: Int): LayerPrep {
+    private fun prepareLayer(layers: List<LayerGeom>, i: Int, support: SupportPlan?, wi: Int, topCount: Int, bottomCount: Int, sliceAt: List<Geometry>): LayerPrep {
         val lg = layers[i]
         val supArea = support?.area?.get(i)
         val sup = support?.let { supportBatches(it, i, lg.h, wi, lg.z) } ?: emptyList()
@@ -513,7 +560,8 @@ class Slicer(
             split.entries.map { (k, b) -> Group(b, if (k >= 0) parts[k].envelopeInternal else envelopeOf(b)) }
         }
         val lower = if (i > 0) AreaLocator(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
-        val infill = if (v.spiralVase && i >= bottomCount) listOf(emptyList()) else infillBatches(layers, i, topCount, bottomCount)
+        val fills = if (v.spiralVase && i >= bottomCount) listOf(ToolFill(emptyList(), geo.empty)) else infillBatches(layers, i, topCount, bottomCount, sliceAt)
+        val infill = fills.map { it.batches }
         // Isian dibagi per pulau: tiap pulau dicetak tuntas (dinding lalu isian) sebelum nozzle pindah ke pulau lain.
         val islandInfill = Array<List<Batch>>(lg.islands.size) { emptyList() }
         val loose = infill.mapIndexed { t, batches ->
@@ -524,7 +572,7 @@ class Slicer(
             split[-1].orEmpty()
         }
         val travel = TravelGuard(supArea?.let { geo.union(lg.slice, it) } ?: lg.slice)
-        return LayerPrep(supGroups, lower, islandInfill, loose, travel)
+        return LayerPrep(supGroups, lower, islandInfill, loose, travel, fills.map { it.sparse })
     }
 
     /**
@@ -800,38 +848,42 @@ class Slicer(
 
     // ---------- Isian ----------
 
-    private fun coverAbove(layers: List<LayerGeom>, i: Int, k: Int): Geometry {
+    /** Bagian yang tertutup [k] layer di atas [i] ([slices] = penampang tiap layer). */
+    private fun coverAbove(slices: List<Geometry>, i: Int, k: Int): Geometry {
         var acc: Geometry? = null
         for (j in i + 1..i + k) {
-            if (j >= layers.size) return geo.empty
-            acc = if (acc == null) layers[j].slice else geo.inter(acc, layers[j].slice)
+            if (j >= slices.size) return geo.empty
+            acc = if (acc == null) slices[j] else geo.inter(acc, slices[j])
             if (acc.isEmpty) return acc
         }
         return acc ?: geo.empty
     }
 
-    private fun coverBelow(layers: List<LayerGeom>, i: Int, k: Int): Geometry {
+    private fun coverBelow(slices: List<Geometry>, i: Int, k: Int): Geometry {
         var acc: Geometry? = null
         for (j in i - 1 downTo i - k) {
             if (j < 0) return geo.empty
-            acc = if (acc == null) layers[j].slice else geo.inter(acc, layers[j].slice)
+            acc = if (acc == null) slices[j] else geo.inter(acc, slices[j])
             if (acc.isEmpty) return acc
         }
         return acc ?: geo.empty
     }
 
     /** Isian layer [i]: satu daftar batch per alat (satu daftar untuk cetak satu warna). */
-    private fun infillBatches(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int): List<List<Batch>> {
+    /** Isian satu alat: batch jalur dan area isian jarangnya (tempat sisa warna lama boleh dibuang). */
+    private class ToolFill(val batches: List<Batch>, val sparse: Geometry)
+
+    private fun infillBatches(layers: List<LayerGeom>, i: Int, topCount: Int, bottomCount: Int, sliceAt: List<Geometry>): List<ToolFill> {
         val lg = layers[i]
         val areas = lg.toolInfill?.toList() ?: listOf(lg.infill)
-        if (areas.all { it.isEmpty }) return areas.map { emptyList() }
+        if (areas.all { it.isEmpty }) return areas.map { ToolFill(emptyList(), geo.empty) }
         // Atap/alas dihitung dari penampang gabungan, jadi sama untuk semua warna.
-        val above = coverAbove(layers, i, topCount)
-        val below = coverBelow(layers, i, bottomCount)
-        return areas.map { a -> if (a.isEmpty) emptyList() else infillFor(layers, i, a, above, below) }
+        val cover = lg.cover ?: geo.inter(coverAbove(sliceAt, i, topCount), coverBelow(sliceAt, i, bottomCount))
+        return areas.map { a -> if (a.isEmpty) ToolFill(emptyList(), geo.empty) else infillFor(layers, i, a, cover) }
     }
 
-    private fun infillFor(layers: List<LayerGeom>, i: Int, a: Geometry, above: Geometry, below: Geometry): List<Batch> {
+    /** [cover] = bagian yang tertutup layer atas & bawah; di luar itu isian padat (atap/alas). */
+    private fun infillFor(layers: List<LayerGeom>, i: Int, a: Geometry, cover: Geometry): ToolFill {
         val lg = layers[i]
         val h = lg.h
         val first = i == 0
@@ -840,10 +892,7 @@ class Slicer(
         val sparseW = if (first) v.widths.firstLayer else v.widths.sparseInfill
         val angle = if (i % 2 == 0) 45.0 else 135.0
 
-        val top = geo.diff(a, above)
-        val bottom = geo.diff(a, below)
-        var solid = geo.union(top, bottom)
-        if (density >= 0.999 || infillPattern == null) solid = a
+        val solid = if (density >= 0.999 || infillPattern == null) a else geo.diff(a, cover)
         val topSurface = if (i + 1 < layers.size) geo.clean(geo.inter(geo.diff(a, layers[i + 1].slice), solid), minArea = 0.5) else solid
         val lower = if (!first) layers[i - 1].slice else null
         val bridgeCore = if (lower != null) geo.clean(geo.diff(geo.inter(geo.diff(a, lower), solid), topSurface), minArea = 1.0) else geo.empty
@@ -883,7 +932,7 @@ class Slicer(
                 out += Batch(Infill.ironing(geo, surf.ironingPattern, geo.offset(ironRegion, -tw * 0.5), angle + 90, ironSpacing), Feature.IRONING, tw)
             }
         }
-        return out
+        return ToolFill(out, if (density > 0.001 && infillPattern != null) sparse else geo.empty)
     }
 
     /**
@@ -1465,6 +1514,10 @@ class Slicer(
     companion object {
         /** Panjang ujung jembatan yang masuk ke area bertumpu (mm). */
         private const val BRIDGE_ANCHOR = 1.5
+        /** Bagian perkiraan isian jarang yang dianggap pasti bisa menampung sisa warna (jembatan, area kecil). */
+        private const val INFILL_FLUSH_SAFETY = 0.85
+        /** Slot prime tower terbesar (mm³): sisa nozzle + pembersihan warna terbanyak. */
+        private const val TOWER_VOLUME_MAX = PurgeOptions.NOZZLE_VOLUME + PurgeOptions.AUTO_MAX
 
         /** Bentang jembatan terpanjang yang boleh tanpa support saat "Don't support bridges" (mm). */
         const val MAX_BRIDGE = 10.0

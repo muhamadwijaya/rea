@@ -474,9 +474,11 @@ private fun SlicerWide(
             }
             WideBar(vm, profile, done, onSend)
         }
+        // Panel pengaturan di dalam bingkai tetap: tepinya selalu utuh, isinya digulir di dalam.
+        com.filatune.k2.ui.components.WideFrame(Modifier.weight(0.44f).fillMaxHeight().padding(start = 5.dp, end = 10.dp, top = 6.dp, bottom = 8.dp)) {
         LazyColumn(
-            Modifier.weight(0.44f).fillMaxHeight().testTag("list"),
-            contentPadding = PaddingValues(start = 5.dp, end = 12.dp, top = 6.dp, bottom = 16.dp),
+            Modifier.fillMaxSize().testTag("list"),
+            contentPadding = com.filatune.k2.ui.components.WideFrameInner,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item { ModelPanel(vm, onOpen = onOpen, onCombine = onCombine, showViewer = false, onEdit = onEdit) }
@@ -513,6 +515,7 @@ private fun SlicerWide(
             }
             item(key = "history") { HistoryStrip(history, onOpen = onOpenHistoryEntry, onAll = onOpenHistory) }
             item { LimitsPanel() }
+        }
         }
     }
 }

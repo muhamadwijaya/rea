@@ -3,6 +3,10 @@ package com.filatune.k2.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -45,8 +49,8 @@ class AdaptiveListScope internal constructor() {
 
 /**
  * Daftar layar yang mengikuti orientasi. Tegak: satu daftar dengan urutan seperti ditulis. Mendatar ([LocalWide]):
- * dua kolom yang digulir sendiri-sendiri, kolom kiri berisi item `side` (visual, live, ringkasan) dan kolom kanan
- * sisanya (pengaturan & daftar), seperti tampilan desktop.
+ * dua kolom yang digulir sendiri-sendiri di dalam [WideFrame], kolom kiri berisi item `side` (visual, live, ringkasan)
+ * dan kolom kanan sisanya (pengaturan & daftar), seperti tampilan desktop.
  */
 @Composable
 fun AdaptiveList(
@@ -59,31 +63,38 @@ fun AdaptiveList(
 ) {
     val entries = AdaptiveListScope().apply(content).entries
     val arrangement = Arrangement.spacedBy(spacing)
-    if (!LocalWide.current || entries.none { it.side } || entries.all { it.side }) {
+    if (!LocalWide.current) {
         LazyColumn(modifier.fillMaxSize().testTag("list"), state = state, contentPadding = contentPadding, verticalArrangement = arrangement) {
             for (e in entries) item(e.key) { e.content(this) }
         }
         return
     }
+    // Landscape: tiap kolom di dalam bingkai tetap (tepi tidak ikut tergulir/terpotong), jarak tepi layar seragam.
     val dir = LocalLayoutDirection.current
-    val top = contentPadding.calculateTopPadding()
-    val bottom = contentPadding.calculateBottomPadding()
-    val gap = 6.dp
-    Row(modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.weight(sideWeight).fillMaxHeight().testTag("side"),
-            contentPadding = PaddingValues(start = contentPadding.calculateStartPadding(dir), end = gap, top = top, bottom = bottom),
-            verticalArrangement = arrangement,
-        ) {
-            for (e in entries) if (e.side) item(e.key) { e.content(this) }
+    val outer = PaddingValues(
+        start = contentPadding.calculateStartPadding(dir),
+        end = contentPadding.calculateEndPadding(dir),
+        top = contentPadding.calculateTopPadding(),
+        bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 12.dp,
+    )
+    if (entries.none { it.side } || entries.all { it.side }) {
+        WideFrame(modifier.fillMaxSize().padding(outer)) {
+            LazyColumn(Modifier.fillMaxSize().testTag("list"), state = state, contentPadding = WideFrameInner, verticalArrangement = arrangement) {
+                for (e in entries) item(e.key) { e.content(this) }
+            }
         }
-        LazyColumn(
-            Modifier.weight(1f - sideWeight).fillMaxHeight().testTag("list"),
-            state = state,
-            contentPadding = PaddingValues(start = gap, end = contentPadding.calculateEndPadding(dir), top = top, bottom = bottom),
-            verticalArrangement = arrangement,
-        ) {
-            for (e in entries) if (!e.side) item(e.key) { e.content(this) }
+        return
+    }
+    Row(modifier.fillMaxSize().padding(outer), horizontalArrangement = Arrangement.spacedBy(WideFrameGap)) {
+        WideFrame(Modifier.weight(sideWeight).fillMaxHeight()) {
+            LazyColumn(Modifier.fillMaxSize().testTag("side"), contentPadding = WideFrameInner, verticalArrangement = arrangement) {
+                for (e in entries) if (e.side) item(e.key) { e.content(this) }
+            }
+        }
+        WideFrame(Modifier.weight(1f - sideWeight).fillMaxHeight()) {
+            LazyColumn(Modifier.fillMaxSize().testTag("list"), state = state, contentPadding = WideFrameInner, verticalArrangement = arrangement) {
+                for (e in entries) if (!e.side) item(e.key) { e.content(this) }
+            }
         }
     }
 }

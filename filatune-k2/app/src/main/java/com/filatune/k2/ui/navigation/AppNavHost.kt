@@ -183,6 +183,11 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
         slicerVm.loadDownloaded(name, file)
         openTab(Routes.SLICER)
     }
+    // Hasil Desain 3D: warna model yang dikirim lewat Edit 3D dipulihkan (STL SolidCraft tanpa warna).
+    val openDesignInSlicer: (String, java.io.File) -> Unit = { name, file ->
+        slicerVm.loadDownloaded(name, file, fromDesign = true)
+        openTab(Routes.SLICER)
+    }
 
     val navBar: @Composable () -> Unit = {
         // Seperti NavigationBar Material, tetapi tanpa jarak 8 dp antar tab: 8 tab muat di ponsel 360–400 dp
@@ -343,7 +348,7 @@ fun AppNavHost(nav: NavHostController = rememberNavController(), incoming: Uri? 
                     onOpenPrinter = { openTab(Routes.PRINTER) },
                 )
             }
-            composable(Routes.DESIGN) { WebModelScreen(padding, design, openInSlicer, navBar = navBar) }
+            composable(Routes.DESIGN) { WebModelScreen(padding, design, openDesignInSlicer, navBar = navBar) }
             composable(Routes.MODELS) { WebModelScreen(padding, models, openInSlicer) }
             composable(Routes.PRINTER) {
                 PrinterScreen(
