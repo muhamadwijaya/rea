@@ -437,8 +437,8 @@ enum class PurgeLevel(val label: String, val note: String, val volume: Double) {
 
 /**
  * Pengaturan hemat filamen. [intoInfill] = setelah ganti warna, sisa filamen lama di nozzle dan transisi warna
- * dicetak ke infill model (dipadatkan seperlunya) alih-alih dibuang; makro printer hanya membuang [CHUTE_MIN].
- * Prime tower hanya menampung sisa yang tidak muat di infill. [wipe] = setelah ganti filamen, nozzle dilap di sikat
+ * dicetak ke bagian tersembunyi model (infill yang dipadatkan seperlunya, infill padat dalam, lalu dinding dalam)
+ * alih-alih dibuang; makro printer hanya membuang [CHUTE_FLOOR]. Prime tower hanya menampung sisa yang tidak muat. [wipe] = setelah ganti filamen, nozzle dilap di sikat
  * silikon belakang K2 sebelum kembali ke model.
  */
 data class PurgeOptions(
@@ -465,16 +465,17 @@ data class PurgeOptions(
 
     /**
      * Buangan tetap (mm³) makro ganti filamen printer di saluran belakang per ganti; firmware K2 membacanya dari
-     * `flush_volumes_matrix` di G-code. Dengan [intoInfill] hanya [CHUTE_MIN]; tanpanya juga sisa filamen lama
-     * di nozzle ([NOZZLE_VOLUME]), seperti batas bawah Creality Print.
+     * `flush_volumes_matrix` di G-code. Dengan [intoInfill] hanya [CHUTE_FLOOR]; tanpanya sisa filamen lama
+     * di nozzle ([NOZZLE_VOLUME]) + [CHUTE_MIN], seperti batas bawah Creality Print.
      */
-    val chuteBase: Double get() = if (intoInfill) CHUTE_MIN else NOZZLE_VOLUME + CHUTE_MIN
+    val chuteBase: Double get() = if (intoInfill) CHUTE_FLOOR else NOZZLE_VOLUME + CHUTE_MIN
 
     /**
-     * Pembersihan (mm³) yang dicetak slicer sendiri setelah makro printer: ke infill bila [intoInfill], sisanya ke
+     * Pembersihan (mm³) yang dicetak slicer sendiri setelah makro printer: ke model bila [intoInfill], sisanya ke
      * prime tower. Total per ganti selalu [chuteBase] + nilai ini = volume nozzle + [CHUTE_MIN] + [volume].
      */
-    fun slicerVolume(from: String?, to: String?): Double = volume(from, to) + if (intoInfill) NOZZLE_VOLUME else 0.0
+    fun slicerVolume(from: String?, to: String?): Double =
+        volume(from, to) + if (intoInfill) NOZZLE_VOLUME + CHUTE_MIN - CHUTE_FLOOR else 0.0
 
     companion object {
         const val AUTO_MIN = 12.0
@@ -483,6 +484,11 @@ data class PurgeOptions(
         const val NOZZLE_VOLUME = 183.0
         /** Pembersihan warna minimum di atas volume nozzle (mm³), seperti FlushVolCalc Creality Print. */
         const val CHUTE_MIN = 60.0
+        /**
+         * Buangan saluran belakang per ganti saat sisa dicetak ke model (mm³). Bukan nol: nilai 0 di
+         * `flush_volumes_matrix` bisa dibaca firmware sebagai "tanpa data" dan diganti buangan bawaannya.
+         */
+        const val CHUTE_FLOOR = 1.0
         /** Kepadatan maksimum isian pembersih (1 = padat penuh). */
         const val FLUSH_DENSITY_MAX = 1.0
     }

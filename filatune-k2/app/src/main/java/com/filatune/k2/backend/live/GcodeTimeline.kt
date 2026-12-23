@@ -380,8 +380,6 @@ private class GcodeParser(
                 }
             }
             'M', 'm' -> when (intAt(l, i + 1, end)) {
-                // Menunggu suhu di tengah cetak (mis. sesudah ganti filamen): printer diam sampai suhu stabil.
-                109 -> if (layerFirst.size > 0 || zFirst.size > 0) addMove(x, y, z, GcodeTimeline.TRAVEL, -GcodeWriter.TEMP_SETTLE_SECONDS.toFloat())
                 82 -> absE = true
                 83 -> absE = false
                 204 -> {

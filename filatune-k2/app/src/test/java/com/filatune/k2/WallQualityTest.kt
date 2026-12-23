@@ -7,6 +7,9 @@ import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.slicer.GcodeWriter
 import com.filatune.k2.backend.slicer.Mesh
+import com.filatune.k2.backend.slicer.PurgeOptions
+import com.filatune.k2.backend.slicer.ToolPlan
+import com.filatune.k2.backend.slicer.ToolSpec
 import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceSettings
@@ -116,18 +119,54 @@ class WallQualityTest {
             assertEquals("70 % retraksi sebelum wipe", profile.retractLength * GcodeWriter.RETRACT_BEFORE_WIPE, before, 0.002)
             assertEquals("retraksi total = panjang retraksi profil", profile.retractLength, before + during, 0.003)
         }
-        // Simulasi ekstruder: tiap dorongan di tempat (tanpa gerak XY) hanya mengembalikan retraksi sebelumnya,
-        // dan tiap travel > 1 mm menuju awal dinding luar dilakukan dalam keadaan tertarik.
+        assertNoOoze(g)
+    }
+
+    @Test
+    fun filamentChangesNeverWaitOrOozeAndOldColourGoesIntoTheModel() {
+        val mesh = SampleModels.twoColorCube()
+        val plan = ToolPlan(listOf(0, 1), listOf(ToolSpec("1A", "#FFFFFF", "PLA"), ToolSpec("1B", "#E53935", "PLA")))
+        for (purge in listOf(PurgeOptions(), PurgeOptions(tower = false), PurgeOptions(wipe = false))) {
+            val r = Slicer(SliceSettings(profile, tools = plan, purge = purge, appVersion = "test")).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+            val g = r.gcode.readText()
+            assertTrue(r.stats.toolChanges >= 1)
+            assertNoOoze(g)
+            // Sesudah ganti: yang pertama dicetak warna baru adalah bagian dalam model (infill, infill padat dalam,
+            // dinding dalam) sebelum dinding luar; infill kubus 20 mm tidak cukup, jadi dinding dalam ikut dipakai.
+            for (after in g.split(Regex("\nT\\d\n")).drop(2)) {
+                val types = Regex(";TYPE:(.+)").findAll(after.substringBefore(";TYPE:Outer wall")).map { it.groupValues[1] }.toList()
+                assertTrue("bagian dalam dulu: $types", types.isNotEmpty() && types.all { it in setOf("Sparse infill", "Internal solid infill", "Inner wall", "Prime tower") })
+                assertTrue("dinding dalam menyerap sisa warna: $types", "Inner wall" in types)
+            }
+            // Saluran belakang: dengan prime tower hanya buangan minimum; tanpa tower ditambah kekurangan yang tidak muat.
+            val m = Regex("flush_volumes_matrix\\s*=\\s*([^;]+)").find(g)!!.groupValues[1].trim().split(',').map { it.trim().toInt() }
+            if (purge.tower) assertEquals(listOf(0, 1, 1, 0), m) else assertTrue("$m", m[1] >= 1 && m[2] >= 1)
+        }
+    }
+
+    /**
+     * Simulasi ekstruder sejak START_PRINT: nozzle selalu tertarik saat menunggu suhu (M109) dan saat travel ke awal
+     * dinding luar > 1 mm; dorongan di tempat (tanpa gerak XY) hanya mengembalikan retraksi sebelumnya; setiap jalur
+     * dicetak tanpa sisa retraksi. Makro `T` menukar filamen, jadi hitungan retraksi mulai dari nol sesudahnya.
+     */
+    private fun assertNoOoze(g: String) {
         var retracted = 0.0
         var x = 0.0; var y = 0.0
         var type = ""
         var travel = 0.0
         var travelRetracted = true
         var started = false
+        var waits = 0
         for (line in g.lineSequence()) {
-            if (line.startsWith(";LAYER_CHANGE")) started = true
+            if (line.startsWith("START_PRINT")) started = true
+            if (!started) continue
             if (line.startsWith(";TYPE:")) type = line.removePrefix(";TYPE:")
-            if (!started || !line.startsWith("G1 ")) continue
+            if (Regex("^T\\d+$").matches(line)) retracted = 0.0
+            if (line.startsWith("M109")) {
+                waits++
+                assertTrue("menunggu suhu dalam keadaan tertarik: $line", retracted > 1e-6)
+            }
+            if (!line.startsWith("G1 ")) continue
             val nx = Regex(" X(-?[\\d.]+)").find(line)?.groupValues?.get(1)?.toDouble()
             val ny = Regex(" Y(-?[\\d.]+)").find(line)?.groupValues?.get(1)?.toDouble()
             val e = Regex(" E(-?[\\d.]+)").find(line)?.groupValues?.get(1)?.toDouble()
@@ -141,7 +180,7 @@ class WallQualityTest {
                     retracted -= e
                 }
                 e != null && moves -> {
-                    assertTrue("mencetak tanpa sisa retraksi", abs(retracted) < 1e-4)
+                    assertTrue("mencetak tanpa sisa retraksi ($retracted): $line", abs(retracted) < 1e-4)
                     if (travel > 1.0 && type == "Outer wall") assertTrue("travel ${"%.1f".format(travel)} mm ke dinding luar tanpa retraksi", travelRetracted)
                     travel = 0.0
                     travelRetracted = true
@@ -150,5 +189,6 @@ class WallQualityTest {
             if (nx != null) x = nx
             if (ny != null) y = ny
         }
+        assertEquals("hanya satu kali menunggu suhu (awal cetak)", 1, waits)
     }
 }

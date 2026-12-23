@@ -49,11 +49,14 @@ internal class GcodeWriter(
     private var y = 0.0
     private var z = 1.0
     private var layerZ = 0.0
-    private var retracted = false
+    /** Retraksi sebelum menunggu suhu di awal cetak (dikembalikan di garis purge atau jalur pertama). */
+    private val startRetract = v.retractLength.coerceAtLeast(0.0)
+    /** Tanpa garis purge awal, cetak dimulai dalam keadaan tertarik (dari header). */
+    private var retracted = startPurge == StartPurge.OFF && startRetract > 0
     private val plan = s.calibration
     /** Panjang retraksi saat ini (bisa berubah per layer pada uji retraksi) & yang sedang ditarik. */
     private var retractLen = v.retractLength
-    private var retractedBy = 0.0
+    private var retractedBy = if (retracted) startRetract else 0.0
     /**
      * Jalur ekstrusi yang baru selesai dan nozzle masih di ujungnya: retraksi berikutnya menyapu balik di atasnya
      * (wipe) sehingga sisa lelehan tertinggal di garis itu, bukan menetes di tempat lain. Null = sudah berpindah.
@@ -358,28 +361,24 @@ internal class GcodeWriter(
         sb.append('T').append(to).append('\n')
         x = 0.0; y = 160.0; z = layerTop
         hopped = false
-        // Firmware membuang filamen pada suhu maksimum material lalu hanya memasang target lama (M104, tanpa menunggu):
-        // tanpa M109 cetak dilanjutkan sementara suhu masih turun/naik. Tunggu sampai suhu nozzle kembali ke target
-        // dan stabil (±2 °C, Klipper K2) sebelum mencetak, berapa pun kecepatan cetaknya.
-        if (wipe) {
-            // Urutan makro firmware K2 sendiri (START_PRINT): ke posisi saluran, tunggu suhu, lalu lap di sikat silikon.
-            // Tetesan selama menunggu jatuh ke saluran dan ikut terlap. Z diangkat dulu agar tidak menyeret model.
-            sb.append("; WIPE_NOZZLE\nG90\nG1 Z").append(num(layerTop + WIPE_LIFT, 3)).append(" F600\n")
-            sb.append("BOX_GO_TO_EXTRUDE_POS\n")
-            sb.append("M109 S").append(nozzleTemp).append(" ; suhu stabil di target sebelum lanjut\n")
-            sb.append("BOX_NOZZLE_CLEAN\nG90\nM83\n")
-            x = WIPE_EXIT[0]; y = WIPE_EXIT[1]; z = layerTop + WIPE_LIFT
-            hopped = true
-            time += WIPE_SECONDS
-        } else {
-            sb.append("M109 S").append(nozzleTemp).append(" ; suhu stabil di target sebelum lanjut\n")
-        }
-        time += TEMP_SETTLE_SECONDS
-        // Filamen baru sudah dimuat & dibersihkan makro. Tarik sedikit agar tidak menetes selama pindah ke model;
-        // didorong kembali tepat di titik awal cetak (jumlah bersih nol).
+        // Firmware membuang filamen pada suhu maksimum material lalu memasang lagi target lama (M104, tanpa menunggu).
+        // Slicer tidak pernah mengubah suhu: target awal dipasang lagi tanpa menunggu (M109 membuat nozzle diam
+        // sementara lelehan keluar sendiri). Filamen langsung ditarik sehingga tidak ada yang menetes selama lap &
+        // perjalanan ke model; cetak langsung lanjut, dimulai dari infill/dinding dalam yang menyerap sisa warna lama
+        // dan sisa panas.
+        sb.append("M104 S").append(nozzleTemp).append(" ; tetap di suhu target awal\nM83\n")
         retracted = false
         retractedBy = 0.0
         retract(sb)
+        if (wipe) {
+            // Urutan makro firmware K2 sendiri (RESUME): ke posisi saluran, lalu lap di sikat silikon.
+            // Z diangkat dulu agar tidak menyeret model.
+            sb.append("; WIPE_NOZZLE\nG90\nG1 Z").append(num(layerTop + WIPE_LIFT, 3)).append(" F600\n")
+            sb.append("BOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n")
+            x = WIPE_EXIT[0]; y = WIPE_EXIT[1]; z = layerTop + WIPE_LIFT
+            hopped = true
+            time += WIPE_SECONDS
+        }
         feature = null
         fan = -1
         accel = -1
@@ -564,21 +563,29 @@ internal class GcodeWriter(
             // Seperti profil resmi K2: G-code memakai alat T0..Tn (filamen proyek; satu warna = T0). Slot CFS
             // fisik dipetakan saat mulai cetak (colorMatch) atau dipakai spool holder.
             append('T').append(initialTool).append('\n')
+            // Menunggu suhu: filamen ditarik dulu dan nozzle menunggu di atas saluran buangan (urutan START_PRINT),
+            // lalu dilap, sehingga lelehan yang keluar selama menunggu tidak jatuh di plat atau terbawa ke model.
+            append("M83\n")
+            if (startRetract > 0) append("G1 E-").append(num(startRetract, 3)).append(" F").append(v.retractSpeed * 60).append(" ; tarik sebelum menunggu suhu\n")
+            if (wipe) append("BOX_GO_TO_EXTRUDE_POS\n")
             append("M109 S").append(p.nozzleTempFirstLayer).append('\n')
+            if (wipe) append("BOX_NOZZLE_CLEAN\n")
             append("M204 S2000\n")
             append("G1 Z3 F600\n")
             append("G90\nM83\n")
+            val unretract = if (startRetract > 0) "G1 E" + num(startRetract, 3) + " F" + v.retractSpeed * 60 + "\n" else ""
             when (startPurge) {
                 // Garis purge di tepi kiri & depan plat (sama dengan profil mesin K2 Pro).
                 StartPurge.STANDARD -> {
-                    append("G1 Y150 F12000\nG1 X0 F12000\nG1 Z0.2 F600\nG1 X0 Y150 F6000\n")
+                    append("G1 Y150 F12000\nG1 X0 F12000\nG1 Z0.2 F600\nG1 X0 Y150 F6000\n").append(unretract)
                     append("G1 X0 Y0 E15 F6000\nG1 X150 Y0 E15 F6000\nG92 E0\nG1 Z1 F600\n")
                 }
                 // Hemat: satu garis 60 mm di tepi kiri + ekor pendek di tepi depan (±8 mm filamen).
                 StartPurge.ECO -> {
-                    append("G1 Y60 F12000\nG1 X0 F12000\nG1 Z0.2 F600\n")
+                    append("G1 Y60 F12000\nG1 X0 F12000\nG1 Z0.2 F600\n").append(unretract)
                     append("G1 X0 Y0 E6 F3000\nG1 X20 Y0 E2 F3000\nG1 X40 Y0 F6000\nG92 E0\nG1 Z1 F600\n")
                 }
+                // Tanpa garis: tetap tertarik; didorong kembali di awal jalur pertama model.
                 StartPurge.OFF -> append("G92 E0\n")
             }
             if (p.pressureAdvance > 0) append("SET_PRESSURE_ADVANCE ADVANCE=").append(num(p.pressureAdvance, 4)).append('\n')
@@ -612,8 +619,6 @@ internal class GcodeWriter(
         private const val WIPE_MIN = 0.2
         /** Travel ke awal dinding luar lebih jauh dari ini selalu dengan retraksi (mm). */
         private const val OUTER_RETRACT_TRAVEL = 1.0
-        /** Perkiraan waktu suhu nozzle kembali stabil ke target sesudah buang filamen pada suhu maksimum. */
-        const val TEMP_SETTLE_SECONDS = 15.0
         /** Perkiraan lama lap nozzle setelah ganti filamen (detik). */
         const val WIPE_SECONDS = 12.0
         private const val WIPE_LIFT = 0.4

@@ -85,8 +85,8 @@ class MultiColorSliceTest {
         assertEquals(standard.stats.toolChanges, infill.stats.toolChanges)
         // Tanpa buang ke infill: saluran membuang sisa nozzle + minimum Creality Print di setiap ganti.
         assertEquals(listOf(0, 243, 243, 0), standardMatrix)
-        // Buang ke infill: isian jarang cukup luas, jadi saluran hanya membuang minimum; sisa nozzle masuk ke model.
-        assertEquals(listOf(0, 60, 60, 0), infillMatrix)
+        // Buang ke model: bagian dalam cukup luas, jadi saluran hanya diberi buangan minimum; sisa nozzle masuk ke model.
+        assertEquals(listOf(0, 1, 1, 0), infillMatrix)
         assertTrue(infill.warnings.any { it.contains("dialihkan ke infill") })
         assertTrue("infill menyerap sisa warna: ${waste(infill)} < ${waste(standard)}", waste(infill) < waste(standard) * 0.6)
         assertTrue("otomatis per warna (merah ↔ biru) lebih hemat: ${waste(auto)} <= ${waste(infill)}", waste(auto) <= waste(infill) + 1e-6)
@@ -99,7 +99,7 @@ class MultiColorSliceTest {
         for (q in listOf(p, p.copy(intoInfill = false))) {
             assertEquals(243 + p.volume("#000000", "#FFFFFF"), q.chuteBase + q.slicerVolume("#000000", "#FFFFFF"), 1e-9)
         }
-        assertEquals(60.0, p.chuteBase, 0.0)
+        assertEquals(PurgeOptions.CHUTE_FLOOR, p.chuteBase, 0.0)
     }
 
     @Test
@@ -111,21 +111,24 @@ class MultiColorSliceTest {
         val on = run(PurgeOptions())
         val g = on.gcode.readText()
         val target = settings.profile.nozzleTemp
-        // Urutan makro firmware sendiri: ke posisi saluran, tunggu suhu stabil di target, lap di sikat silikon,
-        // lalu tarik sedikit agar tidak menetes selama pindah ke model.
+        // Sesudah T: target suhu awal dipasang lagi tanpa menunggu, filamen langsung ditarik, lalu ke posisi saluran dan
+        // lap di sikat silikon (urutan makro firmware sendiri).
         val wiped = Regex(
-            "\nT\\d\n; WIPE_NOZZLE\nG90\nG1 Z[\\d.]+ F600\nBOX_GO_TO_EXTRUDE_POS\nM109 S(\\d+)[^\n]*\nBOX_NOZZLE_CLEAN\nG90\nM83\nG1 E-[\\d.]+ F\\d+\n",
+            "\nT\\d\nM104 S(\\d+)[^\n]*\nM83\nG1 E-[\\d.]+ F\\d+\n; WIPE_NOZZLE\nG90\nG1 Z[\\d.]+ F600\nBOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n",
         ).findAll(g).toList()
         assertEquals(on.stats.toolChanges, wiped.size)
+        // Ganti pertama bisa terjadi di layer pertama (target layer pertama); sesudahnya selalu target cetak.
         assertTrue("suhu tidak diubah: selalu target awal", wiped.drop(1).all { it.groupValues[1].toInt() == target })
-        // Tidak ada perubahan suhu lain selama cetak (hanya target layer pertama → target cetak).
+        // Tidak ada perubahan suhu lain dan tidak pernah menunggu suhu (nozzle diam) selama cetak.
         val body = g.substringAfter(";LAYER_CHANGE")
-        assertTrue(Regex("\nM104 S(\\d+)").findAll(body).all { it.groupValues[1].toInt() == target })
+        val fromLayer2 = body.substringAfter(";LAYER_CHANGE")
+        assertTrue(Regex("\nM104 S(\\d+)").findAll(fromLayer2).all { it.groupValues[1].toInt() == target })
+        assertFalse(body.contains("\nM109"))
         val off = run(PurgeOptions(wipe = false))
         val og = off.gcode.readText()
         assertFalse(og.contains("BOX_NOZZLE_CLEAN"))
-        // Tanpa lap pun printer tetap menunggu suhu stabil sesudah tiap ganti filamen.
-        assertEquals(off.stats.toolChanges, Regex("\nT\\d\nM109 S\\d+").findAll(og.substringAfter(";LAYER_CHANGE")).count())
+        // Tanpa lap pun filamen langsung ditarik sesudah tiap ganti filamen.
+        assertEquals(off.stats.toolChanges, Regex("\nT\\d\nM104 S\\d+[^\n]*\nM83\nG1 E-").findAll(og.substringAfter(";LAYER_CHANGE")).count())
         assertTrue(on.stats.printSeconds > off.stats.printSeconds)
     }
 
@@ -146,7 +149,7 @@ class MultiColorSliceTest {
         // Model kecil: isian jarang tidak cukup untuk semua sisa warna, sisanya ke prime tower atau saluran.
         val m = matrix(g)
         assertEquals(0, m[0]); assertEquals(0, m[3])
-        assertTrue("saluran paling sedikit minimum Creality Print: $m", m[1] >= 60 && m[2] >= 60)
+        assertTrue("saluran paling sedikit buangan minimum: $m", m[1] >= PurgeOptions.CHUTE_FLOOR && m[2] >= PurgeOptions.CHUTE_FLOOR)
         val changes01 = Regex("\nT1\n").findAll(g).count()
         val changes10 = r.stats.toolChanges - changes01
         assertEquals((changes01 * m[1] + changes10 * m[2]) / (Math.PI * 0.875 * 0.875), r.stats.chuteFilamentMm, 1e-6)

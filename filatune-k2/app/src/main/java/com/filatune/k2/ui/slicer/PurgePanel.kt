@@ -74,15 +74,15 @@ fun PurgeSection(vm: SlicerViewModel) {
             }
         }
         Note(p.level.note)
-        SwitchRow("Buang sisa warna ke infill", p.intoInfill) { vm.purge = p.copy(intoInfill = it) }
+        SwitchRow("Buang sisa warna ke infill & dinding dalam", p.intoInfill) { vm.purge = p.copy(intoInfill = it) }
         Note(
-            if (p.intoInfill) "Sisa filamen lama di nozzle dan transisi warna dicetak ke infill di dalam model (dipadatkan seperlunya), jadi tidak terbuang. Saluran belakang printer hanya membuang minimum; prime tower atau saluran menampung sisanya bila infill di layer itu kurang (mis. layer alas & atap)."
+            if (p.intoInfill) "Sisa filamen lama di nozzle dan transisi warna dicetak ke dalam model: infill dulu (dipadatkan seperlunya, jadi lebih kokoh), lalu infill padat dalam dan dinding dalam, sebelum dinding luar. Tidak terbuang. Saluran belakang printer hanya diberi buangan minimum (${PurgeOptions.CHUTE_FLOOR.toInt()} mm³); prime tower atau saluran menampung sisanya bila bagian dalam di layer itu kurang (mis. layer alas & atap). Dinding luar warna sangat terang di atas dinding dalam bekas warna gelap bisa sedikit tembus warna."
             else "Mati: printer membuang seluruh sisa filamen lama di saluran belakang di setiap ganti warna.",
         )
         SwitchRow("Lap nozzle setelah ganti warna", p.wipe) { vm.purge = p.copy(wipe = it) }
         Note("Nozzle digosok di sikat silikon belakang printer (makro lap bawaan K2) sebelum kembali ke model, agar tetesan filamen lama tidak terbawa ke permukaan model. Tambah ± ${GcodeWriter.WIPE_SECONDS.toInt()} detik per ganti.")
         SwitchRow("Prime tower", p.tower) { vm.purge = p.copy(tower = it) }
-        if (!p.tower) Note("Tanpa prime tower: paling hemat, tetapi tetesan & sisa warna bisa menempel di model. Makro printer tetap membuang filamen di saluran belakang.")
+        if (!p.tower) Note("Tanpa prime tower: paling hemat. Sisa warna yang tidak muat di bagian dalam model dibuang makro printer di saluran belakang.")
     }
     PurgeDiagram(p, multi, vm.toolPlan()?.tools?.map { it.color }, Modifier.fillMaxWidth().height(130.dp).padding(top = 6.dp))
 }
