@@ -2,6 +2,7 @@ package com.filatune.k2.backend.live
 
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.slicer.Feature
+import com.filatune.k2.backend.slicer.GcodeWriter
 import java.io.File
 import java.io.InputStream
 import kotlin.math.PI
@@ -45,6 +46,14 @@ class GcodeTimeline internal constructor(
      * yang hampir segaris (simpangan ≤ nilai ini, mm) digabung menjadi satu untuk tampilan & simulasi.
      */
     val mergeTolerance: Float = 0f,
+    /** Gerakan pertama tiap pergantian filamen (`T<n>`), naik; [toolIds] = filamen mulai gerakan itu. */
+    internal val toolStart: IntArray = IntArray(0),
+    internal val toolIds: ByteArray = ByteArray(0),
+    /**
+     * Warna filamen per alat dari header slicer ("#RRGGBB"; kunci `filament_colour`, cadangan
+     * `default_filament_colour`/`extruder_colour`). Kosong bila file tidak mencantumkannya.
+     */
+    val filamentColors: List<String> = emptyList(),
 ) {
     val moveCount: Int get() = kinds.size
     val layerCount: Int get() = layerFirst.size
@@ -55,6 +64,32 @@ class GcodeTimeline internal constructor(
     fun startTime(i: Int): Double = times[i]
     fun endTime(i: Int): Double = times[i + 1]
     fun offset(i: Int): Int = offsets[i]
+
+    /** true = file berganti filamen (multi-warna). */
+    val multiTool: Boolean get() = toolIds.any { it != toolIds[0] }
+
+    /** Filamen yang benar-benar mengekstrusi di file ini, naik (minimal satu: alat 0). */
+    val usedTools: IntArray by lazy {
+        val used = BooleanArray(16)
+        var change = 0
+        var tool = 0
+        for (i in 0 until moveCount) {
+            while (change < toolStart.size && toolStart[change] <= i) { tool = toolIds[change].toInt(); change++ }
+            if (kinds[i] != TRAVEL) used[tool] = true
+        }
+        val out = (0 until 16).filter { used[it] }.toIntArray()
+        if (out.isEmpty()) intArrayOf(0) else out
+    }
+
+    /** Filamen (indeks alat 0..15) yang dipakai gerakan [i]; 0 sebelum perintah `T` pertama. */
+    fun toolOf(i: Int): Int {
+        var lo = 0; var hi = toolStart.size - 1; var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (toolStart[mid] <= i) { ans = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        return if (ans < 0) 0 else toolIds[ans].toInt()
+    }
 
     fun x(p: Int) = points[3 * p]
     fun y(p: Int) = points[3 * p + 1]
@@ -227,6 +262,15 @@ private class GcodeParser(
     private val layerZ = FloatList(256)
     private val zFirst = IntList(256)
     private val zLayerZ = FloatList(256)
+    private val toolStart = IntList(16)
+    private val toolIds = ByteList(16)
+    /** Alat dari `T<n>` yang berlaku mulai gerakan berikutnya; -1 = tidak ada pergantian tertunda. */
+    private var pendingTool = -1
+    /** Alat terakhir dari `T<n>`; -1 = belum ada. */
+    private var currentTool = -1
+    private var colors: List<String> = emptyList()
+    /** Prioritas kunci warna yang sudah terbaca (2 = filament_colour, 1 = default_filament_colour, 0 = extruder_colour). */
+    private var colorRank = -1
 
     private var x = K2Pro.BUILD_X / 2f
     private var y = K2Pro.BUILD_Y / 2f
@@ -305,6 +349,9 @@ private class GcodeParser(
             minX = minX, minY = minY, maxX = maxX, maxY = maxY, maxZ = maxZ,
             sourceMoves = sourceMoves,
             mergeTolerance = tol,
+            toolStart = toolStart.trimmed(),
+            toolIds = toolIds.trimmed(),
+            filamentColors = colors,
         )
     }
 
@@ -333,6 +380,8 @@ private class GcodeParser(
                 }
             }
             'M', 'm' -> when (intAt(l, i + 1, end)) {
+                // Menunggu suhu di tengah cetak (mis. sesudah ganti filamen): printer diam sampai suhu stabil.
+                109 -> if (layerFirst.size > 0 || zFirst.size > 0) addMove(x, y, z, GcodeTimeline.TRAVEL, -GcodeWriter.TEMP_SETTLE_SECONDS.toFloat())
                 82 -> absE = true
                 83 -> absE = false
                 204 -> {
@@ -345,8 +394,24 @@ private class GcodeParser(
                     if (has['S' - 'A'] && value['S' - 'A'] > 0) speedFactor = (value['S' - 'A'] / 100.0).toFloat()
                 }
             }
+            'T', 't' -> {
+                val t = intAt(l, i + 1, end)
+                if (t >= 0) toolCommand(min(t, MAX_TOOL)) else klipper(l, i, end)
+            }
             else -> klipper(l, i, end)
         }
+    }
+
+    /**
+     * `T<n>`: filamen berikutnya. Pergantian sungguhan (bukan `T` pertama/sama) memakan waktu makro CFS
+     * (potong, tarik, muat, buang) sehingga dicatat sebagai jeda diam: playhead live & print preview berhenti
+     * selama ganti filamen dan warna baru muncul tepat saat printer mulai mencetaknya.
+     */
+    private fun toolCommand(t: Int) {
+        val changes = currentTool >= 0 && currentTool != t
+        currentTool = t
+        pendingTool = t
+        if (changes) addMove(x, y, z, GcodeTimeline.TRAVEL, -GcodeWriter.TOOL_CHANGE_SECONDS.toFloat())
     }
 
     /** Perintah gaya Klipper (NAMA PARAM=nilai). */
@@ -356,6 +421,9 @@ private class GcodeParser(
             if (v.isFinite() && v > 0) accel = v.toFloat()
         } else if (startsWith(l, from, end, "SET_PRINT_STATS_INFO")) {
             if (keyValue(l, from, end, "CURRENT_LAYER=").isFinite()) markLayer()
+        } else if (startsWith(l, from, end, "BOX_NOZZLE_CLEAN")) {
+            // Lap nozzle di sikat silikon (makro firmware K2).
+            addMove(x, y, z, GcodeTimeline.TRAVEL, -GcodeWriter.WIPE_SECONDS.toFloat())
         }
     }
 
@@ -371,7 +439,23 @@ private class GcodeParser(
                 val v = number(l, i + 2, len)
                 if (v.isFinite()) { pendingZ = v.toFloat() }
             }
+            startsWith(l, i, len, "FILAMENT_COLOUR") -> colorKey(l, i + 15, len, 2)
+            startsWith(l, i, len, "DEFAULT_FILAMENT_COLOUR") -> colorKey(l, i + 23, len, 1)
+            startsWith(l, i, len, "EXTRUDER_COLOUR") -> colorKey(l, i + 15, len, 0)
         }
+    }
+
+    /** `= #RRGGBB;#RRGGBB…` (pemisah `;` atau `,`). Disimpan bila ada warna sah dan kuncinya lebih diutamakan. */
+    private fun colorKey(l: ByteArray, from: Int, len: Int, rank: Int) {
+        if (rank <= colorRank) return
+        var i = from
+        while (i < len && l[i] == ' '.code.toByte()) i++
+        if (i >= len || l[i] != '='.code.toByte()) return
+        val list = String(l, i + 1, len - i - 1, Charsets.US_ASCII).split(';', ',').map { it.trim().trim('"') }
+        val hex = Regex("^#?[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+        if (list.none { hex.matches(it) }) return
+        colors = list.map { v -> if (hex.matches(v)) "#" + v.removePrefix("#").take(6).uppercase() else "" }
+        colorRank = rank
     }
 
     private fun markLayer() {
@@ -453,7 +537,7 @@ private class GcodeParser(
     private fun addMove(tx: Float, ty: Float, tz: Float, kind: Byte, feedOrFixed: Float) {
         sourceMoves++
         val newZLayer = kind != GcodeTimeline.TRAVEL && (zFirst.size == 0 || tz > zLayerZ.a[zLayerZ.size - 1] + 1e-3f)
-        if (tol > 0f && !pendingLayer && !newZLayer && extendLast(tx, ty, tz, kind, feedOrFixed)) {
+        if (tol > 0f && !pendingLayer && !newZLayer && pendingTool < 0 && extendLast(tx, ty, tz, kind, feedOrFixed)) {
             x = tx; y = ty; z = tz
             return
         }
@@ -465,6 +549,13 @@ private class GcodeParser(
             layerZ.add(if (pendingZ.isNaN()) tz else pendingZ)
             layerHasZ = !pendingZ.isNaN()
             pendingZ = Float.NaN
+        }
+        if (pendingTool >= 0) {
+            if (toolIds.size == 0 || toolIds.a[toolIds.size - 1].toInt() != pendingTool) {
+                toolStart.add(idx)
+                toolIds.add(pendingTool.toByte())
+            }
+            pendingTool = -1
         }
         if (newZLayer) {
             // Cadangan untuk file tanpa penanda layer: layer baru saat ekstrusi pertama di Z lebih tinggi.
@@ -534,11 +625,12 @@ private class GcodeParser(
         val n = kinds.size
         val p = points.a
         val k = kinds.a; val f = feeds.a; val ac = accels.a; val off = offsets.a
-        var li = 0; var zi = 0
+        var li = 0; var zi = 0; var ti = 0
         var w = -1
         var cnt = 0
         for (i in 0 until n) {
-            val boundary = (li < layerFirst.size && layerFirst.a[li] == i) || (zi < zFirst.size && zFirst.a[zi] == i)
+            val boundary = (li < layerFirst.size && layerFirst.a[li] == i) || (zi < zFirst.size && zFirst.a[zi] == i) ||
+                (ti < toolStart.size && toolStart.a[ti] == i)
             // Titik akhir asli gerakan i dibaca sebelum ada penulisan ke indeks ≥ i + 1.
             val ex = p[3 * i + 3]; val ey = p[3 * i + 4]; val ez = p[3 * i + 5]
             var merged = false
@@ -565,6 +657,7 @@ private class GcodeParser(
             }
             while (li < layerFirst.size && layerFirst.a[li] == i) { layerFirst.a[li] = w; li++ }
             while (zi < zFirst.size && zFirst.a[zi] == i) { zFirst.a[zi] = w; zi++ }
+            while (ti < toolStart.size && toolStart.a[ti] == i) { toolStart.a[ti] = w; ti++ }
         }
         val m = w + 1
         kinds.size = m; feeds.size = m; accels.size = m; offsets.size = m; dirIn.size = m; dirOut.size = m
@@ -789,6 +882,8 @@ private class GcodeParser(
     companion object {
         /** Sudut yang boleh ditelan satu gerakan gabungan. */
         const val MAX_RUN = 64
+        /** Alat tertinggi yang dibedakan (4 bit di buffer tampilan; CFS maksimum 4 × 4 slot). */
+        const val MAX_TOOL = 15
         const val FIRST_TOLERANCE = 0.02f
         const val MAX_TOLERANCE = 5f
         const val NO_DIR: Short = Short.MIN_VALUE

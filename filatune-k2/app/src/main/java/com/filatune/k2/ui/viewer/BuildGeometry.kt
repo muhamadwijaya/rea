@@ -67,7 +67,7 @@ class GrowingLines internal constructor(private val maxVertices: Int) {
  * Model yang sedang di-slice untuk viewer 3D: kontur sampel (samar, tahap pemotongan) dan jalur
  * setiap layer yang selesai (warna fitur, tahap jalur), plus posisi nozzle terakhir. Kuantisasi
  * tetap dari kotak model sehingga data lama tidak perlu ditulis ulang saat bertambah.
- * Format vertex sama dengan [LiveGeometry] (x,y,z short + jenis × 4096 + arah).
+ * Format vertex sama dengan [LiveGeometry] (x,y,z short + meta [Geometry.liveMeta]).
  */
 class BuildGeometry(minX: Float, minY: Float, maxX: Float, maxY: Float, maxZ: Float, maxVertices: Int = 3_000_000) {
     // Margin untuk brim/skirt/support di luar model.
@@ -102,10 +102,7 @@ class BuildGeometry(minX: Float, minY: Float, maxX: Float, maxY: Float, maxZ: Fl
     private fun qy(v: Float) = ((v - cy) / hy * Q).coerceIn(-Q, Q).roundToInt().toShort()
     private fun qz(v: Float) = ((v - cz) / hz * Q).coerceIn(-Q, Q).roundToInt().toShort()
 
-    private fun meta(kind: Int, ax: Float, ay: Float, bx: Float, by: Float): Short {
-        val ang = ((atan2((by - ay).toDouble(), (bx - ax).toDouble()) + PI) / (2 * PI) * 4096).toInt() and 4095
-        return ((kind shl 12) or ang).toShort()
-    }
+    private fun meta(kind: Int, ax: Float, ay: Float, bx: Float, by: Float): Short = Geometry.liveMeta(kind, 0, ax, ay, bx, by)
 
     /** Kontur sampel tahap pemotongan (thread slicer). */
     fun addOutline(o: LayerOutline) {

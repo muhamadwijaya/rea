@@ -54,6 +54,8 @@ class LiveView(
     /** true = gambar terus-menerus (printer mencetak / simulasi berjalan). */
     val animate: Boolean = false,
     val showHead: Boolean = true,
+    /** Warna jalur per filamen (indeks alat dari `T<n>`) menggantikan warna fitur; null = warna fitur. */
+    val toolColors: List<Rgba>? = null,
 )
 
 /** Warna RGBA 0..1. */
@@ -213,7 +215,8 @@ void main() {
 """
 
     /**
-     * Jalur live: meta = jenis × 4096 + arah. Jenis 15 (travel) dibuang dengan memindah vertex ke luar layar.
+     * Jalur live: meta = jenis × 4096 + filamen × 256 + arah ([Geometry.liveMeta]). Jenis 15 (travel) dibuang
+     * dengan memindah vertex ke luar layar. [u_byTool] = warnai menurut filamen ([u_tools]) alih-alih jenis jalur.
      * Layer yang sedang dicetak (z ≥ u_layerZ) lebih terang; [u_ghost] = gambar sisa model samar.
      */
     const val LIVE_VS = """
@@ -226,16 +229,20 @@ uniform float u_layerZ;
 uniform float u_ghost;
 uniform vec4 u_ghostColor;
 uniform vec3 u_colors[14];
+uniform vec3 u_tools[16];
+uniform float u_byTool;
 varying vec4 v_color;
 void main() {
     float kind = floor(a_meta / 4096.0 + 0.0001);
+    float rest = a_meta - kind * 4096.0;
+    float tool = floor(rest / 256.0 + 0.0001);
     if (kind > 13.5) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         v_color = vec4(0.0);
         return;
     }
     gl_Position = u_mvp * vec4(a_pos, 1.0);
-    float a = (a_meta - kind * 4096.0) * (6.2831853 / 4096.0) - 3.1415927;
+    float a = (rest - tool * 256.0 + 0.5) * (6.2831853 / 256.0) - 3.1415927;
     float dl = cos(a) * u_light.x + sin(a) * u_light.y;
     float lit = sqrt(max(1.0 - dl * dl, 0.0));
     if (u_ghost > 0.5) {
@@ -243,7 +250,7 @@ void main() {
     } else {
         float h = clamp((a_pos.z - u_zRange.x) / max(u_zRange.y - u_zRange.x, 1.0), 0.0, 1.0);
         float shade = (0.30 + 0.70 * lit) * (0.62 + 0.38 * h);
-        vec3 c = u_colors[int(kind)];
+        vec3 c = u_byTool > 0.5 ? u_tools[int(tool)] : u_colors[int(kind)];
         if (a_pos.z >= u_layerZ) {
             v_color = vec4(min(c * shade * 1.12 + vec3(0.05), vec3(1.0)), 1.0);
         } else {
@@ -470,6 +477,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniform1f(p.u("u_ghost"), 0f)
         val gc = ViewerColors.ghost
         gl.uniform4f(p.u("u_ghostColor"), gc.r, gc.g, gc.b, gc.a)
+        toolUniforms(p, lv.toolColors)
         gl.enableVertexAttribArray(0)
         gl.enableVertexAttribArray(1)
         // 1) Semua gerakan sebelum gerakan aktif: satu panggilan gambar.
@@ -517,6 +525,16 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         if (lv.showHead) drawGantry(head, vp)
     }
 
+    /** Warna filamen untuk shader live; null = warna jenis jalur. */
+    private fun toolUniforms(p: Program, colors: List<Rgba>?) {
+        gl.uniform1f(p.u("u_byTool"), if (colors.isNullOrEmpty()) 0f else 1f)
+        if (colors.isNullOrEmpty()) return
+        for (t in 0 until 16) {
+            val c = colors.getOrNull(t) ?: colors[0]
+            gl.uniform3f(p.u("u_tools[$t]"), c.r, c.g, c.b)
+        }
+    }
+
     /** Build realtime: jalur yang sudah jadi (warna fitur, layer teratas terang), kontur samar, nozzle. */
     private fun drawBuild(b: BuildView, cam: OrbitCamera, vp: FloatArray, eye: FloatArray, light: FloatArray) {
         val p = live ?: return
@@ -540,6 +558,7 @@ class ViewerCore(private val gl: Gl, private val density: Float = 1f) {
         gl.uniform1f(p.u("u_layerZ"), if (head == null) Float.MAX_VALUE else g.quantZ(head.z - head.layerHeight / 2f))
         val gc = ViewerColors.ghost
         gl.uniform4f(p.u("u_ghostColor"), gc.r, gc.g, gc.b, if (head == null) 0.55f else gc.a)
+        toolUniforms(p, null)
         gl.enableVertexAttribArray(0)
         gl.enableVertexAttribArray(1)
         gl.uniform1f(p.u("u_ghost"), 0f)

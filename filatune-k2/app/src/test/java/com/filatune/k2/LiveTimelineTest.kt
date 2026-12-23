@@ -12,10 +12,12 @@ import com.filatune.k2.backend.model.ProfileResult
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.printer.PrintState
 import com.filatune.k2.backend.slicer.Feature
+import com.filatune.k2.backend.slicer.GcodeWriter
 import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SampleModels
 import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
+import com.filatune.k2.ui.live.toolColorHex
 import com.filatune.k2.ui.viewer.Geometry
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -173,6 +175,59 @@ class LiveTimelineTest {
             if (tl.isExtrusion(i)) assertEquals(tl.feature(i)!!.ordinal, kind) else assertEquals(GcodeTimeline.TRAVEL.toInt(), kind)
             assertEquals(meta, g.meta(i).toInt() and 0xFFFF)
         }
+    }
+
+    @Test
+    fun filamentChangesAndHeaderColoursColourTheLivePaths() {
+        val tl = parse(
+            "; filament_colour = #e53935;#1E88E5\n; default_filament_colour = \"\";\"\"\nG90\nM83\nT0\n" +
+                ";LAYER_CHANGE\n;Z:0.2\nG1 Z0.2 F600\nG1 X10 Y10 F6000\n;TYPE:Outer wall\nG1 X20 Y10 E1 F1200\n" +
+                "T1\nBOX_NOZZLE_CLEAN\nG1 X30 Y30 F6000\nG1 X30 Y40 E1\nTIMELAPSE_TAKE_FRAME\nG1 X40 Y40 E1\n",
+        )
+        assertEquals(listOf("#E53935", "#1E88E5"), tl.filamentColors)
+        assertTrue(tl.multiTool)
+        assertEquals(listOf(0, 1), tl.usedTools.toList())
+        val first = (0 until tl.moveCount).first { tl.isExtrusion(it) }
+        val last = (0 until tl.moveCount).last { tl.isExtrusion(it) }
+        assertEquals(0, tl.toolOf(first))
+        assertEquals(1, tl.toolOf(last))
+        // Ganti filamen & lap nozzle memakan waktu (playhead berhenti di saluran, warna baru muncul sesudahnya).
+        assertTrue("durasi termasuk ganti filamen: ${tl.duration}", tl.duration > GcodeWriter.TOOL_CHANGE_SECONDS + GcodeWriter.WIPE_SECONDS)
+        val g = Geometry.live(tl)
+        for (i in 0 until tl.moveCount) {
+            val meta = g.meta(i).toInt() and 0xFFFF
+            assertEquals(tl.toolOf(i), Geometry.metaTool(meta))
+            if (tl.isExtrusion(i)) assertEquals(tl.feature(i)!!.ordinal, Geometry.metaKind(meta))
+        }
+        // Tanpa header warna & tanpa T: satu filamen, warna dari pilihan aplikasi.
+        val plain = parse("G90\nM83\nG1 X10 Y10 F6000\nG1 X20 Y10 E1 F1200\n")
+        assertTrue(plain.filamentColors.isEmpty())
+        assertEquals(listOf("#123456"), plain.toolColorHex("#123456"))
+        assertEquals(listOf("#E53935", "#1E88E5"), tl.toolColorHex("#123456"))
+    }
+
+    @Test
+    fun multiColourSliceShowsEachFilamentColourInPrintPreview() {
+        val p = (ProfileEngine.compute(FilamentCatalog.byId("hyper-pla")!!, 0.4, ResultOption.STANDARD) as ProfileResult.Ready).values
+        val out = Files.createTempDirectory("live-mc").toFile()
+        val a = SampleModels.box(0f, 0f, 0f, 20f, 20f, 4f)
+        val b = SampleModels.box(26f, 0f, 0f, 46f, 20f, 4f)
+        val colors = com.filatune.k2.backend.slicer.MeshColors(
+            ByteArray(24) { if (it < 12) 0 else 1 },
+            listOf(com.filatune.k2.backend.slicer.ModelColor(0xFFE53935.toInt(), "Merah"), com.filatune.k2.backend.slicer.ModelColor(0xFF1E88E5.toInt(), "Biru")),
+        )
+        val model = com.filatune.k2.backend.slicer.Mesh("dua-warna", a + b, colors).placed(100.0, Orientation.NONE, 150.0, 150.0)
+        val plan = com.filatune.k2.backend.slicer.ToolPlan(
+            listOf(0, 1),
+            listOf(com.filatune.k2.backend.slicer.ToolSpec("1A", "#E53935", "PLA"), com.filatune.k2.backend.slicer.ToolSpec("1B", "#1E88E5", "PLA")),
+        )
+        val r = Slicer(SliceSettings(p, appVersion = "test", tools = plan)).slice(model, out)
+        val tl = GcodeTimeline.parse(r.gcode)
+        assertEquals(listOf("#E53935", "#1E88E5"), tl.filamentColors)
+        assertEquals(listOf(0, 1), tl.usedTools.toList())
+        // Setiap pergantian alat di timeline = satu ganti filamen di G-code.
+        val switches = (1 until tl.moveCount).count { tl.toolOf(it) != tl.toolOf(it - 1) }
+        assertEquals(r.stats.toolChanges, switches)
     }
 
     // ---------- pelacak live ----------

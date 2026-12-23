@@ -104,6 +104,33 @@ internal class TravelGuard(private val area: Geometry) {
     }
 }
 
+/**
+ * Seberapa banyak garis dinding menggantung di luar layer bawah ([lower]), untuk kecepatan overhang bertingkat.
+ * Tingkat 0 = ≤ 10 % lebar garis menggantung (bertumpu), 1 = 10–25 %, 2 = 25–50 %, 3 = 50–75 %, 4 = > 75 %.
+ * Garis tengah selebar w menggantung q bila jaraknya ke tepi layer bawah = q·w − w/2, jadi tiap batas tingkat
+ * adalah layer bawah yang di-offset; offset dibangun hanya saat dibutuhkan (kebanyakan titik lolos di uji pertama).
+ * Satu thread per objek.
+ */
+internal class OverhangMap(private val geo: Geo, private val lower: Geometry) {
+    private val cache = HashMap<Long, Array<AreaLocator?>>()
+
+    fun degree(x: Double, y: Double, width: Double): Int {
+        val key = (width * 1000).toLong()
+        val locs = cache.getOrPut(key) { arrayOfNulls(LIMITS.size) }
+        for (k in LIMITS.indices) {
+            val loc = locs[k] ?: AreaLocator(geo.offset(lower, width * (LIMITS[k] - 0.5))).also { locs[k] = it }
+            if (loc.covers(x, y)) return k
+        }
+        return LIMITS.size
+    }
+
+    companion object {
+        /** Bagian lebar garis yang menggantung di batas atas tingkat 0..3. */
+        private val LIMITS = doubleArrayOf(0.10, 0.25, 0.50, 0.75)
+        const val MAX_DEGREE = 4
+    }
+}
+
 /** Uji cepat "titik ada di area" (tepi termasuk); indeks dibangun saat dibuat. */
 internal class AreaLocator(area: Geometry) {
     private val empty = area.isEmpty

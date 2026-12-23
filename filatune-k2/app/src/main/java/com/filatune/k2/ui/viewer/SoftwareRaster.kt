@@ -55,14 +55,20 @@ class SoftwareRenderer {
         val currentZ = if (l < 0) Float.MAX_VALUE else (tl.layerZ[l] + (if (l > 0) tl.layerZ[l - 1] else 0f)) / 2f
         val zTop = max(head[2], 0.2f)
         val step = max(1, ceil(i / budget.toDouble()).toInt())
+        val tools = lv.toolColors
+        var change = 0
+        var tool = 0
         for (k in 0 until i) {
+            if (tools != null) while (change < tl.toolStart.size && tl.toolStart[change] <= k) { tool = tl.toolIds[change].toInt(); change++ }
             val f = tl.feature(k) ?: continue
             val current = tl.z(k + 1) >= currentZ
             if (!current && k % step != 0) continue
-            liveSegment(r, vp, tl.x(k), tl.y(k), tl.z(k), tl.x(k + 1), tl.y(k + 1), tl.z(k + 1), f, light, zTop, current, width)
+            val c = tools?.getOrNull(tool) ?: ViewerColors.feature(f)
+            liveSegment(r, vp, tl.x(k), tl.y(k), tl.z(k), tl.x(k + 1), tl.y(k + 1), tl.z(k + 1), c, light, zTop, current, width)
         }
         tl.feature(i)?.let { f ->
-            if (cursor.fraction > 0f) liveSegment(r, vp, tl.x(i), tl.y(i), tl.z(i), head[0], head[1], head[2], f, light, zTop, true, width + 1)
+            val c = tools?.getOrNull(tl.toolOf(i)) ?: ViewerColors.feature(f)
+            if (cursor.fraction > 0f) liveSegment(r, vp, tl.x(i), tl.y(i), tl.z(i), head[0], head[1], head[2], c, light, zTop, true, width + 1)
         }
         if (lv.showHead) {
             for (part in Geometry.printhead) {
@@ -102,8 +108,8 @@ class SoftwareRenderer {
                 val current = qz >= layerQ
                 if (!current && s++ % step != 0) continue
                 val meta = buf.getShort(o + 6).toInt() and 0xFFFF
-                val f = features.getOrNull(meta shr 12) ?: continue
-                val ang = (meta and 4095) * (2 * PI.toFloat() / 4096f) - PI.toFloat()
+                val f = features.getOrNull(Geometry.metaKind(meta)) ?: continue
+                val ang = Geometry.metaAngle(meta)
                 val c = ViewerColors.feature(f)
                 val sh = Lighting.pathShade(ang, light, (qz - z0) / max(z1 - z0, 1f)) * (if (current) 1.12f else 0.92f)
                 val add = if (current) 0.05f else 0f
@@ -134,9 +140,8 @@ class SoftwareRenderer {
 
     private fun liveSegment(
         r: Raster, vp: FloatArray, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float,
-        f: com.filatune.k2.backend.slicer.Feature, light: FloatArray, zTop: Float, current: Boolean, width: Int,
+        c: Rgba, light: FloatArray, zTop: Float, current: Boolean, width: Int,
     ) {
-        val c = ViewerColors.feature(f)
         val ang = atan2(y1 - y0, x1 - x0)
         val k = Lighting.pathShade(ang, light, z1 / zTop) * (if (current) 1.12f else 0.92f)
         val add = if (current) 0.05f else 0f

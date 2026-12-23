@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +36,10 @@ import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.printer.PrintState
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.Pill
+import com.filatune.k2.ui.live.FilamentLegend
 import com.filatune.k2.ui.live.LiveScene
+import com.filatune.k2.ui.live.toRgba
+import com.filatune.k2.ui.live.toolColorHex
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Navy900
 import com.filatune.k2.ui.theme.SharxGreen
@@ -280,19 +284,24 @@ private fun LiveViewer(
     fill: Boolean = false,
 ) {
     val viewer = live.viewer
+    val colors = remember(scene) { scene.timeline.toolColorHex(null) }
+    val rgba = remember(colors) { colors?.toRgba() }
     val frame = {
         // Membaca readout: status berubah (mis. selesai/jeda) → gambar ulang walau tidak beranimasi.
         live.readout
         ViewerFrame(
             camera = viewer.camera,
             interacting = viewer.interacting,
-            live = LiveView(scene.geometry, scene.playhead, ghost = live.ghost, followLayer = live.followLayer, animate = printing),
+            live = LiveView(
+                scene.geometry, scene.playhead, ghost = live.ghost, followLayer = live.followLayer, animate = printing,
+                toolColors = rgba?.takeIf { live.byTool },
+            ),
         )
     }
     val description = "Cetak live 3D ${scene.name}: jalur tercetak dan printhead mengikuti printer, bisa diputar 360 derajat"
     if (viewer.fullscreen) {
         ViewerPlaceholder(box) { viewer.fullscreen = false }
-        FullscreenViewer(viewer, "Live · ${scene.name}", frame, description) { LiveControls(live, compact = true) }
+        FullscreenViewer(viewer, "Live · ${scene.name}", frame, description) { LiveControls(live, scene, colors, compact = true) }
     } else {
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
     }
@@ -307,14 +316,26 @@ private fun LiveViewer(
             }
             Text(parts.joinToString(" · "), color = TextHigh, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
         }
+        LiveFilaments(live, scene, colors, Modifier.padding(top = 2.dp))
         return
     }
     Spacer(Modifier.height(6.dp))
-    LiveControls(live, compact = false)
+    LiveControls(live, scene, colors, compact = false)
+}
+
+/** Filamen yang sedang dicetak (warna dari header G-code) + pilihan warna jalur. */
+@Composable
+private fun LiveFilaments(live: LivePrintController, scene: LiveScene, colors: List<String>?, modifier: Modifier = Modifier) {
+    colors ?: return
+    // readout berubah ±1×/detik: cukup untuk memperbarui filamen aktif.
+    live.readout
+    val tl = scene.timeline
+    val active = tl.toolOf(tl.moveAt(scene.playhead.sample(System.nanoTime())))
+    FilamentLegend(tl, colors, active, live.byTool, { live.byTool = it }, modifier)
 }
 
 @Composable
-private fun LiveControls(live: LivePrintController, compact: Boolean) {
+private fun LiveControls(live: LivePrintController, scene: LiveScene, colors: List<String>?, compact: Boolean) {
     val r = live.readout
     if (r != null) {
         val parts = buildList {
@@ -334,6 +355,7 @@ private fun LiveControls(live: LivePrintController, compact: Boolean) {
         }
         if (sync != null) Text(sync, color = TextLow, fontSize = 11.sp)
     }
+    LiveFilaments(live, scene, colors, Modifier.padding(top = 4.dp))
     if (!compact) Spacer(Modifier.height(4.dp))
     SwitchRow("Sisa model", "Bagian yang belum dicetak tampil samar", live.ghost) { live.ghost = it }
     SwitchRow("Ikuti layer", "Kamera naik mengikuti layer yang sedang dicetak", live.followLayer) { live.followLayer = it }

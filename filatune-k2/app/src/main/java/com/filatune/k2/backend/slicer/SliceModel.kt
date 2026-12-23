@@ -517,8 +517,10 @@ class ExtrusionPath(
     val pressureAdvance: Double? = null,
     /** Alat (filamen) G-code: 0 = T0. Berbeda dari alat sebelumnya → ganti filamen sebelum jalur ini. */
     val tool: Int = 0,
+    /** Dinding overhang: tingkat gantung 1..4 (10–25 %, 25–50 %, 50–75 %, > 75 % lebar garis), menentukan kecepatan. */
+    val overhang: Int = 0,
 ) {
-    fun withTool(t: Int): ExtrusionPath = if (t == tool) this else ExtrusionPath(feature, xy, width, spiral, speed, pressureAdvance, t)
+    fun withTool(t: Int): ExtrusionPath = if (t == tool) this else ExtrusionPath(feature, xy, width, spiral, speed, pressureAdvance, t, overhang)
 }
 
 /** Satu layer jalur yang sudah jadi (untuk G-code yang tidak berasal dari mesh). */

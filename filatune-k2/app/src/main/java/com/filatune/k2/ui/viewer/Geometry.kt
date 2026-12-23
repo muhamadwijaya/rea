@@ -74,7 +74,7 @@ class ToolpathGeometry internal constructor(
 /**
  * Semua gerakan file G-code dalam urutan cetak untuk tampilan live: gerakan i = vertex 2i dan 2i+1,
  * sehingga "sudah dicetak" cukup satu drawArrays(0, 2i). Per vertex 8 byte: x,y,z short + meta
- * (unsigned short: jenis × 4096 + arah segmen 0..4095). Travel (jenis 15) dibuang di vertex shader.
+ * (unsigned short, [Geometry.liveMeta]: jenis, filamen, arah). Travel (jenis 15) dibuang di vertex shader.
  */
 class LiveGeometry internal constructor(
     val timeline: GcodeTimeline,
@@ -278,12 +278,14 @@ object Geometry {
         val hx = max((maxX - minX) / 2, 1e-3f); val hy = max((maxY - minY) / 2, 1e-3f); val hz = max(maxZ / 2, 1e-3f)
         val buf = direct(n * 2 * PATH_STRIDE)
         val p = t.points
+        var change = 0
+        var tool = 0
         for (i in 0 until n) {
+            while (change < t.toolStart.size && t.toolStart[change] <= i) { tool = t.toolIds[change].toInt(); change++ }
             val a = 3 * i
             val ax = p[a]; val ay = p[a + 1]; val az = p[a + 2]
             val bx = p[a + 3]; val by = p[a + 4]; val bz = p[a + 5]
-            val ang = ((atan2((by - ay).toDouble(), (bx - ax).toDouble()) + PI) / (2 * PI) * 4096).toInt() and 4095
-            val meta = ((t.kinds[i].toInt() shl 12) or ang).toShort()
+            val meta = liveMeta(t.kinds[i].toInt(), tool, ax, ay, bx, by)
             buf.putShort(quant(ax, cx, hx)); buf.putShort(quant(ay, cy, hy)); buf.putShort(quant(az, cz, hz)); buf.putShort(meta)
             buf.putShort(quant(bx, cx, hx)); buf.putShort(quant(by, cy, hy)); buf.putShort(quant(bz, cz, hz)); buf.putShort(meta)
         }
@@ -291,6 +293,20 @@ object Geometry {
         val dequant = Mat4.mul(Mat4.translation(cx, cy, cz), scale3(hx / Q, hy / Q, hz / Q))
         return LiveGeometry(t, buf, dequant)
     }
+
+    /**
+     * Meta vertex jalur live/build: jenis (4 bit) × 4096 + filamen (4 bit) × 256 + arah segmen (8 bit).
+     * Dibaca [Shaders.LIVE_VS] dan renderer perangkat lunak lewat [metaKind], [metaTool], [metaAngle].
+     */
+    fun liveMeta(kind: Int, tool: Int, ax: Float, ay: Float, bx: Float, by: Float): Short {
+        val ang = ((atan2((by - ay).toDouble(), (bx - ax).toDouble()) + PI) / (2 * PI) * 256).toInt() and 255
+        return ((kind shl 12) or ((tool and 15) shl 8) or ang).toShort()
+    }
+
+    fun metaKind(meta: Int): Int = (meta and 0xFFFF) shr 12
+    fun metaTool(meta: Int): Int = (meta shr 8) and 15
+    /** Arah segmen (radian, -π..π) dari meta. */
+    fun metaAngle(meta: Int): Float = ((meta and 255) + 0.5f) * (2 * PI.toFloat() / 256f) - PI.toFloat()
 
     /**
      * Printhead sederhana (ukuran mm mendekati hotend nyata): nozzle kuningan, blok pemanas,

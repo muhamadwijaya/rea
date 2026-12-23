@@ -110,10 +110,22 @@ class MultiColorSliceTest {
         fun run(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
         val on = run(PurgeOptions())
         val g = on.gcode.readText()
-        // Makro printer sendiri: ke posisi saluran lalu lap di sikat silikon, tepat setelah T.
-        assertEquals(on.stats.toolChanges, Regex("\nT\\d\n; WIPE_NOZZLE\nG90\nG1 Z[\\d.]+ F600\nBOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n").findAll(g).count())
+        val target = settings.profile.nozzleTemp
+        // Urutan makro firmware sendiri: ke posisi saluran, tunggu suhu stabil di target, lap di sikat silikon,
+        // lalu tarik sedikit agar tidak menetes selama pindah ke model.
+        val wiped = Regex(
+            "\nT\\d\n; WIPE_NOZZLE\nG90\nG1 Z[\\d.]+ F600\nBOX_GO_TO_EXTRUDE_POS\nM109 S(\\d+)[^\n]*\nBOX_NOZZLE_CLEAN\nG90\nM83\nG1 E-[\\d.]+ F\\d+\n",
+        ).findAll(g).toList()
+        assertEquals(on.stats.toolChanges, wiped.size)
+        assertTrue("suhu tidak diubah: selalu target awal", wiped.drop(1).all { it.groupValues[1].toInt() == target })
+        // Tidak ada perubahan suhu lain selama cetak (hanya target layer pertama → target cetak).
+        val body = g.substringAfter(";LAYER_CHANGE")
+        assertTrue(Regex("\nM104 S(\\d+)").findAll(body).all { it.groupValues[1].toInt() == target })
         val off = run(PurgeOptions(wipe = false))
-        assertFalse(off.gcode.readText().contains("BOX_NOZZLE_CLEAN"))
+        val og = off.gcode.readText()
+        assertFalse(og.contains("BOX_NOZZLE_CLEAN"))
+        // Tanpa lap pun printer tetap menunggu suhu stabil sesudah tiap ganti filamen.
+        assertEquals(off.stats.toolChanges, Regex("\nT\\d\nM109 S\\d+").findAll(og.substringAfter(";LAYER_CHANGE")).count())
         assertTrue(on.stats.printSeconds > off.stats.printSeconds)
     }
 

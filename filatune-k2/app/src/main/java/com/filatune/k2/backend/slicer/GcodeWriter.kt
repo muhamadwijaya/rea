@@ -54,6 +54,11 @@ internal class GcodeWriter(
     /** Panjang retraksi saat ini (bisa berubah per layer pada uji retraksi) & yang sedang ditarik. */
     private var retractLen = v.retractLength
     private var retractedBy = 0.0
+    /**
+     * Jalur ekstrusi yang baru selesai dan nozzle masih di ujungnya: retraksi berikutnya menyapu balik di atasnya
+     * (wipe) sehingga sisa lelehan tertinggal di garis itu, bukan menetes di tempat lain. Null = sudah berpindah.
+     */
+    private var wipeFrom: DoubleArray? = null
     private var nozzleTemp = v.nozzleTempFirstLayer
     /** PA terakhir yang dikirim lewat jalur/rencana kalibrasi (NaN = belum; nilai pertama selalu ditulis). */
     private var pressureAdvance = Double.NaN
@@ -73,11 +78,11 @@ internal class GcodeWriter(
 
     // ---------- kecepatan & akselerasi ----------
 
-    private fun normalSpeed(f: Feature): Double = with(v.speeds) {
+    private fun normalSpeed(f: Feature, overhang: Int): Double = with(v.speeds) {
         when (f) {
             Feature.OUTER_WALL -> outerWall
             Feature.INNER_WALL -> innerWall
-            Feature.OVERHANG_WALL -> min(outerWall, v.overhangSpeeds.from50to75)
+            Feature.OVERHANG_WALL -> min(outerWall, overhangSpeed(overhang))
             Feature.SPARSE -> sparseInfill
             Feature.SOLID, Feature.BOTTOM -> solidInfill
             Feature.TOP -> topSurface
@@ -98,9 +103,24 @@ internal class GcodeWriter(
         }.toDouble()
     }
 
-    /** Kecepatan (mm/s) untuk fitur di layer [i], dibatasi MVS dan batas mesin. */
-    fun speed(f: Feature, i: Int, w: Double, h: Double): Double {
-        val normal = normalSpeed(f)
+    /**
+     * Kecepatan overhang bertingkat (Overhang speed di profil): 1 = 10–25 %, 2 = 25–50 %, 3 = 50–75 %, 4 = > 75 %
+     * lebar garis menggantung. 0 = tingkat tidak diketahui (jalur lama/impor) → 50–75 %. Nilai 0 di profil = tanpa
+     * perlambatan, seperti Creality Print.
+     */
+    private fun overhangSpeed(degree: Int): Int = with(v.overhangSpeeds) {
+        val sp = when (degree) {
+            1 -> from10to25
+            2 -> from25to50
+            3, 0 -> from50to75
+            else -> from75to100
+        }
+        if (sp <= 0) v.speeds.outerWall else sp
+    }
+
+    /** Kecepatan (mm/s) untuk fitur di layer [i], dibatasi MVS dan batas mesin. [overhang] = tingkat gantung dinding. */
+    fun speed(f: Feature, i: Int, w: Double, h: Double, overhang: Int = 0): Double {
+        val normal = normalSpeed(f, overhang)
         var sp = when {
             i == 0 -> firstLayerSpeed(f)
             i < v.slowLayers -> {
@@ -171,7 +191,7 @@ internal class GcodeWriter(
         var px = x; var py = y
         for (p in paths) {
             t += moveTime(hypot(p.xy[0] - px, p.xy[1] - py), travelSpeed(i), accelFor(null, i))
-            t += pathTime(p, speed(p.feature, i, p.width, h), accelFor(p.feature, i))
+            t += pathTime(p, speed(p.feature, i, p.width, h, p.overhang), accelFor(p.feature, i))
             px = p.xy[p.xy.size - 2]; py = p.xy[p.xy.size - 1]
         }
         return t
@@ -240,7 +260,10 @@ internal class GcodeWriter(
                 hopped = hop > 0
                 travel(sb, sx, sy, i, null, force = true)
             } else {
-                travel(sb, sx, sy, i, safe, force = afterChange)
+                // Menuju awal dinding luar: selalu tarik filamen dulu (kecuali dinding yang bersebelahan), supaya lelehan
+                // selama perjalanan tidak menempel di permukaan luar sebagai gumpalan seam.
+                val toOuter = (p.feature == Feature.OUTER_WALL || p.feature == Feature.OVERHANG_WALL) && hypot(sx - x, sy - y) > OUTER_RETRACT_TRAVEL
+                travel(sb, sx, sy, i, safe, force = afterChange || toOuter)
             }
             afterChange = false
             firstMove = false
@@ -262,7 +285,7 @@ internal class GcodeWriter(
                 pressureAdvance = pa
             }
             val forced = p.speed ?: if (i > 0) plan?.speedAt?.invoke(sx, sy, layerTop) else null
-            val sp = forced?.coerceIn(5.0, K2Pro.MAX_SPEED.toDouble()) ?: max(speed(p.feature, i, p.width, h) * factor, if (factor < 1) 10.0 else 5.0)
+            val sp = forced?.coerceIn(5.0, K2Pro.MAX_SPEED.toDouble()) ?: max(speed(p.feature, i, p.width, h, p.overhang) * factor, if (factor < 1) 10.0 else 5.0)
             extrude(sb, p, h, sp, layerTop)
             time += pathTime(p, sp, accelFor(p.feature, i))
         }
@@ -282,9 +305,11 @@ internal class GcodeWriter(
         }
         setAccel(sb, accelFor(null, i))
         val sp = travelSpeed(i)
+        val from = hypot(tx - x, ty - y)
         sb.append("G1 X").append(num(tx, 3)).append(" Y").append(num(ty, 3)).append(" F").append((sp * 60).roundToInt()).append('\n')
-        time += moveTime(d, sp, accelFor(null, i))
+        time += moveTime(from, sp, accelFor(null, i))
         x = tx; y = ty
+        wipeFrom = null
     }
 
     private fun extrude(sb: StringBuilder, p: ExtrusionPath, h: Double, sp: Double, layerTop: Double) {
@@ -316,6 +341,8 @@ internal class GcodeWriter(
             featureMm[p.feature] = (featureMm[p.feature] ?: 0.0) + len
             minX = min(minX, nx); maxX = max(maxX, nx); minY = min(minY, ny); maxY = max(maxY, ny)
         }
+        // Uji kalibrasi retraksi: tanpa wipe agar tiap pita hanya berbeda panjang retraksinya.
+        wipeFrom = if (v.wipe && !p.spiral && p.xy.size >= 4 && plan?.retractionAt == null) p.xy else null
     }
 
     /**
@@ -331,18 +358,28 @@ internal class GcodeWriter(
         sb.append('T').append(to).append('\n')
         x = 0.0; y = 160.0; z = layerTop
         hopped = false
+        // Firmware membuang filamen pada suhu maksimum material lalu hanya memasang target lama (M104, tanpa menunggu):
+        // tanpa M109 cetak dilanjutkan sementara suhu masih turun/naik. Tunggu sampai suhu nozzle kembali ke target
+        // dan stabil (±2 °C, Klipper K2) sebelum mencetak, berapa pun kecepatan cetaknya.
         if (wipe) {
-            // Lap nozzle di sikat silikon belakang dengan makro printer sendiri (urutan sama dengan RESUME firmware K2):
-            // ke posisi saluran, lalu lap. Z diangkat dulu agar tidak menyeret layer yang sudah dicetak.
+            // Urutan makro firmware K2 sendiri (START_PRINT): ke posisi saluran, tunggu suhu, lalu lap di sikat silikon.
+            // Tetesan selama menunggu jatuh ke saluran dan ikut terlap. Z diangkat dulu agar tidak menyeret model.
             sb.append("; WIPE_NOZZLE\nG90\nG1 Z").append(num(layerTop + WIPE_LIFT, 3)).append(" F600\n")
-            sb.append("BOX_GO_TO_EXTRUDE_POS\nBOX_NOZZLE_CLEAN\nG90\nM83\n")
+            sb.append("BOX_GO_TO_EXTRUDE_POS\n")
+            sb.append("M109 S").append(nozzleTemp).append(" ; suhu stabil di target sebelum lanjut\n")
+            sb.append("BOX_NOZZLE_CLEAN\nG90\nM83\n")
             x = WIPE_EXIT[0]; y = WIPE_EXIT[1]; z = layerTop + WIPE_LIFT
             hopped = true
             time += WIPE_SECONDS
+        } else {
+            sb.append("M109 S").append(nozzleTemp).append(" ; suhu stabil di target sebelum lanjut\n")
         }
-        // Filamen baru sudah dimuat & dibersihkan oleh makro.
+        time += TEMP_SETTLE_SECONDS
+        // Filamen baru sudah dimuat & dibersihkan makro. Tarik sedikit agar tidak menetes selama pindah ke model;
+        // didorong kembali tepat di titik awal cetak (jumlah bersih nol).
         retracted = false
         retractedBy = 0.0
+        retract(sb)
         feature = null
         fan = -1
         accel = -1
@@ -353,16 +390,78 @@ internal class GcodeWriter(
         tool = to
     }
 
+    /**
+     * Tarik filamen sebelum nozzle berhenti/pindah agar tidak ada lelehan yang keluar dan terbawa ke dinding.
+     * Bila nozzle masih di ujung jalur ekstrusi: wipe while retracting (profil: 70 % ditarik di tempat, 30 % sambil
+     * menyapu balik [WIPE_DISTANCE] mm di atas garis yang baru dicetak).
+     */
     private fun retract(sb: StringBuilder) {
+        val path = wipeFrom
+        wipeFrom = null
         if (retracted || retractLen <= 0) return
-        sb.append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+        val route = path?.let { wipeRoute(it) }
+        if (route == null) {
+            sb.append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+            time += retractLen / v.retractSpeed
+        } else {
+            val before = retractLen * RETRACT_BEFORE_WIPE
+            val during = retractLen - before
+            val total = route.last()
+            sb.append("; WIPE_START\nG1 E-").append(num(before, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+            // Laju tarik selama wipe tidak melebihi kecepatan retraksi.
+            val sp = min(v.speeds.travel * 0.8, total * v.retractSpeed / max(during, 1e-6)).coerceAtLeast(10.0)
+            val f = (sp * 60).roundToInt()
+            var walked = 0.0
+            for (k in 0 until (route.size - 1) / 3) {
+                val nx = route[3 * k]; val ny = route[3 * k + 1]; val at = route[3 * k + 2]
+                val e = during * (at - walked) / total
+                walked = at
+                sb.append("G1 X").append(num(nx, 3)).append(" Y").append(num(ny, 3)).append(" E-").append(num(e, 5))
+                if (k == 0) sb.append(" F").append(f)
+                sb.append('\n')
+                x = nx; y = ny
+            }
+            sb.append("; WIPE_END\n")
+            time += before / v.retractSpeed + total / sp
+        }
         retracted = true
         retractedBy = retractLen
+    }
+
+    /**
+     * Titik-titik wipe: mundur menyusuri [path] dari ujungnya (posisi nozzle) sejauh [WIPE_DISTANCE] mm.
+     * Hasil: x, y, jarak kumulatif per titik, lalu total jarak di elemen terakhir. Null bila nozzle tidak di ujung jalur.
+     */
+    private fun wipeRoute(path: DoubleArray): DoubleArray? {
+        var k = path.size / 2 - 1
+        if (k < 1 || hypot(path[2 * k] - x, path[2 * k + 1] - y) > 0.01) return null
+        val out = DoubleList()
+        var cx = x; var cy = y
+        var walked = 0.0
+        while (k > 0 && walked < WIPE_DISTANCE - 1e-6) {
+            val ax = path[2 * k - 2]; val ay = path[2 * k - 1]
+            val seg = hypot(ax - cx, ay - cy)
+            if (seg < 1e-6) { k--; continue }
+            val rest = WIPE_DISTANCE - walked
+            if (seg >= rest) {
+                cx += (ax - cx) * rest / seg; cy += (ay - cy) * rest / seg
+                walked = WIPE_DISTANCE
+            } else {
+                cx = ax; cy = ay
+                walked += seg
+                k--
+            }
+            out.add(cx); out.add(cy); out.add(walked)
+        }
+        if (walked < WIPE_MIN) return null
+        out.add(walked)
+        return out.toArray()
     }
 
     private fun unretractIfNeeded(sb: StringBuilder) {
         if (!retracted) return
         sb.append("G1 E").append(num(retractedBy, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
+        time += retractedBy / v.retractSpeed
         retracted = false
     }
 
@@ -506,6 +605,15 @@ internal class GcodeWriter(
         const val PRIME_TOWER_SPEED = 120
         /** Perkiraan lama satu ganti filamen CFS (potong, tarik, muat, buang sisa), detik. */
         const val TOOL_CHANGE_SECONDS = 86.0
+        /** Wipe while retracting: jarak sapu balik (mm) & bagian retraksi sebelum wipe (profil "Wipe distance 1 mm", 70 %). */
+        const val WIPE_DISTANCE = 1.0
+        const val RETRACT_BEFORE_WIPE = 0.7
+        /** Jalur lebih pendek dari ini tidak di-wipe (cukup retraksi biasa). */
+        private const val WIPE_MIN = 0.2
+        /** Travel ke awal dinding luar lebih jauh dari ini selalu dengan retraksi (mm). */
+        private const val OUTER_RETRACT_TRAVEL = 1.0
+        /** Perkiraan waktu suhu nozzle kembali stabil ke target sesudah buang filamen pada suhu maksimum. */
+        const val TEMP_SETTLE_SECONDS = 15.0
         /** Perkiraan lama lap nozzle setelah ganti filamen (detik). */
         const val WIPE_SECONDS = 12.0
         private const val WIPE_LIFT = 0.4

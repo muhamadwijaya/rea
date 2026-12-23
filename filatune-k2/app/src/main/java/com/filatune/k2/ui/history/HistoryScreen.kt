@@ -15,6 +15,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.TextButton
 import com.filatune.k2.ui.live.LiveScene
+import com.filatune.k2.ui.live.toRgba
+import com.filatune.k2.ui.live.toolColorHex
 import com.filatune.k2.ui.printer.PrintTargetsDialog
 import com.filatune.k2.ui.printer.TransferSummary
 import com.filatune.k2.ui.theme.Navy600
@@ -592,11 +594,12 @@ private fun SlicePreview(e: HistoryEntry) {
                 val b = l.scene.timeline.objectBounds
                 viewer.frame(l.scene, b[0], b[1], 0f, b[2], b[3], b[4])
             }
+            val colors = remember(l.scene) { l.scene.timeline.toolColorHex(e.params.filamentColor)?.let { it.toRgba() } }
             val frame = {
                 ViewerFrame(
                     camera = viewer.camera,
                     interacting = viewer.interacting,
-                    live = LiveView(l.scene.geometry, l.scene.playhead, ghost = false, followLayer = false, animate = false, showHead = false),
+                    live = LiveView(l.scene.geometry, l.scene.playhead, ghost = false, followLayer = false, animate = false, showHead = false, toolColors = colors),
                 )
             }
             Viewer3D(viewer, frame, Modifier.fillMaxWidth().height(260.dp), "Hasil slice tersimpan: jalur G-code ${e.gcodeName}, bisa diputar 360 derajat")

@@ -212,6 +212,39 @@ class LandscapeTourTest {
     }
 
     @Test
+    fun multiColourPrintPreviewShowsFilamentColours() {
+        waitFor("FilaTune K2")
+        rule.onNodeWithText("Slicer").performClick()
+        waitFor("Belum ada model")
+        rule.onNodeWithTag("list").performScrollToNode(hasText("Kubus 2 warna"))
+        rule.onNodeWithText("Kubus 2 warna").performClick()
+        waitFor("kubus-2-warna")
+        val vm = ViewModelProvider(rule.activity)[com.filatune.k2.ui.slicer.SlicerViewModel::class.java]
+        rule.runOnUiThread {
+            if (vm.toolPlan() == null) vm.setMultiColor(true)
+            vm.setSplit(false)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Slice").performClick()
+        waitFor("Slice ulang", 180_000)
+        rule.runOnUiThread { vm.startPrintPreview() }
+        rule.waitUntil(60_000) { pump(); vm.sim.scene != null }
+        val tl = vm.sim.scene!!.timeline
+        assertTrue("timeline berisi dua filamen", tl.multiTool)
+        // Berhenti tepat sesudah ganti filamen ke warna atas: jalur bawah & atas tampil dengan warnanya masing-masing.
+        val change = (1 until tl.moveCount).first { tl.toolOf(it) != tl.toolOf(it - 1) }
+        val after = (change until tl.moveCount).first { tl.isExtrusion(it) }
+        rule.runOnUiThread {
+            vm.sim.pause()
+            vm.sim.seek(tl.startTime(after) + (tl.duration - tl.startTime(after)) * 0.3)
+        }
+        rule.waitUntil(10_000) { pump(); rule.onAllNodesWithTag("filament-legend").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("filament-legend").assertExists()
+        waitViewers()
+        shot("49c-print-preview-warna")
+    }
+
+    @Test
     fun colorSplitPuzzlePreview() {
         waitFor("FilaTune K2")
         rule.onNodeWithText("Slicer").performClick()

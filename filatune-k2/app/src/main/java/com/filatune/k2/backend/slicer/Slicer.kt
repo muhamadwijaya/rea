@@ -431,7 +431,7 @@ class Slicer(
         progress(SliceProgress(1f, SliceStage.PATHS, total, total))
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
-        if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen${if (purge.wipe) " + lap nozzle" else ""} (± ${(stats.toolChanges * (GcodeWriter.TOOL_CHANGE_SECONDS + if (purge.wipe) GcodeWriter.WIPE_SECONDS else 0.0) / 60).roundToInt()} menit termasuk dalam estimasi waktu)."
+        if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen${if (purge.wipe) " + lap nozzle" else ""} (± ${(stats.toolChanges * (GcodeWriter.TOOL_CHANGE_SECONDS + GcodeWriter.TEMP_SETTLE_SECONDS + if (purge.wipe) GcodeWriter.WIPE_SECONDS else 0.0) / 60).roundToInt()} menit termasuk dalam estimasi waktu). Sesudah tiap ganti filamen printer menunggu suhu nozzle stabil di target (M109) sebelum lanjut."
         colorRegions?.fallbackLayers?.takeIf { it > 0 }?.let { warnings += "$it layer memakai satu warna karena batas warnanya terlalu rumit untuk dipisah." }
         run {
             val gpm = stats.filamentGrams / stats.filamentMm.coerceAtLeast(1e-9)
@@ -542,7 +542,7 @@ class Slicer(
      */
     private class LayerPrep(
         val support: List<Group>,
-        val lower: AreaLocator?,
+        val lower: OverhangMap?,
         val islandInfill: Array<List<Batch>>,
         val loose: List<List<Batch>>,
         val travel: TravelGuard,
@@ -559,7 +559,7 @@ class Slicer(
             val split = splitByPart(sup, PartFinder(parts))
             split.entries.map { (k, b) -> Group(b, if (k >= 0) parts[k].envelopeInternal else envelopeOf(b)) }
         }
-        val lower = if (i > 0) AreaLocator(geo.offset(layers[i - 1].slice, v.widths.outerWall * 0.5)) else null
+        val lower = if (i > 0) OverhangMap(geo, layers[i - 1].slice) else null
         val fills = if (v.spiralVase && i >= bottomCount) listOf(ToolFill(emptyList(), geo.empty)) else infillBatches(layers, i, topCount, bottomCount, sliceAt)
         val infill = fills.map { it.batches }
         // Isian dibagi per pulau: tiap pulau dicetak tuntas (dinding lalu isian) sebelum nozzle pindah ke pulau lain.
@@ -684,16 +684,28 @@ class Slicer(
         return Island(loops, infill, poly)
     }
 
-    private fun seamIndex(ring: DoubleArray, pos: DoubleArray, layer: Int): Int {
+    /**
+     * Titik awal (seam) kontur. Dinding luar: titik di atas overhang (garis ≥ 25 % menggantung) dihindari, karena
+     * gumpalan awal/akhir garis di sana tidak bertumpu dan merusak permukaan yang melebar ke atas.
+     */
+    private fun seamIndex(ring: DoubleArray, pos: DoubleArray, layer: Int, lower: OverhangMap? = null, width: Double = 0.0): Int {
         val n = ring.size / 2
-        var best = 0
-        when (v.seam) {
-            SeamMode.BACK -> { var m = -Double.MAX_VALUE; for (k in 0 until n) { val s = ring[2 * k + 1] + 1e-3 * ring[2 * k]; if (s > m) { m = s; best = k } } }
-            SeamMode.ALIGNED -> { var m = -Double.MAX_VALUE; for (k in 0 until n) { val s = ring[2 * k] + ring[2 * k + 1]; if (s > m) { m = s; best = k } } }
-            SeamMode.NEAREST -> { var m = Double.MAX_VALUE; for (k in 0 until n) { val d = hypot(ring[2 * k] - pos[0], ring[2 * k + 1] - pos[1]); if (d < m) { m = d; best = k } } }
-            SeamMode.RANDOM -> best = Random(layer * 7919 + n).nextInt(n)
+        fun score(k: Int): Double = when (v.seam) {
+            SeamMode.BACK -> ring[2 * k + 1] + 1e-3 * ring[2 * k]
+            SeamMode.ALIGNED -> ring[2 * k] + ring[2 * k + 1]
+            SeamMode.NEAREST -> -hypot(ring[2 * k] - pos[0], ring[2 * k + 1] - pos[1])
+            SeamMode.RANDOM -> 0.0
         }
-        return best
+        val pick = if (v.seam == SeamMode.RANDOM) Random(layer * 7919 + n).nextInt(n) else (0 until n).maxBy { score(it) }
+        if (lower == null || lower.degree(ring[2 * pick], ring[2 * pick + 1], width) < SEAM_AVOID_DEGREE) return pick
+        // Titik bertumpu terbaik menurut aturan seam yang sama (acak: terdekat dari pilihan acak).
+        var best = -1; var bestScore = -Double.MAX_VALUE
+        for (k in 0 until n) {
+            if (lower.degree(ring[2 * k], ring[2 * k + 1], width) >= SEAM_AVOID_DEGREE) continue
+            val sc = if (v.seam == SeamMode.RANDOM) -hypot(ring[2 * k] - ring[2 * pick], ring[2 * k + 1] - ring[2 * pick + 1]) else score(k)
+            if (sc > bestScore) { bestScore = sc; best = k }
+        }
+        return if (best >= 0) best else pick
     }
 
     /** Kontur tertutup mulai dari seam, ujung dipendekkan sebesar seam gap. */
@@ -744,7 +756,7 @@ class Slicer(
     }
 
     /** Dinding satu pulau ditambahkan ke [out]; mengembalikan posisi nozzle terakhir. */
-    private fun islandWalls(island: Island, layer: Int, lower: AreaLocator?, start: DoubleArray, out: MutableList<ExtrusionPath>): DoubleArray {
+    private fun islandWalls(island: Island, layer: Int, lower: OverhangMap?, start: DoubleArray, out: MutableList<ExtrusionPath>): DoubleArray {
         var pos = start
         val vase = v.spiralVase && layer >= max(v.bottomLayers, 1)
         val depthOrder: List<Int> = when {
@@ -764,7 +776,7 @@ class Slicer(
             while (rings.isNotEmpty()) {
                 val ring = rings.minBy { r -> nearestDist(r, pos) }
                 rings.remove(ring)
-                val idx = if (vase) nearestIndex(ring, pos) else seamIndex(ring, pos, layer)
+                val idx = if (vase) nearestIndex(ring, pos) else seamIndex(ring, pos, layer, if (depth == 0) lower else null, width)
                 val closed = if (vase) closedFrom(ring, idx, 0.0) else closedFrom(ring, idx, width)
                 if (vase) {
                     out += ExtrusionPath(Feature.OUTER_WALL, closed, width, spiral = true)
@@ -789,27 +801,76 @@ class Slicer(
         return best
     }
 
-    /** Bagian dinding yang tidak bertumpu pada layer bawah menjadi "Overhang wall" (lebih lambat, kipas penuh). */
-    private fun splitOverhang(path: DoubleArray, feature: Feature, width: Double, lower: AreaLocator?): List<ExtrusionPath> {
+    /**
+     * Dinding dibagi menurut tingkat gantung terhadap layer bawah ([OverhangMap]): bagian yang ≥ 10 % lebar garisnya
+     * menggantung menjadi "Overhang wall" dengan kecepatan bertingkat (makin menggantung makin lambat, kipas penuh).
+     * Tingkat dihaluskan di sepanjang garis supaya kecepatan tidak naik-turun tiap milimeter (permukaan yang melebar ke
+     * atas tetap rata): nozzle sudah melambat sedikit sebelum masuk overhang, dan potongan pendek ikut tetangganya.
+     */
+    private fun splitOverhang(path: DoubleArray, feature: Feature, width: Double, lower: OverhangMap?): List<ExtrusionPath> {
         if (lower == null) return listOf(ExtrusionPath(feature, path, width))
-        val dense = densify(path, 1.5)
+        val dense = densify(path, OVERHANG_STEP)
         val n = dense.size / 2
+        if (n < 2) return listOf(ExtrusionPath(feature, path, width))
+        val raw = IntArray(n - 1) { k ->
+            lower.degree((dense[2 * k] + dense[2 * k + 2]) / 2, (dense[2 * k + 1] + dense[2 * k + 3]) / 2, width)
+        }
+        if (raw.all { it == 0 }) return listOf(ExtrusionPath(feature, path, width))
+        val len = DoubleArray(n - 1) { k -> hypot(dense[2 * k + 2] - dense[2 * k], dense[2 * k + 3] - dense[2 * k + 1]) }
+        val deg = smoothDegrees(raw, len)
         val runs = ArrayList<ExtrusionPath>()
         val cur = DoubleList(); cur.add(dense[0]); cur.add(dense[1])
-        var curSupported: Boolean? = null
-        for (k in 1 until n) {
-            val mx = (dense[2 * k - 2] + dense[2 * k]) / 2
-            val my = (dense[2 * k - 1] + dense[2 * k + 1]) / 2
-            val supported = lower.covers(mx, my)
-            if (curSupported != null && supported != curSupported) {
-                runs += ExtrusionPath(if (curSupported) feature else Feature.OVERHANG_WALL, dropCollinear(cur.toArray()), width)
-                cur.clear(); cur.add(dense[2 * k - 2]); cur.add(dense[2 * k - 1])
-            }
-            curSupported = supported
-            cur.add(dense[2 * k]); cur.add(dense[2 * k + 1])
+        var d = deg[0]
+        fun flush() {
+            if (cur.size >= 4) runs += ExtrusionPath(if (d == 0) feature else Feature.OVERHANG_WALL, dropCollinear(cur.toArray()), width, overhang = d)
         }
-        if (cur.size >= 4) runs += ExtrusionPath(if (curSupported != false) feature else Feature.OVERHANG_WALL, dropCollinear(cur.toArray()), width)
+        for (k in 0 until n - 1) {
+            if (deg[k] != d) {
+                flush()
+                cur.clear(); cur.add(dense[2 * k]); cur.add(dense[2 * k + 1])
+                d = deg[k]
+            }
+            cur.add(dense[2 * k + 2]); cur.add(dense[2 * k + 3])
+        }
+        flush()
         return runs
+    }
+
+    /**
+     * Penghalusan tingkat overhang per segmen: (1) tiap segmen memakai tingkat tertinggi dalam ±[OVERHANG_LEAD] mm
+     * (melambat sebelum overhang, tidak buru-buru cepat sesudahnya); (2) potongan lebih pendek dari [OVERHANG_MIN_RUN]
+     * yang lebih cepat dari kedua tetangganya diturunkan ke tetangga yang lebih cepat di antara keduanya.
+     */
+    private fun smoothDegrees(raw: IntArray, len: DoubleArray): IntArray {
+        val m = raw.size
+        val out = IntArray(m)
+        for (k in 0 until m) {
+            var best = raw[k]
+            var a = 0.0; var j = k - 1
+            while (j >= 0 && a < OVERHANG_LEAD) { best = max(best, raw[j]); a += len[j]; j-- }
+            a = 0.0; j = k + 1
+            while (j < m && a < OVERHANG_LEAD) { best = max(best, raw[j]); a += len[j]; j++ }
+            out[k] = best
+        }
+        // Potongan pendek di antara dua bagian yang lebih lambat.
+        var changed = true
+        var guard = 0
+        while (changed && guard++ < 8) {
+            changed = false
+            var k = 0
+            while (k < m) {
+                var e = k
+                var l = 0.0
+                while (e < m && out[e] == out[k]) { l += len[e]; e++ }
+                if (k > 0 && e < m && l < OVERHANG_MIN_RUN && out[k] < out[k - 1] && out[k] < out[e]) {
+                    val to = min(out[k - 1], out[e])
+                    for (q in k until e) out[q] = to
+                    changed = true
+                }
+                k = e
+            }
+        }
+        return out
     }
 
     /** Buang titik tengah yang segaris (hasil densify) agar G-code tidak membengkak. */
@@ -1522,6 +1583,14 @@ class Slicer(
         /** Bentang jembatan terpanjang yang boleh tanpa support saat "Don't support bridges" (mm). */
         const val MAX_BRIDGE = 10.0
 
+        /** Panjang segmen saat menilai overhang sepanjang dinding (mm). */
+        private const val OVERHANG_STEP = 1.0
+        /** Nozzle sudah memakai kecepatan overhang sejauh ini sebelum/sesudah bagian yang menggantung (mm). */
+        private const val OVERHANG_LEAD = 1.5
+        /** Potongan dinding lebih cepat yang lebih pendek dari ini (mm) ikut kecepatan tetangganya. */
+        private const val OVERHANG_MIN_RUN = 4.0
+        /** Seam dinding luar tidak diletakkan di garis yang ≥ 25 % menggantung. */
+        private const val SEAM_AVOID_DEGREE = 2
         /** Toleransi penguat (mm): selisih numerik layer di dinding tegak tidak dihitung overhang. */
         private const val ENFORCE_TOLERANCE = 0.03
         /** Gaya Block: kolom diperlebar sejauh ini di luar overhang (mm). */

@@ -90,6 +90,8 @@ class LivePrintController(
         private set
     var ghost by mutableStateOf(true)
     var followLayer by mutableStateOf(false)
+    /** Jalur diwarnai menurut filamen (dari header G-code) alih-alih jenis jalur. */
+    var byTool by mutableStateOf(true)
     val viewer = ViewerController()
 
     private var loadJob: Job? = null

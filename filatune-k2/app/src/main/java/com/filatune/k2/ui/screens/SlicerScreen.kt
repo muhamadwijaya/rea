@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -123,6 +125,9 @@ import com.filatune.k2.ui.slicer.FilamentColorPicker
 import com.filatune.k2.ui.slicer.LayerView2D
 import com.filatune.k2.ui.components.PauseIcon
 import com.filatune.k2.ui.components.PlayIcon
+import com.filatune.k2.ui.live.FilamentLegend
+import com.filatune.k2.ui.live.toRgba
+import com.filatune.k2.ui.live.toolColorHex
 import com.filatune.k2.ui.live.LiveScene
 import com.filatune.k2.ui.live.PrintSimulation
 import com.filatune.k2.ui.slicer.PreviewMode
@@ -1153,22 +1158,24 @@ private fun SimulationView(vm: SlicerViewModel, done: SliceJob.Done, box: Modifi
         }
         sim.tick()
     }
+    val colors = remember(scene, vm.filamentColor) { scene.timeline.toolColorHex(vm.filamentColor) }
+    val rgba = remember(colors) { colors?.toRgba() }
     val frame = {
         sim.version
         ViewerFrame(
             camera = viewer.camera,
             interacting = viewer.interacting,
-            live = LiveView(scene.geometry, scene.playhead, ghost = vm.simGhost, animate = sim.playing),
+            live = LiveView(scene.geometry, scene.playhead, ghost = vm.simGhost, animate = sim.playing, toolColors = rgba?.takeIf { vm.colorByTool }),
         )
     }
     val description = "Print preview 3D ${r.fileName}: printhead bergerak di sepanjang jalur, bisa diputar 360 derajat"
     if (viewer.fullscreen) {
         ViewerPlaceholder(box) { viewer.fullscreen = false }
-        FullscreenViewer(viewer, "Print preview · ${r.fileName}", frame, description) { SimulationControls(vm, r, scene, compact = true) }
+        FullscreenViewer(viewer, "Print preview · ${r.fileName}", frame, description) { SimulationControls(vm, r, scene, colors, compact = true) }
     } else {
         Viewer3D(viewer, frame, box, description, onFullscreen = { viewer.fullscreen = true })
     }
-    SimulationControls(vm, r, scene, compact = compact)
+    SimulationControls(vm, r, scene, colors, compact = compact)
     if (!compact) MergeNote(scene.timeline)
 }
 
@@ -1185,7 +1192,7 @@ fun MergeNote(tl: com.filatune.k2.backend.live.GcodeTimeline) {
 }
 
 @Composable
-private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveScene, compact: Boolean) {
+private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveScene, colors: List<String>?, compact: Boolean) {
     val sim = vm.sim
     val tl = scene.timeline
     val duration = tl.duration
@@ -1230,19 +1237,32 @@ private fun SimulationControls(vm: SlicerViewModel, r: SliceResult, scene: LiveS
         "${clock(sim.time)} / ${clock(duration)} · Layer ${layer.coerceAtLeast(1)} / ${tl.layerCount} · $feature",
         color = TextHigh,
         fontSize = 13.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
+    if (compact) {
+        // Landscape: satu baris (warna filamen + sisa samar) agar tampilan 3D tetap besar.
+        val ghostChip: @Composable RowScope.() -> Unit = {
+            FilterChip(selected = vm.simGhost, onClick = { vm.simGhost = !vm.simGhost }, label = { Text("Sisa samar", fontSize = 11.sp) }, colors = chipColors(SharxGreen))
+        }
+        if (colors != null) {
+            FilamentLegend(tl, colors, tl.toolOf(move), vm.colorByTool, { vm.colorByTool = it }, extra = ghostChip)
+        } else {
+            Row(content = ghostChip)
+        }
+        return
+    }
+    if (colors != null) FilamentLegend(tl, colors, tl.toolOf(move), vm.colorByTool, { vm.colorByTool = it })
     Text(
         "Kecepatan preview ${sim.speed}× · preview selesai dalam ±${clock((duration - sim.time).coerceAtLeast(0.0) / sim.speed)}",
         color = SharxGreen,
         fontSize = 12.sp,
     )
-    if (!compact) {
-        Text(
-            "Waktu dari perencana gerak (akselerasi & tikungan): ${clock(duration)}. Perkiraan slicer: ${clock(r.stats.printSeconds)}.",
-            color = TextLow,
-            fontSize = 11.sp,
-        )
-    }
+    Text(
+        "Waktu dari perencana gerak (akselerasi & tikungan): ${clock(duration)}. Perkiraan slicer: ${clock(r.stats.printSeconds)}.",
+        color = TextLow,
+        fontSize = 11.sp,
+    )
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Sisa model samar", color = TextHigh, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Switch(
