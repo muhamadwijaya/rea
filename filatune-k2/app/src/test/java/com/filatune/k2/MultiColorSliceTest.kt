@@ -108,7 +108,7 @@ class MultiColorSliceTest {
         val b = SampleModels.box(20f, 0f, 0f, 35f, 15f, 3f)
         val mesh = colored("lap", a + b, ByteArray(24) { if (it < 12) 0 else 1 })
         fun run(p: PurgeOptions) = Slicer(settings.copy(tools = two, purge = p)).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
-        val on = run(PurgeOptions())
+        val on = run(PurgeOptions(wipe = true))
         val g = on.gcode.readText()
         val target = settings.profile.nozzleTemp
         // Sesudah T: target suhu awal dipasang lagi tanpa menunggu, filamen langsung ditarik, lalu ke posisi saluran dan
@@ -124,9 +124,10 @@ class MultiColorSliceTest {
         val fromLayer2 = body.substringAfter(";LAYER_CHANGE")
         assertTrue(Regex("\nM104 S(\\d+)").findAll(fromLayer2).all { it.groupValues[1].toInt() == target })
         assertFalse(body.contains("\nM109"))
-        val off = run(PurgeOptions(wipe = false))
+        // Bawaan: tanpa lap sesudah ganti filamen (paling cepat); lap hanya sekali di awal cetak.
+        val off = run(PurgeOptions())
         val og = off.gcode.readText()
-        assertFalse(og.contains("BOX_NOZZLE_CLEAN"))
+        assertFalse(og.substringAfter(";LAYER_CHANGE").contains("BOX_NOZZLE_CLEAN"))
         // Tanpa lap pun filamen langsung ditarik sesudah tiap ganti filamen.
         assertEquals(off.stats.toolChanges, Regex("\nT\\d\nM104 S\\d+[^\n]*\nM83\nG1 E-").findAll(og.substringAfter(";LAYER_CHANGE")).count())
         assertTrue(on.stats.printSeconds > off.stats.printSeconds)

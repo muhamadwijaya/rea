@@ -567,9 +567,9 @@ internal class GcodeWriter(
             // lalu dilap, sehingga lelehan yang keluar selama menunggu tidak jatuh di plat atau terbawa ke model.
             append("M83\n")
             if (startRetract > 0) append("G1 E-").append(num(startRetract, 3)).append(" F").append(v.retractSpeed * 60).append(" ; tarik sebelum menunggu suhu\n")
-            if (wipe) append("BOX_GO_TO_EXTRUDE_POS\n")
+            append("BOX_GO_TO_EXTRUDE_POS\n")
             append("M109 S").append(p.nozzleTempFirstLayer).append('\n')
-            if (wipe) append("BOX_NOZZLE_CLEAN\n")
+            append("BOX_NOZZLE_CLEAN\n")
             append("M204 S2000\n")
             append("G1 Z3 F600\n")
             append("G90\nM83\n")

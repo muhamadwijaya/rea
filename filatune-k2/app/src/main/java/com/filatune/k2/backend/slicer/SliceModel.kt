@@ -447,7 +447,8 @@ data class PurgeOptions(
     val intoInfill: Boolean = true,
     /** false = tanpa prime tower (sisa warna hanya dibuang makro ganti filamen printer). */
     val tower: Boolean = true,
-    val wipe: Boolean = true,
+    /** Lap nozzle di sikat silikon sesudah tiap ganti filamen (± [GcodeWriter.WIPE_SECONDS] s); bawaan mati = langsung lanjut. */
+    val wipe: Boolean = false,
 ) {
     /** Volume pembersihan (mm³) saat ganti dari warna [from] ke [to] ("#RRGGBB"). */
     fun volume(from: String?, to: String?): Double {

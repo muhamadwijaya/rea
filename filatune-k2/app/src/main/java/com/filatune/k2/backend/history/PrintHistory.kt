@@ -342,7 +342,7 @@ class PrintHistory(private val root: File) {
                 if (p.purge != PurgeOptions()) put(
                     "purge",
                     JSONObject().put("start", p.purge.start.name).put("level", p.purge.level.name)
-                        .put("intoInfill", p.purge.intoInfill).put("tower", p.purge.tower).put("wipe", p.purge.wipe),
+                        .put("intoInfill", p.purge.intoInfill).put("tower", p.purge.tower).put("wipeAfterChange", p.purge.wipe),
                 )
             }
             .apply {
@@ -489,7 +489,8 @@ class PrintHistory(private val root: File) {
                         level = pg.enum("level", PurgeLevel.AUTO),
                         intoInfill = pg.optBoolean("intoInfill", true),
                         tower = pg.optBoolean("tower", true),
-                        wipe = pg.optBoolean("wipe", true),
+                        // Kunci baru sejak lap nozzle bawaan mati (2.8.1): nilai "wipe" lama (bawaan nyala) diabaikan.
+                        wipe = pg.optBoolean("wipeAfterChange", false),
                     )
                 } ?: PurgeOptions(),
                 supportMarks = j.optJSONArray("supportMarks")?.let { a ->

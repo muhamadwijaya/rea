@@ -80,7 +80,10 @@ fun PurgeSection(vm: SlicerViewModel) {
             else "Mati: printer membuang seluruh sisa filamen lama di saluran belakang di setiap ganti warna.",
         )
         SwitchRow("Lap nozzle setelah ganti warna", p.wipe) { vm.purge = p.copy(wipe = it) }
-        Note("Nozzle digosok di sikat silikon belakang printer (makro lap bawaan K2) sebelum kembali ke model, agar tetesan filamen lama tidak terbawa ke permukaan model. Tambah ± ${GcodeWriter.WIPE_SECONDS.toInt()} detik per ganti.")
+        Note(
+            if (p.wipe) "Nozzle digosok di sikat silikon belakang printer (makro lap bawaan K2) sebelum kembali ke model. Tambah ± ${GcodeWriter.WIPE_SECONDS.toInt()} detik per ganti."
+            else "Mati (bawaan, paling cepat): begitu printer selesai ganti filamen, filamen langsung ditarik dan cetak lanjut ke infill, jadi tetesan masuk ke dalam model.",
+        )
         SwitchRow("Prime tower", p.tower) { vm.purge = p.copy(tower = it) }
         if (!p.tower) Note("Tanpa prime tower: paling hemat. Sisa warna yang tidak muat di bagian dalam model dibuang makro printer di saluran belakang.")
     }

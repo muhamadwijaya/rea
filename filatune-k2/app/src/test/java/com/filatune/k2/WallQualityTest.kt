@@ -126,11 +126,15 @@ class WallQualityTest {
     fun filamentChangesNeverWaitOrOozeAndOldColourGoesIntoTheModel() {
         val mesh = SampleModels.twoColorCube()
         val plan = ToolPlan(listOf(0, 1), listOf(ToolSpec("1A", "#FFFFFF", "PLA"), ToolSpec("1B", "#E53935", "PLA")))
-        for (purge in listOf(PurgeOptions(), PurgeOptions(tower = false), PurgeOptions(wipe = false))) {
+        for (purge in listOf(PurgeOptions(), PurgeOptions(tower = false), PurgeOptions(wipe = true))) {
             val r = Slicer(SliceSettings(profile, tools = plan, purge = purge, appVersion = "test")).slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
             val g = r.gcode.readText()
             assertTrue(r.stats.toolChanges >= 1)
             assertNoOoze(g)
+            // Awal cetak: tarik, tunggu suhu di atas saluran, lalu lap (urutan START_PRINT), apa pun pilihan lap.
+            assertTrue(Regex("\nT\\d\nM83\nG1 E-[\\d.]+ F\\d+[^\n]*\nBOX_GO_TO_EXTRUDE_POS\nM109 S\\d+\nBOX_NOZZLE_CLEAN\n").containsMatchIn(g))
+            // Ganti filamen: lap hanya bila dipilih; bawaan langsung lanjut.
+            assertEquals(if (purge.wipe) r.stats.toolChanges else 0, Regex("BOX_NOZZLE_CLEAN").findAll(g.substringAfter(";LAYER_CHANGE")).count())
             // Sesudah ganti: yang pertama dicetak warna baru adalah bagian dalam model (infill, infill padat dalam,
             // dinding dalam) sebelum dinding luar; infill kubus 20 mm tidak cukup, jadi dinding dalam ikut dipakai.
             for (after in g.split(Regex("\nT\\d\n")).drop(2)) {
