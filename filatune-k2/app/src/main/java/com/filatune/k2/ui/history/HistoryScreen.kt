@@ -543,7 +543,7 @@ private fun ParamsPanel(p: SliceParams, layerHeight: Double, infill: String, e: 
         KeyValue("Ironing", p.surface.ironing?.let { "${it.label} · ${p.surface.ironingPattern.label}" } ?: "Profil")
         KeyValue("Wall loops", p.tune.walls?.toString() ?: "Profil")
         KeyValue("Top / bottom shell", "${p.tune.topLayers ?: "Profil"} / ${p.tune.bottomLayers ?: "Profil"}")
-        KeyValue("Print speed", "${p.tune.speedPercent}%")
+        KeyValue("Print speed", listOfNotNull(p.tune.speedPercent.takeIf { it != 100 }?.let { "$it%" }, p.tune.speed.summary.takeIf { !p.tune.speed.isDefault }).joinToString(" · ").ifEmpty { "Profil" })
         KeyValue("Support", if (p.support.type == SupportType.OFF) p.support.type.label else "${p.support.type.label} · ${p.support.style.label} · ${p.support.thresholdAngle}°")
         KeyValue("Brim", p.brim.label)
         val t = p.temps

@@ -1,8 +1,13 @@
 package com.filatune.k2.backend.slicer
 
+import com.filatune.k2.backend.engine.ProfileEngine
 import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileValues
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Jenis jalur; [comment] mengikuti nama ;TYPE: di G-code Creality Print/Orca agar pratinjau printer mengenalinya. */
 enum class Feature(val label: String, val comment: String) {
@@ -355,30 +360,24 @@ data class TuneOptions(
     val walls: Int? = null,
     val topLayers: Int? = null,
     val bottomLayers: Int? = null,
-    /** Pengali kecepatan cetak (dinding, isian, permukaan, support); layer pertama & travel tetap. */
+    /** Pengali kecepatan lama (riwayat sebelum 2.10): dinding, isian, permukaan, support; layer pertama & travel tetap. */
     val speedPercent: Int = 100,
+    /** Kecepatan (mm/s), aliran, akselerasi, dan waktu layer pilihan pengguna. */
+    val speed: SpeedTune = SpeedTune(),
 ) {
     val isDefault get() = this == TuneOptions()
 
     fun applyTo(v: ProfileValues): ProfileValues {
-        if (v.spiralVase) return v
         var r = v
-        layerHeight?.let { r = r.copy(layerHeight = round2(it.coerceIn(layerRange(v.nozzle)))) }
-        walls?.let { r = r.copy(walls = it.coerceIn(WALL_RANGE)) }
-        topLayers?.let { r = r.copy(topLayers = it.coerceIn(SHELL_RANGE), topShellMm = 0.0) }
-        bottomLayers?.let { r = r.copy(bottomLayers = it.coerceIn(SHELL_RANGE), bottomShellMm = 0.0) }
-        val k = speedPercent.coerceIn(SPEED_RANGE)
-        if (k != 100) {
-            fun f(x: Int) = (x * k / 100.0).toInt().coerceAtLeast(5)
-            val sp = r.speeds
-            r = r.copy(
-                speeds = sp.copy(
-                    outerWall = f(sp.outerWall), innerWall = f(sp.innerWall), topSurface = f(sp.topSurface),
-                    sparseInfill = f(sp.sparseInfill), solidInfill = f(sp.solidInfill), gapFill = f(sp.gapFill),
-                    support = f(sp.support), supportInterface = f(sp.supportInterface),
-                ),
-            )
+        if (!v.spiralVase) {
+            layerHeight?.let { r = r.copy(layerHeight = round2(it.coerceIn(layerRange(v.nozzle)))) }
+            walls?.let { r = r.copy(walls = it.coerceIn(WALL_RANGE)) }
+            topLayers?.let { r = r.copy(topLayers = it.coerceIn(SHELL_RANGE), topShellMm = 0.0) }
+            bottomLayers?.let { r = r.copy(bottomLayers = it.coerceIn(SHELL_RANGE), bottomShellMm = 0.0) }
         }
+        val k = speedPercent.coerceIn(SPEED_RANGE)
+        // Tinggi layer baru mengubah batas aliran, jadi kecepatan dihitung ulang dari target bila layer berubah.
+        if (k != 100 || !speed.isDefault || r.layerHeight != v.layerHeight) r = speed.applyTo(r, k)
         return r
     }
 
@@ -389,6 +388,157 @@ data class TuneOptions(
         /** Tinggi layer praktis: 25–75% diameter nozzle. */
         fun layerRange(nozzle: Double) = round2(nozzle * 0.25)..round2(nozzle * 0.75)
         private fun round2(x: Double) = Math.round(x * 100) / 100.0
+    }
+}
+
+/**
+ * Kecepatan pilihan pengguna dalam mm/s per jenis garis (null = profil), seperti tab Speed di Creality Print.
+ * Kecepatan yang benar-benar dicetak tetap dibatasi aliran maksimum hotend ([maxFlow] atau MVS filamen):
+ * nozzle tidak bisa melelehkan filamen lebih cepat dari itu, dan garis yang lebih cepat akan kurang isi.
+ */
+data class SpeedTune(
+    val outerWall: Int? = null,
+    val innerWall: Int? = null,
+    val sparseInfill: Int? = null,
+    /** Infill padat dan alas (layer bawah setelah layer pertama). */
+    val solidInfill: Int? = null,
+    val topSurface: Int? = null,
+    val support: Int? = null,
+    val supportInterface: Int? = null,
+    /** Dinding & garis lain di layer pertama. */
+    val firstLayer: Int? = null,
+    /** Isi alas di layer pertama. */
+    val firstLayerInfill: Int? = null,
+    val travel: Int? = null,
+    /** Aliran maksimum (MVS, mm³/s). */
+    val maxFlow: Double? = null,
+    /** Akselerasi cetak (mm/s²); dinding luar, isian, dan travel mengikuti perbandingan profil. */
+    val accel: Int? = null,
+    val firstLayerAccel: Int? = null,
+    /** Waktu layer minimum (detik); 0 = layer kecil tidak diperlambat. */
+    val minLayerTime: Int? = null,
+) {
+    val isDefault get() = this == SpeedTune()
+
+    /** Ringkasan pilihan pengguna untuk riwayat, mis. "dinding luar 300 · infill 600 mm/s · aliran 32 mm³/s". */
+    val summary: String
+        get() {
+            val mm = listOfNotNull(
+                outerWall?.let { "dinding luar $it" }, innerWall?.let { "dinding dalam $it" }, sparseInfill?.let { "infill $it" },
+                solidInfill?.let { "padat/alas $it" }, topSurface?.let { "atas $it" }, support?.let { "support $it" },
+                supportInterface?.let { "atap support $it" }, firstLayer?.let { "layer pertama $it" },
+                firstLayerInfill?.let { "infill layer pertama $it" }, travel?.let { "travel $it" },
+            )
+            return (listOfNotNull(mm.takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = " mm/s")) + listOfNotNull(
+                maxFlow?.let { "aliran ${java.lang.String.format(java.util.Locale.US, "%.1f", it)} mm³/s" },
+                accel?.let { "akselerasi $it" }, firstLayerAccel?.let { "akselerasi layer pertama $it" },
+                minLayerTime?.let { "layer min $it s" },
+            )).joinToString(" · ").ifEmpty { "Profil" }
+        }
+
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        outerWall?.let { put("outerWall", it) }
+        innerWall?.let { put("innerWall", it) }
+        sparseInfill?.let { put("sparseInfill", it) }
+        solidInfill?.let { put("solidInfill", it) }
+        topSurface?.let { put("topSurface", it) }
+        support?.let { put("support", it) }
+        supportInterface?.let { put("supportInterface", it) }
+        firstLayer?.let { put("firstLayer", it) }
+        firstLayerInfill?.let { put("firstLayerInfill", it) }
+        travel?.let { put("travel", it) }
+        maxFlow?.let { put("maxFlow", it) }
+        accel?.let { put("accel", it) }
+        firstLayerAccel?.let { put("firstLayerAccel", it) }
+        minLayerTime?.let { put("minLayerTime", it) }
+    }
+
+    /** [percent] = pengali lama untuk garis yang tidak diatur sendiri (layer pertama & travel tidak ikut). */
+    fun applyTo(v: ProfileValues, percent: Int = 100): ProfileValues {
+        val mvs = maxFlow?.coerceIn(FLOW_RANGE) ?: v.maxVolumetricSpeed
+        val material = ProfileEngine.materialSpeedCap(v.filament, v.nozzle)
+        val k = percent / 100.0
+        val t = v.speedTargets
+        val w = v.widths
+        val limited = mutableListOf<String>()
+        fun sp(name: String, own: Int?, target: Int, w: Double, h: Double, share: Double = 1.0, scaled: Boolean = true, wallCap: Int? = null): Int {
+            val result = if (own != null) {
+                val want = own.coerceIn(SPEED_RANGE)
+                ProfileEngine.capSpeed(want.toDouble(), mvs, share, w, h).also { if (it < want) limited += name }
+            } else {
+                val cap = listOfNotNull(material, wallCap).minOrNull()
+                val base = ProfileEngine.capSpeed(target.toDouble(), mvs, share, w, h, cap)
+                if (base < target) limited += name
+                if (scaled && percent != 100) ProfileEngine.capSpeed(base * k, mvs, share, w, h) else base
+            }
+            return result
+        }
+        val h = v.layerHeight
+        val h0 = v.firstLayerHeight
+        val q = ProfileEngine.QUALITY_SHARE
+        val solid = sp("infill padat", solidInfill, t.solidInfill, w.solidInfill, h)
+        val supportSpeed = sp("support", support, t.support, w.support, h)
+        val first = sp("layer pertama", firstLayer, t.firstLayer, w.firstLayer, h0, scaled = false)
+        val speeds = v.speeds.copy(
+            outerWall = sp("dinding luar", outerWall, t.outerWall, w.outerWall, h, q, wallCap = v.wallSpeedCap),
+            innerWall = sp("dinding dalam", innerWall, t.innerWall, w.innerWall, h, wallCap = v.wallSpeedCap),
+            topSurface = sp("permukaan atas", topSurface, t.topSurface, w.topSurface, h, q),
+            sparseInfill = sp("infill", sparseInfill, t.sparseInfill, w.sparseInfill, h),
+            solidInfill = solid,
+            gapFill = max(5, (solid * 0.8 / 5).toInt() * 5),
+            support = supportSpeed,
+            supportInterface = supportInterface?.let { sp("atap support", it, it, w.support, h) } ?: max(5, (supportSpeed * 0.6 / 5).toInt() * 5),
+            firstLayer = first,
+            firstLayerInfill = sp("infill layer pertama", firstLayerInfill, t.firstLayerInfill, w.firstLayer, h0, scaled = false),
+            skirt = min(v.speeds.skirt, first),
+            travel = travel?.coerceIn(SPEED_RANGE) ?: v.speeds.travel,
+        )
+        var accels = v.accels
+        accel?.let { a ->
+            val f = a.coerceIn(ACCEL_RANGE).toDouble() / max(1, v.accels.normal)
+            fun scale(x: Int) = ((x * f / 100).roundToInt() * 100).coerceIn(300, K2Pro.MAX_ACCEL)
+            accels = accels.copy(
+                normal = a.coerceIn(ACCEL_RANGE), outerWall = scale(v.accels.outerWall), innerWall = scale(v.accels.innerWall),
+                topSurface = scale(v.accels.topSurface), sparseInfill = scale(v.accels.sparseInfill), travel = scale(v.accels.travel),
+            )
+        }
+        firstLayerAccel?.let { a ->
+            val fa = a.coerceIn(FIRST_ACCEL_RANGE)
+            accels = accels.copy(firstLayer = fa, firstLayerTravel = max(v.accels.firstLayerTravel, fa))
+        }
+        return v.copy(
+            speeds = speeds,
+            accels = accels,
+            maxVolumetricSpeed = mvs,
+            minLayerTime = minLayerTime?.coerceIn(LAYER_TIME_RANGE) ?: v.minLayerTime,
+            infillFlow = Math.round(h * w.sparseInfill * speeds.sparseInfill * 10) / 10.0,
+            limitedFeatures = limited,
+        )
+    }
+
+    companion object {
+        /** Kecepatan garis yang bisa dipilih (mm/s); 600 = batas gerak K2 Pro. */
+        val SPEED_RANGE = 10..K2Pro.MAX_SPEED
+        /** Aliran maksimum yang bisa dipilih (mm³/s); 40 = batas hotend seri K2. */
+        val FLOW_RANGE = 2.0..K2Pro.HOTEND_MAX_FLOW
+        val ACCEL_RANGE = 1000..K2Pro.MAX_ACCEL
+        val FIRST_ACCEL_RANGE = 300..10_000
+        val LAYER_TIME_RANGE = 0..30
+
+        fun fromJson(j: org.json.JSONObject?): SpeedTune {
+            if (j == null) return SpeedTune()
+            fun i(k: String) = if (j.has(k)) j.optInt(k) else null
+            return SpeedTune(
+                outerWall = i("outerWall")?.coerceIn(SPEED_RANGE), innerWall = i("innerWall")?.coerceIn(SPEED_RANGE),
+                sparseInfill = i("sparseInfill")?.coerceIn(SPEED_RANGE), solidInfill = i("solidInfill")?.coerceIn(SPEED_RANGE),
+                topSurface = i("topSurface")?.coerceIn(SPEED_RANGE), support = i("support")?.coerceIn(SPEED_RANGE),
+                supportInterface = i("supportInterface")?.coerceIn(SPEED_RANGE), firstLayer = i("firstLayer")?.coerceIn(SPEED_RANGE),
+                firstLayerInfill = i("firstLayerInfill")?.coerceIn(SPEED_RANGE), travel = i("travel")?.coerceIn(SPEED_RANGE),
+                maxFlow = if (j.has("maxFlow")) j.optDouble("maxFlow").takeIf { it.isFinite() }?.coerceIn(FLOW_RANGE) else null,
+                accel = i("accel")?.coerceIn(ACCEL_RANGE), firstLayerAccel = i("firstLayerAccel")?.coerceIn(FIRST_ACCEL_RANGE),
+                minLayerTime = i("minLayerTime")?.coerceIn(LAYER_TIME_RANGE),
+            )
+        }
     }
 }
 

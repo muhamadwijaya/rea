@@ -23,6 +23,7 @@ import com.filatune.k2.backend.slicer.SurfaceOptions
 import com.filatune.k2.backend.slicer.IroningType
 import com.filatune.k2.backend.slicer.IroningPattern
 import com.filatune.k2.backend.slicer.TuneOptions
+import com.filatune.k2.backend.slicer.SpeedTune
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -215,7 +216,9 @@ class SlicerTest {
         val tuned = tune.applyTo(p)
         assertEquals(0.28, tuned.layerHeight, 1e-9)
         assertEquals(4, tuned.walls)
-        assertEquals((p.speeds.outerWall * 0.8).toInt(), tuned.speeds.outerWall)
+        // Layer lebih tebal → batas aliran lebih rendah; pengali 80% berlaku di atasnya. Layer pertama tetap.
+        assertTrue(tuned.speeds.outerWall < p.speeds.outerWall * 0.8)
+        assertTrue(tuned.speeds.outerWall * tuned.widths.outerWall * 0.28 <= tuned.maxVolumetricSpeed * 0.8 + 1e-9)
         assertEquals(p.speeds.firstLayer, tuned.speeds.firstLayer)
         val r = slice(SampleModels.cube(), SliceSettings(tuned, tune = tune))
         val g = r.gcode.readText()
@@ -225,6 +228,69 @@ class SlicerTest {
         assertTrue("layer lebih tebal → layer lebih sedikit", r.stats.layers < base.stats.layers)
         // Batas tinggi layer mengikuti nozzle (25–75%).
         assertEquals(0.3, TuneOptions(layerHeight = 0.5).applyTo(p).layerHeight, 1e-9)
+    }
+
+    /** Kecepatan F (mm/s) terbesar per (layer, jenis garis) dari gerakan ekstrusi G-code. */
+    private fun extrusionFeeds(g: String): Map<Pair<Int, String>, Double> {
+        val out = HashMap<Pair<Int, String>, Double>()
+        var layer = -1
+        var type = ""
+        var feed = 0.0
+        for (line in g.lineSequence()) {
+            when {
+                line.startsWith(";LAYER_CHANGE") -> layer++
+                line.startsWith(";TYPE:") -> type = line.substring(6)
+                line.startsWith("G1 ") || line.startsWith("G1\t") -> {
+                    val w = line.substringBefore(';').split(' ')
+                    w.firstOrNull { it.startsWith("F") }?.let { feed = it.substring(1).toDouble() / 60 }
+                    val e = w.firstOrNull { it.startsWith("E") }?.substring(1)?.toDoubleOrNull() ?: 0.0
+                    val moves = w.any { it.startsWith("X") || it.startsWith("Y") }
+                    if (layer >= 0 && e > 0 && moves) out.merge(layer to type, feed, ::maxOf)
+                }
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun speedOverridesInMmPerSecondReachGcode() {
+        val p = profile()
+        assertEquals(p, TuneOptions().applyTo(p))
+        // Tanpa menaikkan aliran: infill 600 mm/s tetap dibatasi MVS filamen 23 mm³/s → 255 mm/s, dan ditandai.
+        val capped = TuneOptions(speed = SpeedTune(sparseInfill = 600)).applyTo(p)
+        assertEquals(23.0, p.maxVolumetricSpeed, 1e-9)
+        assertEquals(255, capped.speeds.sparseInfill)
+        assertTrue(capped.limitedFeatures.toString(), "infill" in capped.limitedFeatures)
+
+        val speed = SpeedTune(
+            outerWall = 300, innerWall = 450, sparseInfill = 600, solidInfill = 400, firstLayer = 120, firstLayerInfill = 200,
+            maxFlow = 40.0, accel = 20000, firstLayerAccel = 2000, minLayerTime = 0,
+        )
+        val tune = TuneOptions(speed = speed)
+        val v = tune.applyTo(p)
+        assertEquals(300, v.speeds.outerWall) // aliran 40 × 0.8 / (0.42 × 0.2) = 380 mm/s
+        assertEquals(440, v.speeds.innerWall) // 40 / (0.45 × 0.2) = 444 mm/s
+        assertEquals(440, v.speeds.sparseInfill)
+        assertEquals(400, v.speeds.solidInfill)
+        assertEquals(120, v.speeds.firstLayer)
+        assertEquals(200, v.speeds.firstLayerInfill)
+        assertEquals(20000, v.accels.normal)
+        assertEquals(2000, v.accels.firstLayer)
+        assertEquals(0, v.minLayerTime)
+
+        val r = slice(SampleModels.cube(), SliceSettings(v, tune = tune))
+        val g = r.gcode.readText()
+        assertTrue(g.contains("; outer_wall_speed = 300") && g.contains("; sparse_infill_speed = 440"))
+        val feeds = extrusionFeeds(g)
+        fun maxAbove(type: String) = feeds.filterKeys { it.first >= v.slowLayers && it.second == type }.values.maxOrNull() ?: 0.0
+        assertEquals(300.0, maxAbove("Outer wall"), 0.5)
+        assertEquals(440.0, maxAbove("Inner wall"), 0.5)
+        assertEquals(440.0, maxAbove("Sparse infill"), 0.5)
+        assertEquals(120.0, feeds[0 to "Outer wall"] ?: 0.0, 0.5)
+        assertEquals(200.0, feeds[0 to "Bottom surface"] ?: 0.0, 0.5)
+        assertEquals(0, r.warnings.count { "diperlambat" in it })
+        val base = slice(SampleModels.cube(), SliceSettings(p))
+        assertTrue("lebih cepat: ${r.stats.printSeconds} vs ${base.stats.printSeconds}", r.stats.printSeconds < base.stats.printSeconds * 0.85)
     }
 
     /** Bola UV (permukaan lengkung, overhang di bawah) untuk menguji support, overhang, dan gyroid sekaligus. */

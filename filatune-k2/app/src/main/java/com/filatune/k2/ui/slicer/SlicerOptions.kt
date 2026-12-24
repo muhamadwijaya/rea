@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filatune.k2.backend.model.InfillPattern
+import com.filatune.k2.backend.model.K2Pro
+import com.filatune.k2.backend.slicer.SpeedTune
 import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.backend.slicer.BrimMode
@@ -89,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private fun f2(x: Double) = String.format(Locale.US, "%.2f", x)
+private fun f1(x: Double) = String.format(Locale.US, "%.1f", x)
 
 /** Teks sorotan untuk parameter yang terakhir diubah. */
 fun focusText(f: ParamFocus?, vm: SlicerViewModel, v: ProfileValues): String? = when (f) {
@@ -100,7 +103,7 @@ fun focusText(f: ParamFocus?, vm: SlicerViewModel, v: ProfileValues): String? = 
     ParamFocus.LAYER -> "Layer height ${f2(v.layerHeight)} mm"
     ParamFocus.WALLS -> "Wall loops ${v.walls}"
     ParamFocus.SHELLS -> "Atap ${v.topShellCount()} · alas ${v.bottomShellCount()} layer"
-    ParamFocus.SPEED -> "Kecepatan ${vm.tune.speedPercent}%"
+    ParamFocus.SPEED -> "Dinding luar ${v.speeds.outerWall} · infill ${v.speeds.sparseInfill} mm/s"
     ParamFocus.BRIM -> "Brim: ${vm.brim.label}"
 }
 
@@ -299,7 +302,7 @@ fun InfillSection(vm: SlicerViewModel, v: ProfileValues) {
         Text(pattern.summary, color = TextMid, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         Text("Dampak ke model 3D", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.INFILL || it == ParamFocus.DENSITY } ?: ParamFocus.INFILL, vm, v), vm.tune.speedPercent, Modifier.testTag("impact-infill"), height = 220.dp)
+        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.INFILL || it == ParamFocus.DENSITY } ?: ParamFocus.INFILL, vm, v), vm.impactSpeedPercent, Modifier.testTag("impact-infill"), height = 220.dp)
     }
 }
 
@@ -362,7 +365,7 @@ fun SurfaceSection(vm: SlicerViewModel, v: ProfileValues) {
         IroningDiagram(type, s.ironingPattern, s.ironingSpacing ?: v.ironing?.spacing ?: 0.1, Modifier.fillMaxWidth().height(150.dp).padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
         Text("Dampak ke model 3D", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.SURFACE || it == ParamFocus.IRONING } ?: ParamFocus.SURFACE, vm, v), vm.tune.speedPercent, Modifier.testTag("impact-surface"), height = 220.dp)
+        SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.SURFACE || it == ParamFocus.IRONING } ?: ParamFocus.SURFACE, vm, v), vm.impactSpeedPercent, Modifier.testTag("impact-surface"), height = 220.dp)
     }
 }
 
@@ -454,11 +457,12 @@ fun TuneSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) 
     Panel(accent = SharxGreen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Parameter kustom & dampaknya", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (!tune.isDefault) TextButton(onClick = { set(TuneOptions(), ParamFocus.LAYER) }) { Text("Reset") }
+            val geometry = TuneOptions(speedPercent = tune.speedPercent, speed = tune.speed)
+            if (tune != geometry) TextButton(onClick = { set(geometry, ParamFocus.LAYER) }) { Text("Reset") }
         }
         Text("Ubah nilai di atas profil filamen; kotak contoh di bawah di-slice ulang dengan nilai yang sama seperti slicer.", color = TextLow, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
-        SliceImpactView(vm.impactInput(tuned), focusText(vm.focus ?: ParamFocus.LAYER, vm, tuned), tune.speedPercent, Modifier.testTag("impact-tune"), height = 240.dp)
+        SliceImpactView(vm.impactInput(tuned), focusText(vm.focus ?: ParamFocus.LAYER, vm, tuned), vm.impactSpeedPercent, Modifier.testTag("impact-tune"), height = 240.dp)
         if (tuned.spiralVase) {
             Note("Mode vas memakai satu dinding spiral; layer, dinding, dan atap tidak bisa diubah di sini.")
             return@Panel
@@ -483,12 +487,90 @@ fun TuneSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) 
             set(tune.copy(bottomLayers = it), ParamFocus.SHELLS)
         }
         SettingVisual(Visual.Shells(tuned.topShellCount(), tuned.bottomShellCount()), "Animasi atap ${tuned.topShellCount()} dan alas ${tuned.bottomShellCount()} layer", height = 120.dp)
+    }
+}
+
+// ---------------------------------------------------------------- Kecepatan
+
+/**
+ * Kecepatan tiap jenis garis dalam mm/s (sampai 600 mm/s, batas gerak K2 Pro), aliran maksimum, akselerasi, dan
+ * waktu layer minimum. Tiap baris menampilkan kecepatan nyata yang dicetak setelah batas aliran.
+ */
+@Composable
+fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) {
+    val tune = vm.tune
+    val sp = tune.speed
+    fun set(s: SpeedTune) { vm.tune = vm.tune.copy(speed = s); vm.focus = ParamFocus.SPEED }
+    val mvs = tuned.maxVolumetricSpeed
+    Panel(accent = SharxGreen, modifier = Modifier.testTag("speed-section")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Kecepatan (mm/s)", color = SharxGreen, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (!sp.isDefault || tune.speedPercent != 100) {
+                TextButton(onClick = { vm.tune = vm.tune.copy(speed = SpeedTune(), speedPercent = 100); vm.focus = ParamFocus.SPEED }) { Text("Reset") }
+            }
+        }
+        Text(
+            "Atur sendiri kecepatan tiap garis sampai ${K2Pro.MAX_SPEED} mm/s. Kecepatan nyata tetap dibatasi aliran maksimum: " +
+                "hotend hanya bisa melelehkan filamen sebanyak itu per detik, jadi garis yang lebih cepat akan kurang isi.",
+            color = TextLow, fontSize = 11.sp, lineHeight = 15.sp,
+        )
+        if (tune.speedPercent != 100) Note("Pengali kecepatan lama ${tune.speedPercent}% dari riwayat masih berlaku untuk garis yang tidak diatur di sini.")
+        if (tuned.limitedFeatures.isNotEmpty()) {
+            Note("Dibatasi aliran ${f1(mvs)} mm³/s: ${tuned.limitedFeatures.joinToString()}. Naikkan Aliran maksimum (filamen high-speed/suhu lebih panas) atau tipiskan layer.")
+        }
 
         SliderRow(
-            "Print speed", tune.speedPercent.toDouble(), TuneOptions.SPEED_RANGE.first.toDouble()..TuneOptions.SPEED_RANGE.last.toDouble(), 5.0,
-            "${tune.speedPercent}%",
-            "Dinding luar ${tuned.speeds.outerWall} mm/s · isian ${tuned.speeds.sparseInfill} mm/s. Layer pertama & travel tetap. Dibatasi MVS filamen.",
-        ) { set(tune.copy(speedPercent = it.roundToInt()), ParamFocus.SPEED) }
-        SettingVisual(Visual.Speed(tuned.speeds.outerWall), "Animasi kecepatan ${tuned.speeds.outerWall} mm/s", height = 120.dp)
+            "Aliran maksimum (MVS)", mvs, SpeedTune.FLOW_RANGE, 0.5, "${f1(mvs)} mm³/s",
+            "Profil filamen ${f1(base.maxVolumetricSpeed)} mm³/s, batas hotend K2 ${f1(K2Pro.HOTEND_MAX_FLOW)} mm³/s. Di atas nilai filamen " +
+                "perlu filamen high-speed dan suhu lebih panas; kalau garis tipis/berlubang, turunkan lagi.",
+        ) { set(sp.copy(maxFlow = it)) }
+
+        val s = tuned.speeds
+        val b = base.speeds
+        SpeedRow("Dinding luar (Outer wall)", sp.outerWall, s.outerWall, b.outerWall) { set(sp.copy(outerWall = it)) }
+        SettingVisual(Visual.Speed(s.outerWall), "Animasi kecepatan dinding luar ${s.outerWall} mm/s", height = 110.dp)
+        SpeedRow("Dinding dalam (Inner wall)", sp.innerWall, s.innerWall, b.innerWall) { set(sp.copy(innerWall = it)) }
+        SpeedRow("Infill (Sparse infill)", sp.sparseInfill, s.sparseInfill, b.sparseInfill) { set(sp.copy(sparseInfill = it)) }
+        SpeedRow("Infill padat & alas (Solid infill)", sp.solidInfill, s.solidInfill, b.solidInfill) { set(sp.copy(solidInfill = it)) }
+        SpeedRow("Permukaan atas (Top surface)", sp.topSurface, s.topSurface, b.topSurface) { set(sp.copy(topSurface = it)) }
+        SpeedRow("Support", sp.support, s.support, b.support) { set(sp.copy(support = it)) }
+        SpeedRow("Atap & alas support (Support interface)", sp.supportInterface, s.supportInterface, b.supportInterface) { set(sp.copy(supportInterface = it)) }
+        SpeedRow("Layer pertama (Initial layer)", sp.firstLayer, s.firstLayer, b.firstLayer, "Layer pertama lebih cepat bisa kurang menempel di plat.") { set(sp.copy(firstLayer = it)) }
+        SpeedRow("Infill layer pertama (Initial layer infill)", sp.firstLayerInfill, s.firstLayerInfill, b.firstLayerInfill) { set(sp.copy(firstLayerInfill = it)) }
+        SpeedRow("Travel", sp.travel, s.travel, b.travel) { set(sp.copy(travel = it)) }
+
+        val a = tuned.accels
+        SliderRow(
+            "Akselerasi (Acceleration)", a.normal.toDouble(), SpeedTune.ACCEL_RANGE.first.toDouble()..SpeedTune.ACCEL_RANGE.last.toDouble(), 500.0,
+            "${a.normal} mm/s²",
+            "Profil ${base.accels.normal}. Dinding luar ${a.outerWall} · infill ${a.sparseInfill} · travel ${a.travel} mm/s². " +
+                "Garis pendek hanya mencapai kecepatan penuh bila akselerasinya tinggi.",
+        ) { set(sp.copy(accel = it.roundToInt())) }
+        SliderRow(
+            "Akselerasi layer pertama", a.firstLayer.toDouble(), SpeedTune.FIRST_ACCEL_RANGE.first.toDouble()..SpeedTune.FIRST_ACCEL_RANGE.last.toDouble(), 100.0,
+            "${a.firstLayer} mm/s²",
+            "Profil ${base.accels.firstLayer} mm/s². Rendah = layer pertama lebih menempel tetapi lebih lama.",
+        ) { set(sp.copy(firstLayerAccel = it.roundToInt())) }
+        SliderRow(
+            "Waktu layer minimum", tuned.minLayerTime.toDouble(), SpeedTune.LAYER_TIME_RANGE.first.toDouble()..SpeedTune.LAYER_TIME_RANGE.last.toDouble(), 1.0,
+            if (tuned.minLayerTime == 0) "Mati" else "${tuned.minLayerTime} s",
+            "Profil ${base.minLayerTime} s. Layer kecil yang selesai lebih cepat dari ini diperlambat agar sempat dingin. " +
+                "0 = tidak pernah diperlambat; model kecil bisa meleleh atau melengkung.",
+        ) { set(sp.copy(minLayerTime = it.roundToInt())) }
     }
+}
+
+/** Satu baris kecepatan: nilai pilihan (atau profil) dan kecepatan nyata setelah batas aliran. */
+@Composable
+private fun SpeedRow(label: String, own: Int?, actual: Int, profile: Int, extra: String? = null, onChange: (Int) -> Unit) {
+    val shown = own ?: actual
+    val note = buildString {
+        append(if (own == null) "Profil $profile mm/s" else "Profil $profile mm/s · pilihan $own mm/s")
+        if (own != null && actual < own) append(" → nyata $actual mm/s (batas aliran)")
+        extra?.let { append(". ").append(it) }
+    }
+    SliderRow(
+        label, shown.toDouble(), SpeedTune.SPEED_RANGE.first.toDouble()..SpeedTune.SPEED_RANGE.last.toDouble(), 5.0,
+        if (own != null && actual < own) "$actual / $own mm/s" else "$shown mm/s", note,
+    ) { onChange(it.roundToInt()) }
 }

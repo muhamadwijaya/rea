@@ -446,7 +446,7 @@ class Slicer(
         }
         body.delete()
         progress(SliceProgress(1f, SliceStage.PATHS, total, total))
-        if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.slowDownLayerTime} s)."
+        if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.minLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
         if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen${if (purge.wipe) " + lap nozzle" else ""} (± ${(stats.toolChanges * (GcodeWriter.TOOL_CHANGE_SECONDS + if (purge.wipe) GcodeWriter.WIPE_SECONDS else 0.0) / 60).roundToInt()} menit termasuk dalam estimasi waktu). Slicer tidak mengubah suhu nozzle; sesudah ganti, filamen langsung ditarik dan cetak lanjut tanpa menunggu${if (purge.intoInfill) ", dimulai dari infill/dinding dalam yang menyerap sisa warna lama" else ""}."
         colorRegions?.fallbackLayers?.takeIf { it > 0 }?.let { warnings += "$it layer memakai satu warna karena batas warnanya terlalu rumit untuk dipisah." }
@@ -1612,6 +1612,22 @@ class Slicer(
         add("top_shell_layers = ${v.topLayers}")
         add("bottom_shell_layers = ${v.bottomLayers}")
         if (settings.tune.speedPercent != 100) add("print_speed_factor = ${settings.tune.speedPercent}%")
+        if (!settings.tune.speed.isDefault) {
+            val sp = v.speeds
+            add("outer_wall_speed = ${sp.outerWall}")
+            add("inner_wall_speed = ${sp.innerWall}")
+            add("sparse_infill_speed = ${sp.sparseInfill}")
+            add("internal_solid_infill_speed = ${sp.solidInfill}")
+            add("top_surface_speed = ${sp.topSurface}")
+            add("support_speed = ${sp.support}")
+            add("support_interface_speed = ${sp.supportInterface}")
+            add("initial_layer_speed = ${sp.firstLayer}")
+            add("initial_layer_infill_speed = ${sp.firstLayerInfill}")
+            add("travel_speed = ${sp.travel}")
+            add("default_acceleration = ${v.accels.normal}")
+            add("initial_layer_acceleration = ${v.accels.firstLayer}")
+            add("slow_down_layer_time = ${v.minLayerTime}")
+        }
         if (raftCount > 0) add("raft_expansion = ${f2(so.raftExpansion)}")
         if (so.enabled && raftCount == 0 && so.footLayers > 0) {
             add("support_foot_layers = ${so.footLayers.coerceIn(SupportOptions.FOOT_RANGE)}")

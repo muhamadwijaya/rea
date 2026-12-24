@@ -507,6 +507,15 @@ class ScreenTourTest {
         waitImpact()
         shot("25-slicer-parameter-kustom")
         assertTrue("wall loops tidak berubah: ${tvm.tune}", tvm.tune.walls != null)
+        // Kecepatan mm/s per garis: infill 600 mm/s dibatasi aliran filamen, nilai nyata tampil di baris.
+        rule.runOnUiThread { tvm.tune = tvm.tune.copy(speed = com.filatune.k2.backend.slicer.SpeedTune(outerWall = 300, sparseInfill = 600)) }
+        rule.waitForIdle()
+        scrollTo("Kecepatan (mm/s)")
+        shot("25b-slicer-kecepatan")
+        scrollTo("Infill (Sparse infill)")
+        shot("25c-slicer-kecepatan-baris")
+        rule.runOnUiThread { tvm.tune = tvm.tune.copy(speed = com.filatune.k2.backend.slicer.SpeedTune()) }
+        rule.waitForIdle()
 
         scrollTo("Slice sekarang")
         // Aksi semantik: tombol bisa berada di bawah bilah navigasi pada layar uji; panel hasil bisa

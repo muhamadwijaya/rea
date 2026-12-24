@@ -215,9 +215,9 @@ internal class GcodeWriter(
 
     fun writeLayer(i: Int, layerTop: Double, h: Double, paths: List<ExtrusionPath>, safe: TravelGuard?) {
         val base = estimateLayer(i, h, paths)
-        val factor = if (base > 0 && base < v.slowDownLayerTime && i > 0 && plan?.speedAt == null) {
+        val factor = if (base > 0 && base < v.minLayerTime && i > 0 && plan?.speedAt == null) {
             slowedLayers++
-            max(base / v.slowDownLayerTime, 0.15)
+            max(base / v.minLayerTime, 0.15)
         } else 1.0
         val sb = StringBuilder(64 * 1024)
         sb.append(";LAYER_CHANGE\n;Z:").append(num(layerTop, 3)).append("\n;HEIGHT:").append(num(h, 3)).append('\n')

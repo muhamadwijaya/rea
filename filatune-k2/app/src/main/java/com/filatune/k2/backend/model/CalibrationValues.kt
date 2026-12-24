@@ -23,6 +23,7 @@ data class CalibrationValues(
         retractLength = retractLength ?: v.retractLength,
         maxVolumetricSpeed = maxVolumetricSpeed ?: v.maxVolumetricSpeed,
         speeds = maxWallSpeed?.let { cap -> v.speeds.copy(outerWall = min(v.speeds.outerWall, cap), innerWall = min(v.speeds.innerWall, cap)) } ?: v.speeds,
+        wallSpeedCap = maxWallSpeed ?: v.wallSpeedCap,
     )
 
     /** Ringkasan singkat, mis. "flow 0.970 · PA 0.036". */

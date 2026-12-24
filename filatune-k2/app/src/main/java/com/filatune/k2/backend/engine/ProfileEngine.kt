@@ -47,7 +47,21 @@ import kotlin.math.sqrt
  */
 object ProfileEngine {
 
-    private const val QUALITY_SHARE = 0.8
+    /** Bagian MVS untuk dinding luar & permukaan atas (kualitas permukaan). */
+    const val QUALITY_SHARE = 0.8
+
+    /**
+     * Kecepatan fitur (mm/s): [target] dibatasi aliran `mvs × share / (lebar × tinggi)`, batas material [cap], dan
+     * kecepatan maksimum K2 Pro, dibulatkan ke bawah per 5 mm/s. Satu aturan untuk profil dan kecepatan pilihan pengguna.
+     */
+    fun capSpeed(target: Double, mvs: Double, share: Double, width: Double, height: Double, cap: Int? = null): Int {
+        val byFlow = mvs * share / (width * height)
+        val ceiling = min(byFlow, (cap ?: K2Pro.MAX_SPEED).toDouble())
+        return max(5, floor5(min(target, min(ceiling, K2Pro.MAX_SPEED.toDouble()))))
+    }
+
+    /** Batas kecepatan material (mis. TPU) untuk nozzle [nozzle], null = tanpa batas. */
+    fun materialSpeedCap(f: Filament, nozzle: Double): Int? = f.traits.speedCap?.let { (it * nozzle / 0.4).roundToInt() }
 
     private data class SpeedTargets(
         val outer: Int, val inner: Int, val top: Int, val sparse: Int, val solid: Int,
@@ -192,13 +206,11 @@ object ProfileEngine {
 
         // Kecepatan
         val mvs = effectiveMvs(base.maxVolumetricSpeed, nozzle)
-        val cap = t.speedCap?.let { (it * nozzle / 0.4).roundToInt() }
+        val cap = materialSpeedCap(filament, nozzle)
         val s = speedTargets(option)
         fun speed(name: String, target: Int, width: Double, height: Double, share: Double = 1.0): Int {
-            val byFlow = mvs * share / (width * height)
-            val ceiling = min(byFlow, (cap ?: K2Pro.MAX_SPEED).toDouble())
-            val result = floor5(min(target.toDouble(), min(ceiling, K2Pro.MAX_SPEED.toDouble())))
-            if (result < target && ceiling < target) limited += name
+            val result = capSpeed(target.toDouble(), mvs, share, width, height, cap)
+            if (result < floor5(min(target, K2Pro.MAX_SPEED).toDouble())) limited += name
             return result
         }
         val bridgeArea = PI * nozzle * nozzle / 4
@@ -223,6 +235,11 @@ object ProfileEngine {
             firstLayerInfill = speed("infill layer pertama", s.firstInfill, widths.firstLayer, firstLayer),
             skirt = min(firstLayerSpeed, 40),
             travel = min(if (t.flexible) min(s.travel, 400) else s.travel, K2Pro.MAX_SPEED),
+        )
+        val targets = Speeds(
+            outerWall = s.outer, innerWall = s.inner, topSurface = s.top, sparseInfill = s.sparse, solidInfill = s.solid,
+            gapFill = max(5, floor5(s.solid * 0.8)), support = s.support, supportInterface = max(5, floor5(s.support * 0.6)),
+            bridge = s.bridge, firstLayer = s.first, firstLayerInfill = s.firstInfill, skirt = min(s.first, 40), travel = speeds.travel,
         )
         // Overhang makin lebar → makin lambat agar sempat dingin; tidak pernah lebih cepat dari dinding luar.
         val overhangSpeeds = OverhangSpeeds(min(outer, 60), min(outer, 40), min(outer, 25), min(outer, 10), min(outer, 10))
@@ -325,6 +342,7 @@ object ProfileEngine {
             ironing = ironing,
             spiralVase = vase,
             speeds = speeds,
+            speedTargets = targets,
             overhangSpeeds = overhangSpeeds,
             slowLayers = if (t.cooling == Cooling.LOW || t.flexible) 3 else 2,
             accels = accels,
@@ -337,6 +355,7 @@ object ProfileEngine {
             fanMax = fanMax,
             fanMinLayerTime = base.fanMinLayerTime,
             slowDownLayerTime = base.slowDownLayerTime,
+            minLayerTime = base.slowDownLayerTime,
             keepFanAlwaysOn = t.cooling == Cooling.HIGH,
             overhangThreshold = base.overhangThreshold,
             overhangFan = base.overhangFan,
@@ -392,7 +411,7 @@ object ProfileEngine {
                 else -> fill(v.widths.sparseInfill, v.infillPercent / 100.0, s.sparseInfill, a.sparseInfill)
             }
             if (i == layers - 1) v.ironing?.let { t += fill(it.spacing, 1.0, it.speed, a.topSurface) }
-            total += max(t, v.slowDownLayerTime.toDouble()) + 1.5
+            total += max(t, v.minLayerTime.toDouble()) + 1.5
         }
         return total / 60.0
     }

@@ -70,7 +70,10 @@ class PrintHistoryTest {
             ironingFlow = 18,
             ironingSpacing = 0.12,
         ),
-        tune = TuneOptions(layerHeight = 0.28, walls = 4, topLayers = 6, bottomLayers = 5, speedPercent = 80),
+        tune = TuneOptions(
+            layerHeight = 0.28, walls = 4, topLayers = 6, bottomLayers = 5, speedPercent = 80,
+            speed = com.filatune.k2.backend.slicer.SpeedTune(outerWall = 300, sparseInfill = 600, firstLayer = 120, maxFlow = 32.5, accel = 20000, firstLayerAccel = 2000, minLayerTime = 0),
+        ),
         scalePercent = 150.0,
         orientation = Orientation(90.0, 0.0, 45.0),
     )

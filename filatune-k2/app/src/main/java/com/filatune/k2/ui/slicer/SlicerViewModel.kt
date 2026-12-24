@@ -714,14 +714,14 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
     /** Profil filamen + penyesuaian pengguna ([tune]) + hasil kalibrasi; inilah nilai yang dipakai slicer. */
     val profile: ProfileResult
         get() = when (val p = baseProfile) {
-            is ProfileResult.Ready -> p.copy(values = calibration.applyTo(tune.applyTo(p.values)))
+            is ProfileResult.Ready -> p.copy(values = tune.applyTo(calibration.applyTo(p.values)))
             else -> p
         }
 
     /** Profil yang dipakai slicer untuk parameter [p] (dipakai untuk ringkasan riwayat hasil lama). */
     private fun profileFor(p: SliceParams): ProfileResult =
         when (val r = ProfileEngine.compute(FilamentCatalog.byId(p.filamentId) ?: FilamentCatalog.all.first(), p.nozzle, p.option, p.temps)) {
-            is ProfileResult.Ready -> r.copy(values = p.calibration.applyTo(p.tune.applyTo(r.values)))
+            is ProfileResult.Ready -> r.copy(values = p.tune.applyTo(p.calibration.applyTo(r.values)))
             else -> r
         }
 
@@ -813,6 +813,14 @@ class SlicerViewModel(app: Application) : AndroidViewModel(app) {
             gcodeName = done.result.fileName,
         )
     }
+
+    /** Kecepatan animasi dampak 3D relatif terhadap profil (%), dari dinding luar + infill yang benar-benar dipakai. */
+    val impactSpeedPercent: Int
+        get() {
+            val t = (profile as? ProfileResult.Ready)?.values?.speeds ?: return 100
+            val b = (baseProfile as? ProfileResult.Ready)?.values?.speeds ?: return 100
+            return ((t.outerWall + t.sparseInfill) * 100 / maxOf(1, b.outerWall + b.sparseInfill)).coerceIn(30, 300)
+        }
 
     /** Masukan animasi dampak 3D dari nilai yang akan dipakai slicer. */
     fun impactInput(v: ProfileValues): ImpactInput = ImpactInput(

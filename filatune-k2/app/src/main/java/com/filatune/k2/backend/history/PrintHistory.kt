@@ -5,6 +5,7 @@ import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.TempOverride
 import com.filatune.k2.backend.printer.FilamentColors
 import com.filatune.k2.backend.slicer.BrimMode
+import com.filatune.k2.backend.slicer.SpeedTune
 import com.filatune.k2.backend.slicer.InterfacePattern
 import com.filatune.k2.backend.slicer.IroningPattern
 import com.filatune.k2.backend.slicer.IroningType
@@ -326,6 +327,7 @@ class PrintHistory(private val root: File) {
                 p.tune.topLayers?.let { put("topLayers", it) }
                 p.tune.bottomLayers?.let { put("bottomLayers", it) }
                 put("speedPercent", p.tune.speedPercent)
+                if (!p.tune.speed.isDefault) put("speed", p.tune.speed.toJson())
             })
             .put("scalePercent", p.scalePercent)
             .put("orientation", JSONObject().put("x", p.orientation.x).put("y", p.orientation.y).put("z", p.orientation.z))
@@ -469,6 +471,7 @@ class PrintHistory(private val root: File) {
                     topLayers = tu.intOrNull("topLayers"),
                     bottomLayers = tu.intOrNull("bottomLayers"),
                     speedPercent = tu.optInt("speedPercent", 100),
+                    speed = SpeedTune.fromJson(tu.optJSONObject("speed")),
                 ),
                 scalePercent = j.optDouble("scalePercent", 100.0),
                 orientation = Orientation(o.optDouble("x", 0.0), o.optDouble("y", 0.0), o.optDouble("z", 0.0)),

@@ -142,6 +142,7 @@ import com.filatune.k2.ui.slicer.BrimSection
 import com.filatune.k2.ui.slicer.ColorMappingSection
 import com.filatune.k2.ui.slicer.InfillSection
 import com.filatune.k2.ui.slicer.SurfaceSection
+import com.filatune.k2.ui.slicer.SpeedSection
 import com.filatune.k2.ui.slicer.TuneSection
 import com.filatune.k2.ui.slicer.PlateSection
 import com.filatune.k2.ui.slicer.PaintSection
@@ -253,6 +254,10 @@ fun SlicerScreen(
             item(key = "opt-tune") {
                 val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
                 TuneSection(vm, base, tuned)
+            }
+            item(key = "opt-speed") {
+                val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
+                SpeedSection(vm, base, tuned)
             }
         }
         item { SliceControls(vm, profile) }
@@ -495,6 +500,10 @@ private fun SlicerWide(
                 item(key = "opt-tune") {
                     val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
                     TuneSection(vm, base, tuned)
+                }
+                item(key = "opt-speed") {
+                    val base = (vm.baseProfile as? ProfileResult.Ready)?.values ?: tuned
+                    SpeedSection(vm, base, tuned)
                 }
             }
             if (done != null) {

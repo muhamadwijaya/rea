@@ -250,7 +250,10 @@ data class ProfileValues(
     val infillCombination: Boolean,
     val ironing: Ironing?,
     val spiralVase: Boolean,
+    /** Kecepatan yang dikirim ke printer: target dibatasi aliran (MVS), batas material, dan kalibrasi. */
     val speeds: Speeds,
+    /** Target kecepatan opsi hasil sebelum dibatasi aliran; dasar saat pengguna menaikkan aliran maksimum. */
+    val speedTargets: Speeds,
     val overhangSpeeds: OverhangSpeeds,
     val slowLayers: Int,
     val accels: Accels,
@@ -263,6 +266,8 @@ data class ProfileValues(
     val fanMax: Int,
     val fanMinLayerTime: Int,
     val slowDownLayerTime: Int,
+    /** Layer yang lebih cepat dari ini (detik) diperlambat agar sempat dingin; 0 = tidak pernah. */
+    val minLayerTime: Int,
     val keepFanAlwaysOn: Boolean,
     val overhangThreshold: Int,
     val overhangFan: Int,
@@ -283,6 +288,8 @@ data class ProfileValues(
     val limitedFeatures: List<String>,
     /** Suhu preset (sebelum diubah pengguna). */
     val presetTemps: TempSet,
+    /** Batas kecepatan dinding dari kalibrasi VFA (mm/s), null = tanpa batas. */
+    val wallSpeedCap: Int? = null,
 ) {
     val temps get() = TempSet(nozzleTemp, nozzleTempFirstLayer, bedTemp, bedTempFirstLayer, chamberTemp)
     val customTemps get() = temps != presetTemps
