@@ -48,6 +48,7 @@ import com.filatune.k2.backend.printer.FilamentColors
 import com.filatune.k2.backend.slicer.Orientation
 import com.filatune.k2.backend.slicer.SplitJoint
 import com.filatune.k2.backend.slicer.SplitOptions
+import com.filatune.k2.backend.slicer.SplitPart
 import com.filatune.k2.backend.slicer.SplitResult
 import com.filatune.k2.ui.theme.Amber
 import com.filatune.k2.ui.theme.Navy700
@@ -197,6 +198,11 @@ private fun PartsList(vm: SlicerViewModel, r: SplitResult, colors: List<Int>) {
                     color = TextLow,
                     fontSize = 11.sp,
                 )
+                Text(
+                    entryText(p, r.baseTool),
+                    color = if (p.entry?.moved?.let { it > 0.5 } == true) Amber else TextMid,
+                    fontSize = 11.sp,
+                )
                 val pose = vm.splitPose(i)
                 val now = if (pose == p.best) p.overhang else if (pose.isNone) p.overhangUpright else null
                 Text(
@@ -222,14 +228,27 @@ private fun PartsList(vm: SlicerViewModel, r: SplitResult, colors: List<Int>) {
     }
 }
 
+/** Cara merakit bagian: alas, atau arah memasukkannya ke rakitan. */
+private fun entryText(p: SplitPart, baseTool: Int): String {
+    val e = p.entry ?: return if (p.tool == baseTool) "Alas rakitan · dirakit pertama" else "Rakit bebas"
+    val others = if (e.otherDirs.isNotEmpty()) " (keping lain: ${e.otherDirs.joinToString { it.label }})" else ""
+    val from = if (e.base) "Alas rakitan · keping lainnya masuk dari ${e.dir.label}$others" else "Masuk dari ${e.dir.label}$others"
+    val fix = when {
+        e.moved < 0.5 -> "lurus tanpa terhalang"
+        e.visible < 1.0 -> "jalan masuk dibuat ${mm(e.moved / 1000, 2)} cm³ di bagian dalam (tampak luar tetap)"
+        else -> "jalan masuk dibuat; warna luar berubah ±${mm(e.visible, 0)} mm²"
+    }
+    return "$from · $fix"
+}
+
 @Composable
 private fun PairNotes(r: SplitResult, colors: List<Int>) {
     fun name(tool: Int) = FilamentColors.name("#%06X".format(colors.getOrElse(tool) { 0xD9DDE1 } and 0xFFFFFF))
     val lines = r.pairs.map { p ->
         val what = when {
-            p.pegs > 0 -> "${p.pegs} pasak tegak (rakit dari atas)"
+            p.pegs > 0 -> "${p.pegs} pasak tegak (rakit tegak)"
             p.keys > 0 -> "${p.keys} kunci samping wajik (rakit dari samping)"
-            else -> "bidang terlalu tipis/sempit untuk pasak, cukup dilem rata"
+            else -> "dilem pada bidang sambungan (terlalu tipis/sempit atau miring untuk pasak)"
         }
         "${name(p.a)} – ${name(p.b)}: $what"
     }

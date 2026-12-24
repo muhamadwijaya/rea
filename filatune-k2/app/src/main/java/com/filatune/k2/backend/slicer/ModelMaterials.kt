@@ -1,5 +1,9 @@
 package com.filatune.k2.backend.slicer
 
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
+
 /**
  * Warna/material mentah per segitiga selama membaca file model. Setiap kunci (nomor filamen proyek, warna, atau
  * nama material) mendapat indeks; indeks 0 = warna dasar (segitiga tanpa info warna). Setelah semua segitiga
@@ -183,6 +187,137 @@ internal object PaintCode {
         return best
     }
 
+    /** Daun cat: [bary] = 9 bobot per daun (3 titik × bobot barisentris titik sudut segitiga), [states] = filamen. */
+    class Leaves(val bary: DoubleArray, val states: IntArray) {
+        val count get() = states.size
+    }
+
+    /**
+     * Daun pembagian cat dalam koordinat barisentris segitiga [corners] (9 nilai, mm), mengikuti pembagian
+     * TriangleSelector: sisi yang dibagi selalu di tengah, anak dibaca dari anak terakhir. Anak yang seragam
+     * digabung lagi; bagian yang lebih kecil dari [minEdge] mm memakai warna terluasnya (lebih halus dari garis
+     * nozzle tidak terlihat). Null = satu warna saja, data rusak, atau daun terlalu banyak (pakai [majority]).
+     */
+    fun leaves(s: String, corners: FloatArray, minEdge: Double = MIN_LEAF_EDGE): Leaves? {
+        if (s.length < 2) return null
+        val p = Parser(s, corners, minEdge)
+        val root = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        val state = try {
+            p.node(root, 0)
+        } catch (e: IllegalStateException) {
+            return null
+        }
+        if (state >= 0 || p.states.size < 2 || p.states.size > MAX_LEAVES) return null
+        return Leaves(p.bary.toArray(), p.states.toArray())
+    }
+
+    private class Parser(private val s: String, private val c: FloatArray, private val minEdge: Double) {
+        private var pos = s.length - 1
+        private var nodes = 0
+        val bary = DoubleList()
+        val states = IntList()
+
+        private fun nibble(): Int {
+            check(pos >= 0)
+            val ch = s[pos--]
+            return when (ch) {
+                in '0'..'9' -> ch - '0'
+                in 'A'..'F' -> ch - 'A' + 10
+                in 'a'..'f' -> ch - 'a' + 10
+                else -> error("bukan heksadesimal")
+            }
+        }
+
+        /** Baca satu simpul beserta anak-anaknya; hasil = status bila seragam (sudah digabung), −1 bila campuran. */
+        fun node(w: DoubleArray, depth: Int): Int {
+            check(++nodes <= MAX_NODES && depth <= MAX_DEPTH)
+            val code = nibble()
+            val split = code and 0b11
+            if (split == 0) {
+                val state = (if (code and 0b1100 == 0b1100) nibble() + 3 else code shr 2).coerceAtMost(MAX_STATE)
+                add(w, state)
+                return state
+            }
+            val special = code shr 2
+            check(special <= 2 && (split != 3 || special == 0))
+            val v0 = corner(w, special); val v1 = corner(w, (special + 1) % 3); val v2 = corner(w, (special + 2) % 3)
+            val children: List<DoubleArray> = when (split) {
+                1 -> { val m12 = mid(v1, v2); listOf(tri(v0, v1, m12), tri(m12, v2, v0)) }
+                2 -> { val m01 = mid(v0, v1); val m02 = mid(v0, v2); listOf(tri(v0, m01, m02), tri(m01, v1, m02), tri(v1, v2, m02)) }
+                else -> {
+                    val m01 = mid(v0, v1); val m12 = mid(v1, v2); val m20 = mid(v2, v0)
+                    listOf(tri(v0, m01, m20), tri(m01, v1, m12), tri(m12, v2, m20), tri(m01, m12, m20))
+                }
+            }
+            val start = states.size
+            var same = -2
+            for (k in children.indices.reversed()) {
+                val st = node(children[k], depth + 1)
+                same = if (same == -2 || same == st) st else -1
+            }
+            val merged = if (same >= 0) same else if (longestEdge(w) < minEdge) majorityOf(start) else -1
+            if (merged >= 0) {
+                states.truncate(start)
+                bary.truncate(start * 9)
+                add(w, merged)
+            }
+            return merged
+        }
+
+        private fun add(w: DoubleArray, state: Int) {
+            for (x in w) bary.add(x)
+            states.add(state)
+        }
+
+        /** Status dengan luas terbesar di antara daun mulai indeks [from]. */
+        private fun majorityOf(from: Int): Int {
+            val area = DoubleArray(MAX_STATE + 1)
+            for (k in from until states.size) {
+                val o = k * 9
+                val det = bary[o] * (bary[o + 4] * bary[o + 8] - bary[o + 5] * bary[o + 7]) -
+                    bary[o + 1] * (bary[o + 3] * bary[o + 8] - bary[o + 5] * bary[o + 6]) +
+                    bary[o + 2] * (bary[o + 3] * bary[o + 7] - bary[o + 4] * bary[o + 6])
+                area[states[k]] += abs(det)
+            }
+            var best = 0
+            for (i in 1..MAX_STATE) if (area[i] > area[best]) best = i
+            return best
+        }
+
+        private fun longestEdge(w: DoubleArray): Double {
+            var best = 0.0
+            for (e in 0..2) {
+                val a = e * 3; val b = ((e + 1) % 3) * 3
+                var d2 = 0.0
+                for (axis in 0..2) {
+                    val pa = w[a] * c[axis] + w[a + 1] * c[3 + axis] + w[a + 2] * c[6 + axis]
+                    val pb = w[b] * c[axis] + w[b + 1] * c[3 + axis] + w[b + 2] * c[6 + axis]
+                    d2 += (pa - pb) * (pa - pb)
+                }
+                best = max(best, d2)
+            }
+            return sqrt(best)
+        }
+
+        private fun corner(w: DoubleArray, i: Int) = doubleArrayOf(w[i * 3], w[i * 3 + 1], w[i * 3 + 2])
+        private fun mid(a: DoubleArray, b: DoubleArray) = doubleArrayOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+        private fun tri(a: DoubleArray, b: DoubleArray, c: DoubleArray) = doubleArrayOf(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    }
+
+    /** Titik daun ke-[k] ke [out] (9 nilai) dari titik sudut segitiga [t]. */
+    fun place(l: Leaves, k: Int, t: FloatArray, out: FloatArray) {
+        val b = k * 9
+        for (v in 0..2) {
+            val w0 = l.bary[b + v * 3]; val w1 = l.bary[b + v * 3 + 1]; val w2 = l.bary[b + v * 3 + 2]
+            for (axis in 0..2) out[v * 3 + axis] = (w0 * t[axis] + w1 * t[3 + axis] + w2 * t[6 + axis]).toFloat()
+        }
+    }
+
     private const val MAX_STATE = 18
     private const val MAX_NODES = 1 shl 16
+    private const val MAX_DEPTH = 40
+    private const val MAX_LEAVES = 4096
+
+    /** Daun cat terkecil yang masih dipisah (mm); lebih kecil dari ini tidak terlihat oleh garis nozzle 0,4 mm. */
+    const val MIN_LEAF_EDGE = 0.3
 }

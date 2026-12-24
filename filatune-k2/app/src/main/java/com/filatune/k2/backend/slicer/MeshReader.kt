@@ -436,8 +436,19 @@ object MeshReader {
             return g.getOrNull(index?.toIntOrNull() ?: 0)
         }
 
-        /** Kunci warna segitiga sendiri, −1 = pakai warna bawaan salinan objek. */
-        fun triangle(attrs: Attributes, path: String, o: Obj3mf?, objectId: String, index: Int): Int {
+        /** Daun cat segitiga terakhir bila catnya campuran (batas warna di dalam segitiga), dengan kunci per daun. */
+        var leaves: PaintCode.Leaves? = null
+            private set
+        var leafKeys: IntArray = IntArray(0)
+            private set
+
+        /**
+         * Kunci warna segitiga sendiri, −1 = pakai warna bawaan salinan objek. Cat yang membagi segitiga ([corners] =
+         * titik sudutnya, [unit] = mm per satuan file) mengisi [leaves]: segitiga diganti daun-daunnya agar batas warna
+         * mengikuti sapuan kuas, bukan tepi segitiga.
+         */
+        fun triangle(attrs: Attributes, path: String, o: Obj3mf?, objectId: String, index: Int, corners: FloatArray? = null, unit: Double = 1.0): Int {
+            leaves = null
             var paint: String? = null
             var pid: String? = null
             var p1: String? = null
@@ -450,10 +461,19 @@ object MeshReader {
                     }
                 }
             }
-            if (paint != null) {
-                val state = PaintCode.majority(paint)
-                if (state > 0) return table.extruder(state)
+            val base = base(path, o, objectId, index, pid, p1)
+            if (paint == null) return base
+            if (corners != null) {
+                PaintCode.leaves(paint, corners, PaintCode.MIN_LEAF_EDGE / unit.coerceAtLeast(1e-6))?.let { l ->
+                    leaves = l
+                    leafKeys = IntArray(l.count) { k -> l.states[k].let { st -> if (st > 0) table.extruder(st) else base } }
+                }
             }
+            val state = PaintCode.majority(paint)
+            return if (state > 0) table.extruder(state) else base
+        }
+
+        private fun base(path: String, o: Obj3mf?, objectId: String, index: Int, pid: String?, p1: String?): Int {
             if (pid != null || p1 != null) group(path, pid ?: o?.pid, p1 ?: o?.pindex)?.let { return it }
             if (isRoot(path)) meta.volumes[objectId]?.firstOrNull { index in it[0]..it[1] }?.let { return table.extruder(it[2]) }
             return -1
@@ -495,6 +515,19 @@ object MeshReader {
                 var group: IntList? = null
                 var groupId: String? = null
                 val t = FloatArray(9)
+                val leaf = FloatArray(9)
+
+                fun keepTriangle(a: Int, b: Int, c: Int, mat: Int) {
+                    val list = tris ?: return
+                    list.add(a); list.add(b); list.add(c)
+                    if (mat >= 0 && mats == null) mats = IntList(max(1024, list.size / 3)).also { m -> repeat(list.size / 3 - 1) { m.add(-1) } }
+                    mats?.add(mat)
+                    if (++stored > budget) {
+                        drop()
+                        tris = null
+                        mats = null
+                    }
+                }
 
                 override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
                     when (qName.substringAfter(':')) {
@@ -531,17 +564,22 @@ object MeshReader {
                             val v = verts!!
                             val a = attrs.int("v1"); val b = attrs.int("v2"); val c = attrs.int("v3")
                             vertexAt(v, a, t, 0); vertexAt(v, b, t, 3); vertexAt(v, c, t, 6)
-                            val mat = colorer.triangle(attrs, path, o, curId, index++)
+                            val mat = colorer.triangle(attrs, path, o, curId, index++, t, unitByPath[path] ?: 1.0)
                             o.area += MeshStats.triangleArea(t)
-                            o.triangles++
-                            tris?.let { list ->
-                                list.add(a); list.add(b); list.add(c)
-                                if (mat >= 0 && mats == null) mats = IntList(max(1024, list.size / 3)).also { m -> repeat(list.size / 3 - 1) { m.add(-1) } }
-                                mats?.add(mat)
-                                if (++stored > budget) {
-                                    drop()
-                                    tris = null
-                                    mats = null
+                            val leaves = colorer.leaves
+                            if (leaves == null) {
+                                o.triangles++
+                                keepTriangle(a, b, c, mat)
+                            } else {
+                                // Cat membagi segitiga: simpan daun-daunnya sebagai segitiga sendiri (titik baru di akhir daftar).
+                                o.triangles += leaves.count
+                                val keys = colorer.leafKeys
+                                for (k in 0 until leaves.count) {
+                                    if (tris == null) break
+                                    PaintCode.place(leaves, k, t, leaf)
+                                    val first = v.size / 3
+                                    for (x in leaf) v.add(x)
+                                    keepTriangle(first, first + 1, first + 2, keys[k])
                                 }
                             }
                         }
@@ -643,10 +681,14 @@ object MeshReader {
                 var obj: Obj3mf? = null
                 var objId = ""
                 var index = 0
+                var unit = 1.0
                 val t = FloatArray(9)
+                val corners = FloatArray(9)
+                val leaf = FloatArray(9)
 
                 override fun startElement(uri: String?, localName: String?, qName: String, attrs: Attributes) {
                     when (qName.substringAfter(':')) {
+                        "model" -> unit = unitToMm(attrs.getValue("unit"))
                         "object" -> {
                             objId = attrs.getValue("id") ?: ""
                             list = instances[key(path, objId)]
@@ -658,10 +700,20 @@ object MeshReader {
                         "triangle" -> {
                             val v = verts ?: return
                             val a = attrs.int("v1"); val b = attrs.int("v2"); val c = attrs.int("v3")
-                            val own = colorer.triangle(attrs, path, obj, objId, index++)
+                            vertexAt(v, a, corners, 0); vertexAt(v, b, corners, 3); vertexAt(v, c, corners, 6)
+                            val own = colorer.triangle(attrs, path, obj, objId, index++, corners, unit)
+                            val leaves = colorer.leaves
+                            val keys = colorer.leafKeys
                             for (inst in list!!) {
                                 transformVertex(v, a, inst.m, t, 0); transformVertex(v, b, inst.m, t, 3); transformVertex(v, c, inst.m, t, 6)
-                                sink.add(t, if (own >= 0) own else inst.material)
+                                if (leaves == null) {
+                                    sink.add(t, if (own >= 0) own else inst.material)
+                                } else {
+                                    for (k in 0 until leaves.count) {
+                                        PaintCode.place(leaves, k, t, leaf)
+                                        sink.add(leaf, if (keys[k] >= 0) keys[k] else inst.material)
+                                    }
+                                }
                             }
                         }
                     }

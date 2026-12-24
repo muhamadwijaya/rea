@@ -14,7 +14,9 @@ import org.locationtech.jts.geom.LineString
 import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.operation.buffer.BufferOp
 import org.locationtech.jts.operation.buffer.BufferParameters
+import org.locationtech.jts.operation.distance.IndexedFacetDistance
 import org.locationtech.jts.operation.union.UnaryUnionOp
+import org.locationtech.jts.triangulate.VoronoiDiagramBuilder
 
 /** Satu alat (filamen) cetak multi-warna: [slot] = slot CFS "1A".."4D", [color] = "#RRGGBB". */
 data class ToolSpec(val slot: String, val color: String, val type: String)
@@ -97,6 +99,11 @@ internal class ColorRegions(
     private val band: Double,
     /** Lebar garis: area alat yang lebih sempit dari ini tidak bisa diberi dinding sendiri. */
     private val minWidth: Double,
+    /**
+     * true (pisah per warna): bagian dalam mengikuti warna tepi terdekat sampai sumbu tengah penampang, bukan pita
+     * setebal [band]; bagian jadi tebal dengan bidang sambungan halus, tanpa kulit tipis dan anak tangga mendadak.
+     */
+    private val nearest: Boolean = false,
 ) {
     private val colors = requireNotNull(mesh.colors) { "Mesh tanpa warna" }
     private val tris = mesh.tris
@@ -214,7 +221,7 @@ internal class ColorRegions(
         val chains = cut.chains
         if (chains != null) {
             // 2. Tepi area yang dilukis (detail kecil lebih dulu).
-            chains.mapIndexedNotNull { tool, c -> c?.takeIf { it.open.isNotEmpty() }?.let { tool to it } }
+            if (!nearest) chains.mapIndexedNotNull { tool, c -> c?.takeIf { it.open.isNotEmpty() }?.let { tool to it } }
                 .sortedBy { it.second.length }
                 .forEach { (tool, c) ->
                     val lines = geo.gf.createMultiLineString(c.open.map { geo.line(it) }.toTypedArray<LineString>())
@@ -228,9 +235,10 @@ internal class ColorRegions(
                 .sortedBy { it.second.area }
                 .forEach { (tool, g) -> claim(tool, g) }
         }
-        // 4. Sisa: warna yang paling banyak membentuk tepi pulau.
+        // 4. Sisa: warna tepi terdekat (pisah per warna) atau warna yang paling banyak membentuk tepi pulau.
         val rest = geo.diff(slice, claimed)
-        for (c in geo.polygons(rest)) {
+        val byNearest = nearest && chains != null && !rest.isEmpty && nearestFill(rest, slice, chains, parts)
+        if (!byNearest) for (c in geo.polygons(rest)) {
             val k = islandOf(islands, c)
             parts[if (k >= 0) dominant[k] else fallback] += c
         }
@@ -252,6 +260,101 @@ internal class ColorRegions(
             out[tool] = geo.clean(g, minArea = 0.02)
         }
         return out
+    }
+
+    /**
+     * Bagi [rest] menurut warna tepi model terdekat: diagram Voronoi titik-titik tepi berwarna (rapat [SITE_STEP]).
+     * Batas dua warna tumbuh dari titik pertemuan warnanya di permukaan, tegak lurus ke dalam, sampai sumbu tengah
+     * penampang. Titik terdekat di tepi selalu "terlihat" dari dalam penampang, jadi jarak lurus sudah benar walau
+     * penampangnya cekung. False bila tidak bisa dihitung (pemanggil memakai warna utama pulau).
+     */
+    private fun nearestFill(rest: Geometry, slice: Geometry, chains: Array<ToolChains?>, parts: Array<ArrayList<Geometry>>): Boolean = try {
+        val outline = IndexedFacetDistance(slice.boundary)
+        val toolAt = HashMap<Coordinate, Int>()
+        val sites = ArrayList<Coordinate>()
+        // Jangkauan ke dalam tiap warna: busur warna di tepi hanya menjangkau sedalam ~lebar busurnya, jadi fitur kecil
+        // (mata, kancing) tidak menjadi baji panjang sampai ke tengah model. Tepi tertutup satu warna tidak dibatasi.
+        val reach = Array(toolCount) { ArrayList<Geometry>() }
+        val unlimited = BooleanArray(toolCount)
+        fun site(x: Double, y: Double, tool: Int, run: ArrayList<Coordinate>): Boolean {
+            val c = Coordinate(x, y)
+            if (outline.distance(geo.gf.createPoint(c)) > ON_OUTLINE) return false
+            if (toolAt.putIfAbsent(c, tool) == null) sites += c
+            run += c
+            return true
+        }
+        fun polyline(xy: DoubleArray, closed: Boolean, tool: Int) {
+            val n = xy.size / 2
+            if (n < 2) return
+            val run = ArrayList<Coordinate>()
+            var all = true
+            fun flush() {
+                if (run.size >= 2) {
+                    val chord = run.first().distance(run.last())
+                    val depth = max(MIN_REACH, REACH * chord)
+                    reach[tool] += geo.gf.createLineString(run.toTypedArray()).buffer(depth, 4)
+                } else if (run.size == 1) {
+                    reach[tool] += geo.gf.createPoint(run[0]).buffer(MIN_REACH, 4)
+                }
+                run.clear()
+            }
+            for (k in 0 until if (closed) n else n - 1) {
+                val ax = xy[2 * k]; val ay = xy[2 * k + 1]
+                val b = (k + 1) % n
+                val bx = xy[2 * b]; val by = xy[2 * b + 1]
+                val steps = max(1, ceil(hypot(bx - ax, by - ay) / SITE_STEP).toInt())
+                for (q in 0 until steps) {
+                    if (!site(ax + (bx - ax) * q / steps, ay + (by - ay) * q / steps, tool, run)) { all = false; flush() }
+                }
+            }
+            if (!closed && !site(xy[2 * n - 2], xy[2 * n - 1], tool, run)) all = false
+            if (closed && all) { unlimited[tool] = true; run.clear() } else flush()
+        }
+        for ((tool, c) in chains.withIndex()) {
+            if (c == null) continue
+            for (o in c.open) polyline(o, false, tool)
+            for (r in c.closed) polyline(r.xy, true, tool)
+        }
+        val used = toolAt.values.toSortedSet()
+        when {
+            used.isEmpty() -> false
+            used.size == 1 -> { parts[used.first()] += rest; true }
+            else -> {
+                val vb = VoronoiDiagramBuilder()
+                vb.setSites(sites)
+                vb.setTolerance(1e-7)
+                vb.setClipEnvelope(Envelope(slice.envelopeInternal).apply { expandBy(1.0) })
+                val diagram = vb.getDiagram(geo.gf)
+                val cells = Array(toolCount) { ArrayList<Geometry>() }
+                for (g in 0 until diagram.numGeometries) {
+                    val cell = diagram.getGeometryN(g)
+                    val tool = (cell.userData as? Coordinate)?.let { toolAt[it] } ?: continue
+                    cells[tool] += cell
+                }
+                // Warna dengan sel terbanyak mengambil sisanya (satu gabungan lebih sedikit, tanpa celah antar sel).
+                val biggest = used.maxBy { cells[it].size }
+                var taken: Geometry = geo.empty
+                // Sel Voronoi titik tepi meruncing ke dalam (sumbu tengah): baji setipis < 2×THIN dibuang dari isi,
+                // kecuali yang menempel di permukaan (warna yang tampak tetap persis).
+                val skin by lazy { slice.boundary.buffer(THIN, 4) }
+                for (tool in used) {
+                    if (tool == biggest || cells[tool].isEmpty()) continue
+                    var g = geo.diff(geo.inter(unionAll(cells[tool]), rest), taken)
+                    if (!unlimited[tool] && reach[tool].isNotEmpty()) g = geo.inter(g, unionAll(reach[tool]))
+                    if (g.isEmpty) continue
+                    val opened = g.buffer(-THIN, 4).buffer(THIN, 4)
+                    g = geo.inter(g, geo.union(opened, geo.inter(g, skin)))
+                    if (g.isEmpty) continue
+                    parts[tool] += g
+                    taken = geo.union(taken, g)
+                }
+                val left = geo.diff(rest, taken)
+                if (!left.isEmpty) parts[biggest] += left
+                true
+            }
+        }
+    } catch (e: RuntimeException) {
+        false
     }
 
     /** Alat dengan tepi terpanjang per pulau (rantai terbuka & tertutup). */
@@ -359,6 +462,15 @@ internal class ColorRegions(
         const val FLAT_NZ = 0.9f
         private const val MIN_AREA = 0.3
         private const val ISLAND_TOLERANCE = 0.5
+        /** Jarak titik tepi untuk diagram warna terdekat (mm). */
+        private const val SITE_STEP = 0.4
+        /** Titik rantai warna yang lebih jauh dari tepi penampang = permukaan dalam (objek bertumpuk), diabaikan. */
+        private const val ON_OUTLINE = 0.05
+        /** Separuh tebal isi warna tersempit (mm) saat bagian dalam mengikuti warna permukaan terdekat. */
+        private const val THIN = 0.8
+        /** Kedalaman isi warna dari busurnya di tepi: × panjang tali busur, paling sedikit [MIN_REACH] mm. */
+        private const val REACH = 0.75
+        private const val MIN_REACH = 2.0
         private val flatCap = BufferParameters().apply {
             endCapStyle = BufferParameters.CAP_FLAT
             joinStyle = BufferParameters.JOIN_ROUND

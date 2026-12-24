@@ -54,8 +54,8 @@ android {
         applicationId = "com.filatune.k2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "2.8.1"
+        versionCode = 33
+        versionName = "2.9.0"
         for (key in listOf("FIREBASE_APP_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "FIREBASE_SENDER_ID", "GOOGLE_WEB_CLIENT_ID")) {
             buildConfigField("String", key, "\"${firebaseConfig[key].orEmpty()}\"")
         }

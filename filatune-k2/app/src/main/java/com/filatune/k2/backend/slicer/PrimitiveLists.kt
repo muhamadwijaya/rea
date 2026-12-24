@@ -30,6 +30,7 @@ internal class IntList(capacity: Int = 1024) {
         data[i] = v
     }
 
+    fun truncate(n: Int) { size = minOf(size, n) }
     fun toArray(): IntArray = data.copyOf(size)
 }
 

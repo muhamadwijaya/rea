@@ -77,6 +77,8 @@ class SplitPart(
     /** Luas overhang (mm², perlu support) pada [best] dan pada posisi aslinya. */
     val overhang: Double = 0.0,
     val overhangUpright: Double = 0.0,
+    /** Jalan masuk ke rakitan; null = alas (dirakit pertama). */
+    val entry: SplitEntry? = null,
 )
 
 /** Satu sambungan: [peg] = bagian yang membawa pasak, [socket] = bagian yang berlubang. */
@@ -93,6 +95,8 @@ class SplitResult(
     val layerHeight: Double,
     /** Layer yang warnanya disederhanakan karena geometri warna terlalu rumit. */
     val fallbackLayers: Int,
+    /** Alat bagian alas (dirakit pertama); −1 = tidak diketahui. */
+    val baseTool: Int = -1,
 )
 
 /**
@@ -132,7 +136,7 @@ object ColorSplit {
         val toolCount = plan.count
         val cr = ColorRegions(
             mesh, plan, geo, tops, bottoms,
-            topShell = opt.shell, bottomShell = opt.shell, band = opt.shell, minWidth = lineWidth,
+            topShell = opt.shell, bottomShell = opt.shell, band = opt.shell, minWidth = lineWidth, nearest = true,
         )
         val ms = MeshSlicer(mesh)
         val regions = Array(toolCount) { Array(n) { geo.empty } }
@@ -149,14 +153,19 @@ object ColorSplit {
             progress(0.35f * (i + 1) / n)
         }
 
-        val joiner = Joiner(geo, regions, tops, bottoms, opt, lineWidth, cancelled)
+        // Jalan masuk: tiap keping bisa dimasukkan lurus ke rakitan bagian yang lebih besar.
+        val assembly = SplitEntries(geo, regions, tops, bottoms, b, cancelled)
+        if (!assembly.run { p -> progress(0.35f + 0.1f * p) }) return null
+        val joiner = Joiner(geo, regions, tops, bottoms, opt, lineWidth, assembly, cancelled)
         if (opt.joint == SplitJoint.PUZZLE) {
-            if (!joiner.run { p -> progress(0.35f + 0.25f * p) }) return null
+            if (!joiner.run { p -> progress(0.45f + 0.15f * p) }) return null
         } else {
             joiner.findContacts()
         }
         progress(0.6f)
-
+        val entries = assembly.entries()
+        // Celah di bidang sambungan (setengah per bagian): bagian hasil cetak tidak saling menabrak saat dirakit.
+        if (!applyGap(geo, regions, opt.clearance / 2, cancelled)) return null
         val parts = ArrayList<SplitPart>()
         val skin = if (opt.smooth) Skin(geo, ms, outlines, tops, bottoms) else null
         val used = (0 until toolCount).filter { t -> regions[t].any { !it.isEmpty } }
@@ -168,15 +177,38 @@ object ColorSplit {
             if (volume < 1.0) continue
             val stacked = FlexiExport.stack(geo, layers, bottoms, tops, cancelled, delaunay = skin != null) ?: return null
             if (stacked.isEmpty()) continue
-            val tris = skin?.smooth(stacked, cancelled) ?: stacked
+            val tris = skin?.smooth(stacked, layers, cancelled) ?: stacked
             if (cancelled()) return null
             val upright = overhangArea(tris, Orientation.NONE)
             val (best, area) = bestOrientation(tris, upright)
-            parts += SplitPart(t, tris, volume, joiner.pegsOf[t], joiner.socketsOf[t], boundsOf(tris), best, area, upright)
+            val entry = entries.firstOrNull { it.tool == t }
+            parts += SplitPart(t, tris, volume, joiner.pegsOf[t], joiner.socketsOf[t], boundsOf(tris), best, area, upright, entry)
             progress(0.6f + 0.4f * (k + 1) / used.size)
         }
         if (parts.isEmpty()) return null
-        return SplitResult(parts, joiner.joints, joiner.pairs(), layerHeight, cr.fallbackLayers)
+        return SplitResult(parts, joiner.joints, joiner.pairs(), layerHeight, cr.fallbackLayers, assembly.baseTool)
+    }
+
+    /**
+     * Kurangi tiap bagian sejauh [gap] dari bagian lain di layer yang sama (bidang sambungan saja; permukaan luar
+     * model tidak berubah). Lubang pasak sudah bercelah sendiri yang lebih besar, jadi pasak tidak ikut berubah.
+     */
+    private fun applyGap(geo: Geo, r: Array<Array<Geometry>>, gap: Double, cancelled: () -> Boolean): Boolean {
+        if (gap < 1e-4) return true
+        val tools = r.size
+        val n = r.firstOrNull()?.size ?: 0
+        for (i in 0 until n) {
+            if (cancelled()) return false
+            val present = (0 until tools).filter { !r[it][i].isEmpty }
+            if (present.size < 2) continue
+            val before = present.associateWith { r[it][i] }
+            for (t in present) {
+                val others = present.filter { it != t }.map { before.getValue(it) }
+                val near = runCatching { UnaryUnionOp.union(others).buffer(gap, 4) }.getOrNull() ?: continue
+                r[t][i] = geo.diff(before.getValue(t), near)
+            }
+        }
+        return true
     }
 
     /** Sudut overhang yang masih tercetak tanpa support (dari tegak). */
@@ -326,11 +358,24 @@ object ColorSplit {
             return if (hypot(q.x - c.x, q.y - c.y) <= maxMove) q else null
         }
 
+        /** Bagian yang sedang dihaluskan: penampang per layer dan indeks tepinya (dibuat saat dibutuhkan). */
+        private var part: List<Geometry> = emptyList()
+        private val partEdge = HashMap<Int, org.locationtech.jts.operation.distance.IndexedFacetDistance?>()
+
+        private fun edge(i: Int) = partEdge.getOrPut(i) {
+            part.getOrNull(i)?.takeIf { !it.isEmpty }?.let { org.locationtech.jts.operation.distance.IndexedFacetDistance(it.boundary) }
+        }
+
         /**
          * Geser titik kulit luar; semua segitiga dipertahankan (mesh tetap tertutup rapat). Anak tangga yang
          * ditriangulasi Delaunay menyusut menjadi irisan setipis-tipisnya di permukaan, tanpa lipatan melintang.
+         * Bidang sambungan ([layers] = penampang bagian ini) dihaluskan dengan cara yang sama: titik di batas layer
+         * digeser ke tengah antara tepi sambungan layer bawah dan atasnya, jadi bidang miring tidak bertangga. Dua
+         * bagian yang bersentuhan memakai tepi sambungan yang sama (berjarak celah), jadi tetap pas satu sama lain.
          */
-        fun smooth(tris: FloatArray, cancelled: () -> Boolean): FloatArray? {
+        fun smooth(tris: FloatArray, layers: List<Geometry>, cancelled: () -> Boolean): FloatArray? {
+            part = layers
+            partEdge.clear()
             val cache = HashMap<Long, Moved>()
             val out = tris.copyOf()
             var k = 0
@@ -360,6 +405,7 @@ object ColorSplit {
             val p = geo.gf.createPoint(Coordinate(x.toDouble(), y.toDouble()))
             val onBelow = lv - 1 >= 0 && outline(lv - 1)?.isWithinDistance(p, ON_SKIN) == true
             val onAbove = lv < n && outline(lv)?.isWithinDistance(p, ON_SKIN) == true
+            if (!onBelow && !onAbove) return joint(lv, p, z) ?: Moved(x, y, z, x, y)
             val a = if (onBelow) project(lv, 0, p) else null
             val b = if (onAbove) project(lv, 1, p) else null
             val q = when {
@@ -367,6 +413,22 @@ object ColorSplit {
                 else -> a ?: b
             } ?: return Moved(x, y, z, x, y)
             return Moved(x, y, z, q.x.toFloat(), q.y.toFloat())
+        }
+
+        /** Titik di bidang sambungan pada batas layer [lv]: ke tengah antara tepi bagian di layer bawah & atasnya. */
+        private fun joint(lv: Int, p: Geometry, z: Float): Moved? {
+            val c = p.coordinate
+            val onLow = lv - 1 >= 0 && edge(lv - 1)?.isWithinDistance(p, ON_SKIN) == true
+            val onHigh = lv < n && edge(lv)?.isWithinDistance(p, ON_SKIN) == true
+            if (onLow == onHigh) return null
+            val other = if (onLow) lv else lv - 1
+            val idx = edge(other) ?: return null
+            val q = idx.nearestPoints(p)?.get(0) ?: return null
+            val d = hypot(q.x - c.x, q.y - c.y)
+            if (d < 1e-6 || d > TREAD) return null
+            // Titik terdekat di permukaan luar model = ujung bidang sambungan; jangan ditarik keluar ke kulit.
+            if (outline(other)?.isWithinDistance(geo.gf.createPoint(q), ON_SKIN) == true) return null
+            return Moved(c.x.toFloat(), c.y.toFloat(), z, ((c.x + q.x) / 2).toFloat(), ((c.y + q.y) / 2).toFloat())
         }
 
         private companion object {
@@ -397,7 +459,11 @@ object ColorSplit {
     private class Peg(val peg: Int, val socket: Int, val x: Double, val y: Double, val start: Int, val pegTop: Int, val holeTop: Int)
 
     /** Kunci samping wajik di titik ([x],[y]) arah normal ([nx],[ny]) dari [peg] ke [socket], tengahnya di layer [mid]. */
-    private class Key(val peg: Int, val socket: Int, val x: Double, val y: Double, val nx: Double, val ny: Double, val mid: Int)
+    private class Key(
+        val peg: Int, val socket: Int, val x: Double, val y: Double, val nx: Double, val ny: Double, val mid: Int,
+        /** Arah lepas bagian yang dirakit belakangan. */
+        val dir: EntryDir,
+    )
 
     private class Joiner(
         private val geo: Geo,
@@ -406,6 +472,8 @@ object ColorSplit {
         private val bottoms: DoubleArray,
         private val o: SplitOptions,
         lineWidth: Double,
+        /** Urutan rakit keping: sambungan harus searah gerak lepas keping yang dirakit belakangan. */
+        private val assembly: SplitEntries,
         private val cancelled: () -> Boolean,
     ) {
         private val n = tops.size
@@ -428,6 +496,10 @@ object ColorSplit {
 
         private fun pairKey(a: Int, b: Int) = min(a, b).toLong() * 1000 + max(a, b)
 
+        /** Pasak [p]: bagian bawah di layer start−1, bagian atas di layer holeTop; lepas tegak. */
+        private fun pegMotion(p: Peg) =
+            assembly.joint(p.peg, p.start - 1, p.x, p.y, p.socket, p.holeTop, p.x, p.y, EntryDir.UP)
+
         fun pairs(): List<SplitPair> = touching.sorted().map { k ->
             SplitPair((k / 1000).toInt(), (k % 1000).toInt(), pegCount[k] ?: 0, keyCount[k] ?: 0)
         }
@@ -445,13 +517,22 @@ object ColorSplit {
             return geo.gf.createPolygon(cs)
         }
 
-        private fun contains(t: Int, i: Int, g: Geometry): Boolean =
-            !g.isEmpty && !r[t][i].isEmpty && prep(t, i).contains(g)
+        /**
+         * [g] berada di alat [t] layer [i]. Batas tiap warna disederhanakan sendiri-sendiri, jadi di antara dua warna
+         * bisa ada celah/tumpang setipis ribuan milimeter: sisa di luar warna seluas [SLIVER] masih dianggap di dalam.
+         */
+        private fun contains(t: Int, i: Int, g: Geometry): Boolean {
+            if (g.isEmpty || r[t][i].isEmpty) return false
+            val p = prep(t, i)
+            if (p.contains(g)) return true
+            if (!p.intersects(g)) return false
+            return g.area - geo.inter(g, r[t][i]).area < SLIVER
+        }
 
         /** Bagian [g] di luar alat [t] seluruhnya berada di alat [u] (sambungan tidak menembus warna lain/udara). */
         private fun withinPair(t: Int, u: Int, i: Int, g: Geometry): Boolean {
-            val rest = if (r[t][i].isEmpty) g else g.difference(r[t][i])
-            return rest.isEmpty || rest.area < 1e-4 || contains(u, i, rest)
+            val rest = if (r[t][i].isEmpty) g else geo.diff(g, r[t][i])
+            return rest.isEmpty || rest.area < SLIVER || contains(u, i, rest)
         }
 
         private fun free(x0: Double, y0: Double, x1: Double, y1: Double, l0: Int, l1: Int): Boolean = keepOut.none { k ->
@@ -497,6 +578,7 @@ object ColorSplit {
                 if (cancelled()) return false
                 val contact = vertical(t, u) ?: continue
                 touching += pairKey(t, u)
+                // Pasak tegak hanya untuk keping yang dirakit naik/turun; yang masuk dari samping memakai kunci samping.
                 val found = placePegs(t, u, contact)
                 if (found.isNotEmpty()) {
                     pegs += found
@@ -564,7 +646,7 @@ object ColorSplit {
             val valid = ArrayList<Peg>()
             for (p in candidates.take(80)) {
                 if (cancelled()) return emptyList()
-                column(t, u, p[0], p[1])?.let { valid += it }
+                column(t, u, p[0], p[1])?.takeIf { pegMotion(it) != null }?.let { valid += it }
             }
             if (valid.isEmpty()) return emptyList()
             val want = when {
@@ -577,6 +659,8 @@ object ColorSplit {
             val minGap = o.pegDiameter * 2.2
             fun take(p: Peg): Boolean {
                 if (!free(p.x - reach, p.y - reach, p.x + reach, p.y + reach, p.start, p.holeTop + 1)) return false
+                val (piece, dir) = pegMotion(p) ?: return false
+                piece.along = dir
                 chosen += p
                 keepOut += doubleArrayOf(p.x - reach, p.y - reach, p.x + reach, p.y + reach, p.start.toDouble(), p.holeTop + 1.0)
                 return true
@@ -670,7 +754,12 @@ object ColorSplit {
                         for (sign in doubleArrayOf(1.0, -1.0)) {
                             // Normal dari t ke u.
                             val nx = -d[1] * sign; val ny = d[0] * sign
+                            // Kunci harus searah jalan masuk keping yang dirakit belakangan (sumbu ±x/±y).
+                            val axis = EntryDir.values().firstOrNull { d -> !d.vertical && nx * d.dx + ny * d.dy > 0.9 } ?: continue
                             val probe = c + wall
+                            val (piece, dir) = assembly.joint(
+                                t, m, q[0] - nx * probe, q[1] - ny * probe, u, m, q[0] + nx * probe, q[1] + ny * probe, axis,
+                            ) ?: continue
                             if (!prep(u, m).contains(geo.gf.createPoint(Coordinate(q[0] + nx * probe, q[1] + ny * probe)))) continue
                             if (!prep(t, m).contains(geo.gf.createPoint(Coordinate(q[0] - nx * probe, q[1] - ny * probe)))) continue
                             val first = n0
@@ -678,7 +767,8 @@ object ColorSplit {
                             val reach = depth + c * sq2 + wall + edge
                             if (!free(q[0] - reach, q[1] - reach, q[0] + reach, q[1] + reach, m - half, m + half)) continue
                             if (!keyFits(t, u, q[0], q[1], nx, ny, m, depth, half)) continue
-                            found += Key(t, u, q[0], q[1], nx, ny, m)
+                            found += Key(t, u, q[0], q[1], nx, ny, m, dir)
+                            piece.along = dir
                             keepOut += doubleArrayOf(q[0] - reach, q[1] - reach, q[0] + reach, q[1] + reach, (m - half).toDouble(), (m + half).toDouble())
                             if (first == null) n0 = doubleArrayOf(nx, ny)
                             break
@@ -756,5 +846,10 @@ object ColorSplit {
 
         @Suppress("unused")
         private fun envelope(g: Geometry): Envelope = g.envelopeInternal
+
+        private companion object {
+            /** Luas sisa (mm²) yang dianggap celah pembulatan antar warna, bukan bagian lain. */
+            const val SLIVER = 0.05
+        }
     }
 }

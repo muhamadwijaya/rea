@@ -120,7 +120,55 @@ class ModelColorsTest {
         assertEquals(listOf("Filamen 1", "Filamen 2", "Filamen 3"), c.palette.map { it.name })
         // extruder_colour kosong untuk filamen 1 → filament_colour; filamen 2 memakai extruder_colour.
         assertEquals(listOf("#FF8000", "#00FF00", "#3366FF"), c.palette.map { it.hex })
-        assertEquals(mapOf("Filamen 1" to 10, "Filamen 2" to 12, "Filamen 3" to 2), counts(m))
+        // Dua segitiga yang dicat dibagi jadi 4 daun: 3 daun filamen 3 + 1 daun (sudut v1) filamen 1.
+        assertEquals(mapOf("Filamen 1" to 10 + 2, "Filamen 2" to 12, "Filamen 3" to 6), counts(m))
+        val area = c.areas(m.tris)
+        val painted = 2 * 50.0 // dua segitiga sisi 10 mm
+        assertEquals(painted * 3 / 4, area[2], 1e-3)
+    }
+
+    @Test
+    fun paintBoundaryFollowsTheBrushInsideATriangle() {
+        // Satu segitiga besar (sisi 40 mm) dibagi 1 sisi: setengah dekat titik v0–v1 filamen 2, setengah lagi filamen 3.
+        // Kode dibaca dari akhir: "1" = bagi 1 sisi (sisi khusus 0), anak terakhir "C" "0" = filamen 3, anak pertama "8" = filamen 2.
+        val paint = "8" + "0C" + "1"
+        val tri = """<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="40" y="0" z="0"/><vertex x="0" y="40" z="0"/>
+            <vertex x="0" y="0" z="5"/></vertices><triangles>
+            <triangle v1="0" v2="1" v3="2" paint_color="$paint"/>
+            <triangle v1="0" v2="3" v3="1"/><triangle v1="1" v2="3" v3="2"/><triangle v1="2" v2="3" v3="0"/>
+            </triangles></mesh>"""
+        val root = """<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>
+            <object id="1" type="model">$tri</object></resources><build><item objectid="1"/></build></model>"""
+        val m = MeshReader.read("cat.3mf", zip("3D/3dmodel.model" to root))
+        assertEquals(5, m.triangleCount)
+        val c = m.colors!!
+        val area = c.areas(m.tris)
+        val f2 = c.palette.indexOfFirst { it.name == "Filamen 2" }
+        val f3 = c.palette.indexOfFirst { it.name == "Filamen 3" }
+        assertEquals(400.0, area[f2], 1e-3)
+        assertEquals(400.0, area[f3], 1e-3)
+        // Daun filamen 2 = (v0, v1, tengah v1–v2): titik tengah (20, 20) dipakai kedua daun, tidak ada celah.
+        for (k in 0 until m.triangleCount) {
+            if (c.id(k) != f2) continue
+            val xs = (0..2).map { m.tris[k * 9 + it * 3] to m.tris[k * 9 + it * 3 + 1] }.toSet()
+            assertEquals(setOf(0f to 0f, 40f to 0f, 20f to 20f), xs)
+        }
+    }
+
+    @Test
+    fun paintFinerThanTheNozzleUsesTheWidestColour() {
+        // Segitiga kecil (sisi 0,2 mm) yang dibagi: lebih halus dari garis nozzle, jadi tetap satu segitiga (warna terluas).
+        val paint = "4" + "0C" + "0C" + "0C" + "3"
+        val tri = """<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="0.2" y="0" z="0"/><vertex x="0" y="0.2" z="0"/>
+            <vertex x="0" y="0" z="0.2"/><vertex x="30" y="0" z="0"/></vertices><triangles>
+            <triangle v1="0" v2="1" v3="2" paint_color="$paint"/>
+            <triangle v1="0" v2="3" v3="1"/><triangle v1="1" v2="3" v3="2"/><triangle v1="2" v2="3" v3="4"/>
+            </triangles></mesh>"""
+        val root = """<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>
+            <object id="1" type="model">$tri</object></resources><build><item objectid="1"/></build></model>"""
+        val m = MeshReader.read("kecil.3mf", zip("3D/3dmodel.model" to root))
+        assertEquals(4, m.triangleCount)
+        assertEquals("Filamen 3", m.colors!!.palette[m.colors!!.id(0)].name)
     }
 
     @Test

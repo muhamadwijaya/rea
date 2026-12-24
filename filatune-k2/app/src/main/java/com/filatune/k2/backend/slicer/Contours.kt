@@ -306,4 +306,5 @@ internal class DoubleList(capacity: Int = 64) {
     operator fun get(i: Int) = data[i]
     fun toArray(): DoubleArray = data.copyOf(size)
     fun clear() { size = 0 }
+    fun truncate(n: Int) { size = minOf(size, n) }
 }

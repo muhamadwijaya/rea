@@ -1,6 +1,7 @@
 package com.filatune.k2
 
 import com.filatune.k2.backend.slicer.ColorSplit
+import com.filatune.k2.backend.slicer.EntryDir
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.ModelColor
@@ -13,7 +14,10 @@ import com.filatune.k2.backend.slicer.ToolSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 class ColorSplitTest {
     private val red = ModelColor(0xFFE53935.toInt(), "Merah")
@@ -176,5 +180,58 @@ class ColorSplitTest {
         for (k in 2 until placed.tris.size step 3) { lo = minOf(lo, placed.tris[k]); hi = maxOf(hi, placed.tris[k]) }
         assertEquals(0f, lo, 1e-3f)
         assertEquals(12f, hi - lo, 0.5f)
+    }
+
+    private fun sphere(cx: Float, cy: Float, cz: Float, r: Float, seg: Int, rings: Int): FloatArray {
+        val out = ArrayList<Float>()
+        fun p(i: Int, j: Int): FloatArray {
+            val th = PI * j / rings; val ph = 2 * PI * i / seg
+            return floatArrayOf(cx + (r * sin(th) * cos(ph)).toFloat(), cy + (r * sin(th) * sin(ph)).toFloat(), cz + (r * cos(th)).toFloat())
+        }
+        for (j in 0 until rings) for (i in 0 until seg) {
+            val a = p(i, j); val b = p(i + 1, j); val c = p(i + 1, j + 1); val d = p(i, j + 1)
+            if (j != 0) { a.forEach { out += it }; d.forEach { out += it }; b.forEach { out += it } }
+            if (j != rings - 1) { b.forEach { out += it }; d.forEach { out += it }; c.forEach { out += it } }
+        }
+        return out.toFloatArray()
+    }
+
+    @Test
+    fun embeddedEyeGetsAStraightHiddenEntry() {
+        // Bola mata hitam terbenam di bola putih: bagian dalamnya lebih lebar dari lubangnya (terkunci). Bagian yang
+        // terhalang dipangkas di dalam saja, jadi mata menjadi colokan lurus keluar ke belakang (+y) tanpa mengubah
+        // warna luar, dan tidak ada baji hitam panjang ke tengah bola.
+        val ball = sphere(150f, 150f, 20f, 20f, 96, 48)
+        val eye = sphere(150f, 167.5f, 24f, 4f, 32, 16)
+        val mesh = colored(ball + eye, ball.size / 9)
+        val r = split(mesh)
+        assertEquals(2, r.parts.size)
+        assertEquals(0, r.baseTool)
+        val black = r.parts.first { it.tool == 1 }
+        val e = requireNotNull(black.entry)
+        assertEquals(EntryDir.BACK, e.dir)
+        assertTrue("dipangkas ${e.moved}", e.moved > 1.0)
+        assertTrue("warna luar ${e.visible}", e.visible < 1.0)
+        assertTrue("tanpa baji ke tengah: y ${black.bounds[1]}", black.bounds[1] > 158f)
+        assertTrue(black.bounds[4] > 170.5f)
+    }
+
+    @Test
+    fun beltBetweenTwoCapsIsStackedWithPegs() {
+        // Sabuk hitam di tengah bola putih: putih menjadi dua keping. Dirakit bertumpuk (keping atas setelah sabuk),
+        // jadi kedua bidang sambungan mendapat pasak tegak.
+        val ball = sphere(150f, 150f, 20f, 20f, 96, 48)
+        val ids = ByteArray(ball.size / 9) { t ->
+            val z = (ball[t * 9 + 2] + ball[t * 9 + 5] + ball[t * 9 + 8]) / 3
+            if (z in 16f..23f) 1 else 0
+        }
+        val r = split(Mesh("sabuk", ball, MeshColors(ids, listOf(red, blue))))
+        val belt = r.parts.first { it.tool == 1 }
+        val caps = r.parts.first { it.tool == 0 }
+        assertTrue("pasak sabuk ${belt.pegs}/${belt.sockets}", belt.pegs > 0 && belt.sockets > 0)
+        assertTrue("pasak putih ${caps.pegs}/${caps.sockets}", caps.pegs > 0 && caps.sockets > 0)
+        assertTrue(requireNotNull(belt.entry).dir.vertical)
+        assertTrue(requireNotNull(caps.entry).base)
+        assertTrue(r.joints.none { it.side })
     }
 }

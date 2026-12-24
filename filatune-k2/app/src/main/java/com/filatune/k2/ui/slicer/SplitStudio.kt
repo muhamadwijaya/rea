@@ -257,18 +257,29 @@ class SplitStudio(private val app: Application, private val scope: CoroutineScop
             val ids = ByteArray(total / 9)
             var at = 0
             var stacked = 0
+            val byEntry = r.parts.any { it.entry != null }
+            val sameDir = HashMap<Any, Int>()
             for ((k, p) in r.parts.withIndex()) {
                 var dx = (p.bounds[0] + p.bounds[3]) / 2 - cx
                 var dy = (p.bounds[1] + p.bounds[4]) / 2 - cy
                 var dz = (p.bounds[2] + p.bounds[5]) / 2 - cz
                 val len = sqrt(dx * dx + dy * dy + dz * dz)
-                if (len < size * 0.05f) {
+                var scale = 1f
+                val e = p.entry
+                if (byEntry) {
+                    // Diurai searah jalan masuknya: terlihat dari mana tiap bagian dimasukkan saat dirakit.
+                    if (e == null) { dx = 0f; dy = 0f; dz = 0f } else {
+                        dx = e.dir.dx.toFloat(); dy = e.dir.dy.toFloat(); dz = e.dir.dz.toFloat()
+                        val same = sameDir.merge(e.dir, 1, Int::plus)!!
+                        scale = 1f + 0.6f * (same - 1)
+                    }
+                } else if (len < size * 0.05f) {
                     // Bagian sepusat (mis. kulit warna di sekeliling inti): naikkan bertingkat.
                     dx = 0f; dy = 0f; dz = if (k == 0) 0f else (++stacked).toFloat()
                 } else {
                     dx /= len; dy /= len; dz /= len
                 }
-                val d = explode * size * 0.45f
+                val d = explode * size * 0.45f * scale
                 val ox = dx * d; val oy = dy * d; val oz = dz * d
                 var i = 0
                 while (i < p.tris.size) {
