@@ -320,6 +320,12 @@ class SlicerTest {
         val p = profile()
         assertEquals(25, p.infillWallOverlap)
         assertEquals(40, TuneOptions(speed = SpeedTune(infillWallOverlap = 40)).applyTo(p).infillWallOverlap)
+        // Garis luar dulu (Outer/Inner): di setiap layer dinding luar dicetak sebelum dinding dalam.
+        val outerFirst = TuneOptions(wallOrder = com.filatune.k2.backend.model.WallOrder.OUTER_INNER)
+        val go = slice(SampleModels.cube(), SliceSettings(outerFirst.applyTo(p), tune = outerFirst)).gcode.readText()
+        for (layer in go.split(";LAYER_CHANGE").drop(2)) {
+            assertTrue(layer.indexOf(";TYPE:Outer wall") in 0 until layer.indexOf(";TYPE:Inner wall"))
+        }
         val cube = slice(SampleModels.cube(), SliceSettings(p)).gcode.readText()
         val cyl = slice(SampleModels.cylinder(15f, 10f), SliceSettings(p)).gcode.readText()
         for ((g, dist) in listOf<Pair<String, (Double, Double) -> Double>>(
@@ -335,6 +341,19 @@ class SlicerTest {
                 // Tepi dalam dinding dalam: garis tengahnya + setengah jarak garis.
                 val wallEdge = r.innerWall.getValue(layer) + (w - h * (1 - PI / 4)) / 2
                 for (d in ends) assertTrue("$type layer $layer: ujung garis $d mm dari tepi, dinding sampai $wallEdge", d < wallEdge - 0.03)
+            }
+            // Seam dinding dalam digeser dari seam dinding luar: dinding dalam melewati pojok tanpa berhenti, dan nozzle
+            // tetap tidak perlu tarik filamen tambahan sebelum dinding luar (± satu tarikan per layer seperti sebelumnya).
+            if (g === cube) {
+                val starts = Regex("G1 X([\\d.]+) Y([\\d.]+)[^\n]*\n(?:G1 Z[^\n]*\n)?(?:G1 E[\\d.]+ F\\d+\n)?;TYPE:Inner wall").findAll(g)
+                    .map { it.groupValues[1].toDouble() to it.groupValues[2].toDouble() }.toList().drop(1)
+                assertTrue(starts.size > 50)
+                for ((x, y) in starts) {
+                    val atCorner = abs(abs(x - 150) - abs(y - 150)) < 0.05
+                    assertFalse("seam dinding dalam di pojok ($x, $y)", atCorner)
+                }
+                val layers = Regex(";LAYER_CHANGE").findAll(g).count()
+                assertTrue(Regex("\nG1 E-").findAll(g).count() <= layers * 1.1)
             }
             // Permukaan bawah Monotonic disambung di tepi dinding (bukan garis lepas satu per satu).
             assertTrue("bawah ${r.runs[0 to "Bottom surface"]} rangkaian", r.runs.getValue(0 to "Bottom surface") <= 8)

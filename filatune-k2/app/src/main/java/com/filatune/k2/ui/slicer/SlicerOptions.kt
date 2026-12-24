@@ -58,6 +58,7 @@ import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.slicer.SpeedTune
 import com.filatune.k2.backend.model.ProfileValues
 import com.filatune.k2.backend.model.Visual
+import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.backend.slicer.BrimMode
 import com.filatune.k2.backend.slicer.IroningPattern
 import com.filatune.k2.backend.slicer.IroningType
@@ -450,6 +451,7 @@ fun BrimSection(vm: SlicerViewModel, v: ProfileValues?) {
 // ---------------------------------------------------------------- Parameter kustom
 
 /** Layer, dinding, atap/alas, dan kecepatan: tiap baris punya animasi; kotak 3D menunjukkan dampaknya. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TuneSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) {
     val tune = vm.tune
@@ -478,6 +480,22 @@ fun TuneSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues) 
         StepperRow("Wall loops", tuned.walls, TuneOptions.WALL_RANGE, "Profil ${base.walls}. Dinding lebih banyak = lebih kuat & kedap.") {
             set(tune.copy(walls = it), ParamFocus.WALLS)
         }
+        Label("Urutan dinding (Wall sequence)")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WallOrder.entries.forEach { o ->
+                FilterChip(
+                    selected = tuned.wallOrder == o, onClick = { set(tune.copy(wallOrder = o), ParamFocus.WALLS) },
+                    label = { Text(o.label) }, colors = chipColors(Mint),
+                )
+            }
+        }
+        Note(
+            when (tuned.wallOrder) {
+                WallOrder.OUTER_INNER -> "Garis luar dicetak dulu sebagai patokan bentuk, baru dinding dalam dan isian. Tepi huruf & detail kecil paling tajam dan ukurannya pas."
+                WallOrder.INNER_OUTER -> "Dinding dalam dulu, garis luar terakhir. Permukaan samping paling mulus; tepi detail kecil bisa sedikit melebar."
+                WallOrder.INNER_OUTER_INNER -> "Dinding dalam ketiga dulu, lalu garis luar, lalu dinding dalam lain. Kompromi tepi tajam & permukaan mulus (perlu ≥ 3 dinding)."
+            } + if (tune.wallOrder == null) " (ikut profil)" else "",
+        )
         SettingVisual(Visual.Walls(tuned.walls, tuned.wallOrder), "Animasi ${tuned.walls} dinding", height = 120.dp)
 
         StepperRow("Top shell layers", tuned.topShellCount(), TuneOptions.SHELL_RANGE, "Profil ${base.topShellCount()}. Atap tebal menutup isian tanpa celah.") {

@@ -441,19 +441,26 @@ internal object Fill {
 
     /**
      * Zig-zag: sambungkan garis berurutan bila ujung satu dan awal berikutnya berjarak ≤ [maxGap]
-     * dan sambungannya tetap di dalam [region] (jalur jadi menerus, retraksi berkurang).
+     * (jalur jadi menerus, retraksi berkurang). Seperti Creality Print, sambungan menyusuri tepi [region] bila kedua
+     * ujung ada di tepi yang sama: di sudut jalurnya ikut berbelok sampai ke pojok, jadi pojok tidak terpotong dan
+     * kosong, dan di sudut cekung garis tetap tersambung. Selain itu sambungan lurus yang tetap di dalam [region].
      */
     fun connect(geo: Geo, region: Geometry, lines: List<DoubleArray>, maxGap: Double): List<DoubleArray> {
         if (lines.size < 2) return lines
         val inside = PreparedGeometryFactory.prepare(geo.offset(region, 0.05))
+        val contour = Contour(geo.rings(region))
         val out = ArrayList<DoubleArray>()
         var cur = DoubleList(lines[0].size * 4)
         lines[0].forEach { cur.add(it) }
         for (k in 1 until lines.size) {
             val l = lines[k]
             val ex = cur[cur.size - 2]; val ey = cur[cur.size - 1]
+            val along = if (hypot(l[0] - ex, l[1] - ey) <= maxGap) contour.path(ex, ey, l[0], l[1], maxGap * CONTOUR_LINK) else null
             val bridge = geo.gf.createLineString(arrayOf(Coordinate(ex, ey), Coordinate(l[0], l[1])))
-            if (hypot(l[0] - ex, l[1] - ey) <= maxGap && inside.covers(bridge)) {
+            if (along != null) {
+                along.forEach { cur.add(it) }
+                for (i in 2 until l.size) cur.add(l[i])
+            } else if (hypot(l[0] - ex, l[1] - ey) <= maxGap && inside.covers(bridge)) {
                 l.forEach { cur.add(it) }
             } else {
                 out += cur.toArray()
@@ -463,6 +470,90 @@ internal object Fill {
         }
         out += cur.toArray()
         return out
+    }
+
+    /** Panjang maksimum sambungan menyusuri tepi, kelipatan jarak sambung lurus. */
+    private const val CONTOUR_LINK = 1.5
+
+    /** Kontur area untuk sambungan zig-zag yang menyusuri tepi. */
+    private class Contour(private val rings: List<DoubleArray>) {
+        private val tree = STRtree()
+        /** Panjang kumulatif sampai titik ke-k tiap ring (indeks terakhir = keliling). */
+        private val cum = rings.map { r ->
+            val n = r.size / 2
+            DoubleArray(n + 1).also { c -> for (k in 0 until n) c[k + 1] = c[k] + hypot(r[2 * ((k + 1) % n)] - r[2 * k], r[2 * ((k + 1) % n) + 1] - r[2 * k + 1]) }
+        }
+
+        init {
+            for ((ri, r) in rings.withIndex()) {
+                val n = r.size / 2
+                for (k in 0 until n) {
+                    val j = (k + 1) % n
+                    tree.insert(Envelope(r[2 * k], r[2 * j], r[2 * k + 1], r[2 * j + 1]), longArrayOf(ri.toLong(), k.toLong()))
+                }
+            }
+        }
+
+        /** (ring, posisi sepanjang ring) titik di tepi; null bila tidak di tepi. */
+        private fun locate(x: Double, y: Double): Pair<Int, Double>? {
+            if (rings.isEmpty()) return null
+            var best: Pair<Int, Double>? = null; var bestD = EPS
+            for (o in tree.query(Envelope(x - EPS, x + EPS, y - EPS, y + EPS))) {
+                val (ri, k) = (o as LongArray).let { it[0].toInt() to it[1].toInt() }
+                val r = rings[ri]; val n = r.size / 2; val j = (k + 1) % n
+                val dx = r[2 * j] - r[2 * k]; val dy = r[2 * j + 1] - r[2 * k + 1]
+                val l2 = dx * dx + dy * dy
+                val t = if (l2 < 1e-18) 0.0 else (((x - r[2 * k]) * dx + (y - r[2 * k + 1]) * dy) / l2).coerceIn(0.0, 1.0)
+                val d = hypot(r[2 * k] + dx * t - x, r[2 * k + 1] + dy * t - y)
+                if (d <= bestD) { bestD = d; best = ri to cum[ri][k] + t * (cum[ri][k + 1] - cum[ri][k]) }
+            }
+            return best
+        }
+
+        /**
+         * Titik-titik menyusuri tepi dari (ax, ay) ke (bx, by) lewat arah terpendek, termasuk kedua ujung; null bila
+         * keduanya tidak di ring yang sama atau jalurnya lebih dari [maxLen].
+         */
+        fun path(ax: Double, ay: Double, bx: Double, by: Double, maxLen: Double): DoubleArray? {
+            val a = locate(ax, ay) ?: return null
+            val b = locate(bx, by) ?: return null
+            if (a.first != b.first) return null
+            val r = rings[a.first]; val c = cum[a.first]; val n = r.size / 2; val per = c[n]
+            if (per <= 0) return null
+            val fwd = ((b.second - a.second) % per + per) % per
+            val back = per - fwd
+            if (min(fwd, back) > maxLen) return null
+            val out = DoubleList(16)
+            out.add(ax); out.add(ay)
+            if (fwd <= back) {
+                // Titik ring yang dilewati maju dari a ke b.
+                var k = ((c.indexOfFirst { it > a.second + 1e-9 }.takeIf { it >= 0 } ?: n) % n)
+                var s = a.second
+                while (true) {
+                    var pos = c[k]
+                    if (pos < s - 1e-9) pos += per
+                    if (pos - a.second >= fwd - 1e-9) break
+                    out.add(r[2 * k]); out.add(r[2 * k + 1])
+                    s = pos; k = (k + 1) % n
+                    if (out.size > 2 * n + 4) break
+                }
+            } else {
+                var k = ((c.indexOfLast { it < a.second - 1e-9 }.takeIf { it in 0 until n }) ?: (n - 1))
+                var s = a.second
+                while (true) {
+                    var pos = c[k]
+                    if (pos > s + 1e-9) pos -= per
+                    if (a.second - pos >= back - 1e-9) break
+                    out.add(r[2 * k]); out.add(r[2 * k + 1])
+                    s = pos; k = (k - 1 + n) % n
+                    if (out.size > 2 * n + 4) break
+                }
+            }
+            out.add(bx); out.add(by)
+            return out.toArray()
+        }
+
+        private companion object { const val EPS = 0.02 }
     }
 
     /** Tepi-tepi kontur (ring xy) dengan indeks ruang, untuk mencari tepi di dekat titik atau yang dipotong sinar. */

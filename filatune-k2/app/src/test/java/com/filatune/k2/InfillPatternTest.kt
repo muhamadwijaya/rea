@@ -95,6 +95,28 @@ class InfillPatternTest {
     }
 
     @Test
+    fun zigZagLinksFollowTheEdgeIntoCornersAndAroundConcaveCorners() {
+        // Sambungan menyusuri tepi: di pojok kotak jalur ikut berbelok sampai titik pojok (pojok tidak terpotong).
+        val square = Infill.solid(geo, InfillPattern.RECTILINEAR, rect(0.0, 0.0, 20.0, 20.0), 45.0, 0.42)
+        val points = square.flatMap { l -> (0 until l.size / 2).map { l[2 * it] to l[2 * it + 1] } }
+        for ((cx, cy) in listOf(0.0 to 0.0, 20.0 to 20.0)) {
+            assertTrue("pojok ($cx, $cy) dilewati", points.any { (x, y) -> hypot(x - cx, y - cy) < 1e-6 })
+        }
+        // Bentuk L (sudut cekung): garis tetap tersambung lewat tepi, tidak putus menjadi banyak potongan.
+        val l = geo.gf.createPolygon(
+            arrayOf(
+                Coordinate(0.0, 0.0), Coordinate(20.0, 0.0), Coordinate(20.0, 8.0), Coordinate(8.0, 8.0),
+                Coordinate(8.0, 20.0), Coordinate(0.0, 20.0), Coordinate(0.0, 0.0),
+            ),
+        )
+        for (p in listOf(InfillPattern.RECTILINEAR, InfillPattern.MONOTONIC)) {
+            val lines = Infill.solid(geo, p, l, 0.0, 0.42)
+            assertTrue("$p bentuk L: ${lines.size} potongan", lines.size <= 3)
+            assertInside(p, lines, 0.0, 0.0, 20.0, 20.0)
+        }
+    }
+
+    @Test
     fun zonesFormConeUnderTopSurface() {
         // Kolom 20×20 mm setinggi 40 layer dengan atap penuh: zona menyempit 45° ke bawah.
         val slices = List(40) { rect(0.0, 0.0, 20.0, 20.0) }

@@ -446,6 +446,7 @@ class Slicer(
         }
         body.delete()
         progress(SliceProgress(1f, SliceStage.PATHS, total, total))
+        if (writer.hotLayers > 0) warnings += "${writer.hotLayers} layer kecil dicetak kurang dari ${v.slowDownLayerTime} s (waktu dingin profil) karena waktu layer minimum diturunkan ke ${v.minLayerTime} s: bagian kecil seperti huruf belum sempat dingin, bisa meleleh dan tepinya tidak rapi."
         if (writer.slowedLayers > 0) warnings += "${writer.slowedLayers} layer diperlambat agar sempat dingin (layer time < ${v.minLayerTime} s)."
         if (v.wallGenerator.name == "ARACHNE") warnings += "Slicer internal memakai wall generator Classic (Arachne hanya di Creality Print)."
         if (plan != null && stats.toolChanges > 0) warnings += "${stats.toolChanges}× ganti filamen${if (purge.wipe) " + lap nozzle" else ""} (± ${(stats.toolChanges * (GcodeWriter.TOOL_CHANGE_SECONDS + if (purge.wipe) GcodeWriter.WIPE_SECONDS else 0.0) / 60).roundToInt()} menit termasuk dalam estimasi waktu). Slicer tidak mengubah suhu nozzle; sesudah ganti, filamen langsung ditarik dan cetak lanjut tanpa menunggu${if (purge.intoInfill) ", dimulai dari infill/dinding dalam yang menyerap sisa warna lama" else ""}."
@@ -827,7 +828,10 @@ class Slicer(
                 val ring = rings.minBy { r -> nearestDist(r, pos) }
                 rings.remove(ring)
                 val idx = if (vase) nearestIndex(ring, pos) else seamIndex(ring, pos, layer, if (depth == 0) lower else null, width)
-                val closed = if (vase) closedFrom(ring, idx, 0.0) else closedFrom(ring, idx, width)
+                // Seam dinding dalam digeser mundur sesuai kedalamannya (staggered inner seams), jadi awal/akhir garis
+                // tidak menumpuk di sudut yang sama dengan seam dinding luar dan sudut tetap padat.
+                val (r, k) = if (!vase && depth > 0 && staggerSeams) shiftedStart(ring, idx, depth * INNER_SEAM_SHIFT) else ring to idx
+                val closed = if (vase) closedFrom(r, k, 0.0) else closedFrom(r, k, width)
                 if (vase) {
                     out += ExtrusionPath(Feature.OUTER_WALL, closed, width, spiral = true)
                 } else {
@@ -837,6 +841,42 @@ class Slicer(
             }
         }
         return pos
+    }
+
+    /** Seam sejajar di sudut/belakang (Aligned, Back): seam dinding dalam perlu digeser supaya tidak menumpuk. */
+    private val staggerSeams = v.seam == SeamMode.ALIGNED || v.seam == SeamMode.BACK
+
+    /**
+     * Titik awal kontur [ring] digeser mundur sejauh [shift] mm dari titik [idx] (paling banyak ¼ keliling): bila jatuh
+     * di tengah ruas, titik baru disisipkan. Mengembalikan ring (mungkin dengan titik tambahan) dan indeks awal barunya.
+     */
+    private fun shiftedStart(ring: DoubleArray, idx: Int, shift: Double): Pair<DoubleArray, Int> {
+        val n = ring.size / 2
+        if (n < 3) return ring to idx
+        var perimeter = 0.0
+        for (k in 0 until n) perimeter += hypot(ring[2 * ((k + 1) % n)] - ring[2 * k], ring[2 * ((k + 1) % n) + 1] - ring[2 * k + 1])
+        var left = min(shift, perimeter / 4)
+        var k = idx
+        while (true) {
+            val p = (k - 1 + n) % n
+            val len = hypot(ring[2 * k] - ring[2 * p], ring[2 * k + 1] - ring[2 * p + 1])
+            if (len >= left - 1e-9) {
+                if (len - left < 0.05) return ring to p
+                if (left < 0.05) return ring to k
+                // Sisipkan titik di ruas p→k, sejauh [left] sebelum k.
+                val f = (len - left) / len
+                val x = ring[2 * p] + (ring[2 * k] - ring[2 * p]) * f
+                val y = ring[2 * p + 1] + (ring[2 * k + 1] - ring[2 * p + 1]) * f
+                val out = DoubleArray(ring.size + 2)
+                System.arraycopy(ring, 0, out, 0, 2 * (p + 1))
+                out[2 * (p + 1)] = x; out[2 * (p + 1) + 1] = y
+                System.arraycopy(ring, 2 * (p + 1), out, 2 * (p + 2), ring.size - 2 * (p + 1))
+                return out to p + 1
+            }
+            left -= len
+            k = p
+            if (k == idx) return ring to idx
+        }
     }
 
     private fun nearestDist(r: DoubleArray, p: DoubleArray): Double {
@@ -1668,6 +1708,8 @@ class Slicer(
         private const val OVERHANG_MIN_RUN = 4.0
         /** Seam dinding luar tidak diletakkan di garis yang ≥ 25 % menggantung. */
         private const val SEAM_AVOID_DEGREE = 2
+        /** Pergeseran seam dinding dalam per tingkat kedalaman (mm), seperti "staggered inner seams". */
+        private const val INNER_SEAM_SHIFT = 0.4
         /** Toleransi penguat (mm): selisih numerik layer di dinding tegak tidak dihitung overhang. */
         private const val ENFORCE_TOLERANCE = 0.03
         /** Gaya Block: kolom diperlebar sejauh ini di luar overhang (mm). */

@@ -3,6 +3,7 @@ package com.filatune.k2.backend.history
 import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.ResultOption
 import com.filatune.k2.backend.model.TempOverride
+import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.backend.printer.FilamentColors
 import com.filatune.k2.backend.slicer.BrimMode
 import com.filatune.k2.backend.slicer.SpeedTune
@@ -326,6 +327,7 @@ class PrintHistory(private val root: File) {
                 p.tune.walls?.let { put("walls", it) }
                 p.tune.topLayers?.let { put("topLayers", it) }
                 p.tune.bottomLayers?.let { put("bottomLayers", it) }
+                p.tune.wallOrder?.let { put("wallOrder", it.name) }
                 put("speedPercent", p.tune.speedPercent)
                 if (!p.tune.speed.isDefault) put("speed", p.tune.speed.toJson())
             })
@@ -470,6 +472,7 @@ class PrintHistory(private val root: File) {
                     walls = tu.intOrNull("walls"),
                     topLayers = tu.intOrNull("topLayers"),
                     bottomLayers = tu.intOrNull("bottomLayers"),
+                    wallOrder = tu.enumOrNull<WallOrder>("wallOrder"),
                     speedPercent = tu.optInt("speedPercent", 100),
                     speed = SpeedTune.fromJson(tu.optJSONObject("speed")),
                 ),

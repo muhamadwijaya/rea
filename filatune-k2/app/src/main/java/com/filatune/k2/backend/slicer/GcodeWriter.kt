@@ -78,6 +78,8 @@ internal class GcodeWriter(
     private var minX = Double.MAX_VALUE; private var minY = Double.MAX_VALUE
     private var maxX = -Double.MAX_VALUE; private var maxY = -Double.MAX_VALUE
     var slowedLayers = 0
+    /** Layer yang lebih cepat dari waktu dingin profil karena waktu layer minimum diturunkan pengguna. */
+    var hotLayers = 0
         private set
 
     fun attach(w: Writer) { out = w }
@@ -221,6 +223,7 @@ internal class GcodeWriter(
 
     fun writeLayer(i: Int, layerTop: Double, h: Double, paths: List<ExtrusionPath>, safe: TravelGuard?) {
         val base = estimateLayer(i, h, paths)
+        if (i > 0 && plan?.speedAt == null && v.minLayerTime < v.slowDownLayerTime && base > 0 && base < v.slowDownLayerTime) hotLayers++
         val factor = if (base > 0 && base < v.minLayerTime && i > 0 && plan?.speedAt == null) {
             slowedLayers++
             max(base / v.minLayerTime, 0.15)

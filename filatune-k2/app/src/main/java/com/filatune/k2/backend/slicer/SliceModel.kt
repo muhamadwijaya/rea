@@ -4,6 +4,7 @@ import com.filatune.k2.backend.engine.ProfileEngine
 import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.ProfileValues
+import com.filatune.k2.backend.model.WallOrder
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -360,6 +361,8 @@ data class TuneOptions(
     val walls: Int? = null,
     val topLayers: Int? = null,
     val bottomLayers: Int? = null,
+    /** Urutan dinding (Wall sequence); null = profil. Outer/Inner: garis luar dicetak dulu sebagai patokan bentuk. */
+    val wallOrder: WallOrder? = null,
     /** Pengali kecepatan lama (riwayat sebelum 2.10): dinding, isian, permukaan, support; layer pertama & travel tetap. */
     val speedPercent: Int = 100,
     /** Kecepatan (mm/s), aliran, akselerasi, dan waktu layer pilihan pengguna. */
@@ -374,6 +377,7 @@ data class TuneOptions(
             walls?.let { r = r.copy(walls = it.coerceIn(WALL_RANGE)) }
             topLayers?.let { r = r.copy(topLayers = it.coerceIn(SHELL_RANGE), topShellMm = 0.0) }
             bottomLayers?.let { r = r.copy(bottomLayers = it.coerceIn(SHELL_RANGE), bottomShellMm = 0.0) }
+            wallOrder?.let { r = r.copy(wallOrder = it) }
         }
         val k = speedPercent.coerceIn(SPEED_RANGE)
         // Tinggi layer baru mengubah batas aliran, jadi kecepatan dihitung ulang dari target bila layer berubah.
