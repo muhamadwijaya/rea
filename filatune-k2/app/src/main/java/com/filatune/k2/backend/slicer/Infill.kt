@@ -133,8 +133,10 @@ internal object Infill {
     fun solidLines(geo: Geo, p: InfillPattern, region: Geometry, angle: Double, spacing: Double): List<DoubleArray> {
         if (region.isEmpty) return emptyList()
         return when (p) {
-            InfillPattern.MONOTONIC -> Fill.hatch(geo, region, angle, spacing, monotonic = true)
-            InfillPattern.MONOTONIC_LINE -> Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing, monotonic = true), spacing * 2.2)
+            // Seperti Creality Print: garis monotonic disambung di tepi (zig-zag per area), jadi tidak ada ujung garis
+            // yang berhenti sebelum dinding di setiap baris.
+            InfillPattern.MONOTONIC, InfillPattern.MONOTONIC_LINE ->
+                Fill.connect(geo, region, Fill.hatch(geo, region, angle, spacing, monotonic = true), spacing * 2.2)
             InfillPattern.ALIGNED_RECTILINEAR -> Fill.connect(geo, region, Fill.hatch(geo, region, 45.0, spacing), spacing * 2.2)
             InfillPattern.CONCENTRIC -> Fill.concentric(geo, region, spacing)
             InfillPattern.HILBERT -> clip(geo, region, hilbert(region, spacing))

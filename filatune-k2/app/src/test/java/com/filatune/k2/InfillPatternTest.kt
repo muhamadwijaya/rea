@@ -79,12 +79,14 @@ class InfillPatternTest {
             val covered = length(lines) * spacing / 400.0
             assertTrue("$p menutup $covered dari luas", covered in 0.8..1.25)
         }
-        // Monotonic: garis berurutan dari satu sisi (jarak antar garis berikutnya ≈ spacing, tanpa lompatan jauh).
-        val mono = Infill.solid(geo, InfillPattern.MONOTONIC, region, 0.0, spacing)
-        val ys = mono.map { (it[1] + it[it.size - 1]) / 2 }
-        assertTrue(ys.zipWithNext().all { (a, b) -> b >= a - 1e-6 })
-        // Monotonic line menyambung garis → jauh lebih sedikit potongan.
-        assertTrue(Infill.solid(geo, InfillPattern.MONOTONIC_LINE, region, 0.0, spacing).size < mono.size / 5)
+        // Monotonic & Monotonic line: garis berurutan dari satu sisi (y tidak pernah mundur) dan disambung di tepi
+        // dinding seperti Creality Print, jadi satu area = satu jalur, tanpa ujung garis lepas di setiap baris.
+        for (p in listOf(InfillPattern.MONOTONIC, InfillPattern.MONOTONIC_LINE)) {
+            val mono = Infill.solid(geo, p, region, 0.0, spacing)
+            assertTrue("$p ${mono.size} potongan", mono.size <= 2)
+            val ys = mono.flatMap { l -> (1 until l.size step 2).map { l[it] } }
+            assertTrue(ys.zipWithNext().all { (a, b) -> b >= a - 1e-6 })
+        }
         // Ironing konsentris & rectilinear sama-sama menutup area dengan jarak rapat.
         for (ip in IroningPattern.entries) {
             val iron = Infill.ironing(geo, ip, region, 135.0, 0.1)

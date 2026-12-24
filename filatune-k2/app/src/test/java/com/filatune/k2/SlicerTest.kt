@@ -33,6 +33,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.min
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -272,6 +274,71 @@ class SlicerTest {
             }
         }
         return out
+    }
+
+    /** Ujung setiap rangkaian ekstrusi per (layer, jenis) dan jarak garis dinding dalam dari tepi, memakai [dist] = jarak ke tepi model. */
+    private class Runs(val ends: Map<Pair<Int, String>, List<Double>>, val runs: Map<Pair<Int, String>, Int>, val innerWall: Map<Int, Double>)
+
+    private fun runEnds(g: String, dist: (Double, Double) -> Double): Runs {
+        val ends = HashMap<Pair<Int, String>, MutableList<Double>>()
+        val runs = HashMap<Pair<Int, String>, Int>()
+        val inner = HashMap<Int, Double>()
+        var layer = -1; var type = ""
+        var x = 0.0; var y = 0.0
+        var open = false
+        var last: Pair<Double, Double>? = null
+        fun close(key: Pair<Int, String>) {
+            last?.let { ends.getOrPut(key) { ArrayList() } += dist(it.first, it.second) }
+            last = null; open = false
+        }
+        for (line in g.lineSequence()) {
+            val key = layer to type
+            when {
+                line.startsWith(";LAYER_CHANGE") -> { close(key); layer++ }
+                line.startsWith(";TYPE:") -> { close(key); type = line.substring(6) }
+                line.startsWith("G1 ") -> {
+                    val parts = line.split(' ')
+                    val nx = parts.firstOrNull { it.startsWith("X") }?.substring(1)?.toDouble() ?: x
+                    val ny = parts.firstOrNull { it.startsWith("Y") }?.substring(1)?.toDouble() ?: y
+                    val e = parts.firstOrNull { it.startsWith("E") }?.substring(1)?.toDouble() ?: 0.0
+                    val xy = nx != x || ny != y
+                    if (e > 0 && xy) {
+                        if (!open) { ends.getOrPut(key) { ArrayList() } += dist(x, y); runs[key] = (runs[key] ?: 0) + 1; open = true }
+                        last = nx to ny
+                        if (type == "Inner wall") inner[layer] = min(inner[layer] ?: Double.MAX_VALUE, dist(nx, ny))
+                    } else if (xy) close(key)
+                    x = nx; y = ny
+                }
+            }
+        }
+        close(layer to type)
+        return Runs(ends, runs, inner)
+    }
+
+    @Test
+    fun infillLinesRunIntoTheWallsInsteadOfStoppingShort() {
+        val p = profile()
+        assertEquals(25, p.infillWallOverlap)
+        assertEquals(40, TuneOptions(speed = SpeedTune(infillWallOverlap = 40)).applyTo(p).infillWallOverlap)
+        val cube = slice(SampleModels.cube(), SliceSettings(p)).gcode.readText()
+        val cyl = slice(SampleModels.cylinder(15f, 10f), SliceSettings(p)).gcode.readText()
+        for ((g, dist) in listOf<Pair<String, (Double, Double) -> Double>>(
+            cube to { x, y -> minOf(x - 140, 160 - x, y - 140, 160 - y) },
+            cyl to { x, y -> 15 - hypot(x - 150, y - 150) },
+        )) {
+            val r = runEnds(g, dist)
+            for ((key, ends) in r.ends) {
+                val (layer, type) = key
+                if (type !in setOf("Internal solid infill", "Sparse infill", "Top surface", "Bottom surface")) continue
+                val w = if (layer == 0) p.widths.firstLayer else p.widths.innerWall
+                val h = if (layer == 0) p.firstLayerHeight else p.layerHeight
+                // Tepi dalam dinding dalam: garis tengahnya + setengah jarak garis.
+                val wallEdge = r.innerWall.getValue(layer) + (w - h * (1 - PI / 4)) / 2
+                for (d in ends) assertTrue("$type layer $layer: ujung garis $d mm dari tepi, dinding sampai $wallEdge", d < wallEdge - 0.03)
+            }
+            // Permukaan bawah Monotonic disambung di tepi dinding (bukan garis lepas satu per satu).
+            assertTrue("bawah ${r.runs[0 to "Bottom surface"]} rangkaian", r.runs.getValue(0 to "Bottom surface") <= 8)
+        }
     }
 
     @Test

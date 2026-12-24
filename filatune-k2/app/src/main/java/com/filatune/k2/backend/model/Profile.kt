@@ -261,6 +261,8 @@ data class ProfileValues(
     val jerks: Jerks,
     /** Perlambatan sebagai persen akselerasi (Klipper ACCEL_TO_DECEL); lebih kecil = pengereman ke pojok lebih halus. */
     val decelPercent: Int = DEFAULT_DECEL_PERCENT,
+    /** Tumpang-tindih area isian dengan dinding dalam, persen lebar garis isian padat (Infill/Wall overlap). */
+    val infillWallOverlap: Int = DEFAULT_INFILL_WALL_OVERLAP,
     val maxVolumetricSpeed: Double,
     val flowRatio: Double,
     val bridgeFlow: Double,
@@ -300,6 +302,9 @@ data class ProfileValues(
 
 /** Perlambatan bawaan slicer (Klipper/OrcaSlicer "accel_to_decel" 50 %). */
 const val DEFAULT_DECEL_PERCENT = 50
+
+/** Tumpang-tindih isian–dinding bawaan (Creality Print "Top/Bottom solid infill/wall overlap" 25 %). */
+const val DEFAULT_INFILL_WALL_OVERLAP = 25
 
 enum class Severity { INFO, CAUTION, DANGER }
 

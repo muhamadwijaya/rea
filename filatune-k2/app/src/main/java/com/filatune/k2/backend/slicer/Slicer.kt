@@ -729,7 +729,7 @@ class Slicer(
             prev = g
             lastW = wi
         }
-        val overlap = 0.2 * wf
+        val overlap = v.infillWallOverlap / 100.0 * wf
         val infill = geo.offset(prev, -((spacing(lastW, h) + spacing(wf, h)) / 2 - overlap))
         return Island(loops, infill, poly)
     }
@@ -1012,6 +1012,15 @@ class Slicer(
         val internal = geo.diff(geo.diff(solid, topSurface), bridge)
         val sparse = geo.clean(geo.diff(geo.diff(a, solid), bridge), minArea = 0.5)
 
+        // Ujung garis isian yang berhenti di dinding diperpanjang masuk ke dinding (lihat Fill.extendEnds).
+        val wallEdges = Fill.EdgeIndex(geo.rings(a))
+        val outerEdges = HashMap<Double, Fill.EdgeIndex>()
+        fun anchored(lines: List<DoubleArray>, w: Double): List<DoubleArray> {
+            if (lines.isEmpty()) return lines
+            val reach = Fill.END_REACH * spacing(w, h)
+            val outer = outerEdges.getOrPut(reach) { Fill.EdgeIndex(geo.rings(geo.offsetRound(a, reach))) }
+            return Fill.extendEnds(lines, wallEdges, outer, reach)
+        }
         val out = ArrayList<Batch>()
         // Jembatan: garis membentang dari tumpuan ke tumpuan.
         for (p in geo.polygons(bridge)) {
@@ -1020,17 +1029,17 @@ class Slicer(
         // Layer pertama memakai pola permukaan bawah; layer lain pola isian padat dalam.
         val solidFeature = if (first) Feature.BOTTOM else Feature.SOLID
         val solidPattern = if (first) surf.bottom else surf.internal
-        out += Batch(Infill.solidLines(geo, solidPattern, internal, angle, spacing(solidW, h)), solidFeature, solidW, Infill.ordersSolid(solidPattern))
+        out += Batch(anchored(Infill.solidLines(geo, solidPattern, internal, angle, spacing(solidW, h)), solidW), solidFeature, solidW, Infill.ordersSolid(solidPattern))
         if (!sparse.isEmpty && density > 0.001 && infillPattern != null) {
             out += Batch(
-                Infill.sparseLines(geo, infillPattern, sparse, i, lg.z, sparseW, density, zones?.get(i)),
+                anchored(Infill.sparseLines(geo, infillPattern, sparse, i, lg.z, sparseW, density, zones?.get(i)), sparseW),
                 Feature.SPARSE, sparseW, Infill.ordersSparse(infillPattern),
             )
         }
         val tw = if (first) v.widths.firstLayer else topW
         if (!topSurface.isEmpty) {
             val topPattern = if (first) surf.bottom else surf.top
-            out += Batch(Infill.solidLines(geo, topPattern, topSurface, angle, spacing(tw, h)), if (first) Feature.BOTTOM else Feature.TOP, tw, Infill.ordersSolid(topPattern))
+            out += Batch(anchored(Infill.solidLines(geo, topPattern, topSurface, angle, spacing(tw, h)), tw), if (first) Feature.BOTTOM else Feature.TOP, tw, Infill.ordersSolid(topPattern))
         }
         if (!first) {
             val ironRegion = when (ironType) {

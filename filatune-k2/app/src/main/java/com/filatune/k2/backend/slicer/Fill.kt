@@ -10,6 +10,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.Envelope
+import org.locationtech.jts.index.strtree.STRtree
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.LineString
@@ -462,6 +464,105 @@ internal object Fill {
         out += cur.toArray()
         return out
     }
+
+    /** Tepi-tepi kontur (ring xy) dengan indeks ruang, untuk mencari tepi di dekat titik atau yang dipotong sinar. */
+    class EdgeIndex(rings: List<DoubleArray>) {
+        private val seg = DoubleList(1024)
+        private val tree = STRtree()
+
+        init {
+            for (r in rings) {
+                val n = r.size / 2
+                for (i in 0 until n) {
+                    val j = (i + 1) % n
+                    val k = seg.size / 4
+                    seg.add(r[2 * i]); seg.add(r[2 * i + 1]); seg.add(r[2 * j]); seg.add(r[2 * j + 1])
+                    tree.insert(Envelope(r[2 * i], r[2 * j], r[2 * i + 1], r[2 * j + 1]), k)
+                }
+            }
+        }
+
+        private fun near(env: Envelope): List<Int> = if (seg.size == 0) emptyList() else tree.query(env).map { it as Int }
+
+        /** Arah satuan tepi terdekat dari (x, y) bila jaraknya ≤ [eps]; null = titik tidak di tepi. */
+        fun edgeAt(x: Double, y: Double, eps: Double): DoubleArray? {
+            var best: DoubleArray? = null; var bestD = eps
+            for (k in near(Envelope(x - eps, x + eps, y - eps, y + eps))) {
+                val ax = seg[4 * k]; val ay = seg[4 * k + 1]; val bx = seg[4 * k + 2]; val by = seg[4 * k + 3]
+                val dx = bx - ax; val dy = by - ay
+                val l2 = dx * dx + dy * dy
+                if (l2 < 1e-18) continue
+                val t = (((x - ax) * dx + (y - ay) * dy) / l2).coerceIn(0.0, 1.0)
+                val d = hypot(ax + dx * t - x, ay + dy * t - y)
+                if (d <= bestD) { bestD = d; val l = kotlin.math.sqrt(l2); best = doubleArrayOf(dx / l, dy / l) }
+            }
+            return best
+        }
+
+        /** Bagian terdekat (0..1) sepanjang ruas (x, y)→(x+dx, y+dy) yang memotong salah satu tepi; null = tidak ada. */
+        fun firstHit(x: Double, y: Double, dx: Double, dy: Double): Double? {
+            var best = Double.MAX_VALUE
+            for (k in near(Envelope(x, x + dx, y, y + dy))) {
+                val ax = seg[4 * k]; val ay = seg[4 * k + 1]
+                val ex = seg[4 * k + 2] - ax; val ey = seg[4 * k + 3] - ay
+                val den = dx * ey - dy * ex
+                if (abs(den) < 1e-12) continue
+                val t = ((ax - x) * ey - (ay - y) * ex) / den
+                val u = ((ax - x) * dy - (ay - y) * dx) / den
+                if (t > 1e-9 && t <= 1.0 && u >= 0.0 && u <= 1.0 && t < best) best = t
+            }
+            return if (best <= 1.0) best else null
+        }
+    }
+
+    /**
+     * Ujung garis isian yang berhenti di tepi area isian ([edges], tepi dalam dinding) diperpanjang searah garisnya
+     * sampai kontur luar ([outer], [reach] di luar tepi itu), seperti Creality Print/Orca ("extend the infill line up
+     * to the outer contour"): ujung garis masuk ke dinding sehingga menyatu, tidak berhenti sebelum dinding. Sambungan
+     * zig-zag tetap di tepi dalam. Ujung yang menyusuri tepi (sudut < [END_MIN_ANGLE]) atau berhenti di dalam area
+     * (batas dengan isian lain) tidak diubah.
+     */
+    fun extendEnds(lines: List<DoubleArray>, edges: EdgeIndex, outer: EdgeIndex, reach: Double): List<DoubleArray> {
+        if (lines.isEmpty() || reach <= 0) return lines
+        val minSin = sin(END_MIN_ANGLE * PI / 180)
+        val maxLen = reach / minSin
+        fun extended(xy: DoubleArray, atStart: Boolean): DoubleArray? {
+            val n = xy.size / 2
+            if (n < 2) return null
+            val p = if (atStart) 0 else n - 1
+            val px = xy[2 * p]; val py = xy[2 * p + 1]
+            // Titik sebelumnya yang cukup jauh menentukan arah garis.
+            var q = if (atStart) 1 else n - 2
+            while (q in 0 until n && hypot(xy[2 * q] - px, xy[2 * q + 1] - py) < 1e-3) q += if (atStart) 1 else -1
+            if (q !in 0 until n) return null
+            val l = hypot(px - xy[2 * q], py - xy[2 * q + 1])
+            val ux = (px - xy[2 * q]) / l; val uy = (py - xy[2 * q + 1]) / l
+            val edge = edges.edgeAt(px, py, END_EPS) ?: return null
+            if (abs(ux * edge[1] - uy * edge[0]) < minSin) return null
+            val t = outer.firstHit(px, py, ux * maxLen, uy * maxLen) ?: return null
+            return doubleArrayOf(px + ux * maxLen * t, py + uy * maxLen * t)
+        }
+        return lines.map { xy ->
+            val s = extended(xy, true)
+            val e = extended(xy, false)
+            if (s == null && e == null) xy else {
+                val out = xy.copyOf()
+                if (s != null) { out[0] = s[0]; out[1] = s[1] }
+                if (e != null) { out[out.size - 2] = e[0]; out[out.size - 1] = e[1] }
+                out
+            }
+        }
+    }
+
+    /** Jarak ujung garis ke tepi area agar dianggap berhenti di tepi itu (mm). */
+    private const val END_EPS = 0.02
+    /** Sudut minimum garis terhadap tepi agar ujungnya diperpanjang (derajat). */
+    private const val END_MIN_ANGLE = 8.0
+    /**
+     * Seberapa jauh ujung garis menembus melewati tepi area isian, sebagai bagian jarak garis: Creality Print memotong
+     * garis 0,05 × jarak dari tepi luar dan menyambung 0,5 × jarak dari tepi itu, selisihnya 0,45.
+     */
+    const val END_REACH = 0.45
 
     fun linesOf(geo: Geo, g: Geometry): List<DoubleArray> {
         val out = ArrayList<DoubleArray>()

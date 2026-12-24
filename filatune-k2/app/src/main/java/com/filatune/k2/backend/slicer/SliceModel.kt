@@ -421,6 +421,8 @@ data class SpeedTune(
     val cornerSpeed: Int? = null,
     /** Perlambatan sebagai persen akselerasi (ACCEL_TO_DECEL). */
     val decelPercent: Int? = null,
+    /** Tumpang-tindih isian dengan dinding (persen lebar garis isian). */
+    val infillWallOverlap: Int? = null,
     /** Waktu layer minimum (detik); 0 = layer kecil tidak diperlambat. */
     val minLayerTime: Int? = null,
 ) {
@@ -439,7 +441,7 @@ data class SpeedTune(
                 maxFlow?.let { "aliran ${java.lang.String.format(java.util.Locale.US, "%.1f", it)} mm³/s" },
                 accel?.let { "akselerasi $it" }, outerAccel?.let { "akselerasi dinding luar $it" },
                 firstLayerAccel?.let { "akselerasi layer pertama $it" }, cornerSpeed?.let { "belok pojok $it mm/s" },
-                decelPercent?.let { "perlambatan $it%" },
+                decelPercent?.let { "perlambatan $it%" }, infillWallOverlap?.let { "isian–dinding $it%" },
                 minLayerTime?.let { "layer min $it s" },
             )).joinToString(" · ").ifEmpty { "Profil" }
         }
@@ -461,6 +463,7 @@ data class SpeedTune(
         firstLayerAccel?.let { put("firstLayerAccel", it) }
         cornerSpeed?.let { put("cornerSpeed", it) }
         decelPercent?.let { put("decelPercent", it) }
+        infillWallOverlap?.let { put("infillWallOverlap", it) }
         minLayerTime?.let { put("minLayerTime", it) }
     }
 
@@ -528,6 +531,7 @@ data class SpeedTune(
             accels = accels,
             jerks = jerks,
             decelPercent = decelPercent?.coerceIn(DECEL_RANGE) ?: v.decelPercent,
+            infillWallOverlap = infillWallOverlap?.coerceIn(OVERLAP_RANGE) ?: v.infillWallOverlap,
             maxVolumetricSpeed = mvs,
             minLayerTime = minLayerTime?.coerceIn(LAYER_TIME_RANGE) ?: v.minLayerTime,
             infillFlow = Math.round(h * w.sparseInfill * speeds.sparseInfill * 10) / 10.0,
@@ -543,6 +547,7 @@ data class SpeedTune(
         val ACCEL_RANGE = 1000..K2Pro.MAX_ACCEL
         val OUTER_ACCEL_RANGE = 500..K2Pro.MAX_ACCEL
         val DECEL_RANGE = 25..100
+        val OVERLAP_RANGE = 10..50
         val FIRST_ACCEL_RANGE = 300..10_000
         val LAYER_TIME_RANGE = 0..30
 
@@ -559,6 +564,7 @@ data class SpeedTune(
                 accel = i("accel")?.coerceIn(ACCEL_RANGE), outerAccel = i("outerAccel")?.coerceIn(OUTER_ACCEL_RANGE),
                 firstLayerAccel = i("firstLayerAccel")?.coerceIn(FIRST_ACCEL_RANGE),
                 cornerSpeed = i("cornerSpeed")?.coerceIn(K2Pro.CORNER_RANGE), decelPercent = i("decelPercent")?.coerceIn(DECEL_RANGE),
+                infillWallOverlap = i("infillWallOverlap")?.coerceIn(OVERLAP_RANGE),
                 minLayerTime = i("minLayerTime")?.coerceIn(LAYER_TIME_RANGE),
             )
         }

@@ -561,6 +561,13 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
                 "jadi tekanan lelehan tidak anjlok mendadak. 100% = bawaan firmware K2 (pengereman paling keras, pojok bisa kurang isi).",
         ) { set(sp.copy(decelPercent = it.roundToInt())) }
         SliderRow(
+            "Sambungan isian ke dinding (Infill/Wall overlap)", tuned.infillWallOverlap.toDouble(),
+            SpeedTune.OVERLAP_RANGE.first.toDouble()..SpeedTune.OVERLAP_RANGE.last.toDouble(), 5.0, "${tuned.infillWallOverlap}%",
+            "Profil ${base.infillWallOverlap}% (Creality Print 25%). Ujung garis isian selalu diteruskan masuk ke dinding, dan " +
+                "garis disambung di tepi dinding, jadi isian menyatu dengan dinding walau cepat. Naikkan bila masih ada celah " +
+                "antara isian dan dinding; terlalu tinggi membuat tepi permukaan atas sedikit menebal.",
+        ) { set(sp.copy(infillWallOverlap = it.roundToInt())) }
+        SliderRow(
             "Belok pojok dinding luar (Square corner velocity)", tuned.jerks.outerWall.toDouble(),
             K2Pro.CORNER_RANGE.first.toDouble()..K2Pro.CORNER_RANGE.last.toDouble(), 1.0, "${tuned.jerks.outerWall} mm/s",
             "Profil ${base.jerks.outerWall} mm/s, bawaan firmware K2 ${K2Pro.FIRMWARE_CORNER_VELOCITY} mm/s. Kecepatan saat berbelok 90° " +

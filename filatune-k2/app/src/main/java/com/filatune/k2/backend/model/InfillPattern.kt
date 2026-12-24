@@ -137,11 +137,11 @@ enum class InfillPattern(
     ),
     MONOTONIC(
         "Monotonic", 4, 3, false, true,
-        "Garis padat sejajar yang selalu dicetak berurutan ke satu arah. Pantulan cahaya seragam sehingga permukaan atas/bawah tampak rata dan rapi.",
+        "Garis padat sejajar yang dicetak berurutan ke satu arah dan disambung di tepi dinding, jadi menyatu dengan dinding. Pantulan cahaya seragam sehingga permukaan atas/bawah tampak rata dan rapi.",
     ),
     MONOTONIC_LINE(
         "Monotonic line", 4, 3, false, true,
-        "Monotonic dengan garis yang disambung. Permukaan atas rata seperti Monotonic dengan lebih sedikit start-stop.",
+        "Pola permukaan atas bawaan Creality Print. Di FilaTune jalurnya sama dengan Monotonic: berurutan, disambung di tepi dinding.",
     ),
     ;
 
