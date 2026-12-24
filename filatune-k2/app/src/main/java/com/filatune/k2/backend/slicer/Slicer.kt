@@ -58,7 +58,11 @@ class Slicer(
     private fun spacing(w: Double, h: Double) = w - h * (1 - PI / 4)
 
     /** Satu pulau layer: kontur dinding per kedalaman, area isian, bentuk aslinya ([shape]) dan alatnya. */
-    private class Island(val loops: List<List<DoubleArray>>, val infill: Geometry, val shape: Geometry, val tool: Int = 0) {
+    private class Island(
+        val loops: List<List<DoubleArray>>, val infill: Geometry, val shape: Geometry, val tool: Int = 0,
+        /** Layer pertama dengan garis biasa (bukan garis layer pertama yang lebih lebar): area terlalu sempit untuknya. */
+        val narrow: Boolean = false,
+    ) {
         val box: Envelope = shape.envelopeInternal
     }
 
@@ -232,7 +236,7 @@ class Slicer(
                     for (p in geo.polygons(a)) {
                         val isl = walls(p, i, h, wallCount)
                         if (isl.loops.isEmpty()) continue
-                        islands += Island(isl.loops, isl.infill, isl.shape, t)
+                        islands += Island(isl.loops, isl.infill, isl.shape, t, isl.narrow)
                         toolInfill[t] = geo.union(toolInfill[t], isl.infill)
                         toolArea[t] += p.area
                         toolWalls[t] += innerWallVolume(isl, h)
@@ -714,12 +718,20 @@ class Slicer(
     // ---------- Dinding ----------
 
     private fun walls(poly: Geometry, layer: Int, h: Double, count: Int): Island {
-        val w0 = if (layer == 0) v.widths.firstLayer else v.widths.outerWall
-        val wi = if (layer == 0) v.widths.firstLayer else v.widths.innerWall
-        val wf = if (layer == 0) v.widths.firstLayer else v.widths.solidInfill
-        val loops = ArrayList<List<DoubleArray>>()
-        var prev = geo.offset(poly, -w0 / 2)
+        // Layer pertama memakai garis lebih lebar; area yang terlalu sempit untuknya (mis. goresan huruf warna lain yang
+        // menghadap plat) tetap diberi dinding dengan garis biasa, bukan dibuang menjadi lubang tanpa garis tepi.
+        var narrow = false
+        var prev = geo.offset(poly, -(if (layer == 0) v.widths.firstLayer else v.widths.outerWall) / 2)
+        if (prev.isEmpty && layer == 0) {
+            prev = geo.offset(poly, -v.widths.outerWall / 2)
+            narrow = true
+        }
         if (prev.isEmpty) return Island(emptyList(), geo.empty, poly)
+        val first = layer == 0 && !narrow
+        val w0 = if (first) v.widths.firstLayer else v.widths.outerWall
+        val wi = if (first) v.widths.firstLayer else v.widths.innerWall
+        val wf = if (first) v.widths.firstLayer else v.widths.solidInfill
+        val loops = ArrayList<List<DoubleArray>>()
         loops += geo.rings(prev)
         var lastW = w0
         for (k in 1 until count) {
@@ -732,7 +744,7 @@ class Slicer(
         }
         val overlap = v.infillWallOverlap / 100.0 * wf
         val infill = geo.offset(prev, -((spacing(lastW, h) + spacing(wf, h)) / 2 - overlap))
-        return Island(loops, infill, poly)
+        return Island(loops, infill, poly, narrow = narrow)
     }
 
     /**
@@ -819,7 +831,7 @@ class Slicer(
         for (depth in depthOrder) {
             val feature = if (depth == 0) Feature.OUTER_WALL else Feature.INNER_WALL
             val width = when {
-                layer == 0 -> v.widths.firstLayer
+                layer == 0 && !island.narrow -> v.widths.firstLayer
                 depth == 0 -> v.widths.outerWall
                 else -> v.widths.innerWall
             }

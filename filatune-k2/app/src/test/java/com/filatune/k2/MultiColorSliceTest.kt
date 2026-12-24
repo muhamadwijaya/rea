@@ -18,6 +18,7 @@ import com.filatune.k2.backend.slicer.SliceSettings
 import com.filatune.k2.backend.slicer.Slicer
 import com.filatune.k2.backend.slicer.ToolPlan
 import com.filatune.k2.backend.slicer.ToolSpec
+import com.filatune.k2.backend.slicer.TuneOptions
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -192,6 +193,45 @@ class MultiColorSliceTest {
         val outerTop = paths.features.first { it.feature == Feature.OUTER_WALL && it.tool == 1 }
         assertEquals(0, outerTop.endOf(changeLayer - 1))
         assertTrue(outerTop.endOf(changeLayer) > 0)
+    }
+
+    /** Prisma tegak dari poligon cembung [xy] (berlawanan jarum jam) antara z0 dan z1, normal keluar. */
+    private fun prism(xy: List<Pair<Float, Float>>, z0: Float, z1: Float): FloatArray {
+        val t = ArrayList<Float>()
+        val n = xy.size
+        fun p(i: Int, z: Float) = listOf(xy[i % n].first, xy[i % n].second, z)
+        for (i in 1 until n - 1) { t += p(0, z1) + p(i, z1) + p(i + 1, z1); t += p(0, z0) + p(i + 1, z0) + p(i, z0) }
+        for (i in 0 until n) { t += p(i, z0) + p(i + 1, z0) + p(i + 1, z1); t += p(i, z0) + p(i + 1, z1) + p(i, z1) }
+        return t.toFloatArray()
+    }
+
+    @Test
+    fun embeddedTextKeepsItsOutlineFromTheFirstLayerAtAnyLayerHeight() {
+        // Pelat 60 × 30 × 2 mm dengan tulisan (goresan miring) berwarna lain yang tertanam 0,6 mm dari muka bawah,
+        // seperti teks Creality Print. Total keliling tulisan > keliling pelat: dulu warna tulisan dianggap warna utama
+        // pelat sehingga warna pelat menimpa tulisan di layer alas, tergantung tinggi layer.
+        val widths = listOf(0.45f, 0.7f, 0.9f, 1.2f, 1.5f)
+        val strokes = widths.mapIndexed { k, w -> val x = 6f + 10.5f * k; listOf(x to 5f, x + w to 5f, x + 6f + w to 25f, x + 6f to 25f) }
+        val plate = SampleModels.box(0f, 0f, 0f, 60f, 30f, 2f)
+        val tris = strokes.fold(plate) { acc, st -> acc + prism(st, 0f, 0.6f) }
+        val mesh = colored("teks", tris, ByteArray(tris.size / 9) { if (it < 12) 0 else 1 })
+        for (lh in listOf(0.1, 0.14)) {
+            val tune = TuneOptions(layerHeight = lh)
+            val r = Slicer(SliceSettings(tune.applyTo(settings.profile), tools = two, tune = tune))
+                .slice(mesh.placed(100.0, Orientation.NONE, 150.0, 150.0), out)
+            val textLayers = r.preview.indices.filter { r.preview[it].z <= 0.6 + 1e-6 }
+            assertTrue(textLayers.size >= 3)
+            for (l in textLayers) {
+                val blue = segments(r, Feature.OUTER_WALL, l).filter { it.first == 1 }.map { it.second }
+                // Model dipusatkan di X 150: pelat 120..180, goresan k di 126 + 10,5k .. 132 + 10,5k + lebar.
+                widths.forEachIndexed { k, w ->
+                    val x0 = 126 + 10.5f * k; val x1 = 132 + 10.5f * k + w
+                    assertTrue("garis tepi tulisan $k (lebar $w) di layer $l, tinggi layer $lh", blue.any { it > x0 - 0.5f && it < x1 + 0.5f })
+                }
+            }
+            // Di atas tulisan pelat kembali satu warna.
+            assertTrue(segments(r, Feature.OUTER_WALL, r.preview.size - 1).all { it.first == 0 })
+        }
     }
 
     @Test

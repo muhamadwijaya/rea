@@ -206,7 +206,7 @@ internal class ColorRegions(
             claimed = geo.union(claimed, r)
         }
         val islands = geo.polygons(slice)
-        val dominant = dominantTools(islands, cut, present)
+        val dominant = dominantTools(islands, slice, cut, present)
         val fallback = layerDominant(cut, present)
         // 1. Atap/alas berwarna lain dari warna utama pulaunya (atap/alas berwarna utama tidak menimpa sisi yang dilukis).
         footprints.mapIndexedNotNull { tool, list ->
@@ -242,7 +242,7 @@ internal class ColorRegions(
             val k = islandOf(islands, c)
             parts[if (k >= 0) dominant[k] else fallback] += c
         }
-        // 5. Area yang terlalu sempit untuk dinding sendiri digabung ke warna utama pulaunya.
+        // 5. Area yang terlalu sempit untuk dinding sendiri digabung ke warna utama pulaunya (bukan dibuang jadi lubang).
         val merged = Array(toolCount) { ArrayList<Geometry>() }
         for (tool in 0 until toolCount) {
             if (parts[tool].isEmpty()) continue
@@ -357,16 +357,21 @@ internal class ColorRegions(
         false
     }
 
-    /** Alat dengan tepi terpanjang per pulau (rantai terbuka & tertutup). */
-    private fun dominantTools(islands: List<Polygon>, cut: ToolCut, present: BooleanArray): IntArray {
+    /**
+     * Alat dengan tepi terpanjang per pulau (rantai terbuka & tertutup). Hanya ruas yang benar-benar di tepi penampang
+     * [slice] yang dihitung: kontur bagian yang tertanam di dalam bagian lain (mis. huruf yang masuk ke pelat) bukan
+     * permukaan luar, jadi tidak boleh membuat warnanya menjadi warna utama seluruh pelat.
+     */
+    private fun dominantTools(islands: List<Polygon>, slice: Geometry, cut: ToolCut, present: BooleanArray): IntArray {
         val fallback = layerDominant(cut, present)
         val out = IntArray(islands.size) { fallback }
         val chains = cut.chains ?: return out.also { if (cut.single >= 0) it.fill(cut.single) }
+        val outline = IndexedFacetDistance(slice.boundary)
         val score = Array(islands.size) { DoubleArray(toolCount) }
         for ((tool, c) in chains.withIndex()) {
             if (c == null) continue
-            for (o in c.open) addLength(islands, score, tool, o)
-            for (r in c.closed) addLength(islands, score, tool, r.xy)
+            for (o in c.open) addLength(islands, outline, score, tool, o, closed = false)
+            for (r in c.closed) addLength(islands, outline, score, tool, r.xy, closed = true)
         }
         for (k in islands.indices) {
             var best = -1
@@ -377,20 +382,37 @@ internal class ColorRegions(
         return out
     }
 
-    private fun addLength(islands: List<Polygon>, score: Array<DoubleArray>, tool: Int, xy: DoubleArray) {
-        if (xy.size < 4) return
-        var len = 0.0
-        for (k in 1 until xy.size / 2) len += hypot(xy[2 * k] - xy[2 * k - 2], xy[2 * k + 1] - xy[2 * k - 1])
-        val p = geo.gf.createPoint(Coordinate(xy[0], xy[1]))
+    /** Tambahkan panjang ruas [xy] yang terletak di tepi penampang ([outline]) ke skor pulau tempatnya. */
+    private fun addLength(islands: List<Polygon>, outline: IndexedFacetDistance, score: Array<DoubleArray>, tool: Int, xy: DoubleArray, closed: Boolean) {
+        val n = xy.size / 2
+        if (n < 2) return
+        var island = -1
+        val segs = if (closed) n else n - 1
+        for (k in 0 until segs) {
+            val j = (k + 1) % n
+            val len = hypot(xy[2 * j] - xy[2 * k], xy[2 * j + 1] - xy[2 * k + 1])
+            if (len <= 0.0) continue
+            val mx = (xy[2 * k] + xy[2 * j]) / 2
+            val my = (xy[2 * k + 1] + xy[2 * j + 1]) / 2
+            val m = geo.gf.createPoint(Coordinate(mx, my))
+            if (outline.distance(m) > ON_OUTLINE) continue
+            if (island < 0) island = islandAt(islands, m)
+            if (island < 0) return
+            score[island][tool] += len
+        }
+    }
+
+    private fun islandAt(islands: List<Polygon>, p: org.locationtech.jts.geom.Point): Int {
         var best = -1
         var bestD = ISLAND_TOLERANCE
+        val x = p.x; val y = p.y
         for ((k, isl) in islands.withIndex()) {
             val env = isl.envelopeInternal
-            if (xy[0] < env.minX - bestD || xy[0] > env.maxX + bestD || xy[1] < env.minY - bestD || xy[1] > env.maxY + bestD) continue
+            if (x < env.minX - bestD || x > env.maxX + bestD || y < env.minY - bestD || y > env.maxY + bestD) continue
             val d = isl.distance(p)
             if (d <= bestD) { bestD = d; best = k }
         }
-        if (best >= 0) score[best][tool] += len
+        return best
     }
 
     /** Alat dengan tepi terpanjang di seluruh layer (atau satu-satunya alat). */
