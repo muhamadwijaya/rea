@@ -1,0 +1,543 @@
+id: cpp
+name: C++
+group: BACKEND
+tag: Sistem • Game Engine • Performa Tinggi
+icon: C++
+color: #7FA8FF
+version: C++20
+runner: CONSOLE
+ext: cpp
+description: Pengembangan dari C dengan OOP dan template. Dipakai untuk game engine (Unreal), browser, trading berkecepatan tinggi, dan aplikasi yang butuh performa maksimal.
+library: STL | Standard Template Library (bawaan) | #include <vector>
+library: Boost | Kumpulan library serbaguna | sudo apt install libboost-all-dev
+library: Qt | Framework GUI lintas platform | qt.io
+library: Unreal Engine | Game engine AAA | unrealengine.com
+library: fmt | Format teks modern & cepat | vcpkg install fmt
+library: Google Test | Unit testing | vcpkg install gtest
+
+=== lesson hello
+title: Hello C++
+level: Dasar
+summary: iostream, cout, dan namespace std.
+exercise: Cetak namamu dan game favoritmu memakai std::cout.
+--- explanation
+- `#include <iostream>` untuk input/output
+- `std::cout << "teks" << std::endl;` mencetak (operator `<<`)
+- `'\n'` baris baru (lebih cepat dari `std::endl`)
+- C++ modern (C++20/23) punya `std::format` dan `std::println` untuk format ala Python
+--- code
+#include <iostream>
+#include <format>
+
+int main() {
+    std::cout << "Halo, Dunia!" << '\n';
+    std::cout << "Belajar C++ di SHARX CODE" << '\n';
+    std::cout << "6 x 7 = " << 6 * 7 << '\n';
+    std::cout << std::format("Pi = {:.3f}, {} bahasa", 3.14159, "C++") << '\n';
+    return 0;
+}
+
+=== lesson variabel
+title: Variabel, auto & Referensi
+level: Dasar
+summary: Tipe, auto, const, constexpr, referensi.
+exercise: Buat fungsi yang menerima referensi int& lalu menggandakan nilainya.
+--- explanation
+- Tipe dasar sama dengan C plus `bool` dan `std::string`
+- `auto` menebak tipe otomatis
+- `const` (tidak bisa diubah) dan `constexpr` (dihitung saat kompilasi)
+- **Referensi** `int& r = x;` adalah nama lain untuk variabel yang sama
+- Inisialisasi seragam `{}`: `int x{5};`
+--- code
+#include <iostream>
+#include <string>
+
+constexpr double PI = 3.14159;
+
+int main() {
+    std::string nama = "Wijaya";
+    int umur{20};
+    auto tinggi = 170.5;
+    bool aktif = true;
+    const char inisial = 'W';
+
+    ++umur;
+    std::cout << nama << " (" << inisial << "), " << umur << " tahun, " << tinggi << " cm\n";
+    std::cout << std::boolalpha << "aktif: " << aktif << '\n';
+
+    int skor = 10;
+    int& alias = skor;
+    alias += 5;
+    std::cout << "skor = " << skor << " (diubah lewat referensi)\n";
+    std::cout << "Luas r=2: " << PI * 2 * 2 << '\n';
+    std::cout << "Casting: " << static_cast<int>(9.99) << '\n';
+    return 0;
+}
+
+=== lesson operator
+title: Operator & Input
+level: Dasar
+summary: Aritmatika, logika, dan std::cin.
+exercise: Hitung keliling dan luas persegi panjang dari panjang 12 dan lebar 7.
+--- explanation
+Operator sama seperti C: aritmatika `+ - * / %`, perbandingan, logika `&& || !` (juga `and`, `or`, `not`), ternary, bitwise.
+
+Input memakai `std::cin >> variabel;`. Di SHARX CODE input tidak tersedia, jadi contoh memakai nilai tetap. `<cmath>` berisi `pow`, `sqrt`, `round`.
+--- code
+#include <iostream>
+#include <cmath>
+
+int main() {
+    int a = 17, b = 5;
+    std::cout << "a / b = " << a / b << '\n';
+    std::cout << "a % b = " << a % b << '\n';
+    std::cout << "double: " << static_cast<double>(a) / b << '\n';
+    std::cout << "pow(2,10) = " << std::pow(2, 10) << '\n';
+    std::cout << "sqrt(144) = " << std::sqrt(144) << '\n';
+
+    int nilai = 82;
+    std::cout << (nilai >= 75 ? "Lulus" : "Remedial") << '\n';
+    std::cout << std::boolalpha << (nilai > 80 and nilai < 90) << '\n';
+    // int masukan; std::cin >> masukan;  // contoh membaca input
+    return 0;
+}
+
+=== lesson percabangan
+title: Percabangan
+level: Dasar
+summary: if, if dengan inisialisasi, switch.
+exercise: Pakai switch untuk mencetak nama bulan dari angka 1-3.
+--- explanation
+- `if / else if / else`
+- **if dengan inisialisasi** (C++17): `if (auto x = hitung(); x > 0) { }`
+- `switch` untuk nilai integer/enum (gunakan `break`)
+- `[[fallthrough]]` menandai sengaja lanjut ke case berikutnya
+--- code
+#include <iostream>
+#include <string>
+
+int main() {
+    int nilai = 86;
+    if (nilai >= 90) {
+        std::cout << "A\n";
+    } else if (nilai >= 80) {
+        std::cout << "B\n";
+    } else {
+        std::cout << "C\n";
+    }
+
+    if (std::string kata = "sharx"; kata.size() > 3) {
+        std::cout << kata << " panjangnya " << kata.size() << '\n';
+    }
+
+    int hari = 6;
+    switch (hari) {
+        case 6:
+        case 7:
+            std::cout << "Akhir pekan\n";
+            break;
+        default:
+            std::cout << "Hari kerja\n";
+    }
+    return 0;
+}
+
+=== lesson perulangan
+title: Perulangan
+level: Dasar
+summary: for, range-based for, while.
+exercise: Pakai range-based for untuk menjumlahkan semua elemen vector {3, 6, 9, 12}.
+--- explanation
+- `for (int i = 0; i < n; ++i)`
+- **Range-based for**: `for (const auto& x : koleksi)` — cara modern & aman
+- `while`, `do-while`, `break`, `continue`
+--- code
+#include <iostream>
+#include <vector>
+#include <string>
+
+int main() {
+    for (int i = 1; i <= 3; ++i) std::cout << "Putaran " << i << '\n';
+
+    std::vector<std::string> engine{"Unreal", "Godot", "Unity"};
+    for (const auto& e : engine) std::cout << "- " << e << '\n';
+
+    int n = 1;
+    while (n < 100) n *= 3;
+    std::cout << "n = " << n << '\n';
+
+    for (int baris = 1; baris <= 3; ++baris) {
+        std::cout << std::string(baris, '#') << '\n';
+    }
+    return 0;
+}
+
+=== lesson fungsi
+title: Fungsi, Overloading & Lambda
+level: Menengah
+summary: Parameter referensi, default, overload, lambda.
+exercise: Buat dua fungsi overload luas(double r) dan luas(double p, double l).
+--- explanation
+- Parameter default: `void sapa(std::string n = "Teman")`
+- **Pass by const reference** `const std::string&` — efisien untuk objek besar
+- **Overloading**: nama sama, parameter berbeda
+- **Lambda**: `[](int x) { return x * 2; }`, dengan capture `[&]` atau `[=]`
+- **Template** fungsi: `template <typename T> T maks(T a, T b)`
+--- code
+#include <iostream>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+double luas(double r) { return 3.14 * r * r; }
+double luas(double p, double l) { return p * l; }
+
+std::string sapa(const std::string& nama = "Teman") { return "Halo, " + nama + "!"; }
+
+template <typename T>
+T maks(T a, T b) { return a > b ? a : b; }
+
+int main() {
+    std::cout << luas(2.0) << " " << luas(3.0, 4.0) << '\n';
+    std::cout << sapa() << " " << sapa("Bima") << '\n';
+    std::cout << maks(3, 9) << " " << maks(std::string("apel"), std::string("zaitun")) << '\n';
+
+    int pengali = 3;
+    auto kali = [pengali](int x) { return x * pengali; };
+    std::cout << kali(7) << '\n';
+
+    std::vector<int> v{5, 2, 8, 1};
+    std::sort(v.begin(), v.end(), [](int a, int b) { return a > b; });
+    for (int x : v) std::cout << x << ' ';
+    std::cout << '\n';
+    return 0;
+}
+
+=== lesson stl
+title: STL: vector, map & algorithm
+level: Menengah
+summary: Kontainer dan algoritma standar.
+exercise: Hitung frekuensi kata dalam kalimat memakai std::map<std::string, int>.
+--- explanation
+Standard Template Library:
+- `std::vector` (array dinamis), `std::map` (terurut), `std::unordered_map` (cepat), `std::set`
+- `<algorithm>`: `sort`, `find`, `count_if`, `max_element`, `transform`
+- `<numeric>`: `accumulate`
+- `std::ranges` (C++20) membuat kode lebih ringkas
+--- code
+#include <iostream>
+#include <vector>
+#include <map>
+#include <algorithm>
+#include <numeric>
+#include <sstream>
+
+int main() {
+    std::vector<int> nilai{80, 95, 67, 88};
+    nilai.push_back(72);
+    std::ranges::sort(nilai);
+    for (int n : nilai) std::cout << n << ' ';
+    std::cout << '\n';
+
+    int total = std::accumulate(nilai.begin(), nilai.end(), 0);
+    auto lulus = std::ranges::count_if(nilai, [](int n) { return n >= 75; });
+    std::cout << "Rata-rata " << static_cast<double>(total) / nilai.size() << ", lulus " << lulus << '\n';
+    std::cout << "Maks: " << *std::ranges::max_element(nilai) << '\n';
+
+    std::map<std::string, int> frekuensi;
+    std::istringstream kalimat("cpp go cpp rust cpp go");
+    std::string kata;
+    while (kalimat >> kata) frekuensi[kata]++;
+    for (const auto& [k, v] : frekuensi) std::cout << k << ": " << v << '\n';
+    return 0;
+}
+
+=== lesson string
+title: std::string
+level: Menengah
+summary: Mengolah teks di C++.
+exercise: Ubah semua huruf di string menjadi kapital memakai std::transform dan ::toupper.
+--- explanation
+`std::string` jauh lebih aman dari char array C:
+- `size()`, `substr()`, `find()`, `replace()`, `append()`/`+`, `empty()`
+- `std::to_string()` dan `std::stoi()` untuk konversi
+- `std::string_view` — tampilan string tanpa menyalin (efisien)
+- `starts_with` / `ends_with` / `contains` (C++20/23)
+--- code
+#include <iostream>
+#include <string>
+#include <algorithm>
+#include <cctype>
+
+int main() {
+    std::string s = "Belajar C++ modern di SHARX";
+    std::cout << s.size() << '\n';
+    std::cout << s.substr(8, 3) << '\n';
+    std::cout << "Posisi 'modern': " << s.find("modern") << '\n';
+
+    std::string salin = s;
+    salin.replace(salin.find("C++"), 3, "Rust");
+    std::cout << salin << '\n';
+
+    std::transform(s.begin(), s.end(), s.begin(), ::toupper);
+    std::cout << s << '\n';
+    std::cout << std::boolalpha << s.starts_with("BELAJAR") << '\n';
+
+    int angka = std::stoi("42") + 8;
+    std::cout << "Angka: " + std::to_string(angka) << '\n';
+    std::string balik(salin.rbegin(), salin.rend());
+    std::cout << balik << '\n';
+    return 0;
+}
+
+=== lesson oop
+title: OOP: Class, Inheritance, Polymorphism
+level: Menengah
+summary: Class, constructor, virtual function.
+exercise: Buat class Kendaraan dengan virtual method info(), turunkan ke Mobil dan Motor.
+--- explanation
+- `class` dengan bagian `public:` dan `private:`
+- **Constructor** dengan *member initializer list* `: nama(n)`
+- Pewarisan `class Anak : public Induk`
+- **Polimorfisme**: `virtual` + `override` dipanggil lewat pointer/referensi induk
+- Destructor `~Nama()` dipanggil otomatis saat objek hancur (RAII)
+--- code
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+class Hewan {
+public:
+    explicit Hewan(std::string nama) : nama_(std::move(nama)) {}
+    virtual ~Hewan() = default;
+    virtual std::string suara() const { return "..."; }
+    const std::string& nama() const { return nama_; }
+
+private:
+    std::string nama_;
+};
+
+class Kucing : public Hewan {
+public:
+    using Hewan::Hewan;
+    std::string suara() const override { return "meong"; }
+};
+
+class Hiu : public Hewan {
+public:
+    using Hewan::Hewan;
+    std::string suara() const override { return "blub"; }
+};
+
+int main() {
+    std::vector<std::unique_ptr<Hewan>> kebun;
+    kebun.push_back(std::make_unique<Kucing>("Tom"));
+    kebun.push_back(std::make_unique<Hiu>("Sharx"));
+    for (const auto& h : kebun) {
+        std::cout << h->nama() << ": " << h->suara() << '\n';
+    }
+    return 0;
+}
+
+=== lesson error
+title: Exception & Smart Pointer
+level: Lanjut
+summary: try-catch, throw, unique_ptr, shared_ptr, RAII.
+exercise: Lempar std::invalid_argument jika umur negatif dan tangkap di main.
+--- explanation
+- `throw std::runtime_error("pesan");` dan `try { } catch (const std::exception& e) { }`
+- Exception kustom: turunan `std::runtime_error`
+- **Smart pointer** menggantikan `new`/`delete` manual:
+  - `std::unique_ptr` — satu pemilik
+  - `std::shared_ptr` — banyak pemilik (dihitung referensi)
+- **RAII**: resource dilepas otomatis oleh destructor — tidak ada kebocoran memori
+--- code
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+class SaldoKurang : public std::runtime_error {
+public:
+    explicit SaldoKurang(int kurang)
+        : std::runtime_error("saldo kurang " + std::to_string(kurang)) {}
+};
+
+int tarik(int saldo, int jumlah) {
+    if (jumlah <= 0) throw std::invalid_argument("jumlah harus positif");
+    if (jumlah > saldo) throw SaldoKurang(jumlah - saldo);
+    return saldo - jumlah;
+}
+
+struct Koneksi {
+    Koneksi() { std::cout << "[buka koneksi]\n"; }
+    ~Koneksi() { std::cout << "[tutup koneksi otomatis]\n"; }
+};
+
+int main() {
+    for (int j : {30000, 90000, -5}) {
+        try {
+            int sisa = tarik(50000, j);
+            std::cout << "Sisa: " << sisa << '\n';
+        } catch (const SaldoKurang& e) {
+            std::cout << "Gagal: " << e.what() << '\n';
+        } catch (const std::exception& e) {
+            std::cout << "Error: " << e.what() << '\n';
+        }
+    }
+    {
+        auto k = std::make_unique<Koneksi>();
+        auto bersama = std::make_shared<int>(42);
+        auto salinan = bersama;
+        std::cout << "shared count: " << bersama.use_count() << '\n';
+    }
+    std::cout << "Selesai\n";
+    return 0;
+}
+
+=== lesson lanjutan
+title: Template Class, Move & Thread
+level: Lanjut
+summary: Generic programming dan konkurensi.
+exercise: Buat template class Pasangan<T, U> dengan method tampil().
+--- explanation
+- **Template class** membuat struktur data generik (seperti `std::vector<T>`)
+- **Concepts** (C++20) membatasi tipe template: `template <std::integral T>`
+- **Move semantics** `std::move` memindahkan data tanpa menyalin — kunci performa C++
+- `std::thread`, `std::mutex`, `std::async` untuk konkurensi
+--- code
+#include <iostream>
+#include <vector>
+#include <thread>
+#include <mutex>
+#include <future>
+#include <concepts>
+#include <string>
+
+template <typename T>
+class Tumpukan {
+public:
+    void push(T nilai) { data_.push_back(std::move(nilai)); }
+    T pop() {
+        T atas = std::move(data_.back());
+        data_.pop_back();
+        return atas;
+    }
+    bool kosong() const { return data_.empty(); }
+
+private:
+    std::vector<T> data_;
+};
+
+template <std::integral T>
+T jumlah_sampai(T n) { return n * (n + 1) / 2; }
+
+int main() {
+    Tumpukan<std::string> t;
+    t.push("pertama");
+    t.push("kedua");
+    while (!t.kosong()) std::cout << "pop: " << t.pop() << '\n';
+
+    std::cout << jumlah_sampai(100) << '\n';
+
+    int total = 0;
+    std::mutex kunci;
+    std::vector<std::thread> pekerja;
+    for (int i = 0; i < 4; ++i) {
+        pekerja.emplace_back([&] {
+            for (int k = 0; k < 1000; ++k) {
+                std::lock_guard<std::mutex> g(kunci);
+                ++total;
+            }
+        });
+    }
+    for (auto& th : pekerja) th.join();
+    std::cout << "Total thread: " << total << '\n';
+
+    auto masa_depan = std::async(std::launch::async, [] { return 6 * 7; });
+    std::cout << "async: " << masa_depan.get() << '\n';
+    return 0;
+}
+
+=== lesson proyek
+title: Proyek Akhir: Simulasi Game RPG
+level: Proyek
+summary: OOP, polimorfisme, STL, dan smart pointer dalam game sederhana.
+exercise: Tambahkan kelas Penyihir dengan serangan sihir yang mengabaikan pertahanan.
+--- explanation
+Proyek akhir C++: **simulasi pertarungan RPG** — gaya kode yang dipakai di game engine:
+1. Class dasar `Karakter` dengan HP, serangan, pertahanan
+2. Kelas turunan `Ksatria` & `Pemanah` dengan `virtual` skill
+3. `std::vector<std::unique_ptr<Karakter>>` untuk party
+4. Loop giliran (turn-based) sampai salah satu kalah
+5. `std::format` untuk log pertempuran
+
+Hasil dibuat deterministik (tanpa acak) agar mudah dipelajari.
+--- code
+#include <iostream>
+#include <format>
+#include <memory>
+#include <string>
+#include <vector>
+#include <algorithm>
+
+class Karakter {
+public:
+    Karakter(std::string nama, int hp, int atk, int def)
+        : nama(std::move(nama)), hp(hp), atk(atk), def(def) {}
+    virtual ~Karakter() = default;
+
+    virtual int serang(Karakter& lawan, int giliran) {
+        int dmg = std::max(1, atk - lawan.def);
+        lawan.terima(dmg);
+        return dmg;
+    }
+    void terima(int dmg) { hp = std::max(0, hp - dmg); }
+    bool hidup() const { return hp > 0; }
+
+    std::string nama;
+    int hp, atk, def;
+};
+
+class Ksatria : public Karakter {
+public:
+    using Karakter::Karakter;
+    int serang(Karakter& lawan, int giliran) override {
+        int dmg = std::max(1, atk * (giliran % 3 == 0 ? 2 : 1) - lawan.def);
+        lawan.terima(dmg);
+        return dmg;
+    }
+};
+
+class Pemanah : public Karakter {
+public:
+    using Karakter::Karakter;
+    int serang(Karakter& lawan, int) override {
+        int dmg = atk;
+        lawan.terima(dmg);
+        return dmg;
+    }
+};
+
+int main() {
+    std::vector<std::unique_ptr<Karakter>> tim;
+    tim.push_back(std::make_unique<Ksatria>("Ksatria Sharx", 60, 14, 6));
+    tim.push_back(std::make_unique<Pemanah>("Pemanah Navy", 40, 9, 2));
+    Karakter naga("Naga Merah", 120, 16, 5);
+
+    for (int giliran = 1; naga.hidup() && giliran <= 10; ++giliran) {
+        std::cout << std::format("-- Giliran {} --\n", giliran);
+        for (auto& p : tim) {
+            if (!p->hidup() || !naga.hidup()) continue;
+            int dmg = p->serang(naga, giliran);
+            std::cout << std::format("{} menyerang {} dmg (Naga HP {})\n", p->nama, dmg, naga.hp);
+        }
+        if (!naga.hidup()) break;
+        auto target = std::ranges::find_if(tim, [](auto& p) { return p->hidup(); });
+        if (target == tim.end()) break;
+        int dmg = naga.serang(**target, giliran);
+        std::cout << std::format("Naga menyembur {} -> {} dmg (HP {})\n", (*target)->nama, dmg, (*target)->hp);
+    }
+    std::cout << (naga.hidup() ? "Naga menang!" : "Tim SHARX menang! 🏆") << '\n';
+    return 0;
+}

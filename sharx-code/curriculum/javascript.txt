@@ -1,0 +1,514 @@
+id: javascript
+name: JavaScript
+group: UI
+tag: Web • Interaktif • Fullstack
+icon: JS
+color: #FFE066
+version: ES2025
+runner: JAVASCRIPT
+ext: js
+description: Bahasa pemrograman web yang membuat halaman interaktif. Kode dijalankan langsung di perangkat — output console dan tampilan DOM terlihat di Visual.
+library: React | Library UI berbasis komponen | npm install react react-dom
+library: Vue | Framework UI progresif | npm create vue@latest
+library: Svelte | Compiler UI tanpa virtual DOM | npx sv create
+library: Next.js | Framework React fullstack | npx create-next-app@latest
+library: Express | Framework backend Node.js minimalis | npm install express
+library: Axios | HTTP client berbasis Promise | npm install axios
+
+=== lesson hello
+title: Hello World & Console
+level: Dasar
+summary: Menampilkan output pertama dengan console.log.
+exercise: Tampilkan 3 baris: nama, kota asal, dan bahasa favoritmu.
+--- explanation
+JavaScript adalah bahasa yang berjalan di **browser** (frontend) dan di **Node.js** (backend).
+
+`console.log()` menampilkan teks ke console — dipakai untuk melihat hasil dan mencari bug. Hasilnya muncul di tab **Visual** (kotak console) dan tab **Output**.
+
+Komentar:
+- `// komentar satu baris`
+- `/* komentar banyak baris */`
+--- code
+// Program pertamaku
+console.log("Halo, Dunia!");
+console.log("Selamat datang di SHARX CODE 🦈");
+
+/* console.log bisa menampilkan
+   beberapa nilai sekaligus */
+console.log("Tahun:", 2026, "| Belajar:", "JavaScript");
+
+=== lesson variabel
+title: Variabel & Tipe Data
+level: Dasar
+summary: let, const, dan tipe data dasar.
+exercise: Buat variabel const untuk nama dan let untuk umur, lalu tambah umur 1 dan tampilkan.
+--- explanation
+Deklarasi variabel:
+- `const` — nilai tetap (tidak bisa di-assign ulang). **Pakai ini secara default.**
+- `let` — nilai bisa berubah.
+- `var` — cara lama, hindari.
+
+Tipe data dasar: `string`, `number`, `boolean`, `null`, `undefined`, `bigint`, `symbol`, plus `object` (termasuk array).
+
+`typeof` mengecek tipe. **Template literal** memakai backtick: `` `Halo ${nama}` ``.
+--- code
+const nama = "Wijaya";
+let umur = 20;
+const tinggi = 170.5;
+const aktif = true;
+let alamat; // undefined
+
+umur = umur + 1;
+
+console.log(`Nama: ${nama}, umur: ${umur}`);
+console.log(typeof nama, typeof umur, typeof aktif);
+console.log("Tinggi:", tinggi, "| Alamat:", alamat);
+console.log(typeof null, typeof [1, 2], typeof 10n);
+
+=== lesson operator
+title: Operator & Ekspresi
+level: Dasar
+summary: Aritmatika, perbandingan, logika, dan ternary.
+exercise: Hitung luas dan keliling persegi panjang dengan panjang 12 dan lebar 5.
+--- explanation
+- **Aritmatika**: `+ - * / %` (sisa bagi) dan `**` (pangkat)
+- **Penugasan**: `+=`, `-=`, `++`, `--`
+- **Perbandingan**: gunakan `===` dan `!==` (ketat: membandingkan nilai **dan** tipe)
+- **Logika**: `&&` (dan), `||` (atau), `!` (bukan)
+- **Ternary**: `kondisi ? nilaiJikaBenar : nilaiJikaSalah`
+- `??` (nullish) memberi nilai cadangan jika `null`/`undefined`
+--- code
+const a = 17, b = 5;
+console.log("a + b =", a + b);
+console.log("a / b =", a / b);
+console.log("a % b =", a % b);
+console.log("2 ** 10 =", 2 ** 10);
+
+console.log("5 == '5' :", 5 == "5");
+console.log("5 === '5':", 5 === "5");
+console.log("a > b && b > 0:", a > b && b > 0);
+
+const nilai = 78;
+const status = nilai >= 75 ? "Lulus" : "Remedial";
+console.log("Status:", status);
+
+const panggilan = null;
+console.log("Halo,", panggilan ?? "Tamu");
+
+=== lesson percabangan
+title: Percabangan (if & switch)
+level: Dasar
+summary: Membuat keputusan dalam program.
+exercise: Buat program yang menentukan ganjil/genap dan positif/negatif dari sebuah angka.
+--- explanation
+`if / else if / else` menjalankan blok kode sesuai kondisi. `switch` cocok untuk membandingkan satu nilai dengan banyak kemungkinan — jangan lupa `break`.
+
+Nilai **falsy** di JavaScript: `false`, `0`, `""`, `null`, `undefined`, `NaN`. Selain itu **truthy**.
+--- code
+const nilai = 86;
+let predikat;
+
+if (nilai >= 90) {
+  predikat = "A";
+} else if (nilai >= 80) {
+  predikat = "B";
+} else if (nilai >= 70) {
+  predikat = "C";
+} else {
+  predikat = "D";
+}
+console.log(`Nilai ${nilai} → predikat ${predikat}`);
+
+const hari = 6;
+switch (hari) {
+  case 6:
+  case 7:
+    console.log("Akhir pekan, waktunya proyek pribadi!");
+    break;
+  default:
+    console.log("Hari kerja, tetap semangat belajar.");
+}
+
+=== lesson perulangan
+title: Perulangan (Loop)
+level: Dasar
+summary: for, while, for...of, break & continue.
+exercise: Tampilkan bilangan kelipatan 3 dari 1 sampai 30 dalam satu baris.
+--- explanation
+- `for (awal; kondisi; langkah)` — jumlah ulang diketahui
+- `while (kondisi)` — ulang selama kondisi benar
+- `for...of` — mengambil setiap **nilai** dari array/string
+- `for...in` — mengambil setiap **kunci** objek
+- `break` menghentikan loop, `continue` melompati satu putaran
+--- code
+for (let i = 1; i <= 3; i++) {
+  console.log(`Putaran ke-${i}`);
+}
+
+const bahasa = ["HTML", "CSS", "JS"];
+for (const b of bahasa) {
+  console.log("Belajar", b);
+}
+
+let hitung = 3;
+while (hitung > 0) {
+  console.log("Hitung mundur:", hitung);
+  hitung--;
+}
+
+const ganjil = [];
+for (let i = 1; i <= 10; i++) {
+  if (i % 2 === 0) continue;
+  ganjil.push(i);
+}
+console.log("Ganjil:", ganjil.join(", "));
+
+=== lesson fungsi
+title: Fungsi
+level: Menengah
+summary: Function declaration, arrow function, callback.
+exercise: Buat arrow function konversiSuhu(celcius) yang mengembalikan Fahrenheit.
+--- explanation
+Fungsi adalah blok kode yang bisa dipanggil berulang.
+- **Deklarasi**: `function nama(param) { return ...; }`
+- **Arrow function**: `const nama = (param) => ekspresi;`
+- **Parameter default**: `function sapa(nama = "Teman")`
+- **Rest parameter**: `(...angka)` menampung banyak argumen
+- **Callback**: fungsi yang dikirim sebagai argumen ke fungsi lain
+--- code
+function luasLingkaran(r) {
+  return Math.PI * r * r;
+}
+
+const kuadrat = (x) => x * x;
+const sapa = (nama = "Teman") => `Halo, ${nama}!`;
+const jumlah = (...angka) => angka.reduce((t, n) => t + n, 0);
+
+function prosesNilai(nilai, callback) {
+  return callback(nilai);
+}
+
+console.log(luasLingkaran(7).toFixed(2));
+console.log(kuadrat(9));
+console.log(sapa(), sapa("Wijaya"));
+console.log(jumlah(1, 2, 3, 4));
+console.log(prosesNilai(5, kuadrat));
+
+=== lesson array-objek
+title: Array & Objek
+level: Menengah
+summary: Menyimpan kumpulan data dan mengolahnya.
+exercise: Dari array harga, buat array baru berisi harga setelah diskon 10% memakai map.
+--- explanation
+**Array** menyimpan data berurutan: `[1, 2, 3]`. Method penting:
+- `push`, `pop`, `length`, `includes`, `find`
+- `map` (ubah setiap item), `filter` (saring), `reduce` (gabungkan jadi satu nilai)
+
+**Objek** menyimpan pasangan kunci-nilai: `{ nama: "Andi", umur: 20 }`.
+
+**Destructuring** mengambil isi dengan ringkas, dan **spread** `...` menyalin/menggabungkan.
+--- code
+const nilai = [80, 95, 67, 88];
+nilai.push(72);
+
+const lulus = nilai.filter((n) => n >= 75);
+const bonus = nilai.map((n) => n + 5);
+const total = nilai.reduce((a, b) => a + b, 0);
+
+console.log("Lulus:", lulus);
+console.log("Bonus:", bonus);
+console.log("Rata-rata:", total / nilai.length);
+
+const siswa = { nama: "Citra", kelas: "XI", hobi: ["coding", "musik"] };
+siswa.umur = 17;
+const { nama, umur } = siswa;
+console.log(nama, umur);
+console.log(Object.keys(siswa));
+
+const lengkap = { ...siswa, kelas: "XII" };
+console.log(lengkap.kelas, siswa.kelas);
+
+=== lesson string
+title: Manipulasi String
+level: Menengah
+summary: Mengolah teks dengan method string.
+exercise: Buat fungsi yang mengubah "belajar coding itu seru" menjadi "Belajar Coding Itu Seru".
+--- explanation
+String adalah teks. Method yang sering dipakai:
+- `length`, `toUpperCase()`, `toLowerCase()`, `trim()`
+- `includes()`, `startsWith()`, `indexOf()`
+- `slice(awal, akhir)`, `replace()` / `replaceAll()`
+- `split()` memecah menjadi array, `join()` menggabungkan kembali
+- `padStart()` untuk format angka, `repeat()` mengulang teks
+
+String bersifat **immutable**: method selalu menghasilkan string baru.
+--- code
+const kalimat = "  Belajar JavaScript di SHARX CODE  ";
+const rapi = kalimat.trim();
+
+console.log(rapi.length);
+console.log(rapi.toUpperCase());
+console.log(rapi.includes("SHARX"));
+console.log(rapi.slice(0, 7));
+console.log(rapi.replace("JavaScript", "Python"));
+
+const kata = rapi.split(" ");
+console.log(kata);
+console.log(kata.reverse().join(" "));
+
+const nomor = String(7).padStart(3, "0");
+console.log(`Antrian #${nomor}`);
+console.log("=".repeat(20));
+
+=== lesson class
+title: Class & OOP
+level: Menengah
+summary: Membuat cetak biru objek dengan class.
+exercise: Buat class Rekening dengan method setor dan tarik, tolak penarikan jika saldo kurang.
+--- explanation
+**Class** adalah cetak biru untuk membuat objek.
+- `constructor` dipanggil saat `new` membuat objek
+- **Method** adalah fungsi milik objek
+- `extends` + `super` untuk **pewarisan** (inheritance)
+- `#field` adalah properti privat
+- `get` / `static` untuk getter dan anggota milik class
+--- code
+class Hewan {
+  constructor(nama) {
+    this.nama = nama;
+  }
+  suara() {
+    return `${this.nama} bersuara...`;
+  }
+}
+
+class Hiu extends Hewan {
+  #kecepatan = 50;
+  suara() {
+    return `${this.nama} berenang cepat! 🦈`;
+  }
+  get kecepatan() {
+    return `${this.#kecepatan} km/jam`;
+  }
+  static jenis() {
+    return "Ikan predator";
+  }
+}
+
+const h = new Hiu("Sharx");
+console.log(h.suara());
+console.log(h.kecepatan);
+console.log(Hiu.jenis());
+console.log(h instanceof Hewan);
+
+=== lesson error
+title: Error Handling
+level: Lanjut
+summary: try/catch/finally dan membuat error sendiri.
+exercise: Buat fungsi bagi(a, b) yang melempar Error jika b = 0, lalu tangani dengan try/catch.
+--- explanation
+Error yang tidak ditangani akan menghentikan program. Gunakan:
+- `try { ... }` — kode yang mungkin error
+- `catch (err) { ... }` — menangani error (`err.message`, `err.name`)
+- `finally { ... }` — selalu dijalankan
+- `throw new Error("pesan")` — melempar error sendiri
+- `class ValidasiError extends Error` — jenis error khusus
+--- code
+class ValidasiError extends Error {
+  constructor(pesan) {
+    super(pesan);
+    this.name = "ValidasiError";
+  }
+}
+
+function daftar(umur) {
+  if (typeof umur !== "number") throw new TypeError("Umur harus angka");
+  if (umur < 13) throw new ValidasiError("Minimal umur 13 tahun");
+  return "Pendaftaran berhasil";
+}
+
+for (const u of [20, 10, "dua puluh"]) {
+  try {
+    console.log(daftar(u));
+  } catch (err) {
+    console.log(`${err.name}: ${err.message}`);
+  } finally {
+    console.log("-- cek umur selesai --");
+  }
+}
+
+try {
+  JSON.parse("{rusak}");
+} catch (err) {
+  console.log("JSON tidak valid:", err.name);
+}
+
+=== lesson async
+title: Asynchronous: Promise & async/await
+level: Lanjut
+summary: Menangani proses yang butuh waktu.
+exercise: Buat fungsi tunggu(ms) lalu tampilkan "Mulai", tunggu 1 detik, dan tampilkan "Selesai".
+--- explanation
+Banyak proses butuh waktu (ambil data dari server, timer). JavaScript menanganinya **asynchronous** tanpa membekukan aplikasi.
+- `setTimeout(fn, ms)` menjalankan fungsi setelah jeda
+- **Promise** mewakili hasil di masa depan (`resolve` / `reject`)
+- `async function` + `await` membuat kode async terbaca seperti biasa
+- `Promise.all` menjalankan beberapa proses paralel
+
+Perhatikan urutan output — "Sinkron selesai" muncul lebih dulu!
+--- code
+const tunggu = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function ambilData(id) {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => {
+      if (id > 0) resolve({ id, nama: `User ${id}` });
+      else reject(new Error("ID tidak valid"));
+    }, 300);
+  });
+}
+
+async function main() {
+  console.log("Mengambil data...");
+  const user = await ambilData(1);
+  console.log("Dapat:", user);
+
+  const semua = await Promise.all([ambilData(2), ambilData(3)]);
+  console.log("Paralel:", semua.map((u) => u.nama).join(", "));
+
+  try {
+    await ambilData(-1);
+  } catch (e) {
+    console.log("Gagal:", e.message);
+  }
+  await tunggu(200);
+  console.log("Selesai ✔");
+}
+
+main();
+console.log("Sinkron selesai (muncul duluan)");
+
+=== lesson dom
+title: DOM & Event: Membuat Halaman Interaktif
+level: Lanjut
+summary: Mengubah tampilan halaman dengan JavaScript.
+exercise: Tambahkan tombol "Reset" yang mengembalikan angka ke 0.
+verify: no
+--- explanation
+**DOM** (Document Object Model) adalah representasi halaman HTML yang bisa diubah oleh JavaScript.
+- `document.querySelector("#id")` memilih elemen
+- `elemen.textContent` / `innerHTML` mengubah isi
+- `elemen.style` / `classList` mengubah tampilan
+- `addEventListener("click", fn)` merespons aksi pengguna
+- `document.createElement()` membuat elemen baru
+
+Di SHARX CODE, kode JS bisa memakai `<div id="app">` yang sudah tersedia. Ketuk tombolnya di Visual!
+--- code
+const app = document.querySelector("#app");
+app.innerHTML = `
+  <div style="text-align:center;font-family:sans-serif">
+    <h2 style="color:#0B1D3A">Penghitung Klik</h2>
+    <div id="angka" style="font-size:64px;font-weight:bold;color:#0B1D3A">0</div>
+    <button id="kurang" style="font-size:22px;padding:8px 20px;background:#FF9B9B;border:0;border-radius:10px">−</button>
+    <button id="tambah" style="font-size:22px;padding:8px 20px;background:#FFE58F;border:0;border-radius:10px">+</button>
+  </div>`;
+
+let angka = 0;
+const tampil = document.querySelector("#angka");
+
+function render() {
+  tampil.textContent = angka;
+  tampil.style.color = angka < 0 ? "#E05555" : "#0B1D3A";
+}
+
+document.querySelector("#tambah").addEventListener("click", () => {
+  angka++;
+  render();
+  console.log("Tambah →", angka);
+});
+document.querySelector("#kurang").addEventListener("click", () => {
+  angka--;
+  render();
+  console.log("Kurang →", angka);
+});
+console.log("Aplikasi siap. Ketuk tombolnya!");
+
+=== lesson proyek
+title: Proyek Akhir: Aplikasi Todo List
+level: Proyek
+summary: Aplikasi daftar tugas lengkap dengan DOM, array, dan event.
+exercise: Tambahkan fitur filter "Semua / Aktif / Selesai" pada aplikasi Todo.
+verify: no
+--- explanation
+Proyek akhir menggabungkan semua materi:
+1. **Array of objects** menyimpan data tugas
+2. **Fungsi** `render()` menggambar ulang tampilan dari data (pola yang dipakai React/Vue)
+3. **Event** untuk tambah, centang, dan hapus tugas
+4. **Template literal** membuat HTML dinamis
+5. `localStorage` menyimpan data agar tidak hilang
+
+Coba tambah tugas, centang, dan hapus di panel Visual.
+--- code
+const app = document.querySelector("#app");
+app.innerHTML = `
+  <style>
+    .todo{font-family:sans-serif;max-width:420px;margin:auto}
+    .todo h2{color:#0B1D3A}
+    .baris{display:flex;gap:6px}
+    .baris input{flex:1;padding:10px;border:2px solid #0B1D3A;border-radius:10px}
+    .baris button{background:#FFE58F;border:0;border-radius:10px;padding:0 16px;font-weight:bold}
+    ul{list-style:none;padding:0}
+    li{display:flex;align-items:center;gap:8px;background:#F1F4FB;margin:6px 0;padding:10px;border-radius:10px}
+    li.selesai span{text-decoration:line-through;opacity:.5}
+    li span{flex:1}
+    li .hapus{background:#FF9B9B;border:0;border-radius:8px;padding:4px 10px}
+  </style>
+  <div class="todo">
+    <h2>📝 Todo SHARX</h2>
+    <div class="baris"><input id="input" placeholder="Tugas baru..."><button id="tambah">Tambah</button></div>
+    <ul id="daftar"></ul>
+    <p id="info"></p>
+  </div>`;
+
+let todos = JSON.parse(localStorage.getItem("todos") || "null") ?? [
+  { id: 1, teks: "Belajar HTML", selesai: true },
+  { id: 2, teks: "Belajar JavaScript", selesai: false },
+];
+
+function simpan() {
+  localStorage.setItem("todos", JSON.stringify(todos));
+}
+
+function render() {
+  const daftar = document.querySelector("#daftar");
+  daftar.innerHTML = todos.map((t) => `
+    <li class="${t.selesai ? "selesai" : ""}" data-id="${t.id}">
+      <input type="checkbox" ${t.selesai ? "checked" : ""}>
+      <span>${t.teks}</span>
+      <button class="hapus">✕</button>
+    </li>`).join("");
+  const sisa = todos.filter((t) => !t.selesai).length;
+  document.querySelector("#info").textContent = `${sisa} tugas belum selesai`;
+  simpan();
+}
+
+document.querySelector("#tambah").addEventListener("click", () => {
+  const input = document.querySelector("#input");
+  if (!input.value.trim()) return;
+  todos.push({ id: Date.now(), teks: input.value.trim(), selesai: false });
+  input.value = "";
+  render();
+});
+
+document.querySelector("#daftar").addEventListener("click", (e) => {
+  const id = Number(e.target.closest("li")?.dataset.id);
+  if (e.target.matches("input")) {
+    todos = todos.map((t) => (t.id === id ? { ...t, selesai: !t.selesai } : t));
+  } else if (e.target.matches(".hapus")) {
+    todos = todos.filter((t) => t.id !== id);
+  } else return;
+  render();
+});
+
+render();
+console.log("Todo app berjalan dengan", todos.length, "tugas");

@@ -1,0 +1,113 @@
+{
+ "language": "lua",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Lua",
+   "level": "Dasar",
+   "summary": "print, komentar, dan string.format.",
+   "explanation": "Lua terkenal karena **kecil, cepat, dan mudah disisipkan** ke aplikasi lain (game engine, editor).\n- `print()` mencetak, beberapa argumen dipisah tab\n- `--` komentar satu baris, `--[[ ... ]]` banyak baris\n- `..` menggabungkan string\n- `string.format` seperti printf",
+   "code": "print(\"Halo, Dunia!\")\nprint(\"Belajar Lua di \" .. \"SHARX CODE\")\n-- komentar satu baris\n--[[ komentar\n     banyak baris ]]\nprint(\"6 x 7 =\", 6 * 7)\nprint(string.format(\"%s versi %.1f\", \"Lua\", 5.4))",
+   "output": "Halo, Dunia!\nBelajar Lua di SHARX CODE\n6 x 7 =\t42\nLua versi 5.4",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu dan game favoritmu dengan print."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "local, nil, number, string, boolean, type().",
+   "explanation": "- Selalu pakai `local` untuk variabel (tanpa local = variabel global)\n- Tipe: `nil`, `boolean`, `number` (integer & float), `string`, `table`, `function`\n- `type(x)` melihat tipe\n- `#teks` panjang string\n- Hanya `nil` dan `false` yang dianggap salah (angka 0 dianggap **benar**!)\n- `//` pembagian bulat, `^` pangkat",
+   "code": "local nama = \"Sharx\"\nlocal level = 7\nlocal hp = 85.5\nlocal aktif = true\nlocal senjata\n\nprint(nama, level, hp, aktif, senjata)\nprint(type(nama), type(level), type(hp), type(aktif), type(senjata))\nprint(\"Panjang nama:\", #nama)\nprint(math.type(level), math.type(hp))\nprint(\"7 / 2 =\", 7 / 2, \"| 7 // 2 =\", 7 // 2, \"| 2 ^ 10 =\", 2 ^ 10)\nprint(\"tostring/tonumber:\", tostring(42) .. \"!\", tonumber(\"3.5\") * 2)\nif 0 then print(\"0 dianggap benar di Lua\") end",
+   "output": "Sharx\t7\t85.5\ttrue\tnil\nstring\tnumber\tnumber\tboolean\tnil\nPanjang nama:\t5\ninteger\tfloat\n7 / 2 =\t3.5\t| 7 // 2 =\t3\t| 2 ^ 10 =\t1024.0\ntostring/tonumber:\t42!\t7.0\n0 dianggap benar di Lua",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel local skor dan nyawa lalu cetak keduanya dalam satu kalimat."
+  },
+  {
+   "id": "kontrol",
+   "title": "Percabangan & Perulangan",
+   "level": "Dasar",
+   "summary": "if-elseif, for numerik, while, repeat.",
+   "explanation": "- `if kondisi then ... elseif ... else ... end`\n- Operator: `==`, `~=` (tidak sama), `and`, `or`, `not`\n- `for i = awal, akhir, langkah do ... end`\n- `while kondisi do ... end` dan `repeat ... until kondisi`\n- Idiom ternary: `x = kondisi and a or b`",
+   "code": "local nilai = 82\nif nilai >= 90 then\n    print(\"A\")\nelseif nilai >= 80 then\n    print(\"B\")\nelse\n    print(\"C\")\nend\n\nlocal status = nilai >= 75 and \"Lulus\" or \"Remedial\"\nprint(status, nilai ~= 100)\n\nfor i = 1, 3 do\n    print(\"Putaran \" .. i)\nend\n\nfor i = 10, 1, -4 do io.write(i, \" \") end\nprint()\n\nlocal n = 1\nwhile n < 100 do n = n * 3 end\nprint(\"n =\", n)\n\nlocal x = 0\nrepeat x = x + 7 until x > 20\nprint(\"x =\", x)",
+   "output": "B\nLulus\ttrue\nPutaran 1\nPutaran 2\nPutaran 3\n10 6 2\nn =\t243\nx =\t21",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak bilangan 1-20 yang habis dibagi 3 atau 5."
+  },
+  {
+   "id": "tabel",
+   "title": "Table: Array & Dictionary",
+   "level": "Menengah",
+   "summary": "Satu struktur untuk semua: array, map, objek.",
+   "explanation": "**Table** adalah satu-satunya struktur data di Lua — bisa menjadi array, dictionary, maupun objek.\n- Array: `{10, 20, 30}` — indeks mulai dari **1**!\n- Dictionary: `{nama = \"Andi\", umur = 20}` akses `t.nama` atau `t[\"nama\"]`\n- `#t` panjang array, `table.insert`, `table.remove`, `table.sort`, `table.concat`\n- `ipairs` loop array berurutan, `pairs` loop semua kunci (urutan tidak dijamin)",
+   "code": "local bahasa = {\"Lua\", \"Python\", \"Go\"}\ntable.insert(bahasa, \"Rust\")\nprint(#bahasa, bahasa[1], bahasa[#bahasa])\nfor i, b in ipairs(bahasa) do print(i, b) end\n\ntable.sort(bahasa)\nprint(table.concat(bahasa, \", \"))\n\nlocal pemain = {nama = \"Sharx\", level = 7, item = {\"pedang\", \"perisai\"}}\npemain.level = pemain.level + 1\npemain[\"hp\"] = 100\nprint(pemain.nama, pemain.level, pemain.hp, #pemain.item)\n\nlocal skor = {andi = 85, budi = 72, cici = 90}\nlocal nama = {}\nfor k in pairs(skor) do nama[#nama + 1] = k end\ntable.sort(nama)\nfor _, k in ipairs(nama) do print(k, skor[k]) end",
+   "output": "4\tLua\tRust\n1\tLua\n2\tPython\n3\tGo\n4\tRust\nGo, Lua, Python, Rust\nSharx\t8\t100\t2\nandi\t85\nbudi\t72\ncici\t90",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat table inventori {pedang = 1, ramuan = 3} lalu tambah ramuan dan cetak semua isi."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi & Closure",
+   "level": "Menengah",
+   "summary": "Banyak nilai kembali, varargs, closure, higher-order.",
+   "explanation": "- `local function nama(a, b) ... end`\n- Lua bisa mengembalikan **banyak nilai**: `return a, b`\n- Argumen variabel: `function(...)`, `select(\"#\", ...)`, `{...}`\n- Fungsi adalah nilai (*first-class*): bisa disimpan di variabel/tabel dan dikirim ke fungsi lain\n- **Closure**: fungsi yang mengingat variabel luar",
+   "code": "local function bagi(a, b)\n    return a // b, a % b\nend\nlocal hasil, sisa = bagi(17, 5)\nprint(\"17 / 5 =\", hasil, \"sisa\", sisa)\n\nlocal function jumlah(...)\n    local total = 0\n    for _, v in ipairs({...}) do total = total + v end\n    return total, select(\"#\", ...)\nend\nprint(jumlah(1, 2, 3, 4))\n\nlocal function map(t, f)\n    local out = {}\n    for i, v in ipairs(t) do out[i] = f(v) end\n    return out\nend\nprint(table.concat(map({1, 2, 3}, function(x) return x * x end), \" \"))\n\nlocal function penghitung()\n    local n = 0\n    return function()\n        n = n + 1\n        return n\n    end\nend\nlocal klik = penghitung()\nklik(); klik()\nprint(\"Klik:\", klik())",
+   "output": "17 / 5 =\t3\tsisa\t2\n10\t4\n1 4 9\nKlik:\t3",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi map(tabel, f) yang mengembalikan tabel baru hasil f."
+  },
+  {
+   "id": "string",
+   "title": "String & Pattern",
+   "level": "Menengah",
+   "summary": "Fungsi string dan pattern matching Lua.",
+   "explanation": "- `string.upper`, `lower`, `sub`, `rep`, `reverse`, `len` — bisa ditulis `s:upper()`\n- `s:find(\"kata\")` posisi, `s:gsub(\"a\", \"b\")` ganti\n- **Pattern** (mirip regex sederhana): `%d` angka, `%a` huruf, `%s` spasi, `%w` huruf/angka, `+` satu atau lebih, `()` tangkap\n- `s:gmatch(pola)` mengulang semua kecocokan, `s:match(pola)` ambil yang pertama",
+   "code": "local s = \"Belajar Lua di SHARX\"\nprint(s:upper(), s:lower())\nprint(s:sub(1, 7), #s)\nprint(s:find(\"Lua\"))\nprint((s:gsub(\"Lua\", \"Luau\")))\nprint((\"ha\"):rep(3), (\"lua\"):reverse())\n\nlocal log = \"user=andi umur=20 kota=jakarta\"\nfor k, v in log:gmatch(\"(%w+)=(%w+)\") do\n    print(k, \"->\", v)\nend\n\nlocal tanggal = \"2026-12-14\"\nlocal th, bl, hr = tanggal:match(\"(%d+)-(%d+)-(%d+)\")\nprint(\"Tahun \" .. th .. \", bulan \" .. tonumber(bl) .. \", hari \" .. hr)\n\nlocal jumlah_kata = 0\nfor _ in (\"satu dua tiga empat\"):gmatch(\"%a+\") do jumlah_kata = jumlah_kata + 1 end\nprint(\"Kata:\", jumlah_kata)",
+   "output": "BELAJAR LUA DI SHARX\tbelajar lua di sharx\nBelajar\t20\n9\t11\nBelajar Luau di SHARX\nhahaha\taul\nuser\t->\tandi\numur\t->\t20\nkota\t->\tjakarta\nTahun 2026, bulan 12, hari 14\nKata:\t4",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung jumlah kata dalam kalimat memakai gmatch(\"%a+\")."
+  },
+  {
+   "id": "oop",
+   "title": "Metatable & OOP",
+   "level": "Lanjut",
+   "summary": "Class dengan metatable, __index, dan pewarisan.",
+   "explanation": "Lua tidak punya `class`, tapi OOP dibuat dengan **metatable**:\n- `setmetatable(obj, Kelas)` dan `Kelas.__index = Kelas` agar objek menemukan method di kelas\n- Method dipanggil dengan `:` → `obj:method()` (otomatis mengirim `self`)\n- **Metamethod** seperti `__add`, `__tostring`, `__eq` membuat operator kustom\n- Pewarisan: `setmetatable(Anak, {__index = Induk})`",
+   "code": "local Karakter = {}\nKarakter.__index = Karakter\n\nfunction Karakter.new(nama, hp)\n    return setmetatable({nama = nama, hp = hp}, Karakter)\nend\n\nfunction Karakter:serang(lawan, dmg)\n    lawan.hp = math.max(0, lawan.hp - dmg)\n    print(self.nama .. \" menyerang \" .. lawan.nama .. \" (-\" .. dmg .. \")\")\nend\n\nKarakter.__tostring = function(k) return k.nama .. \"[HP \" .. k.hp .. \"]\" end\n\nlocal Penyihir = setmetatable({}, {__index = Karakter})\nPenyihir.__index = Penyihir\nPenyihir.__tostring = Karakter.__tostring\n\nfunction Penyihir.new(nama, hp, mana)\n    local p = Karakter.new(nama, hp)\n    p.mana = mana\n    return setmetatable(p, Penyihir)\nend\n\nfunction Penyihir:bolaApi(lawan)\n    self.mana = self.mana - 10\n    self:serang(lawan, 30)\nend\n\nlocal ksatria = Karakter.new(\"Ksatria\", 100)\nlocal penyihir = Penyihir.new(\"Merlin\", 70, 50)\nksatria:serang(penyihir, 15)\npenyihir:bolaApi(ksatria)\nprint(tostring(ksatria), tostring(penyihir), \"mana \" .. penyihir.mana)\n\nlocal Vec = {}\nVec.__index = Vec\nVec.__add = function(a, b) return setmetatable({x = a.x + b.x, y = a.y + b.y}, Vec) end\nlocal v = setmetatable({x = 1, y = 2}, Vec) + setmetatable({x = 3, y = 4}, Vec)\nprint(\"Vektor:\", v.x, v.y)",
+   "output": "Ksatria menyerang Merlin (-15)\nMerlin menyerang Ksatria (-30)\nKsatria[HP 70]\tMerlin[HP 55]\tmana 40\nVektor:\t4\t6",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat class Musuh dengan method kenaSerang(dmg) yang mengurangi hp."
+  },
+  {
+   "id": "error",
+   "title": "Error, Modul & Coroutine",
+   "level": "Lanjut",
+   "summary": "pcall, error, require, dan coroutine.",
+   "explanation": "- `error(\"pesan\")` melempar error, `pcall(f, ...)` menangkapnya (mengembalikan `ok, hasil/pesan`)\n- `assert(kondisi, pesan)`\n- **Modul**: file yang `return` sebuah tabel, dimuat dengan `require(\"nama\")`\n- **Coroutine**: fungsi yang bisa dijeda (`yield`) dan dilanjutkan (`resume`) — dipakai di game untuk animasi/AI musuh bertahap",
+   "code": "local function bagi(a, b)\n    if b == 0 then error(\"pembagian dengan nol\", 2) end\n    return a / b\nend\n\nfor _, b in ipairs({2, 0}) do\n    local ok, hasil = pcall(bagi, 10, b)\n    if ok then\n        print(\"Hasil:\", hasil)\n    else\n        print(\"Error ditangkap:\", (hasil:gsub(\"^.-:%d+: \", \"\")))\n    end\nend\n\nlocal ok, pesan = pcall(function() assert(1 > 2, \"logika salah\") end)\nprint(ok, (pesan:gsub(\"^.-:%d+: \", \"\")))\n\n-- Modul: biasanya disimpan di file terpisah lalu require(\"matematika\")\nlocal matematika = { kuadrat = function(x) return x * x end }\nprint(\"Modul:\", matematika.kuadrat(9))\n\nlocal musuh = coroutine.create(function()\n    for _, aksi in ipairs({\"patroli\", \"melihat pemain\", \"menyerang\"}) do\n        coroutine.yield(aksi)\n    end\n    return \"kembali ke markas\"\nend)\nwhile coroutine.status(musuh) ~= \"dead\" do\n    local _, aksi = coroutine.resume(musuh)\n    print(\"AI musuh:\", aksi)\nend",
+   "output": "Hasil:\t5.0\nError ditangkap:\tpembagian dengan nol\nfalse\tlogika salah\nModul:\t81\nAI musuh:\tpatroli\nAI musuh:\tmelihat pemain\nAI musuh:\tmenyerang\nAI musuh:\tkembali ke markas",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat coroutine yang menghasilkan bilangan Fibonacci satu per satu."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Game Petualangan Teks",
+   "level": "Proyek",
+   "summary": "Tabel, OOP metatable, fungsi, dan loop game.",
+   "explanation": "Proyek akhir Lua: **mesin game petualangan berbasis teks** — pola yang sama dipakai di game Roblox/LÖVE:\n1. Dunia game sebagai tabel ruangan yang saling terhubung\n2. Pemain sebagai objek dengan metatable\n3. Sistem inventori dan pertarungan\n4. Loop game memproses daftar perintah (di game nyata dari input pemain)",
+   "code": "local Pemain = {}\nPemain.__index = Pemain\n\nfunction Pemain.new(nama)\n    return setmetatable({nama = nama, hp = 50, posisi = \"desa\", tas = {}}, Pemain)\nend\n\nlocal dunia = {\n    desa = {deskripsi = \"Desa tenang di tepi laut.\", jalan = {utara = \"hutan\"}, item = \"ramuan\"},\n    hutan = {deskripsi = \"Hutan gelap dan lembap.\", jalan = {selatan = \"desa\", timur = \"kastil\"},\n             musuh = {nama = \"Serigala\", hp = 20, dmg = 8}},\n    kastil = {deskripsi = \"Kastil tua berisi harta!\", jalan = {barat = \"hutan\"}, item = \"mahkota\"},\n}\n\nfunction Pemain:lihat()\n    local r = dunia[self.posisi]\n    local arah = {}\n    for a in pairs(r.jalan) do arah[#arah + 1] = a end\n    table.sort(arah)\n    print(string.format(\"[%s] %s Jalan: %s\", self.posisi, r.deskripsi, table.concat(arah, \", \")))\nend\n\nfunction Pemain:pergi(arah)\n    local tujuan = dunia[self.posisi].jalan[arah]\n    if not tujuan then return print(\"Tidak ada jalan ke \" .. arah) end\n    local musuh = dunia[self.posisi].musuh\n    if musuh and musuh.hp > 0 then return print(musuh.nama .. \" menghalangi jalan!\") end\n    self.posisi = tujuan\n    self:lihat()\nend\n\nfunction Pemain:ambil()\n    local r = dunia[self.posisi]\n    if not r.item then return print(\"Tidak ada apa-apa di sini.\") end\n    table.insert(self.tas, r.item)\n    print(\"Mengambil \" .. r.item .. \". Tas: \" .. table.concat(self.tas, \", \"))\n    r.item = nil\nend\n\nfunction Pemain:serang()\n    local m = dunia[self.posisi].musuh\n    if not m or m.hp <= 0 then return print(\"Tidak ada musuh.\") end\n    while m.hp > 0 and self.hp > 0 do\n        m.hp = m.hp - 12\n        self.hp = self.hp - m.dmg\n        print(string.format(\"Menyerang %s! HP musuh %d, HP kamu %d\", m.nama, math.max(m.hp, 0), self.hp))\n    end\n    print(m.nama .. \" kalah!\")\nend\n\nlocal p = Pemain.new(\"Sharx\")\np:lihat()\nlocal perintah = {\"ambil\", \"utara\", \"timur\", \"serang\", \"timur\", \"ambil\", \"barat\"}\nfor _, cmd in ipairs(perintah) do\n    print(\"> \" .. cmd)\n    if cmd == \"ambil\" then p:ambil()\n    elseif cmd == \"serang\" then p:serang()\n    else p:pergi(cmd) end\nend\nprint(string.format(\"Akhir: %s, HP %d, membawa %d item\", p.nama, p.hp, #p.tas))",
+   "output": "[desa] Desa tenang di tepi laut. Jalan: utara\n> ambil\nMengambil ramuan. Tas: ramuan\n> utara\n[hutan] Hutan gelap dan lembap. Jalan: selatan, timur\n> timur\nSerigala menghalangi jalan!\n> serang\nMenyerang Serigala! HP musuh 8, HP kamu 42\nMenyerang Serigala! HP musuh 0, HP kamu 34\nSerigala kalah!\n> timur\n[kastil] Kastil tua berisi harta! Jalan: barat\n> ambil\nMengambil mahkota. Tas: ramuan, mahkota\n> barat\n[hutan] Hutan gelap dan lembap. Jalan: selatan, timur\nAkhir: Sharx, HP 34, membawa 2 item",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan ruangan baru \"gua\" dengan musuh dan item kunci."
+  }
+ ]
+}

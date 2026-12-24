@@ -1,0 +1,125 @@
+{
+ "language": "bash",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Bash",
+   "level": "Dasar",
+   "summary": "echo, komentar, shebang, dan perintah dasar.",
+   "explanation": "Script Bash adalah kumpulan perintah terminal yang dijalankan berurutan.\n- Baris pertama `#!/usr/bin/env bash` (*shebang*) memberi tahu sistem untuk memakai Bash\n- `#` untuk komentar\n- `echo` mencetak teks, `printf` mencetak dengan format\n- Jalankan: `chmod +x script.sh && ./script.sh` atau `bash script.sh`",
+   "code": "#!/usr/bin/env bash\n# Script pertama\necho \"Halo, Dunia!\"\necho \"Belajar Bash di SHARX CODE\"\nprintf \"%s punya %d materi\\n\" \"Bash\" 10\nprintf \"%-8s|%5s|\\n\" \"kiri\" \"kanan\"\necho \"6 x 7 = $((6 * 7))\"",
+   "output": "Halo, Dunia!\nBelajar Bash di SHARX CODE\nBash punya 10 materi\nkiri    |kanan|\n6 x 7 = 42",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat script yang mencetak namamu dan hasil perintah `echo $((7 * 6))`."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Quoting",
+   "level": "Dasar",
+   "summary": "Variabel, tanda kutip, command substitution, aritmetika.",
+   "explanation": "- Buat variabel **tanpa spasi** di sekitar `=`: `nama=\"Wijaya\"`\n- Pakai dengan `$nama` atau `${nama}`\n- Kutip ganda `\"...\"` memproses variabel, kutip tunggal `'...'` tidak\n- **Selalu** kutip variabel: `\"$nama\"` (aman dari spasi)\n- `$(perintah)` menyimpan output perintah\n- Aritmetika: `$(( a + b ))` (hanya bilangan bulat)\n- `readonly` untuk konstanta, `${var:-default}` nilai bawaan",
+   "code": "#!/usr/bin/env bash\nnama=\"Wijaya\"\numur=20\nreadonly APP=\"SHARX CODE\"\n\necho \"Halo $nama, umur ${umur} tahun\"\necho 'Kutip tunggal: $nama tidak diproses'\n\numur=$((umur + 1))\necho \"Tahun depan: $umur\"\necho \"Sisa bagi: $(( 17 % 5 )), pangkat: $(( 2 ** 10 ))\"\n\nbesar=$(echo \"$nama\" | tr '[:lower:]' '[:upper:]')\necho \"Kapital: $besar\"\n\necho \"Kota: ${kota:-belum diisi}\"\necho \"Aplikasi: $APP\"",
+   "output": "Halo Wijaya, umur 20 tahun\nKutip tunggal: $nama tidak diproses\nTahun depan: 21\nSisa bagi: 2, pangkat: 1024\nKapital: WIJAYA\nKota: belum diisi\nAplikasi: SHARX CODE",
+   "html": "",
+   "preview": "",
+   "exercise": "Simpan hasil `echo sharx | tr a-z A-Z` ke variabel lalu cetak."
+  },
+  {
+   "id": "argumen",
+   "title": "Argumen & Status Keluar",
+   "level": "Dasar",
+   "summary": "$1, $#, $@, dan $?.",
+   "explanation": "Script menerima argumen dari terminal: `./script.sh satu dua`\n- `$0` nama script, `$1`, `$2`, ... argumen ke-n\n- `$#` jumlah argumen, `\"$@\"` semua argumen\n- `shift` menggeser argumen\n- `$?` **status keluar** perintah terakhir: `0` = sukses, selain 0 = gagal\n- `&&` jalankan jika sukses, `||` jalankan jika gagal\n\nDi contoh ini `set --` mensimulasikan argumen.",
+   "code": "#!/usr/bin/env bash\nset -- belajar bash \"di sharx\"\n\necho \"Jumlah argumen: $#\"\necho \"Argumen pertama: $1\"\nfor arg in \"$@\"; do\n    echo \"- $arg\"\ndone\nshift\necho \"Setelah shift: $1\"\n\ntrue\necho \"Status true: $?\"\nfalse\necho \"Status false: $?\"\n\nmkdir -p /tmp/sharx_demo && echo \"Folder siap\"\nls /tidak/ada 2>/dev/null || echo \"Folder tidak ditemukan\"\nrmdir /tmp/sharx_demo",
+   "output": "Jumlah argumen: 3\nArgumen pertama: belajar\n- belajar\n- bash\n- di sharx\nSetelah shift: bash\nStatus true: 0\nStatus false: 1\nFolder siap\nFolder tidak ditemukan",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi yang mencetak jumlah argumen dan argumen terakhir."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if, [[ ]], test file, dan case.",
+   "explanation": "- `if [[ kondisi ]]; then ... elif ...; else ...; fi`\n- Teks: `==`, `!=`, `-z` (kosong), `-n` (tidak kosong), `=~` (regex)\n- Angka: `-eq -ne -gt -lt -ge -le` atau `(( a > b ))`\n- File: `-f` (file ada), `-d` (folder ada), `-x` (bisa dieksekusi)\n- `case` untuk mencocokkan pola",
+   "code": "#!/usr/bin/env bash\nnilai=82\nif (( nilai >= 90 )); then\n    echo \"A\"\nelif [[ $nilai -ge 80 ]]; then\n    echo \"B\"\nelse\n    echo \"C\"\nfi\n\nnama=\"sharx\"\nif [[ -n \"$nama\" && \"$nama\" == s* ]]; then\n    echo \"$nama diawali huruf s\"\nfi\n\nemail=\"andi@mail.id\"\nif [[ \"$email\" =~ ^[a-z]+@[a-z.]+$ ]]; then\n    echo \"Email valid\"\nfi\n\n[[ -d /tmp ]] && echo \"/tmp adalah folder\"\n\nfile=\"laporan.csv\"\ncase \"$file\" in\n    *.csv) echo \"File CSV\" ;;\n    *.json) echo \"File JSON\" ;;\n    *) echo \"Format lain\" ;;\nesac",
+   "output": "B\nsharx diawali huruf s\nEmail valid\n/tmp adalah folder\nFile CSV",
+   "html": "",
+   "preview": "",
+   "exercise": "Cek apakah angka genap atau ganjil memakai if dan (( ))."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, while, until, dan membaca baris.",
+   "explanation": "- `for x in a b c; do ... done`\n- Rentang: `for i in {1..5}` atau gaya C `for ((i=0; i<5; i++))`\n- `while kondisi; do ... done` dan `until`\n- `while read -r baris` membaca teks baris per baris\n- `break` dan `continue`",
+   "code": "#!/usr/bin/env bash\nfor bahasa in Bash Python Go; do\n    echo \"Belajar $bahasa\"\ndone\n\nfor i in {1..3}; do\n    echo -n \"$i \"\ndone\necho\n\nfor ((i = 10; i > 0; i -= 3)); do\n    echo -n \"$i \"\ndone\necho\n\nn=1\nwhile (( n < 100 )); do\n    n=$((n * 3))\ndone\necho \"n = $n\"\n\nprintf \"apel\\nmangga\\njeruk\\n\" | while read -r buah; do\n    echo \"Buah: $buah\"\ndone",
+   "output": "Belajar Bash\nBelajar Python\nBelajar Go\n1 2 3\n10 7 4 1\nn = 243\nBuah: apel\nBuah: mangga\nBuah: jeruk",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak bilangan genap dari 2 sampai 20 memakai for dengan {2..20..2}."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi",
+   "level": "Menengah",
+   "summary": "Parameter, local, return, dan output fungsi.",
+   "explanation": "- Definisi: `nama_fungsi() { ... }`\n- Argumen fungsi juga memakai `$1`, `$2`, `$@`\n- `local` membuat variabel hanya berlaku di dalam fungsi\n- `return` hanya untuk **status** (0-255); untuk mengembalikan data, `echo` lalu tangkap dengan `$(...)`",
+   "code": "#!/usr/bin/env bash\nsapa() {\n    local nama=\"${1:-Teman}\"\n    echo \"Halo, $nama!\"\n}\n\ntambah() {\n    echo $(( $1 + $2 ))\n}\n\ngenap() {\n    (( $1 % 2 == 0 ))\n}\n\nfaktorial() {\n    local n=$1\n    if (( n <= 1 )); then\n        echo 1\n    else\n        echo $(( n * $(faktorial $((n - 1))) ))\n    fi\n}\n\nsapa\nsapa \"Bima\"\nhasil=$(tambah 3 4)\necho \"3 + 4 = $hasil\"\nfor x in 4 7; do\n    if genap \"$x\"; then echo \"$x genap\"; else echo \"$x ganjil\"; fi\ndone\necho \"5! = $(faktorial 5)\"",
+   "output": "Halo, Teman!\nHalo, Bima!\n3 + 4 = 7\n4 genap\n7 ganjil\n5! = 120",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi luas_persegi yang mencetak luas dari sisi yang diberikan."
+  },
+  {
+   "id": "array",
+   "title": "Array & String",
+   "level": "Menengah",
+   "summary": "Array, associative array, manipulasi string.",
+   "explanation": "**Array**: `arr=(a b c)`, akses `${arr[0]}`, semua `\"${arr[@]}\"`, panjang `${#arr[@]}`, tambah `arr+=(d)`\n\n**Associative array** (seperti dictionary): `declare -A peta; peta[kunci]=nilai`\n\n**String**:\n- `${#s}` panjang, `${s:0:3}` potongan\n- `${s^^}` kapital, `${s,,}` huruf kecil\n- `${s/lama/baru}` ganti, `${file%.txt}` hapus akhiran, `${path##*/}` nama file",
+   "code": "#!/usr/bin/env bash\nbahasa=(Bash Python Go)\nbahasa+=(Rust)\necho \"Jumlah: ${#bahasa[@]}, pertama: ${bahasa[0]}, terakhir: ${bahasa[-1]}\"\necho \"Semua: ${bahasa[*]}\"\n\ndeclare -A ibukota\nibukota[Indonesia]=\"Jakarta\"\nibukota[Jepang]=\"Tokyo\"\nfor negara in Indonesia Jepang; do\n    echo \"$negara -> ${ibukota[$negara]}\"\ndone\n\ns=\"belajar bash di sharx\"\necho \"${#s} karakter\"\necho \"${s:0:7}\"\necho \"${s^^}\"\necho \"${s/bash/BASH}\"\n\npath=\"/home/user/proyek/laporan.txt\"\necho \"Nama file: ${path##*/}\"\necho \"Tanpa ekstensi: ${path%.txt}\"\necho \"Folder: ${path%/*}\"",
+   "output": "Jumlah: 4, pertama: Bash, terakhir: Rust\nSemua: Bash Python Go Rust\nIndonesia -> Jakarta\nJepang -> Tokyo\n21 karakter\nbelajar\nBELAJAR BASH DI SHARX\nbelajar BASH di sharx\nNama file: laporan.txt\nTanpa ekstensi: /home/user/proyek/laporan\nFolder: /home/user/proyek",
+   "html": "",
+   "preview": "",
+   "exercise": "Simpan 4 nama di array, lalu cetak semua nama dalam huruf kapital."
+  },
+  {
+   "id": "teks",
+   "title": "Pipe & Olah Teks",
+   "level": "Menengah",
+   "summary": "Redirect, pipe, grep, sort, uniq, cut, awk, sed.",
+   "explanation": "Kekuatan utama shell: **menggabungkan perintah kecil**.\n- `>` tulis ke file, `>>` tambah, `<` baca dari file, `2>` arahkan error\n- `|` pipe: output satu perintah menjadi input perintah berikutnya\n- `cat <<EOF ... EOF` (*here-document*) menulis banyak baris\n- `grep` cari, `sort` urutkan, `uniq -c` hitung, `wc -l` hitung baris\n- `cut -d, -f2` ambil kolom, `awk` olah kolom, `sed 's/a/b/'` ganti teks",
+   "code": "#!/usr/bin/env bash\ndata=/tmp/sharx_nilai.csv\ncat > \"$data\" <<EOF\nnama,kelas,nilai\nAndi,A,85\nBudi,B,72\nCici,A,90\nDewi,B,64\nEka,A,78\nEOF\n\necho \"Jumlah siswa: $(tail -n +2 \"$data\" | wc -l)\"\necho \"Kelas A:\"\ngrep ',A,' \"$data\" | cut -d, -f1 | sed 's/^/  - /'\necho \"Per kelas:\"\ntail -n +2 \"$data\" | cut -d, -f2 | sort | uniq -c\necho \"Peringkat:\"\ntail -n +2 \"$data\" | sort -t, -k3 -nr | head -3 | awk -F, '{ printf \"  %d. %s (%s)\\n\", NR, $1, $3 }'\nawk -F, 'NR > 1 { total += $3; n++ } END { printf \"Rata-rata: %.1f\\n\", total / n }' \"$data\"\nrm \"$data\"",
+   "output": "Jumlah siswa: 5\nKelas A:\n  - Andi\n  - Cici\n  - Eka\nPer kelas:\n      3 A\n      2 B\nPeringkat:\n  1. Cici (90)\n  2. Andi (85)\n  3. Eka (78)\nRata-rata: 77.8",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari file data, hitung berapa baris yang mengandung kata \"ERROR\"."
+  },
+  {
+   "id": "error",
+   "title": "Script Aman & Error Handling",
+   "level": "Lanjut",
+   "summary": "set -euo pipefail, trap, dan validasi.",
+   "explanation": "Script produksi wajib diawali **mode ketat**:\n- `set -e` berhenti jika ada perintah gagal\n- `set -u` error jika memakai variabel yang belum diisi\n- `set -o pipefail` pipe dianggap gagal jika salah satu bagian gagal\n- `trap 'perintah' EXIT` menjalankan pembersihan saat script selesai (sukses/gagal)\n- Kirim pesan error ke **stderr**: `echo \"pesan\" >&2`\n- Gunakan **ShellCheck** untuk menemukan bug umum",
+   "code": "#!/usr/bin/env bash\nset -euo pipefail\n\ntmp=$(mktemp -d)\ntrap 'rm -rf \"$tmp\"; echo \"[bersih] folder sementara dihapus\"' EXIT\n\nlog() { echo \"[$1] $2\"; }\n\nbagi() {\n    if (( $2 == 0 )); then\n        log ERROR \"tidak bisa membagi dengan nol\" >&2\n        return 1\n    fi\n    echo $(( $1 / $2 ))\n}\n\nlog INFO \"kerja di folder sementara\"\necho \"data\" > \"$tmp/file.txt\"\n[[ -f \"$tmp/file.txt\" ]] && log INFO \"file dibuat\"\n\nlog INFO \"10 / 2 = $(bagi 10 2)\"\nif ! hasil=$(bagi 10 0 2>/dev/null); then\n    log WARN \"pembagian gagal, pakai nilai default 0\"\n    hasil=0\nfi\nlog INFO \"hasil = $hasil\"\n\nif ! grep -q \"tidak-ada\" \"$tmp/file.txt\"; then\n    log INFO \"pola tidak ditemukan (ditangani tanpa menghentikan script)\"\nfi\nlog INFO \"selesai\"",
+   "output": "[INFO] kerja di folder sementara\n[INFO] file dibuat\n[INFO] 10 / 2 = 5\n[WARN] pembagian gagal, pakai nilai default 0\n[INFO] hasil = 0\n[INFO] pola tidak ditemukan (ditangani tanpa menghentikan script)\n[INFO] selesai\n[bersih] folder sementara dihapus",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan fungsi die() yang mencetak pesan error ke stderr lalu exit 1."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Analisis Log Server",
+   "level": "Proyek",
+   "summary": "Script otomasi lengkap untuk membaca log akses.",
+   "explanation": "Proyek akhir Bash: **penganalisis log server web** — tugas harian DevOps:\n1. Membuat contoh file log (format mirip Nginx)\n2. Menghitung total request, status error, dan IP teratas\n3. Mencari endpoint paling lambat dengan `awk`\n4. Mode ketat, fungsi, dan `trap` untuk pembersihan\n\nScript seperti ini biasa dijalankan otomatis dengan **cron** setiap hari.",
+   "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nLOG=$(mktemp)\ntrap 'rm -f \"$LOG\"' EXIT\n\ncat > \"$LOG\" <<'EOF'\n10.0.0.1 GET /api/kursus 200 120ms\n10.0.0.2 GET /api/kursus 200 98ms\n10.0.0.1 POST /api/login 401 45ms\n10.0.0.3 GET /api/materi/12 200 310ms\n10.0.0.1 GET /api/materi/12 200 280ms\n10.0.0.4 GET /api/profil 500 1020ms\n10.0.0.2 POST /api/login 200 60ms\n10.0.0.1 GET /api/kursus 200 105ms\nEOF\n\njudul() { printf '\\n== %s ==\\n' \"$1\"; }\n\ntotal=$(wc -l < \"$LOG\")\ngagal=$(awk '$4 >= 400' \"$LOG\" | wc -l)\necho \"Total request : $total\"\necho \"Request gagal : $gagal ($(( gagal * 100 / total ))%)\"\n\njudul \"Status HTTP\"\nawk '{ print $4 }' \"$LOG\" | sort | uniq -c | awk '{ printf \"%s -> %d\\n\", $2, $1 }'\n\njudul \"IP teratas\"\nawk '{ print $1 }' \"$LOG\" | sort | uniq -c | sort -k1,1nr -k2 | head -2 | awk '{ printf \"%-9s %d request\\n\", $2, $1 }'\n\njudul \"Rata-rata waktu per endpoint\"\nawk '{ gsub(\"ms\", \"\", $5); sum[$3] += $5; n[$3]++ }\n     END { for (e in sum) printf \"%-16s %6.1f ms\\n\", e, sum[e] / n[e] }' \"$LOG\" | sort -k2 -nr\n\njudul \"Peringatan\"\nawk '$5 + 0 > 500 { printf \"LAMBAT: %s %s (%s)\\n\", $2, $3, $5 }' \"$LOG\"",
+   "output": "Total request : 8\nRequest gagal : 2 (25%)\n\n== Status HTTP ==\n200 -> 6\n401 -> 1\n500 -> 1\n\n== IP teratas ==\n10.0.0.1  4 request\n10.0.0.2  2 request\n\n== Rata-rata waktu per endpoint ==\n/api/profil      1020.0 ms\n/api/materi/12    295.0 ms\n/api/kursus       107.7 ms\n/api/login         52.5 ms\n\n== Peringatan ==\nLAMBAT: GET /api/profil (1020ms)",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan laporan jumlah request per jam dan simpan laporan ke file laporan.txt."
+  }
+ ]
+}

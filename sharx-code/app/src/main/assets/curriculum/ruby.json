@@ -1,0 +1,149 @@
+{
+ "language": "ruby",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Ruby",
+   "level": "Dasar",
+   "summary": "puts, print, dan p.",
+   "explanation": "Ruby sangat ekspresif dan enak dibaca. Semua di Ruby adalah **objek** — bahkan angka.\n- `puts` mencetak + baris baru, `print` tanpa baris baru\n- `p` mencetak bentuk \"mentah\" (berguna untuk debugging)\n- Komentar diawali `#`",
+   "code": "puts \"Halo, Dunia!\"\nputs \"Belajar Ruby di SHARX CODE 💎\"\nprint \"6 x 7 = \", 6 * 7, \"\\n\"\np \"teks mentah\"\n3.times { |i| puts \"Ruby ##{i + 1}\" }",
+   "output": "Halo, Dunia!\nBelajar Ruby di SHARX CODE 💎\n6 x 7 = 42\n\"teks mentah\"\nRuby #1\nRuby #2\nRuby #3",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu tiga kali memakai 3.times."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel & Tipe Data",
+   "level": "Dasar",
+   "summary": "Tipe dinamis, interpolasi, symbol.",
+   "explanation": "- Variabel tanpa deklarasi tipe: `nama = \"Andi\"`\n- Tipe: `Integer`, `Float`, `String`, `Symbol` (`:aktif`), `TrueClass`, `NilClass`, `Array`, `Hash`\n- Interpolasi `\"Halo #{nama}\"` (kutip ganda)\n- `KONSTANTA` ditulis huruf besar\n- `.class` melihat tipe, `.nil?` cek kosong",
+   "code": "APLIKASI = \"SHARX\"\nnama = \"Wijaya\"\numur = 20\ntinggi = 170.5\naktif = true\nstatus = :premium\nalamat = nil\n\numur += 1\nputs \"#{nama}, #{umur} tahun, tinggi #{tinggi}\"\nputs [nama.class, umur.class, tinggi.class, aktif.class, status.class, alamat.class].join(\" \")\nputs \"Alamat kosong? #{alamat.nil?}\"\nputs \"Konversi: #{\"42\".to_i + 8} #{3.to_f} #{10.to_s + \"!\"}\"\nputs \"#{APLIKASI} #{status}\"",
+   "output": "Wijaya, 21 tahun, tinggi 170.5\nString Integer Float TrueClass Symbol NilClass\nAlamat kosong? true\nKonversi: 50 3.0 10!\nSHARX premium",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel harga dan qty lalu cetak total dengan interpolasi #{}."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan, logika, range.",
+   "explanation": "- Aritmatika `+ - * / % **` (Integer / Integer = bulat; `fdiv` untuk desimal)\n- Perbandingan `== != > <`, spaceship `<=>`\n- Logika `&& || !` (juga `and`, `or`, `not`)\n- Range `1..5` (termasuk 5) dan `1...5` (tanpa 5)\n- `||=` mengisi jika nil",
+   "code": "a = 17\nb = 5\nputs \"a / b = #{a / b}\"\nputs \"a.fdiv(b) = #{a.fdiv(b)}\"\nputs \"a % b = #{a % b}\"\nputs \"2 ** 10 = #{2**10}\"\nputs \"Spaceship: #{3 <=> 7}\"\nputs \"Range: #{(1..5).to_a} #{(1...5).to_a}\"\nputs \"82 di 80..100? #{(80..100).include?(82)}\"\n\nnama = nil\nnama ||= \"Tamu\"\nputs \"Halo, #{nama}\"\nputs 17.even? ? \"Genap\" : \"Ganjil\"",
+   "output": "a / b = 3\na.fdiv(b) = 3.4\na % b = 2\n2 ** 10 = 1024\nSpaceship: -1\nRange: [1, 2, 3, 4, 5] [1, 2, 3, 4]\n82 di 80..100? true\nHalo, Tamu\nGanjil",
+   "html": "",
+   "preview": "",
+   "exercise": "Cek apakah tahun 2028 adalah tahun kabisat."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if, unless, case-when, dan modifier.",
+   "explanation": "- `if / elsif / else / end`\n- `unless` = \"jika tidak\"\n- **Modifier**: `puts \"Lulus\" if nilai >= 75` — ringkas satu baris\n- `case ... when ... end` bisa mencocokkan nilai, range, atau class\n- Di Ruby, hanya `false` dan `nil` yang dianggap salah",
+   "code": "nilai = 86\nif nilai >= 90\n  puts \"A\"\nelsif nilai >= 80\n  puts \"B\"\nelse\n  puts \"C\"\nend\n\nputs \"Lulus!\" if nilai >= 75\nputs \"Perlu remedial\" unless nilai >= 75\n\npredikat = case nilai\n           when 90..100 then \"Sangat baik\"\n           when 75...90 then \"Baik\"\n           else \"Perlu belajar\"\n           end\nputs predikat\n\ndef jenis(x)\n  case x\n  when Integer then \"angka\"\n  when String then \"teks\"\n  else \"lainnya\"\n  end\nend\nputs jenis(5), jenis(\"a\"), jenis(nil)",
+   "output": "B\nLulus!\nBaik\nangka\nteks\nlainnya",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai case-when dengan range untuk mengubah nilai angka menjadi huruf A-D."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan & Iterator",
+   "level": "Dasar",
+   "summary": "each, times, upto, while, step.",
+   "explanation": "Rubyist jarang memakai `for`; yang umum adalah **iterator** dengan blok:\n- `5.times { |i| }`, `1.upto(5) { }`, `10.downto(1) { }`\n- `koleksi.each { |x| }`, `each_with_index`\n- `1.step(10, 3) { }`\n- `while` / `until` juga tersedia\n- `next` (lewati) dan `break`",
+   "code": "3.times { |i| puts \"Putaran #{i + 1}\" }\n\n%w[Rails Sinatra Hanami].each_with_index do |fw, i|\n  puts \"#{i + 1}. #{fw}\"\nend\n\n1.upto(4) { |n| print n, \" \" }\nputs\n10.step(1, -3) { |n| print n, \" \" }\nputs\n\nn = 1\nn *= 3 while n < 100\nputs \"n = #{n}\"\n\n(1..10).each do |x|\n  next if x.even?\n  break if x > 7\n  print x, \" \"\nend\nputs",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\n1. Rails\n2. Sinatra\n3. Hanami\n1 2 3 4\n10 7 4 1\nn = 243\n1 3 5 7",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak bilangan kelipatan 4 dari 4 sampai 40 memakai step."
+  },
+  {
+   "id": "fungsi",
+   "title": "Method & Blok",
+   "level": "Menengah",
+   "summary": "def, argumen keyword, yield, lambda.",
+   "explanation": "- `def nama(param) ... end` — nilai terakhir otomatis dikembalikan (tanpa `return`)\n- Argumen default `def sapa(nama = \"Teman\")` dan **keyword** `def kenal(nama:, kota: \"-\")`\n- `*args` untuk banyak argumen\n- **Blok** `{ }` / `do...end` dikirim ke method, dipanggil dengan `yield`\n- `lambda` / `->(x) { }` dan `proc`",
+   "code": "def kali(a, b)\n  a * b\nend\n\ndef sapa(nama = \"Teman\", salam: \"Halo\")\n  \"#{salam}, #{nama}!\"\nend\n\ndef total(*angka) = angka.sum\n\ndef dengan_bingkai\n  puts \"+-------+\"\n  yield\n  puts \"+-------+\"\nend\n\nkuadrat = ->(x) { x * x }\n\nputs kali(6, 7)\nputs sapa\nputs sapa(\"Rina\", salam: \"Selamat pagi\")\nputs total(1, 2, 3, 4)\ndengan_bingkai { puts \"| Ruby! |\" }\nputs kuadrat.call(9)\nputs [1, 2, 3].map(&kuadrat).inspect",
+   "output": "42\nHalo, Teman!\nSelamat pagi, Rina!\n10\n+-------+\n| Ruby! |\n+-------+\n81\n[1, 4, 9]",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat method ulangi(n) yang menjalankan blok sebanyak n kali memakai yield."
+  },
+  {
+   "id": "koleksi",
+   "title": "Array & Hash",
+   "level": "Menengah",
+   "summary": "Koleksi dan method Enumerable.",
+   "explanation": "- **Array** `[1, 2, 3]`, `%w[a b c]`\n- **Hash** `{ nama: \"Andi\", umur: 20 }` (kunci symbol)\n- Method Enumerable yang kuat: `map`, `select`, `reject`, `reduce`/`sum`, `sort_by`, `group_by`, `find`, `max_by`, `tally`\n- `<<` menambah elemen",
+   "code": "nilai = [80, 95, 67, 88]\nnilai << 72\nputs \"Urut: #{nilai.sort.inspect}\"\nputs \"Lulus: #{nilai.select { |n| n >= 75 }.inspect}\"\nputs \"Rata-rata: #{nilai.sum.fdiv(nilai.size)}\"\nputs \"Max: #{nilai.max}, min: #{nilai.min}\"\n\nstok = { kopi: 12, teh: 0, susu: 5 }\nstok[:gula] = 8\nstok.each { |barang, qty| puts \"#{barang}: #{qty.zero? ? 'habis' : qty}\" }\n\nsiswa = [\n  { nama: \"Andi\", kelompok: \"UI\" },\n  { nama: \"Budi\", kelompok: \"Backend\" },\n  { nama: \"Cici\", kelompok: \"UI\" },\n]\nputs siswa.group_by { |s| s[:kelompok] }.transform_values { |v| v.map { |s| s[:nama] } }.inspect\nputs %w[go ruby go rust go].tally.inspect",
+   "output": "Urut: [67, 72, 80, 88, 95]\nLulus: [80, 95, 88]\nRata-rata: 80.4\nMax: 95, min: 67\nkopi: 12\nteh: habis\nsusu: 5\ngula: 8\n{\"UI\"=>[\"Andi\", \"Cici\"], \"Backend\"=>[\"Budi\"]}\n{\"go\"=>3, \"ruby\"=>1, \"rust\"=>1}",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari hash stok, tampilkan barang yang stoknya 0 memakai select."
+  },
+  {
+   "id": "string",
+   "title": "String",
+   "level": "Menengah",
+   "summary": "Manipulasi teks ala Ruby.",
+   "explanation": "Method String: `upcase`, `downcase`, `capitalize`, `strip`, `split`, `gsub` (ganti semua), `include?`, `start_with?`, `reverse`, `center`, `ljust`, `length`, `chars`.\n\nMethod dengan `!` (mis. `upcase!`) mengubah objek aslinya. `format` / `%` untuk format angka.",
+   "code": "s = \"  belajar ruby on rails  \".strip\nputs s.length\nputs s.upcase\nputs s.split.map(&:capitalize).join(\" \")\nputs s.gsub(\"rails\", \"sinatra\")\nputs s.include?(\"ruby\")\nputs s.reverse\nputs s.split.inspect\nputs s.center(30, \"*\")\nputs format(\"%05d | %.2f | %-6s|\", 42, 3.14159, \"ok\")\nputs \"Rp\" + 1_250_000.to_s.reverse.scan(/\\d{1,3}/).join(\".\").reverse\nputs \"Hiu🦈\".length",
+   "output": "21\nBELAJAR RUBY ON RAILS\nBelajar Ruby On Rails\nbelajar ruby on sinatra\ntrue\nsliar no ybur rajaleb\n[\"belajar\", \"ruby\", \"on\", \"rails\"]\n****belajar ruby on rails*****\n00042 | 3.14 | ok    |\nRp1.250.000\n4",
+   "html": "",
+   "preview": "",
+   "exercise": "Ubah kalimat menjadi format snake_case, contoh \"Belajar Ruby Asik\" → \"belajar_ruby_asik\"."
+  },
+  {
+   "id": "oop",
+   "title": "Class, Module & Mixin",
+   "level": "Menengah",
+   "summary": "OOP murni ala Ruby.",
+   "explanation": "- `class Nama ... end`, constructor `initialize`, variabel instance `@nama`\n- `attr_reader`, `attr_writer`, `attr_accessor` membuat getter/setter otomatis\n- Pewarisan `class Anak < Induk`, `super`\n- **Module** sebagai *mixin* (`include`) untuk berbagi kemampuan\n- `to_s` mengatur tampilan objek, `self.method` = method class",
+   "code": "module BisaBerenang\n  def berenang = \"#{nama} berenang 🌊\"\nend\n\nclass Hewan\n  attr_reader :nama\n\n  def initialize(nama)\n    @nama = nama\n  end\n\n  def suara = \"...\"\n\n  def to_s = \"#{self.class.name}(#{nama})\"\nend\n\nclass Hiu < Hewan\n  include BisaBerenang\n\n  def suara = \"blub 🦈\"\n\n  def self.jenis = \"Ikan predator\"\nend\n\nh = Hiu.new(\"Sharx\")\nputs h\nputs \"#{h.nama}: #{h.suara}\"\nputs h.berenang\nputs Hiu.jenis\nputs h.is_a?(Hewan)\nputs Hiu.ancestors.first(3).inspect",
+   "output": "Hiu(Sharx)\nSharx: blub 🦈\nSharx berenang 🌊\nIkan predator\ntrue\n[Hiu, BisaBerenang, Hewan]",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat class Rekening dengan attr_reader :saldo dan method setor/tarik."
+  },
+  {
+   "id": "error",
+   "title": "Exception Handling",
+   "level": "Lanjut",
+   "summary": "begin-rescue-ensure, raise, retry.",
+   "explanation": "- `begin ... rescue TipeError => e ... else ... ensure ... end`\n- `raise ArgumentError, \"pesan\"` melempar error\n- Error kustom: `class SaldoKurang < StandardError; end`\n- `retry` mengulang blok begin (berguna untuk koneksi jaringan)\n- Di dalam method, `rescue` bisa langsung ditulis tanpa `begin`",
+   "code": "class SaldoKurang < StandardError; end\n\ndef tarik(saldo, jumlah)\n  raise ArgumentError, \"Jumlah harus positif\" unless jumlah.positive?\n  raise SaldoKurang, \"kurang #{jumlah - saldo}\" if jumlah > saldo\n\n  saldo - jumlah\nend\n\n[30_000, 90_000, -5].each do |j|\n  begin\n    puts \"Sisa: #{tarik(50_000, j)}\"\n  rescue SaldoKurang => e\n    puts \"Saldo #{e.message}\"\n  rescue ArgumentError => e\n    puts \"Input salah: #{e.message}\"\n  ensure\n    puts \"-- selesai --\"\n  end\nend\n\npercobaan = 0\nbegin\n  percobaan += 1\n  raise \"koneksi gagal\" if percobaan < 3\n  puts \"Terhubung pada percobaan ke-#{percobaan}\"\nrescue\n  retry\nend",
+   "output": "Sisa: 20000\n-- selesai --\nSaldo kurang 40000\n-- selesai --\nInput salah: Jumlah harus positif\n-- selesai --\nTerhubung pada percobaan ke-3",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat method bagi(a, b) yang raise ZeroDivisionError dengan pesan bahasa Indonesia."
+  },
+  {
+   "id": "lanjutan",
+   "title": "Fitur Lanjutan: Pattern Matching & Metaprogramming",
+   "level": "Lanjut",
+   "summary": "case-in, Struct, dan define_method.",
+   "explanation": "- **Pattern matching** `case ... in` membongkar hash/array (mirip destructuring)\n- `Struct` / `Data.define` membuat class data cepat\n- **Metaprogramming**: `define_method`, `method_missing`, `send` — rahasia \"keajaiban\" Rails (mis. `find_by_email`)\n- Lazy enumerator `(1..).lazy` untuk data tak hingga",
+   "code": "Produk = Data.define(:nama, :harga)\n\nrespons = { status: 200, data: { user: { nama: \"Andi\", role: \"admin\" } } }\ncase respons\nin { status: 200, data: { user: { nama: String => nama, role: \"admin\" } } }\n  puts \"Admin masuk: #{nama}\"\nin { status: 404 }\n  puts \"Tidak ditemukan\"\nend\n\np1 = Produk.new(nama: \"Kopi\", harga: 15_000)\nputs p1.inspect\nputs p1.with(harga: 12_000).harga\n\nclass Pengaturan\n  %w[tema bahasa].each do |nama|\n    define_method(\"#{nama}=\") { |v| (@data ||= {})[nama] = v }\n    define_method(nama) { (@data ||= {})[nama] }\n  end\nend\ns = Pengaturan.new\ns.tema = \"navy\"\nputs s.tema\nputs s.respond_to?(:bahasa)\nputs (1..).lazy.select(&:even?).map { _1 * 10 }.first(4).inspect",
+   "output": "Admin masuk: Andi\n#<data Produk nama=\"Kopi\", harga=15000>\n12000\nnavy\ntrue\n[20, 40, 60, 80]",
+   "html": "",
+   "preview": "",
+   "exercise": "Pakai pattern matching untuk membongkar hash {status: \"ok\", data: {id: 1}}."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Aplikasi Kasir CLI",
+   "level": "Proyek",
+   "summary": "Class, module, hash, dan error dalam aplikasi kasir.",
+   "explanation": "Proyek akhir: **aplikasi kasir** bergaya Ruby:\n1. `Data.define` untuk `Produk`\n2. Class `Keranjang` dengan method berantai\n3. Module `Format` untuk rupiah (mixin)\n4. Exception kustom untuk stok\n5. Iterator `each`, `sum`, `map` untuk struk\n\nStruktur seperti ini mirip *model* di Ruby on Rails.",
+   "code": "module Format\n  def rupiah(n) = \"Rp\" + n.to_s.reverse.scan(/\\d{1,3}/).join(\".\").reverse\nend\n\nclass StokHabis < StandardError; end\n\nProduk = Data.define(:kode, :nama, :harga, :stok)\n\nclass Keranjang\n  include Format\n\n  def initialize(katalog)\n    @katalog = katalog.to_h { |p| [p.kode, p] }\n    @isi = Hash.new(0)\n  end\n\n  def tambah(kode, qty = 1)\n    produk = @katalog.fetch(kode) { raise KeyError, \"Produk #{kode} tidak ada\" }\n    raise StokHabis, \"Stok #{produk.nama} hanya #{produk.stok}\" if @isi[kode] + qty > produk.stok\n\n    @isi[kode] += qty\n    self\n  end\n\n  def total = @isi.sum { |kode, qty| @katalog[kode].harga * qty }\n\n  def struk\n    baris = @isi.map do |kode, qty|\n      p = @katalog[kode]\n      \"#{p.nama.ljust(12)} x#{qty} #{rupiah(p.harga * qty).rjust(10)}\"\n    end\n    ([\"==== KASIR RUBY ====\"] + baris + [\"TOTAL#{rupiah(total).rjust(22)}\"]).join(\"\\n\")\n  end\nend\n\nkatalog = [\n  Produk.new(\"K1\", \"Kopi Susu\", 18_000, 10),\n  Produk.new(\"R1\", \"Roti Bakar\", 15_000, 2),\n]\nkasir = Keranjang.new(katalog)\nkasir.tambah(\"K1\", 2).tambah(\"R1\")\n[[\"R1\", 5], [\"X9\", 1]].each do |kode, qty|\n  kasir.tambah(kode, qty)\nrescue StokHabis, KeyError => e\n  puts \"Gagal: #{e.message}\"\nend\nputs kasir.struk",
+   "output": "Gagal: Stok Roti Bakar hanya 2\nGagal: Produk X9 tidak ada\n==== KASIR RUBY ====\nKopi Susu    x2   Rp36.000\nRoti Bakar   x1   Rp15.000\nTOTAL              Rp51.000",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan fitur kode promo \"HEMAT5\" yang memberi potongan 5%."
+  }
+ ]
+}

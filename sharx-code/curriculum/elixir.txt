@@ -1,0 +1,401 @@
+id: elixir
+name: Elixir
+group: BACKEND
+tag: Real-time • Konkurensi • Fungsional
+icon: Ex
+color: #C9A8FF
+version: Elixir 1.14+
+runner: CONSOLE
+ext: exs
+description: Bahasa fungsional di atas mesin Erlang (BEAM) yang tahan banting dan sangat konkuren. Dipakai untuk aplikasi real-time: chat (Discord), IoT, dan web dengan Phoenix.
+library: Phoenix | Framework web real-time (LiveView) | mix archive.install hex phx_new
+library: Ecto | Database & query builder | {:ecto_sql, "~> 3.12"}
+library: Oban | Background job | {:oban, "~> 2.18"}
+library: Nx / Livebook | Komputasi numerik & notebook | livebook.dev
+library: Nerves | Elixir untuk perangkat IoT | nerves-project.org
+library: ExUnit | Unit testing (bawaan) | mix test
+
+=== lesson hello
+title: Hello Elixir
+level: Dasar
+summary: IO.puts, interpolasi, dan IO.inspect.
+exercise: Cetak namamu dan hasil 2 pangkat 10 memakai Integer.pow/2.
+--- explanation
+Elixir berjalan di **BEAM** (mesin virtual Erlang) yang dipakai sistem telekomunikasi selama puluhan tahun.
+- `IO.puts` mencetak teks + baris baru
+- Interpolasi: `"Halo #{nama}"`
+- `IO.inspect` mencetak nilai apa pun (berguna untuk debugging)
+- `<>` menggabungkan string
+- Script dijalankan dengan `elixir main.exs`
+--- code
+IO.puts("Halo, Dunia!")
+IO.puts("Belajar Elixir di " <> "SHARX CODE")
+bahasa = "Elixir"
+IO.puts("#{bahasa} berjalan di BEAM")
+IO.puts("6 x 7 = #{6 * 7}")
+IO.inspect([1, 2, 3], label: "list")
+IO.puts(Integer.pow(2, 10))
+
+=== lesson tipe
+title: Tipe Data & Pattern Matching
+level: Dasar
+summary: Atom, tuple, list, map, dan operator =.
+exercise: Pecah tuple {:ok, "Budi", 20} menjadi tiga variabel memakai pattern matching.
+--- explanation
+- Tipe: integer, float, string, **atom** (`:ok`, `:error`), boolean, `nil`
+- **Tuple** `{:ok, 42}` — ukuran tetap
+- **List** `[1, 2, 3]` — linked list
+- **Map** `%{nama: "Andi", umur: 20}`
+- Semua data **immutable**
+- `=` bukan sekadar assignment, tapi **pattern matching**: mencocokkan bentuk data dan mengikat variabel
+--- code
+umur = 20
+tinggi = 170.5
+status = :aktif
+IO.inspect({umur, tinggi, status, true, nil})
+
+{:ok, hasil} = {:ok, 42}
+IO.puts("hasil = #{hasil}")
+
+[pertama, kedua | sisa] = [10, 20, 30, 40]
+IO.puts("pertama=#{pertama}, kedua=#{kedua}, sisa=#{inspect(sisa)}")
+
+user = %{nama: "Andi", kota: "Jakarta", umur: 20}
+%{nama: nama} = user
+IO.puts("Nama: #{nama}, kota: #{user.kota}")
+
+user2 = %{user | umur: 21}
+IO.puts("Umur lama #{user.umur}, baru #{user2.umur}")
+IO.puts("10 / 4 = #{10 / 4}, div = #{div(10, 4)}, rem = #{rem(10, 4)}")
+
+=== lesson kontrol
+title: case, cond, if & Guard
+level: Dasar
+summary: Percabangan dengan pola.
+exercise: Gunakan cond untuk mengubah suhu menjadi "dingin", "sejuk", atau "panas".
+--- explanation
+- `case nilai do pola -> hasil end` — pilih berdasarkan pola
+- **Guard** `when` menambah syarat: `n when n > 0 ->`
+- `cond do kondisi -> hasil end` — seperti if-else if berantai
+- `if/else` dan `unless` untuk kondisi sederhana
+- Semuanya adalah **ekspresi** yang menghasilkan nilai
+--- code
+nilai = 82
+huruf =
+  cond do
+    nilai >= 90 -> "A"
+    nilai >= 80 -> "B"
+    true -> "C"
+  end
+IO.puts("Nilai #{nilai} -> #{huruf}")
+
+hasil = {:error, :saldo_kurang}
+pesan =
+  case hasil do
+    {:ok, sisa} -> "Sisa #{sisa}"
+    {:error, :saldo_kurang} -> "Saldo tidak cukup"
+    {:error, alasan} -> "Error: #{alasan}"
+  end
+IO.puts(pesan)
+
+jenis = fn
+  0 -> "nol"
+  n when is_integer(n) and n < 0 -> "negatif"
+  n when is_integer(n) -> "positif"
+  _ -> "bukan bilangan bulat"
+end
+Enum.each([0, -5, 9, "x"], fn x -> IO.puts("#{inspect(x)} -> #{jenis.(x)}") end)
+
+if rem(nilai, 2) == 0, do: IO.puts("genap"), else: IO.puts("ganjil")
+
+=== lesson fungsi
+title: Modul, Fungsi & Pipe
+level: Menengah
+summary: defmodule, def, fungsi anonim, operator |>.
+exercise: Buat modul Kalkulator dengan fungsi tambah, kurang, dan kali, lalu rangkai dengan pipe.
+--- explanation
+- Fungsi bernama berada di dalam **modul**: `defmodule Nama do def f(x) do ... end end`
+- `defp` untuk fungsi privat
+- Beberapa **klausa** fungsi dengan pola berbeda (pengganti if)
+- Fungsi anonim: `fn x -> x * 2 end` atau singkat `&(&1 * 2)`, dipanggil dengan `.()`
+- **Pipe** `|>` mengalirkan hasil ke argumen pertama fungsi berikutnya — kode jadi seperti alur data
+--- code
+defmodule Matematika do
+  def faktorial(0), do: 1
+  def faktorial(n) when n > 0, do: n * faktorial(n - 1)
+
+  def sapa(nama \\ "Teman"), do: "Halo, #{nama}!"
+
+  def luas({:persegi, s}), do: s * s
+  def luas({:lingkaran, r}), do: Float.round(3.14 * r * r, 2)
+end
+
+IO.puts(Matematika.faktorial(10))
+IO.puts(Matematika.sapa() <> " " <> Matematika.sapa("Bima"))
+IO.inspect(Enum.map([{:persegi, 4}, {:lingkaran, 2}], &Matematika.luas/1))
+
+kali_dua = fn x -> x * 2 end
+tambah = &(&1 + &2)
+IO.puts("#{kali_dua.(21)} #{tambah.(3, 4)}")
+
+"  belajar elixir di sharx  "
+|> String.trim()
+|> String.split()
+|> Enum.map(&String.capitalize/1)
+|> Enum.join(" ")
+|> IO.puts()
+
+=== lesson enum
+title: Enum, Rekursi & Comprehension
+level: Menengah
+summary: Mengolah koleksi secara fungsional.
+exercise: Hitung jumlah kuadrat bilangan genap 1-10 memakai pipe dan Enum.
+--- explanation
+Elixir tidak punya loop `for`/`while` biasa; gantinya:
+- **Enum**: `map`, `filter`, `reduce`, `sum`, `sort_by`, `group_by`, `frequencies`
+- **Rekursi** dengan pola `[kepala | ekor]`
+- **Comprehension** `for x <- list, kondisi, do: ...`
+- **Stream** untuk data malas (*lazy*) yang besar
+
+Catatan: list berisi angka 32-126 bisa tampil sebagai *charlist* (mis. `'P_X'`). Tambahkan `charlists: :as_lists` pada `IO.inspect` agar tetap tampil sebagai angka.
+--- code
+nilai = [80, 95, 67, 88, 72]
+IO.inspect(Enum.map(nilai, &(&1 + 5)), charlists: :as_lists)
+IO.inspect(Enum.filter(nilai, &(&1 >= 75)), charlists: :as_lists)
+IO.puts("Jumlah #{Enum.sum(nilai)}, maks #{Enum.max(nilai)}, rata #{Enum.sum(nilai) / length(nilai)}")
+IO.puts(Enum.reduce(nilai, 0, fn x, acc -> x + acc end))
+
+defmodule Daftar do
+  def jumlah([]), do: 0
+  def jumlah([kepala | ekor]), do: kepala + jumlah(ekor)
+end
+IO.puts("Rekursi: #{Daftar.jumlah([1, 2, 3, 4])}")
+
+IO.inspect(for x <- 1..10, rem(x, 2) == 0, do: x * x)
+IO.inspect(for x <- [1, 2], y <- [:a, :b], do: {x, y})
+
+kata = ~w(elixir erlang phoenix elixir ecto elixir)
+IO.inspect(Enum.frequencies(kata))
+IO.inspect(Enum.group_by(kata |> Enum.uniq(), &String.first/1))
+IO.inspect(Stream.iterate(1, &(&1 * 3)) |> Enum.take(6))
+
+=== lesson struct
+title: Struct, Protocol & String
+level: Menengah
+summary: defstruct, protocol, dan olah teks.
+exercise: Buat struct Buku dengan judul dan tahun, lalu implementasikan protocol String.Chars.
+--- explanation
+- **Struct** = map dengan kunci tetap: `defstruct nama: "", umur: 0`
+- **Protocol** = polimorfisme di Elixir (mirip interface), mis. `String.Chars` agar struct bisa diinterpolasi
+- Modul **String**: `upcase`, `length`, `split`, `replace`, `contains?`, `slice`
+- Sigil `~w(a b c)` list kata, `~r/regex/` regex
+
+Di script `.exs`, struct dipakai dari modul lain (di sini `Demo`) karena struct baru bisa dipakai setelah modulnya selesai dikompilasi.
+--- code
+defmodule Siswa do
+  defstruct nama: "", nilai: 0
+
+  def lulus?(%Siswa{nilai: n}), do: n >= 75
+end
+
+defimpl String.Chars, for: Siswa do
+  def to_string(s), do: "#{s.nama} (#{s.nilai})"
+end
+
+defmodule Demo do
+  def jalankan do
+    andi = %Siswa{nama: "Andi", nilai: 85}
+    budi = %Siswa{nama: "Budi", nilai: 70}
+    IO.puts("#{andi} lulus? #{Siswa.lulus?(andi)}")
+    IO.puts("#{budi} lulus? #{Siswa.lulus?(budi)}")
+    IO.puts(%{andi | nilai: 95})
+
+    teks = "Belajar Elixir di SHARX"
+    IO.puts("#{String.upcase(teks)} | #{String.length(teks)} karakter")
+    IO.puts(String.replace(teks, "Elixir", "Phoenix"))
+    IO.puts("Mengandung SHARX? #{String.contains?(teks, "SHARX")}")
+    IO.puts(String.slice(teks, 0, 7))
+    IO.inspect(Regex.scan(~r/\d+/, "pesan 12 kopi dan 3 roti") |> List.flatten())
+  end
+end
+
+Demo.jalankan()
+
+=== lesson error
+title: Error Handling: {:ok, _}, with & raise
+level: Lanjut
+summary: Tuple hasil, with, try/rescue, dan "let it crash".
+exercise: Rangkai validasi email dan umur memakai with, kembalikan {:error, alasan} jika gagal.
+--- explanation
+Gaya Elixir:
+- Fungsi mengembalikan `{:ok, hasil}` atau `{:error, alasan}`
+- `with` merangkai beberapa langkah yang bisa gagal — berhenti di kegagalan pertama
+- `raise` / `try ... rescue` untuk kasus luar biasa (fungsi berakhiran `!` melempar error)
+- Filosofi **"let it crash"**: proses yang error dibiarkan mati lalu dihidupkan ulang oleh *supervisor*
+--- code
+defmodule Bank do
+  def tarik(_saldo, jumlah) when jumlah <= 0, do: {:error, "jumlah tidak valid"}
+  def tarik(saldo, jumlah) when jumlah > saldo, do: {:error, "saldo kurang #{jumlah - saldo}"}
+  def tarik(saldo, jumlah), do: {:ok, saldo - jumlah}
+end
+
+for j <- [30_000, 90_000, -1] do
+  case Bank.tarik(50_000, j) do
+    {:ok, sisa} -> IO.puts("Sisa: #{sisa}")
+    {:error, alasan} -> IO.puts("Gagal: #{alasan}")
+  end
+end
+
+hasil =
+  with {:ok, s1} <- Bank.tarik(100_000, 20_000),
+       {:ok, s2} <- Bank.tarik(s1, 90_000) do
+    {:ok, s2}
+  end
+IO.inspect(hasil, label: "with")
+
+IO.inspect(Integer.parse("42abc"), label: "parse")
+for teks <- ["12", "abc"] do
+  try do
+    IO.puts("Angka: #{String.to_integer(teks)}")
+  rescue
+    e in ArgumentError -> IO.puts("Ditangkap #{inspect(e.__struct__)} untuk #{inspect(teks)}")
+  end
+end
+
+=== lesson proses
+title: Proses, Konkurensi & GenServer
+level: Lanjut
+summary: spawn, send/receive, Task, Agent, GenServer.
+exercise: Jalankan 5 Task paralel yang masing-masing menghitung kuadrat lalu kumpulkan hasilnya.
+--- explanation
+Kekuatan utama Elixir: **jutaan proses ringan** yang berjalan bersamaan dan saling berkirim pesan.
+- `spawn` membuat proses, `send` mengirim pesan, `receive` menerima
+- `Task.async` / `Task.await` untuk pekerjaan paralel
+- `Agent` menyimpan state
+- **GenServer**: proses server generik dengan state — dasar aplikasi Phoenix, chat, game server
+--- code
+induk = self()
+spawn(fn -> send(induk, {:salam, "halo dari proses lain"}) end)
+receive do
+  {:salam, pesan} -> IO.puts("Diterima: #{pesan}")
+end
+
+hasil =
+  1..5
+  |> Enum.map(fn n -> Task.async(fn -> n * n end) end)
+  |> Enum.map(&Task.await/1)
+IO.inspect(hasil, label: "Task paralel")
+
+defmodule Penghitung do
+  use GenServer
+
+  def start_link(awal), do: GenServer.start_link(__MODULE__, awal)
+  def tambah(pid, n), do: GenServer.cast(pid, {:tambah, n})
+  def nilai(pid), do: GenServer.call(pid, :nilai)
+
+  @impl true
+  def init(awal), do: {:ok, awal}
+
+  @impl true
+  def handle_cast({:tambah, n}, state), do: {:noreply, state + n}
+
+  @impl true
+  def handle_call(:nilai, _from, state), do: {:reply, state, state}
+end
+
+{:ok, pid} = Penghitung.start_link(10)
+Penghitung.tambah(pid, 5)
+Penghitung.tambah(pid, 7)
+IO.puts("GenServer state: #{Penghitung.nilai(pid)}")
+
+{:ok, agen} = Agent.start_link(fn -> [] end)
+Agent.update(agen, &["elixir" | &1])
+Agent.update(agen, &["phoenix" | &1])
+IO.inspect(Agent.get(agen, & &1), label: "Agent")
+
+=== lesson proyek
+title: Proyek Akhir: Server Chat Room
+level: Proyek
+summary: GenServer, pattern matching, dan pesan antar proses.
+exercise: Tambahkan perintah untuk menghapus anggota (leave) dan riwayat 3 pesan terakhir.
+--- explanation
+Proyek akhir Elixir: **server chat room** — konsep yang sama dipakai Discord dan Phoenix Channels:
+1. `ChatRoom` adalah GenServer yang menyimpan anggota dan riwayat pesan
+2. Setiap anggota adalah **proses** terpisah yang menerima pesan broadcast
+3. Pattern matching untuk perintah join/kirim/statistik
+4. Laporan statistik pesan per anggota memakai Enum
+--- code
+defmodule ChatRoom do
+  use GenServer
+
+  def start_link(nama), do: GenServer.start_link(__MODULE__, nama)
+  def join(room, user, pid), do: GenServer.call(room, {:join, user, pid})
+  def kirim(room, user, teks), do: GenServer.call(room, {:kirim, user, teks})
+  def statistik(room), do: GenServer.call(room, :statistik)
+
+  @impl true
+  def init(nama), do: {:ok, %{nama: nama, anggota: %{}, riwayat: []}}
+
+  @impl true
+  def handle_call({:join, user, pid}, _from, state) do
+    broadcast(state, "* #{user} bergabung ke ##{state.nama}")
+    {:reply, :ok, put_in(state.anggota[user], pid)}
+  end
+
+  def handle_call({:kirim, user, teks}, _from, state) do
+    if Map.has_key?(state.anggota, user) do
+      broadcast(state, "<#{user}> #{teks}")
+      {:reply, :ok, %{state | riwayat: [{user, teks} | state.riwayat]}}
+    else
+      {:reply, {:error, "#{user} belum bergabung"}, state}
+    end
+  end
+
+  def handle_call(:statistik, _from, state) do
+    hitung = state.riwayat |> Enum.map(&elem(&1, 0)) |> Enum.frequencies()
+    {:reply, hitung, state}
+  end
+
+  defp broadcast(state, pesan) do
+    for {_user, pid} <- state.anggota, do: send(pid, {:pesan, pesan})
+  end
+end
+
+defmodule Klien do
+  def mulai(nama, laporan), do: spawn(fn -> loop(nama, laporan, []) end)
+
+  defp loop(nama, laporan, layar) do
+    receive do
+      {:pesan, teks} -> loop(nama, laporan, [teks | layar])
+      :selesai -> send(laporan, {:layar, nama, Enum.reverse(layar)})
+    end
+  end
+end
+
+{:ok, room} = ChatRoom.start_link("belajar-elixir")
+andi = Klien.mulai("andi", self())
+budi = Klien.mulai("budi", self())
+
+ChatRoom.join(room, "andi", andi)
+ChatRoom.kirim(room, "andi", "Halo semua!")
+ChatRoom.join(room, "budi", budi)
+ChatRoom.kirim(room, "budi", "Halo Andi, lagi belajar GenServer")
+ChatRoom.kirim(room, "andi", "Mantap, ayo bikin Phoenix!")
+IO.inspect(ChatRoom.kirim(room, "cici", "boleh ikut?"), label: "cici")
+
+stat = ChatRoom.statistik(room)
+IO.puts("== Statistik pesan ==")
+for {user, n} <- Enum.sort(stat), do: IO.puts("#{user}: #{n} pesan")
+
+for pid <- [andi, budi], do: send(pid, :selesai)
+
+for _ <- 1..2 do
+  receive do
+    {:layar, nama, layar} -> {nama, layar}
+  end
+end
+|> Enum.sort()
+|> Enum.each(fn {nama, layar} ->
+  IO.puts("\n== Layar #{nama} (#{length(layar)} pesan) ==")
+  Enum.each(layar, &IO.puts/1)
+end)

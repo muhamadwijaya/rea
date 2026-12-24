@@ -1,0 +1,483 @@
+id: csharp
+name: C#
+group: BACKEND
+tag: Backend .NET • Game Unity • Desktop
+icon: C#
+color: #C58BFF
+version: C# 12 (.NET 8+)
+runner: CONSOLE
+ext: cs
+description: Bahasa modern dari Microsoft untuk backend ASP.NET Core, game Unity, aplikasi desktop, dan cloud Azure. Bertipe kuat dan sangat produktif.
+library: ASP.NET Core | Framework web & API berperforma tinggi | dotnet new webapi
+library: Entity Framework Core | ORM database | dotnet add package Microsoft.EntityFrameworkCore
+library: Unity | Engine game paling populer | unity.com
+library: MAUI | Aplikasi mobile & desktop lintas platform | dotnet new maui
+library: xUnit | Unit testing | dotnet add package xunit
+library: Serilog | Logging terstruktur | dotnet add package Serilog
+
+=== lesson hello
+title: Hello C#
+level: Dasar
+summary: Top-level statements dan Console.WriteLine.
+exercise: Cetak namamu dan game/aplikasi yang ingin kamu buat dengan C#.
+--- explanation
+C# modern mendukung **top-level statements**: kode bisa langsung ditulis tanpa class `Program` dan method `Main` (dibuat otomatis oleh compiler).
+
+- `Console.WriteLine()` mencetak + baris baru
+- `Console.Write()` tanpa baris baru
+- Interpolasi string: `$"Halo {nama}"`
+--- code
+Console.WriteLine("Halo, Dunia!");
+Console.WriteLine("Belajar C# di SHARX CODE 🎮");
+Console.Write("6 x 7 = ");
+Console.WriteLine(6 * 7);
+var tahun = 2026;
+Console.WriteLine($"Tahun {tahun}, .NET makin cepat!");
+
+=== lesson variabel
+title: Variabel & Tipe Data
+level: Dasar
+summary: Tipe nilai, var, const, nullable.
+exercise: Buat variabel decimal harga dan int jumlah, lalu cetak total dengan format mata uang.
+--- explanation
+- Tipe: `int`, `long`, `double`, `decimal` (uang), `bool`, `char`, `string`
+- `var` menebak tipe; `const` untuk konstanta
+- **Nullable**: `int?` atau `string?` boleh `null`; gunakan `??` dan `?.`
+- Format: `{nilai:N0}`, `{nilai:F2}` — `CultureInfo("id-ID")` memakai titik ribuan & koma desimal
+--- code
+using System.Globalization;
+
+CultureInfo.CurrentCulture = new CultureInfo("id-ID"); // format angka Indonesia
+const string App = "SHARX";
+string nama = "Wijaya";
+int umur = 20;
+double tinggi = 170.5;
+decimal saldo = 1250000.50m;
+bool aktif = true;
+char inisial = 'W';
+string? kota = null;
+
+umur++;
+Console.WriteLine($"{nama} ({inisial}), {umur} tahun, tinggi {tinggi}");
+Console.WriteLine($"Saldo: {saldo:N2}, aktif: {aktif}");
+Console.WriteLine($"Kota: {kota ?? "belum diisi"}, panjang: {kota?.Length}");
+Console.WriteLine($"{App} | tipe: {umur.GetType().Name}, {saldo.GetType().Name}");
+Console.WriteLine($"Konversi: {int.Parse("42") + 8}, {(int)9.99}");
+
+=== lesson operator
+title: Operator
+level: Dasar
+summary: Aritmatika, perbandingan, logika, null operators.
+exercise: Hitung luas dan keliling lingkaran r=7 memakai Math.PI dengan 2 desimal.
+--- explanation
+- Aritmatika `+ - * / %` (int / int = bulat)
+- Perbandingan `== != > <`, logika `&& || !`
+- Ternary `kondisi ? a : b`
+- `??` (null-coalescing), `??=` (isi jika null), `?.` (akses aman)
+- `is` untuk cek tipe/pola: `x is > 0 and < 10`
+--- code
+int a = 17, b = 5;
+Console.WriteLine($"a / b = {a / b}");
+Console.WriteLine($"(double)a / b = {(double)a / b}");
+Console.WriteLine($"a % b = {a % b}");
+Console.WriteLine($"Math.Pow(2, 10) = {Math.Pow(2, 10)}");
+
+int nilai = 82;
+Console.WriteLine(nilai >= 75 ? "Lulus" : "Remedial");
+Console.WriteLine($"Rentang 80-100: {nilai is >= 80 and <= 100}");
+
+string? nama = null;
+nama ??= "Tamu";
+Console.WriteLine($"Halo, {nama}");
+
+=== lesson percabangan
+title: Percabangan & Switch Expression
+level: Dasar
+summary: if, switch statement, dan switch expression.
+exercise: Buat switch expression untuk mengubah angka hari (1-7) menjadi nama hari.
+--- explanation
+- `if / else if / else`
+- `switch` statement klasik (perlu `break`)
+- **Switch expression** dengan *pattern matching* sangat ringkas:
+```csharp
+var grade = nilai switch { >= 90 => "A", >= 80 => "B", _ => "C" };
+```
+`_` berarti kasus lainnya.
+--- code
+int nilai = 86;
+if (nilai >= 90) Console.WriteLine("A");
+else if (nilai >= 80) Console.WriteLine("B");
+else Console.WriteLine("C");
+
+string Predikat(int n) => n switch
+{
+    >= 90 => "Sangat baik",
+    >= 75 => "Baik",
+    _ => "Perlu belajar",
+};
+Console.WriteLine(Predikat(nilai));
+
+var hari = DayOfWeek.Saturday;
+switch (hari)
+{
+    case DayOfWeek.Saturday:
+    case DayOfWeek.Sunday:
+        Console.WriteLine("Akhir pekan");
+        break;
+    default:
+        Console.WriteLine("Hari kerja");
+        break;
+}
+
+object data = 3.5;
+Console.WriteLine(data switch
+{
+    int i => $"int {i}",
+    double d when d > 3 => $"double besar {d}",
+    string s => $"teks {s}",
+    _ => "lainnya",
+});
+
+=== lesson perulangan
+title: Perulangan
+level: Dasar
+summary: for, foreach, while, do-while.
+exercise: Cetak pola bintang segitiga terbalik 4 baris.
+--- explanation
+- `for (int i = 0; i < n; i++)`
+- `foreach (var item in koleksi)` — paling sering dipakai
+- `while` dan `do { } while`
+- `break` dan `continue`
+- `Enumerable.Range(1, 5)` membuat deret angka
+--- code
+for (int i = 1; i <= 3; i++)
+    Console.WriteLine($"Putaran {i}");
+
+string[] engine = { "Unity", "Godot", "Stride" };
+foreach (var e in engine)
+    Console.WriteLine($"- {e}");
+
+int n = 1;
+while (n < 100) n *= 3;
+Console.WriteLine($"n = {n}");
+
+int x = 10;
+do
+{
+    Console.Write($"{x} ");
+    x -= 4;
+} while (x > 0);
+Console.WriteLine();
+
+foreach (var k in Enumerable.Range(1, 10))
+{
+    if (k % 2 == 0) continue;
+    if (k > 7) break;
+    Console.Write($"{k} ");
+}
+Console.WriteLine();
+
+=== lesson method
+title: Method & Lambda
+level: Menengah
+summary: Local function, parameter opsional, out, lambda.
+exercise: Buat method bool TryBagi(int a, int b, out int hasil).
+--- explanation
+- Method: `static int Tambah(int a, int b) => a + b;`
+- Parameter opsional & **named argument**: `Sapa(salam: "Hai", nama: "Andi")`
+- `params int[]` untuk banyak argumen
+- `out` mengembalikan nilai tambahan (pola `TryParse`)
+- **Tuple** `(int min, int max)` untuk banyak nilai kembali
+- Lambda: `Func<int, int> kuadrat = x => x * x;`
+--- code
+static int Tambah(int a, int b) => a + b;
+static string Sapa(string nama, string salam = "Halo") => $"{salam}, {nama}!";
+static int Total(params int[] angka) => angka.Sum();
+static (int Min, int Max) MinMax(int[] data) => (data.Min(), data.Max());
+
+Console.WriteLine(Tambah(3, 4));
+Console.WriteLine(Sapa("Rina"));
+Console.WriteLine(Sapa(salam: "Selamat pagi", nama: "Rina"));
+Console.WriteLine(Total(1, 2, 3, 4));
+var (min, max) = MinMax(new[] { 4, 9, 1, 7 });
+Console.WriteLine($"Min {min}, max {max}");
+
+if (int.TryParse("123", out int angka))
+    Console.WriteLine($"Berhasil parse: {angka}");
+Console.WriteLine(int.TryParse("abc", out _) ? "valid" : "bukan angka");
+
+Func<int, int> kuadrat = x => x * x;
+Action<string> log = pesan => Console.WriteLine($"[LOG] {pesan}");
+log($"Kuadrat 9 = {kuadrat(9)}");
+
+=== lesson koleksi
+title: Koleksi & LINQ
+level: Menengah
+summary: List, Dictionary, dan query LINQ.
+exercise: Pakai LINQ untuk mengambil 3 produk termahal dari sebuah List.
+--- explanation
+- `List<T>`, `Dictionary<K, V>`, `HashSet<T>`, array `T[]`
+- **LINQ** (Language Integrated Query) — query data seperti SQL:
+  `Where`, `Select`, `OrderBy`, `GroupBy`, `Sum`, `Average`, `First`, `Any`, `Take`
+- Collection expression `[1, 2, 3]` (C# 12)
+--- code
+List<int> nilai = [80, 95, 67, 88];
+nilai.Add(72);
+var lulus = nilai.Where(n => n >= 75).OrderBy(n => n).ToList();
+Console.WriteLine($"Lulus: {string.Join(", ", lulus)}");
+Console.WriteLine($"Rata-rata: {nilai.Average()}");
+
+var stok = new Dictionary<string, int> { ["kopi"] = 12, ["teh"] = 0 };
+stok["susu"] = 5;
+foreach (var (barang, qty) in stok)
+    Console.WriteLine($"{barang}: {(qty > 0 ? qty : "habis")}");
+
+var siswa = new[]
+{
+    new { Nama = "Andi", Kelompok = "UI", Nilai = 90 },
+    new { Nama = "Budi", Kelompok = "Backend", Nilai = 75 },
+    new { Nama = "Cici", Kelompok = "UI", Nilai = 85 },
+};
+foreach (var g in siswa.GroupBy(s => s.Kelompok))
+    Console.WriteLine($"{g.Key}: {string.Join(", ", g.Select(s => s.Nama))} (rata {g.Average(s => s.Nilai)})");
+
+=== lesson string
+title: String & StringBuilder
+level: Menengah
+summary: Mengolah teks.
+exercise: Hitung jumlah kata dalam kalimat memakai Split dan Length.
+--- explanation
+Method String: `Length`, `ToUpper()`, `Trim()`, `Split()`, `Replace()`, `Contains()`, `Substring()`, `StartsWith()`, `PadLeft()`, `string.Join()`.
+
+- Interpolasi dengan format: `$"{harga:N0}"`, perataan `{teks,-10}`
+- *Verbatim* `@"C:\folder"`, *raw string* `"""..."""`
+- `StringBuilder` untuk menyusun teks di loop
+--- code
+using System.Text;
+
+var s = "  Belajar ASP.NET Core di SHARX  ".Trim();
+Console.WriteLine(s.Length);
+Console.WriteLine(s.ToUpper());
+Console.WriteLine(s.Replace("ASP.NET Core", "Unity"));
+Console.WriteLine(s.Contains("SHARX"));
+Console.WriteLine(s.Substring(0, 7));
+Console.WriteLine(string.Join("|", s.Split(' ')));
+Console.WriteLine("7".PadLeft(3, '0'));
+Console.WriteLine($"|{"kiri",-8}|{"kanan",8}|");
+
+var sb = new StringBuilder();
+for (int i = 1; i <= 3; i++) sb.Append($"[{i}]");
+Console.WriteLine(sb.ToString());
+
+var json = """
+    {"nama": "Andi", "level": 3}
+    """;
+Console.WriteLine(json);
+
+=== lesson oop
+title: OOP: Class, Interface, Record
+level: Menengah
+summary: Property, inheritance, interface, record.
+exercise: Buat record Produk(string Nama, decimal Harga) dan buat salinan dengan harga baru memakai with.
+--- explanation
+- **Property** `public string Nama { get; set; }` (getter/setter otomatis)
+- **Primary constructor** `class Akun(string nama)` (C# 12)
+- `abstract`, `virtual`/`override`, `interface`
+- `record` — tipe data immutable dengan kesetaraan nilai dan ekspresi `with`
+--- code
+interface IBersuara
+{
+    string Suara();
+}
+
+abstract class Hewan(string nama) : IBersuara
+{
+    public string Nama { get; } = nama;
+    public abstract string Suara();
+    public override string ToString() => $"{GetType().Name}({Nama})";
+}
+
+class Kucing(string nama) : Hewan(nama)
+{
+    public override string Suara() => "meong";
+}
+
+class Hiu(string nama) : Hewan(nama)
+{
+    public override string Suara() => "blub 🦈";
+}
+
+record Produk(string Nama, decimal Harga);
+
+class Program
+{
+    static void Main()
+    {
+        List<Hewan> kebun = [new Kucing("Tom"), new Hiu("Sharx")];
+        foreach (var h in kebun) Console.WriteLine($"{h}: {h.Suara()}");
+
+        var p = new Produk("Kopi", 15000m);
+        var promo = p with { Harga = 12000m };
+        Console.WriteLine(p);
+        Console.WriteLine(promo);
+        Console.WriteLine(p == new Produk("Kopi", 15000m));
+    }
+}
+
+=== lesson error
+title: Exception Handling
+level: Lanjut
+summary: try-catch-finally, throw, exception filter.
+exercise: Buat exception StokHabisException dan lempar saat stok 0.
+--- explanation
+- `try { } catch (TipeException ex) { } finally { }`
+- `throw new ArgumentException("pesan")`
+- Exception kustom: `class SaldoKurangException : Exception`
+- **Exception filter**: `catch (Exception ex) when (ex.Message.Contains("x"))`
+- `using` / `using var` menutup resource otomatis
+--- code
+static int Tarik(int saldo, int jumlah)
+{
+    if (jumlah <= 0) throw new ArgumentOutOfRangeException(nameof(jumlah), "harus positif");
+    if (jumlah > saldo) throw new SaldoKurangException(jumlah - saldo);
+    return saldo - jumlah;
+}
+
+foreach (var j in new[] { 30000, 90000, -5 })
+{
+    try
+    {
+        Console.WriteLine($"Sisa: {Tarik(50000, j)}");
+    }
+    catch (SaldoKurangException ex) when (ex.Kurang > 10000)
+    {
+        Console.WriteLine($"Saldo kurang banyak: {ex.Message}");
+    }
+    catch (ArgumentOutOfRangeException ex)
+    {
+        Console.WriteLine($"Input salah ({ex.ParamName})");
+    }
+    finally
+    {
+        Console.WriteLine("-- selesai --");
+    }
+}
+
+class SaldoKurangException(int kurang) : Exception($"kurang {kurang}")
+{
+    public int Kurang { get; } = kurang;
+}
+
+=== lesson async
+title: Async/Await & Task
+level: Lanjut
+summary: Pemrograman asynchronous di .NET.
+exercise: Jalankan 3 Task.Delay berbeda secara paralel dengan Task.WhenAll dan cetak total waktunya.
+--- explanation
+.NET adalah pelopor `async`/`await`:
+- `async Task<T>` — method asynchronous yang mengembalikan T
+- `await` menunggu tanpa memblokir thread (penting untuk server web yang melayani ribuan request)
+- `Task.WhenAll` menjalankan beberapa tugas paralel
+- `Task.Delay` simulasi I/O (database, HTTP)
+- `CancellationToken` membatalkan tugas
+--- code
+using System.Diagnostics;
+
+static async Task<string> AmbilData(string nama, int ms)
+{
+    await Task.Delay(ms);
+    return $"{nama} ({ms} ms)";
+}
+
+var sw = Stopwatch.StartNew();
+Console.WriteLine("Mengambil data...");
+var user = await AmbilData("user", 200);
+Console.WriteLine($"Dapat: {user}");
+
+var hasil = await Task.WhenAll(AmbilData("produk", 300), AmbilData("kategori", 300), AmbilData("promo", 300));
+Console.WriteLine($"Paralel: {string.Join(", ", hasil)}");
+Console.WriteLine(sw.ElapsedMilliseconds < 800 ? "Total < 800 ms (paralel ✓)" : "Lambat");
+
+using var cts = new CancellationTokenSource(50);
+try
+{
+    await Task.Delay(1000, cts.Token);
+}
+catch (TaskCanceledException)
+{
+    Console.WriteLine("Tugas dibatalkan (timeout)");
+}
+
+=== lesson proyek
+title: Proyek Akhir: Sistem Inventaris (Service + LINQ)
+level: Proyek
+summary: Record, interface repository, LINQ, dan exception.
+exercise: Tambahkan laporan nilai total inventaris per kategori memakai GroupBy.
+--- explanation
+Proyek akhir: **sistem inventaris** dengan arsitektur yang dipakai di ASP.NET Core:
+1. `record Barang` sebagai model
+2. `interface IBarangRepository` + implementasi in-memory (di produksi: Entity Framework)
+3. `InventarisService` berisi aturan bisnis (stok tidak boleh minus)
+4. LINQ untuk laporan
+5. Exception untuk validasi
+
+Di ASP.NET Core, service ini didaftarkan dengan `builder.Services.AddScoped<...>()`.
+--- code
+using System.Globalization;
+
+CultureInfo.CurrentCulture = new CultureInfo("id-ID");
+var repo = new MemoriRepository();
+var service = new InventarisService(repo);
+
+service.Tambah(new Barang("B01", "Laptop", "Elektronik", 7500000m, 5));
+service.Tambah(new Barang("B02", "Mouse", "Elektronik", 150000m, 40));
+service.Tambah(new Barang("B03", "Meja", "Furnitur", 900000m, 3));
+
+foreach (var (kode, qty) in new[] { ("B01", 2), ("B03", 10), ("B99", 1) })
+{
+    try
+    {
+        service.Keluar(kode, qty);
+        Console.WriteLine($"Keluar {kode} x{qty} ✓");
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.WriteLine($"Gagal: {ex.Message}");
+    }
+}
+
+Console.WriteLine("=== LAPORAN ===");
+foreach (var b in repo.Semua().OrderByDescending(b => b.Harga * b.Stok))
+    Console.WriteLine($"{b.Kode} {b.Nama,-8} stok {b.Stok,3}  nilai Rp{b.Harga * b.Stok:N0}");
+Console.WriteLine($"Stok menipis: {string.Join(", ", service.StokMenipis(5).Select(b => b.Nama))}");
+
+record Barang(string Kode, string Nama, string Kategori, decimal Harga, int Stok);
+
+interface IBarangRepository
+{
+    Barang? Cari(string kode);
+    void Simpan(Barang barang);
+    IEnumerable<Barang> Semua();
+}
+
+class MemoriRepository : IBarangRepository
+{
+    private readonly Dictionary<string, Barang> _data = new();
+    public Barang? Cari(string kode) => _data.GetValueOrDefault(kode);
+    public void Simpan(Barang barang) => _data[barang.Kode] = barang;
+    public IEnumerable<Barang> Semua() => _data.Values;
+}
+
+class InventarisService(IBarangRepository repo)
+{
+    public void Tambah(Barang b) => repo.Simpan(b);
+
+    public void Keluar(string kode, int qty)
+    {
+        var b = repo.Cari(kode) ?? throw new InvalidOperationException($"Barang {kode} tidak ditemukan");
+        if (qty > b.Stok) throw new InvalidOperationException($"Stok {b.Nama} hanya {b.Stok}");
+        repo.Simpan(b with { Stok = b.Stok - qty });
+    }
+
+    public IEnumerable<Barang> StokMenipis(int batas) => repo.Semua().Where(b => b.Stok <= batas);
+}

@@ -1,0 +1,149 @@
+{
+ "language": "go",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Go",
+   "level": "Dasar",
+   "summary": "package main, import, dan fmt.Println.",
+   "explanation": "Program Go selalu punya `package main` dan fungsi `main()` sebagai titik mulai.\n- `import \"fmt\"` memakai paket format & cetak\n- `fmt.Println()` mencetak dengan baris baru, `fmt.Printf()` memakai format (`%s`, `%d`, `%v`)\n- Go memakai `gofmt` sehingga gaya kode semua programmer seragam",
+   "code": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"Halo, Dunia!\")\n\tfmt.Println(\"Belajar Go di SHARX CODE 🐹\")\n\tfmt.Printf(\"%d x %d = %d\\n\", 6, 7, 6*7)\n}",
+   "output": "Halo, Dunia!\nBelajar Go di SHARX CODE 🐹\n6 x 7 = 42",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak namamu dan alasan belajar Go dalam dua baris."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel, Tipe & Konstanta",
+   "level": "Dasar",
+   "summary": "var, :=, const, zero value.",
+   "explanation": "- `var nama string = \"Go\"` atau singkat `nama := \"Go\"` (di dalam fungsi)\n- Tipe: `int`, `float64`, `string`, `bool`, `rune`, `byte`\n- **Zero value**: variabel tanpa nilai awal otomatis `0`, `\"\"`, `false`\n- `const` untuk konstanta\n- Konversi wajib eksplisit: `float64(x)`\n- `%v` mencetak nilai apa pun, `%T` mencetak tipe",
+   "code": "package main\n\nimport \"fmt\"\n\nconst Pi = 3.14159\n\nfunc main() {\n\tvar nama string = \"Wijaya\"\n\tumur := 20\n\ttinggi := 170.5\n\taktif := true\n\tvar kosong int\n\n\tumur++\n\tfmt.Println(nama, umur, tinggi, aktif)\n\tfmt.Printf(\"Tipe: %T %T %T %T\\n\", nama, umur, tinggi, aktif)\n\tfmt.Println(\"Zero value int:\", kosong)\n\tfmt.Printf(\"Luas lingkaran r=2: %.2f\\n\", Pi*2*2)\n\tfmt.Println(\"Konversi:\", float64(umur)/2)\n}",
+   "output": "Wijaya 21 170.5 true\nTipe: string int float64 bool\nZero value int: 0\nLuas lingkaran r=2: 12.57\nKonversi: 10.5",
+   "html": "",
+   "preview": "",
+   "exercise": "Deklarasikan nama, umur, dan IPK memakai := lalu cetak dengan Printf."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, perbandingan, logika.",
+   "explanation": "- Aritmatika: `+ - * / %` (int dibagi int = bulat)\n- Penugasan: `+= -= *= /=`, `++` dan `--` (pernyataan, bukan ekspresi)\n- Perbandingan: `== != < > <= >=`\n- Logika: `&& || !`\n- Go **tidak punya** operator ternary — gunakan `if`",
+   "code": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\ta, b := 17, 5\n\tfmt.Println(\"a / b =\", a/b)\n\tfmt.Println(\"a % b =\", a%b)\n\tfmt.Println(\"float:\", float64(a)/float64(b))\n\tfmt.Println(\"a > b && b > 0:\", a > b && b > 0)\n\n\tdetik := 3725\n\tjam := detik / 3600\n\tmenit := detik % 3600 / 60\n\tsisa := detik % 60\n\tfmt.Printf(\"%d detik = %d jam %d menit %d detik\\n\", detik, jam, menit, sisa)\n\n\tskor := 10\n\tskor *= 3\n\tskor -= 5\n\tfmt.Println(\"Skor:\", skor)\n}",
+   "output": "a / b = 3\na % b = 2\nfloat: 3.4\na > b && b > 0: true\n3725 detik = 1 jam 2 menit 5 detik\nSkor: 25",
+   "html": "",
+   "preview": "",
+   "exercise": "Konversi 3725 detik menjadi jam, menit, detik."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan",
+   "level": "Dasar",
+   "summary": "if dengan statement pendek dan switch.",
+   "explanation": "- `if kondisi { }` — tanpa kurung, kurung kurawal wajib\n- **if dengan statement pendek**: `if err := proses(); err != nil { }`\n- `switch` tidak perlu `break`; satu case bisa banyak nilai `case 6, 7:`\n- `switch { case x > 10: }` tanpa ekspresi = pengganti if-else berantai",
+   "code": "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n)\n\nfunc main() {\n\tnilai := 86\n\tif nilai >= 90 {\n\t\tfmt.Println(\"A\")\n\t} else if nilai >= 80 {\n\t\tfmt.Println(\"B\")\n\t} else {\n\t\tfmt.Println(\"C\")\n\t}\n\n\tif n, err := strconv.Atoi(\"42\"); err == nil {\n\t\tfmt.Println(\"Angka valid:\", n)\n\t}\n\n\thari := \"sabtu\"\n\tswitch hari {\n\tcase \"sabtu\", \"minggu\":\n\t\tfmt.Println(\"Akhir pekan\")\n\tdefault:\n\t\tfmt.Println(\"Hari kerja\")\n\t}\n\n\tsuhu := 33\n\tswitch {\n\tcase suhu > 30:\n\t\tfmt.Println(\"Panas\")\n\tcase suhu > 20:\n\t\tfmt.Println(\"Nyaman\")\n\tdefault:\n\t\tfmt.Println(\"Dingin\")\n\t}\n}",
+   "output": "B\nAngka valid: 42\nAkhir pekan\nPanas",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat switch tanpa kondisi untuk menentukan kategori BMI."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan (Hanya for!)",
+   "level": "Dasar",
+   "summary": "Satu kata kunci for untuk semua jenis loop.",
+   "explanation": "Go hanya punya `for`, tapi bisa dipakai dengan banyak gaya:\n- Klasik: `for i := 0; i < 5; i++ { }`\n- Seperti while: `for kondisi { }`\n- Tak terbatas: `for { }` (hentikan dengan `break`)\n- `for i, v := range daftar { }` — indeks & nilai\n- `for i := range 5 { }` — Go 1.22+",
+   "code": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfor i := 1; i <= 3; i++ {\n\t\tfmt.Println(\"Putaran\", i)\n\t}\n\n\tn := 1\n\tfor n < 100 {\n\t\tn *= 3\n\t}\n\tfmt.Println(\"n =\", n)\n\n\tbahasa := []string{\"Go\", \"Rust\", \"Zig\"}\n\tfor i, b := range bahasa {\n\t\tfmt.Printf(\"%d. %s\\n\", i+1, b)\n\t}\n\n\tfor i := range 3 {\n\t\tfmt.Print(i, \" \")\n\t}\n\tfmt.Println()\n\n\thitung := 0\n\tfor {\n\t\thitung++\n\t\tif hitung == 5 {\n\t\t\tbreak\n\t\t}\n\t}\n\tfmt.Println(\"Berhenti di\", hitung)\n}",
+   "output": "Putaran 1\nPutaran 2\nPutaran 3\nn = 243\n1. Go\n2. Rust\n3. Zig\n0 1 2\nBerhenti di 5",
+   "html": "",
+   "preview": "",
+   "exercise": "Hitung jumlah bilangan genap dari 1 sampai 100."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi",
+   "level": "Menengah",
+   "summary": "Multiple return, variadic, closure, defer.",
+   "explanation": "- `func nama(a int, b int) int { }`\n- **Multiple return**: `func bagi(a, b int) (int, int)` — sangat umum di Go\n- **Variadic**: `func total(angka ...int)`\n- Fungsi adalah nilai: bisa jadi variabel dan **closure**\n- `defer` menjalankan perintah saat fungsi selesai (untuk menutup file/koneksi)",
+   "code": "package main\n\nimport \"fmt\"\n\nfunc tambah(a, b int) int {\n\treturn a + b\n}\n\nfunc bagiSisa(a, b int) (hasil int, sisa int) {\n\treturn a / b, a % b\n}\n\nfunc total(angka ...int) int {\n\tt := 0\n\tfor _, n := range angka {\n\t\tt += n\n\t}\n\treturn t\n}\n\nfunc pembuatPenghitung() func() int {\n\tn := 0\n\treturn func() int {\n\t\tn++\n\t\treturn n\n\t}\n}\n\nfunc main() {\n\tdefer fmt.Println(\"(defer) main selesai\")\n\tfmt.Println(tambah(3, 4))\n\th, s := bagiSisa(17, 5)\n\tfmt.Println(\"17/5 =\", h, \"sisa\", s)\n\tfmt.Println(total(1, 2, 3, 4))\n\thitung := pembuatPenghitung()\n\thitung()\n\thitung()\n\tfmt.Println(\"Penghitung:\", hitung())\n}",
+   "output": "7\n17/5 = 3 sisa 2\n10\nPenghitung: 3\n(defer) main selesai",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi bagi(a, b int) (int, error) yang mengembalikan error jika b = 0."
+  },
+  {
+   "id": "koleksi",
+   "title": "Array, Slice & Map",
+   "level": "Menengah",
+   "summary": "Struktur data utama Go.",
+   "explanation": "- **Array** ukuran tetap: `[3]int{1, 2, 3}`\n- **Slice** dinamis (paling sering dipakai): `[]int{1, 2}`, tambah dengan `append`, potong `s[1:3]`\n- **Map**: `map[string]int{\"a\": 1}`, cek keberadaan `v, ok := m[\"x\"]`\n- `len()`, `make()`, `delete()`, paket `slices` & `maps`",
+   "code": "package main\n\nimport (\n\t\"fmt\"\n\t\"slices\"\n)\n\nfunc main() {\n\tnilai := []int{80, 95, 67, 88}\n\tnilai = append(nilai, 72)\n\tslices.Sort(nilai)\n\tfmt.Println(\"Urut:\", nilai, \"len:\", len(nilai))\n\tfmt.Println(\"Slice [1:3]:\", nilai[1:3])\n\tfmt.Println(\"Ada 95?\", slices.Contains(nilai, 95))\n\n\tstok := map[string]int{\"kopi\": 12, \"teh\": 0}\n\tstok[\"susu\"] = 5\n\tif j, ok := stok[\"gula\"]; !ok {\n\t\tfmt.Println(\"Gula tidak ada, nilai:\", j)\n\t}\n\tdelete(stok, \"teh\")\n\tfmt.Println(stok, len(stok))\n\n\tmatriks := [2][3]int{{1, 2, 3}, {4, 5, 6}}\n\tfmt.Println(matriks[1][2])\n}",
+   "output": "Urut: [67 72 80 88 95] len: 5\nSlice [1:3]: [72 80]\nAda 95? true\nGula tidak ada, nilai: 0\nmap[kopi:12 susu:5] 2\n6",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat map kata → jumlah kemunculan dari kalimat \"go itu cepat go itu simpel\"."
+  },
+  {
+   "id": "string",
+   "title": "String, Rune & strings",
+   "level": "Menengah",
+   "summary": "Mengolah teks dengan paket strings.",
+   "explanation": "String di Go adalah urutan **byte** UTF-8. Karakter Unicode disebut **rune**.\n- Paket `strings`: `ToUpper`, `Contains`, `Split`, `Join`, `Replace`, `TrimSpace`, `Fields`, `Repeat`\n- `strconv`: `Itoa`, `Atoi` (konversi angka ↔ teks)\n- `fmt.Sprintf` membuat string terformat\n- `strings.Builder` menyusun teks efisien",
+   "code": "package main\n\nimport (\n\t\"fmt\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc main() {\n\ts := strings.TrimSpace(\"  Go membuat backend jadi cepat  \")\n\tfmt.Println(strings.ToUpper(s))\n\tfmt.Println(strings.Contains(s, \"backend\"))\n\tfmt.Println(strings.Replace(s, \"cepat\", \"sederhana\", 1))\n\tkata := strings.Fields(s)\n\tfmt.Println(len(kata), strings.Join(kata, \"_\"))\n\n\thiu := \"Hiu🦈\"\n\tfmt.Println(\"byte:\", len(hiu), \"rune:\", len([]rune(hiu)))\n\n\tvar b strings.Builder\n\tfor i := 1; i <= 3; i++ {\n\t\tb.WriteString(strconv.Itoa(i) + \";\")\n\t}\n\tfmt.Println(b.String())\n\tfmt.Println(fmt.Sprintf(\"%-6s|%6s|\", \"kiri\", \"kanan\"))\n\tfmt.Println(strings.Repeat(\"=-\", 5))\n}",
+   "output": "GO MEMBUAT BACKEND JADI CEPAT\ntrue\nGo membuat backend jadi sederhana\n5 Go_membuat_backend_jadi_cepat\nbyte: 7 rune: 4\n1;2;3;\nkiri  | kanan|\n=-=-=-=-=-",
+   "html": "",
+   "preview": "",
+   "exercise": "Gunakan strings.Fields dan strings.Title-like logic untuk kapitalisasi setiap kata."
+  },
+  {
+   "id": "struct",
+   "title": "Struct, Method & Interface",
+   "level": "Menengah",
+   "summary": "Tipe kustom ala Go (tanpa class).",
+   "explanation": "Go tidak punya class, tetapi:\n- `struct` mengelompokkan data\n- **Method** dengan *receiver*: `func (p Persegi) Luas() float64`\n- *Pointer receiver* `(p *Akun)` untuk mengubah data\n- **Interface** dipenuhi secara implisit — cukup punya method yang sama\n- **Embedding** menggantikan pewarisan\n- Tag struct `json:\"nama\"` untuk JSON API",
+   "code": "package main\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n)\n\ntype Bentuk interface {\n\tLuas() float64\n\tNama() string\n}\n\ntype Persegi struct{ Sisi float64 }\ntype Lingkaran struct{ R float64 }\n\nfunc (p Persegi) Luas() float64   { return p.Sisi * p.Sisi }\nfunc (p Persegi) Nama() string    { return \"Persegi\" }\nfunc (l Lingkaran) Luas() float64 { return 3.14 * l.R * l.R }\nfunc (l Lingkaran) Nama() string  { return \"Lingkaran\" }\n\ntype Akun struct {\n\tNama  string `json:\"nama\"`\n\tSaldo int    `json:\"saldo\"`\n}\n\nfunc (a *Akun) Setor(n int) { a.Saldo += n }\n\nfunc main() {\n\tfor _, b := range []Bentuk{Persegi{4}, Lingkaran{2}} {\n\t\tfmt.Printf(\"%s: %.2f\\n\", b.Nama(), b.Luas())\n\t}\n\ta := Akun{Nama: \"Raka\"}\n\ta.Setor(75000)\n\tfmt.Printf(\"%+v\\n\", a)\n\tdata, _ := json.Marshal(a)\n\tfmt.Println(string(data))\n}",
+   "output": "Persegi: 16.00\nLingkaran: 12.56\n{Nama:Raka Saldo:75000}\n{\"nama\":\"Raka\",\"saldo\":75000}",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat interface Bentuk{Luas() float64} untuk struct Persegi dan Lingkaran."
+  },
+  {
+   "id": "error",
+   "title": "Error Handling",
+   "level": "Lanjut",
+   "summary": "error sebagai nilai, errors.Is, dan panic/recover.",
+   "explanation": "Go menangani error sebagai **nilai biasa** (bukan exception):\n```go\nhasil, err := proses()\nif err != nil { return err }\n```\n- `errors.New(\"pesan\")`, `fmt.Errorf(\"konteks: %w\", err)` membungkus error\n- `errors.Is` / `errors.As` memeriksa jenis error\n- `panic` hanya untuk kondisi fatal; `recover` di dalam `defer` menangkapnya",
+   "code": "package main\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\nvar ErrSaldoKurang = errors.New(\"saldo kurang\")\n\nfunc tarik(saldo, jumlah int) (int, error) {\n\tif jumlah <= 0 {\n\t\treturn saldo, fmt.Errorf(\"jumlah %d tidak valid\", jumlah)\n\t}\n\tif jumlah > saldo {\n\t\treturn saldo, fmt.Errorf(\"tarik %d: %w\", jumlah, ErrSaldoKurang)\n\t}\n\treturn saldo - jumlah, nil\n}\n\nfunc aman() {\n\tdefer func() {\n\t\tif r := recover(); r != nil {\n\t\t\tfmt.Println(\"Pulih dari panic:\", r)\n\t\t}\n\t}()\n\tvar daftar []int\n\t_ = daftar[3]\n}\n\nfunc main() {\n\tfor _, j := range []int{30000, 90000, -1} {\n\t\tsisa, err := tarik(50000, j)\n\t\tswitch {\n\t\tcase errors.Is(err, ErrSaldoKurang):\n\t\t\tfmt.Println(\"Ditolak:\", err)\n\t\tcase err != nil:\n\t\t\tfmt.Println(\"Error:\", err)\n\t\tdefault:\n\t\t\tfmt.Println(\"Sisa:\", sisa)\n\t\t}\n\t}\n\taman()\n\tfmt.Println(\"Program tetap berjalan\")\n}",
+   "output": "Sisa: 20000\nDitolak: tarik 90000: saldo kurang\nError: jumlah -1 tidak valid\nPulih dari panic: runtime error: index out of range [3] with length 0\nProgram tetap berjalan",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat error kustom ErrStokHabis dan cek dengan errors.Is."
+  },
+  {
+   "id": "goroutine",
+   "title": "Goroutine & Channel",
+   "level": "Lanjut",
+   "summary": "Konkurensi ringan khas Go.",
+   "explanation": "Kekuatan utama Go:\n- **Goroutine**: `go fungsi()` menjalankan fungsi secara bersamaan — sangat ringan (ribuan sekaligus)\n- **Channel** `chan T` untuk mengirim data antar goroutine dengan aman\n- `sync.WaitGroup` menunggu semua goroutine selesai\n- `sync.Mutex` melindungi data bersama\n- `select` menunggu beberapa channel sekaligus\n\nInilah alasan server Go mampu melayani banyak request bersamaan.",
+   "code": "package main\n\nimport (\n\t\"fmt\"\n\t\"sort\"\n\t\"sync\"\n\t\"time\"\n)\n\nfunc pekerja(id int, tugas <-chan int, hasil chan<- string, wg *sync.WaitGroup) {\n\tdefer wg.Done()\n\tfor t := range tugas {\n\t\ttime.Sleep(10 * time.Millisecond)\n\t\thasil <- fmt.Sprintf(\"tugas %d selesai (kuadrat %d)\", t, t*t)\n\t}\n}\n\nfunc main() {\n\ttugas := make(chan int, 5)\n\thasil := make(chan string, 5)\n\tvar wg sync.WaitGroup\n\n\tfor id := 1; id <= 3; id++ {\n\t\twg.Add(1)\n\t\tgo pekerja(id, tugas, hasil, &wg)\n\t}\n\tfor t := 1; t <= 5; t++ {\n\t\ttugas <- t\n\t}\n\tclose(tugas)\n\twg.Wait()\n\tclose(hasil)\n\n\tvar semua []string\n\tfor h := range hasil {\n\t\tsemua = append(semua, h)\n\t}\n\tsort.Strings(semua)\n\tfor _, h := range semua {\n\t\tfmt.Println(h)\n\t}\n\n\tvar mu sync.Mutex\n\ttotal := 0\n\tvar wg2 sync.WaitGroup\n\tfor i := 0; i < 100; i++ {\n\t\twg2.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg2.Done()\n\t\t\tmu.Lock()\n\t\t\ttotal++\n\t\t\tmu.Unlock()\n\t\t}()\n\t}\n\twg2.Wait()\n\tfmt.Println(\"Total aman:\", total)\n}",
+   "output": "tugas 1 selesai (kuadrat 1)\ntugas 2 selesai (kuadrat 4)\ntugas 3 selesai (kuadrat 9)\ntugas 4 selesai (kuadrat 16)\ntugas 5 selesai (kuadrat 25)\nTotal aman: 100",
+   "html": "",
+   "preview": "",
+   "exercise": "Jalankan 5 goroutine yang menghitung kuadrat 1-5 dan kumpulkan hasilnya lewat channel."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: REST API Todo (net/http)",
+   "level": "Proyek",
+   "summary": "Server HTTP, JSON, handler, dan pengujian request.",
+   "explanation": "Proyek akhir: **REST API Todo** dengan paket standar `net/http` (tanpa framework):\n1. Struct `Todo` dengan tag JSON\n2. `TodoStore` aman dari race condition dengan `sync.Mutex`\n3. Handler GET (list) dan POST (tambah) dengan `encoding/json`\n4. `http.ServeMux` dengan pola `\"GET /todos\"` (Go 1.22+)\n5. `httptest` untuk mensimulasikan request — cara menguji API tanpa jaringan\n\nUntuk menjalankan server sungguhan: `http.ListenAndServe(\":8080\", mux)`.",
+   "code": "package main\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"strings\"\n\t\"sync\"\n)\n\ntype Todo struct {\n\tID      int    `json:\"id\"`\n\tJudul   string `json:\"judul\"`\n\tSelesai bool   `json:\"selesai\"`\n}\n\ntype TodoStore struct {\n\tmu     sync.Mutex\n\tdata   []Todo\n\tnextID int\n}\n\nfunc (s *TodoStore) list(w http.ResponseWriter, r *http.Request) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tw.Header().Set(\"Content-Type\", \"application/json\")\n\tjson.NewEncoder(w).Encode(s.data)\n}\n\nfunc (s *TodoStore) tambah(w http.ResponseWriter, r *http.Request) {\n\tvar t Todo\n\tif err := json.NewDecoder(r.Body).Decode(&t); err != nil || t.Judul == \"\" {\n\t\thttp.Error(w, `{\"error\":\"judul wajib diisi\"}`, http.StatusBadRequest)\n\t\treturn\n\t}\n\ts.mu.Lock()\n\ts.nextID++\n\tt.ID = s.nextID\n\ts.data = append(s.data, t)\n\ts.mu.Unlock()\n\tw.WriteHeader(http.StatusCreated)\n\tjson.NewEncoder(w).Encode(t)\n}\n\nfunc kirim(mux http.Handler, method, url, body string) {\n\treq := httptest.NewRequest(method, url, strings.NewReader(body))\n\trec := httptest.NewRecorder()\n\tmux.ServeHTTP(rec, req)\n\tfmt.Printf(\"%s %s -> %d %s\", method, url, rec.Code, rec.Body.String())\n}\n\nfunc main() {\n\tstore := &TodoStore{}\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(\"GET /todos\", store.list)\n\tmux.HandleFunc(\"POST /todos\", store.tambah)\n\n\tkirim(mux, \"POST\", \"/todos\", `{\"judul\":\"Belajar Go\"}`)\n\tkirim(mux, \"POST\", \"/todos\", `{\"judul\":\"Deploy ke cloud\",\"selesai\":true}`)\n\tkirim(mux, \"POST\", \"/todos\", `{}`)\n\tkirim(mux, \"GET\", \"/todos\", \"\")\n}",
+   "output": "POST /todos -> 201 {\"id\":1,\"judul\":\"Belajar Go\",\"selesai\":false}\nPOST /todos -> 201 {\"id\":2,\"judul\":\"Deploy ke cloud\",\"selesai\":true}\nPOST /todos -> 400 {\"error\":\"judul wajib diisi\"}\nGET /todos -> 200 [{\"id\":1,\"judul\":\"Belajar Go\",\"selesai\":false},{\"id\":2,\"judul\":\"Deploy ke cloud\",\"selesai\":true}]",
+   "html": "",
+   "preview": "",
+   "exercise": "Tambahkan endpoint DELETE /todos?id=1 untuk menghapus todo."
+  }
+ ]
+}

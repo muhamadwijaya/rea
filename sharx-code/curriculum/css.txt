@@ -1,0 +1,382 @@
+id: css
+name: CSS
+group: UI
+tag: Web • Styling & Layout
+icon: CSS
+color: #6BB8FF
+version: CSS 2026 (Baseline)
+runner: CSS
+ext: css
+description: Bahasa untuk mengatur tampilan web: warna, huruf, tata letak, animasi, dan desain responsif. Ubah CSS dan lihat perubahannya langsung di Visual.
+library: Tailwind CSS | Utility class untuk styling super cepat | npm install tailwindcss
+library: Bootstrap | Komponen & grid responsif siap pakai | npm install bootstrap
+library: Sass | CSS dengan variabel, nesting, dan mixin | npm install sass
+library: PostCSS | Transformasi CSS (autoprefixer, dll.) | npm install postcss
+library: Animate.css | Kumpulan animasi siap pakai | npm install animate.css
+library: Open Props | Variabel desain CSS siap pakai | npm install open-props
+
+=== lesson selektor
+title: Selektor & Cara Menulis CSS
+level: Dasar
+summary: Memilih elemen yang ingin diberi gaya.
+exercise: Beri warna merah muda (#FF9B9B) hanya untuk paragraf yang punya class "penting".
+--- explanation
+CSS ditulis dalam **aturan**: `selektor { properti: nilai; }`.
+
+Jenis selektor penting:
+- **Tag**: `p { }` memilih semua `<p>`
+- **Class**: `.kartu { }` memilih elemen `class="kartu"` (boleh dipakai berulang)
+- **ID**: `#judul { }` memilih satu elemen `id="judul"`
+- **Turunan**: `nav a { }` memilih `<a>` di dalam `<nav>`
+- **Pseudo-class**: `a:hover`, `li:first-child`, `li:nth-child(2)`
+
+Jika ada aturan bentrok, yang lebih **spesifik** menang (ID > class > tag).
+--- code
+/* Selektor tag */
+body { font-family: sans-serif; padding: 12px; }
+
+/* Selektor ID */
+#judul { color: #0B1D3A; border-bottom: 3px solid #FFE58F; }
+
+/* Selektor class */
+.penting { font-weight: bold; }
+
+/* Selektor turunan + pseudo-class */
+ul li:first-child { color: #27508F; }
+ul li:nth-child(even) { background: #FFF3C4; }
+--- html
+<h1 id="judul">Belajar Selektor</h1>
+<p class="penting">Paragraf ini penting.</p>
+<p>Paragraf biasa.</p>
+<ul>
+  <li>Item pertama</li>
+  <li>Item kedua</li>
+  <li>Item ketiga</li>
+  <li>Item keempat</li>
+</ul>
+
+=== lesson warna-teks
+title: Warna, Font & Teks
+level: Dasar
+summary: Mengatur warna, jenis huruf, dan tampilan teks.
+exercise: Buat judul dengan gradasi kuning ke merah muda dan teks paragraf berukuran 18px.
+--- explanation
+Properti teks yang sering dipakai:
+- `color` warna teks, `background` warna/gambar latar
+- Format warna: nama (`navy`), HEX (`#0B1D3A`), `rgb(11 29 58)`, `hsl(220 68% 14%)`
+- `font-family`, `font-size`, `font-weight`, `line-height`
+- `text-align`, `text-transform`, `letter-spacing`, `text-shadow`
+
+**Variabel CSS** (`--nama`) menyimpan nilai agar konsisten: `color: var(--kuning);`
+--- code
+:root {
+  --navy: #0B1D3A;
+  --kuning: #FFE58F;
+  --merah: #FF9B9B;
+}
+body {
+  background: var(--navy);
+  color: white;
+  font-family: Georgia, serif;
+  padding: 16px;
+  line-height: 1.6;
+}
+h1 {
+  color: var(--kuning);
+  text-transform: uppercase;
+  letter-spacing: 3px;
+  text-shadow: 2px 2px 0 var(--merah);
+}
+.kutipan {
+  font-style: italic;
+  font-size: 20px;
+  text-align: center;
+  color: var(--merah);
+}
+--- html
+<h1>Sharx Code</h1>
+<p>CSS membuat halaman web menjadi indah dan mudah dibaca.</p>
+<p class="kutipan">"Desain adalah cara kerja, bukan sekadar tampilan."</p>
+
+=== lesson box-model
+title: Box Model
+level: Dasar
+summary: Margin, border, padding, dan ukuran elemen.
+exercise: Buat kotak 200px dengan padding 20px, border kuning 4px, dan sudut membulat 16px.
+--- explanation
+Setiap elemen adalah **kotak** yang terdiri dari:
+1. **content** — isi (lebar `width`, tinggi `height`)
+2. **padding** — jarak isi ke tepi (di dalam border)
+3. **border** — garis tepi
+4. **margin** — jarak ke elemen lain (di luar border)
+
+Gunakan `box-sizing: border-box` agar `width` sudah termasuk padding & border — perhitungan jadi mudah. `border-radius` membuat sudut membulat, `box-shadow` memberi bayangan.
+--- code
+* { box-sizing: border-box; }
+body { font-family: sans-serif; padding: 12px; background: #E8EEF9; }
+.kotak {
+  width: 220px;
+  padding: 20px;          /* jarak dalam */
+  border: 4px solid #0B1D3A;
+  margin: 16px auto;      /* auto = rata tengah */
+  background: #FFE58F;
+  border-radius: 16px;
+  box-shadow: 0 8px 20px rgba(11, 29, 58, 0.3);
+}
+.kotak.merah { background: #FF9B9B; border-style: dashed; }
+--- html
+<div class="kotak">Kotak kuning: lebar 220px sudah termasuk padding & border.</div>
+<div class="kotak merah">Kotak merah dengan border putus-putus.</div>
+
+=== lesson flexbox
+title: Flexbox
+level: Menengah
+summary: Menyusun elemen sebaris/sekolom dengan fleksibel.
+exercise: Buat navbar dengan logo di kiri dan 3 menu di kanan memakai justify-content: space-between.
+--- explanation
+**Flexbox** menyusun elemen dalam satu dimensi (baris atau kolom). Aktifkan dengan `display: flex` pada **wadah**.
+
+Properti wadah:
+- `flex-direction`: `row` (default) atau `column`
+- `justify-content`: posisi di sumbu utama (`center`, `space-between`, `space-around`)
+- `align-items`: posisi di sumbu silang (`center`, `stretch`)
+- `gap`: jarak antar item, `flex-wrap: wrap` agar turun baris
+
+Properti item: `flex: 1` membuat item mengisi ruang tersisa.
+--- code
+body { font-family: sans-serif; margin: 0; }
+nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #0B1D3A;
+  padding: 12px 16px;
+}
+.logo { color: #FFE58F; font-weight: bold; font-size: 20px; }
+.menu { display: flex; gap: 12px; }
+.menu a { color: #FF9B9B; text-decoration: none; }
+.kartu-list { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; }
+.kartu { flex: 1 1 100px; background: #FFF3C4; padding: 16px; border-radius: 12px; text-align: center; }
+--- html
+<nav>
+  <div class="logo">SHARX</div>
+  <div class="menu"><a href="#">Kelas</a><a href="#">Blog</a><a href="#">Login</a></div>
+</nav>
+<div class="kartu-list">
+  <div class="kartu">HTML</div>
+  <div class="kartu">CSS</div>
+  <div class="kartu">JS</div>
+  <div class="kartu">Python</div>
+</div>
+
+=== lesson grid
+title: CSS Grid
+level: Menengah
+summary: Tata letak dua dimensi (baris & kolom).
+exercise: Ubah galeri menjadi 2 kolom dan buat item pertama mengambil 2 kolom (grid-column: span 2).
+--- explanation
+**Grid** mengatur tata letak dua dimensi sekaligus.
+- `display: grid` mengaktifkan grid
+- `grid-template-columns: repeat(3, 1fr)` membuat 3 kolom sama besar (`fr` = bagian ruang)
+- `gap` jarak antar sel
+- `grid-column: span 2` membuat item melebar 2 kolom
+- `repeat(auto-fit, minmax(100px, 1fr))` membuat kolom **responsif otomatis**
+--- code
+body { font-family: sans-serif; padding: 12px; }
+.galeri {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.item {
+  background: #0B1D3A;
+  color: #FFE58F;
+  padding: 24px 0;
+  text-align: center;
+  border-radius: 10px;
+  font-weight: bold;
+}
+.besar { grid-column: span 2; background: #FF9B9B; color: #0B1D3A; }
+.tinggi { grid-row: span 2; background: #FFE58F; color: #0B1D3A; }
+--- html
+<div class="galeri">
+  <div class="item besar">1 (2 kolom)</div>
+  <div class="item tinggi">2 (2 baris)</div>
+  <div class="item">3</div>
+  <div class="item">4</div>
+  <div class="item">5</div>
+  <div class="item">6</div>
+</div>
+
+=== lesson posisi
+title: Position & Z-Index
+level: Menengah
+summary: Menempatkan elemen secara bebas.
+exercise: Buat badge "BARU" yang menempel di pojok kanan atas kartu memakai position: absolute.
+--- explanation
+Properti `position`:
+- `static` — default, mengikuti alur dokumen
+- `relative` — bergeser dari posisi normalnya; juga jadi **acuan** untuk anak `absolute`
+- `absolute` — lepas dari alur, diposisikan terhadap induk `relative` terdekat
+- `fixed` — menempel di layar walau di-scroll
+- `sticky` — normal, lalu menempel saat di-scroll
+
+Atur letak dengan `top`, `right`, `bottom`, `left`. `z-index` menentukan elemen mana yang di atas.
+--- code
+body { font-family: sans-serif; padding: 16px; }
+.kartu {
+  position: relative;
+  background: #0B1D3A;
+  color: white;
+  padding: 24px;
+  border-radius: 14px;
+  width: 220px;
+}
+.badge {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  background: #FF9B9B;
+  color: #0B1D3A;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-weight: bold;
+  z-index: 2;
+}
+.tombol-melayang {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  background: #FFE58F;
+  width: 56px; height: 56px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 26px;
+}
+--- html
+<div class="kartu">
+  <span class="badge">BARU</span>
+  <h3>Kelas Kotlin</h3>
+  <p>Belajar Android modern.</p>
+</div>
+<div class="tombol-melayang">+</div>
+
+=== lesson responsif
+title: Desain Responsif
+level: Lanjut
+summary: Tampilan menyesuaikan ukuran layar.
+exercise: Tambahkan media query agar di layar ≥ 600px kartu tampil 3 kolom.
+--- explanation
+Website harus nyaman di ponsel, tablet, dan laptop.
+- **Mobile first**: tulis gaya untuk layar kecil dulu.
+- **Media query**: `@media (min-width: 600px) { ... }` hanya berlaku jika layar ≥ 600px.
+- Satuan relatif: `%`, `rem`, `vw`/`vh`, dan fungsi `clamp(min, ideal, max)`.
+- Gambar responsif: `max-width: 100%`.
+
+Putar ponsel (landscape) untuk melihat tata letak berubah.
+--- code
+body { font-family: sans-serif; margin: 0; padding: 12px; }
+h1 { font-size: clamp(20px, 6vw, 40px); color: #0B1D3A; }
+.grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.kartu { background: #FFF3C4; padding: 16px; border-radius: 12px; }
+.info::after { content: "📱 Mode ponsel (1 kolom)"; }
+
+@media (min-width: 500px) {
+  .grid { grid-template-columns: 1fr 1fr; }
+  .kartu { background: #FF9B9B; }
+  .info::after { content: "📟 Mode lebar (2 kolom)"; }
+}
+--- html
+<h1>Responsif!</h1>
+<p class="info"></p>
+<div class="grid">
+  <div class="kartu">Kartu A</div>
+  <div class="kartu">Kartu B</div>
+  <div class="kartu">Kartu C</div>
+  <div class="kartu">Kartu D</div>
+</div>
+
+=== lesson transisi
+title: Transisi & Animasi
+level: Lanjut
+summary: Membuat elemen bergerak dengan halus.
+exercise: Buat animasi "denyut" (scale 1 → 1.1 → 1) pada tombol yang berulang terus.
+--- explanation
+- **transition** menganimasikan perubahan nilai (mis. saat `:hover` atau `:active`): `transition: transform 0.3s ease;`
+- **transform**: `translate()`, `rotate()`, `scale()`
+- **@keyframes** mendefinisikan animasi bertahap, dipakai dengan `animation: nama durasi pengulangan;`
+
+Ketuk tombol di Visual untuk melihat transisi `:active`.
+--- code
+body { font-family: sans-serif; display: grid; place-items: center; min-height: 90vh; background: #0B1D3A; }
+.sirip {
+  width: 0; height: 0;
+  border-left: 40px solid transparent;
+  border-right: 10px solid transparent;
+  border-bottom: 70px solid #FFE58F;
+  animation: berenang 2s ease-in-out infinite;
+}
+@keyframes berenang {
+  0%   { transform: translateX(-60px); }
+  50%  { transform: translateX(60px) rotate(5deg); }
+  100% { transform: translateX(-60px); }
+}
+.tombol {
+  margin-top: 24px;
+  background: #FF9B9B;
+  border: 0; padding: 12px 24px; border-radius: 12px;
+  font-weight: bold; font-size: 16px;
+  transition: transform 0.2s ease, background 0.2s;
+}
+.tombol:active { transform: scale(0.9); background: #FFE58F; }
+--- html
+<div>
+  <div class="sirip"></div>
+  <button class="tombol">Ketuk aku</button>
+</div>
+
+=== lesson proyek
+title: Proyek Akhir: Kartu Profil & Dashboard
+level: Proyek
+summary: Gabungkan variabel, flexbox, grid, dan animasi.
+exercise: Tambahkan mode gelap/terang dengan mengganti nilai variabel CSS di dalam class .terang.
+--- explanation
+Proyek akhir CSS: **dashboard mini** yang memakai semua materi:
+- Variabel warna tema (navy, kuning, merah)
+- Flexbox untuk header, Grid responsif untuk kartu statistik
+- Box model, border-radius, shadow
+- Transisi saat kartu ditekan
+- Media query untuk layar lebar
+
+Setelah ini, lanjutkan ke **JavaScript** agar dashboard bisa interaktif!
+--- code
+:root { --navy: #0B1D3A; --navy2: #12294F; --kuning: #FFE58F; --merah: #FF9B9B; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: var(--navy); color: white; }
+header { display: flex; align-items: center; gap: 12px; padding: 16px; }
+.avatar { width: 52px; height: 52px; border-radius: 50%; background: var(--kuning);
+          display: grid; place-items: center; color: var(--navy); font-weight: 800; }
+header p { margin: 0; opacity: .7; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; padding: 0 16px; }
+.stat { background: var(--navy2); border-radius: 16px; padding: 16px; transition: transform .2s; }
+.stat:active { transform: scale(.96); }
+.stat b { display: block; font-size: 28px; color: var(--kuning); }
+.stat.merah b { color: var(--merah); }
+.bar { height: 8px; background: #1B3A6B; border-radius: 8px; margin: 16px; overflow: hidden; }
+.bar span { display: block; width: 72%; height: 100%; background: linear-gradient(90deg, var(--kuning), var(--merah));
+            animation: isi 1.5s ease-out; }
+@keyframes isi { from { width: 0; } }
+@media (min-width: 600px) { header { padding: 24px 32px; } }
+--- html
+<header>
+  <div class="avatar">W</div>
+  <div><h2 style="margin:0">Wijaya</h2><p>Fullstack Learner</p></div>
+</header>
+<div class="stats">
+  <div class="stat"><b>23</b>Bahasa</div>
+  <div class="stat merah"><b>128</b>Materi selesai</div>
+  <div class="stat"><b>14</b>Hari beruntun</div>
+  <div class="stat merah"><b>5</b>Proyek</div>
+</div>
+<p style="margin:16px 16px 0">Progres belajar 72%</p>
+<div class="bar"><span></span></div>

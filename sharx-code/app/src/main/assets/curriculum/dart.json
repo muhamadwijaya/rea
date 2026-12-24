@@ -1,0 +1,161 @@
+{
+ "language": "dart",
+ "lessons": [
+  {
+   "id": "hello",
+   "title": "Hello Dart",
+   "level": "Dasar",
+   "summary": "Fungsi main dan print.",
+   "explanation": "Setiap program Dart dimulai dari fungsi `main()`. `print()` menampilkan teks ke konsol.\n\nDart dipakai oleh **Flutter**, jadi menguasai Dart = langkah pertama membuat aplikasi mobile. Setiap pernyataan diakhiri titik koma `;`.",
+   "code": "void main() {\n  print('Halo, Dart!');\n  print('Siap membuat aplikasi Flutter 🚀');\n  // Komentar satu baris\n  print('2 + 3 = ${2 + 3}');\n}",
+   "output": "Halo, Dart!\nSiap membuat aplikasi Flutter 🚀\n2 + 3 = 5",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak nama aplikasi impianmu dan platform tujuannya (Android/iOS/Web)."
+  },
+  {
+   "id": "variabel",
+   "title": "Variabel, Tipe & Null Safety",
+   "level": "Dasar",
+   "summary": "var, final, const, dan tipe nullable.",
+   "explanation": "- `var` — tipe ditebak otomatis; `final` — diisi sekali; `const` — konstanta saat kompilasi\n- Tipe: `int`, `double`, `String`, `bool`, `List`, `Map`, `dynamic`\n- **Null safety**: variabel tidak boleh `null` kecuali tipenya diberi `?` (mis. `String?`)\n- `??` nilai cadangan, `?.` akses aman, `!` memaksa (hati-hati)\n- Interpolasi string: `'Halo $nama'` atau `'${a + b}'`",
+   "code": "void main() {\n  var nama = 'Dewi';\n  final int umur = 19;\n  const double pi = 3.14;\n  bool aktif = true;\n  String? kota; // boleh null\n\n  print('$nama, $umur tahun, aktif: $aktif');\n  print('Pi = $pi');\n  print('Kota: ${kota ?? \"belum diisi\"}');\n  print('Panjang kota: ${kota?.length}');\n\n  kota = 'Bandung';\n  print('Kota sekarang: $kota (${kota.length} huruf)');\n  print(nama.runtimeType);\n}",
+   "output": "Dewi, 19 tahun, aktif: true\nPi = 3.14\nKota: belum diisi\nPanjang kota: null\nKota sekarang: Bandung (7 huruf)\nString",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat variabel String? email yang null, lalu cetak panjangnya dengan aman memakai ?. dan ??."
+  },
+  {
+   "id": "operator",
+   "title": "Operator",
+   "level": "Dasar",
+   "summary": "Aritmatika, pembagian bulat, perbandingan, logika.",
+   "explanation": "- Aritmatika: `+ - * /` (hasil double), `~/` (bagi bulat), `%` (sisa)\n- Perbandingan: `== != > < >= <=`\n- Logika: `&& || !`\n- Ternary `kondisi ? a : b` dan `??=` (isi jika null)\n- Cascade `..` memanggil beberapa method pada objek yang sama",
+   "code": "void main() {\n  int a = 17, b = 5;\n  print('a / b  = ${a / b}');\n  print('a ~/ b = ${a ~/ b}');\n  print('a % b  = ${a % b}');\n  print('a > b && b > 0: ${a > b && b > 0}');\n\n  int? skor;\n  skor ??= 50;\n  print('Skor: $skor');\n\n  var hasil = skor >= 75 ? 'Lulus' : 'Belum lulus';\n  print(hasil);\n\n  var daftar = <int>[]\n    ..add(3)\n    ..add(1)\n    ..sort();\n  print(daftar);\n}",
+   "output": "a / b  = 3.4\na ~/ b = 3\na % b  = 2\na > b && b > 0: true\nSkor: 50\nBelum lulus\n[1, 3]",
+   "html": "",
+   "preview": "",
+   "exercise": "Konversi 135 menit menjadi format \"2 jam 15 menit\" memakai ~/ dan %."
+  },
+  {
+   "id": "percabangan",
+   "title": "Percabangan & Pattern Matching",
+   "level": "Dasar",
+   "summary": "if-else, switch expression, dan pattern.",
+   "explanation": "Dart 3 punya **switch expression** dan **pattern matching** yang sangat ringkas:\n```dart\nvar teks = switch (nilai) { >= 90 => 'A', >= 80 => 'B', _ => 'C' };\n```\n`_` adalah kasus lain-lain (wildcard). Pattern juga bisa membongkar record dan objek.",
+   "code": "String predikat(int nilai) => switch (nilai) {\n      >= 90 => 'A',\n      >= 80 => 'B',\n      >= 70 => 'C',\n      _ => 'D',\n    };\n\nvoid main() {\n  var suhu = 31;\n  if (suhu > 30) {\n    print('Panas, minum air!');\n  } else if (suhu > 20) {\n    print('Sejuk');\n  } else {\n    print('Dingin');\n  }\n\n  for (var n in [95, 82, 64]) {\n    print('$n -> ${predikat(n)}');\n  }\n\n  var titik = (3, 0);\n  switch (titik) {\n    case (0, 0):\n      print('Titik pusat');\n    case (var x, 0):\n      print('Di sumbu X, x=$x');\n    default:\n      print('Titik lain');\n  }\n}",
+   "output": "Panas, minum air!\n95 -> A\n82 -> B\n64 -> D\nDi sumbu X, x=3",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat switch expression yang mengubah angka 1-7 menjadi nama hari."
+  },
+  {
+   "id": "perulangan",
+   "title": "Perulangan",
+   "level": "Dasar",
+   "summary": "for, for-in, while, dan forEach.",
+   "explanation": "- `for (var i = 0; i < n; i++)` — klasik\n- `for (var item in daftar)` — setiap elemen\n- `while` / `do-while`\n- `daftar.forEach((x) => ...)`\n- `break` & `continue`",
+   "code": "void main() {\n  for (var i = 1; i <= 3; i++) {\n    print('Baris $i: ${'*' * i}');\n  }\n\n  var buah = ['apel', 'mangga', 'jeruk'];\n  for (var b in buah) {\n    print('Saya suka $b');\n  }\n\n  var n = 1;\n  while (n < 100) {\n    n *= 3;\n  }\n  print('Pangkat 3 pertama >= 100: $n');\n\n  buah.asMap().forEach((i, b) => print('$i:$b'));\n}",
+   "output": "Baris 1: *\nBaris 2: **\nBaris 3: ***\nSaya suka apel\nSaya suka mangga\nSaya suka jeruk\nPangkat 3 pertama >= 100: 243\n0:apel\n1:mangga\n2:jeruk",
+   "html": "",
+   "preview": "",
+   "exercise": "Cetak segitiga bintang 5 baris memakai for bersarang."
+  },
+  {
+   "id": "fungsi",
+   "title": "Fungsi",
+   "level": "Menengah",
+   "summary": "Arrow function, parameter bernama, dan opsional.",
+   "explanation": "- Fungsi singkat: `int kali(int a, int b) => a * b;`\n- **Parameter bernama** `{required String nama, int umur = 0}` — banyak dipakai di widget Flutter\n- **Parameter posisi opsional** `[String? sapaan]`\n- Fungsi adalah objek: bisa disimpan di variabel dan dikirim sebagai callback",
+   "code": "int kali(int a, int b) => a * b;\n\nString kenalan({required String nama, int umur = 17, String? kota}) {\n  var teks = 'Saya $nama, $umur tahun';\n  if (kota != null) teks += ' dari $kota';\n  return teks;\n}\n\nString sapa(String nama, [String sapaan = 'Halo']) => '$sapaan, $nama!';\n\nvoid ulangi(int kali, void Function(int) aksi) {\n  for (var i = 1; i <= kali; i++) aksi(i);\n}\n\nvoid main() {\n  print(kali(6, 7));\n  print(kenalan(nama: 'Bima'));\n  print(kenalan(nama: 'Sinta', umur: 20, kota: 'Solo'));\n  print(sapa('Raka'));\n  print(sapa('Raka', 'Selamat pagi'));\n  ulangi(3, (i) => print('Langkah $i'));\n}",
+   "output": "42\nSaya Bima, 17 tahun\nSaya Sinta, 20 tahun dari Solo\nHalo, Raka!\nSelamat pagi, Raka!\nLangkah 1\nLangkah 2\nLangkah 3",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi hitungBMI({required double berat, required double tinggi})."
+  },
+  {
+   "id": "koleksi",
+   "title": "Koleksi: List, Set, Map",
+   "level": "Menengah",
+   "summary": "Menyimpan dan mengolah kumpulan data.",
+   "explanation": "- `List` — urutan, boleh duplikat: `[1, 2, 3]`\n- `Set` — unik: `{1, 2, 3}`\n- `Map` — kunci-nilai: `{'a': 1}`\n- Method fungsional: `map`, `where` (filter), `fold`/`reduce`, `any`, `every`\n- **Collection if/for**: `[if (login) 'Profil', for (var x in data) x * 2]`",
+   "code": "void main() {\n  var nilai = [78, 92, 85, 64, 90];\n  var lulus = nilai.where((n) => n >= 75).toList();\n  var total = nilai.fold(0, (a, b) => a + b);\n  print('Lulus: $lulus');\n  print('Rata-rata: ${total / nilai.length}');\n\n  var tag = {'flutter', 'dart', 'flutter'};\n  print('Tag unik: $tag');\n\n  var stok = {'kopi': 12, 'teh': 0, 'susu': 5};\n  stok['gula'] = 8;\n  stok.forEach((k, v) => print('$k: ${v > 0 ? v : \"habis\"}'));\n\n  var login = true;\n  var menu = ['Beranda', if (login) 'Profil', for (var i = 1; i <= 2; i++) 'Kelas $i'];\n  print(menu);\n}",
+   "output": "Lulus: [78, 92, 85, 90]\nRata-rata: 81.8\nTag unik: {flutter, dart}\nkopi: 12\nteh: habis\nsusu: 5\ngula: 8\n[Beranda, Profil, Kelas 1, Kelas 2]",
+   "html": "",
+   "preview": "",
+   "exercise": "Dari Map nilai siswa, cetak nama siswa yang nilainya di atas 80."
+  },
+  {
+   "id": "string",
+   "title": "String & Records",
+   "level": "Menengah",
+   "summary": "Manipulasi teks dan nilai kembali ganda.",
+   "explanation": "Method String: `toUpperCase`, `split`, `contains`, `replaceAll`, `substring`, `padLeft`, `trim`.\n\n**Records** (Dart 3) mengembalikan beberapa nilai sekaligus tanpa membuat class: `(int, String)` atau bernama `({int x, int y})`.",
+   "code": "(int, int) statistik(String teks) {\n  var kata = teks.trim().split(RegExp(r'\\s+'));\n  return (kata.length, teks.replaceAll(' ', '').length);\n}\n\nvoid main() {\n  var s = '  Flutter itu Seru  ';\n  print(s.trim().toUpperCase());\n  print(s.contains('Seru'));\n  print(s.trim().substring(0, 7));\n  print('7'.padLeft(3, '0'));\n  print(s.trim().split(' ').reversed.join(' '));\n\n  var (jKata, jHuruf) = statistik(s);\n  print('Kata: $jKata, huruf: $jHuruf');\n\n  var akun = (nama: 'Ari', level: 5);\n  print('${akun.nama} level ${akun.level}');\n}",
+   "output": "FLUTTER ITU SERU\ntrue\nFlutter\n007\nSeru itu Flutter\nKata: 3, huruf: 14\nAri level 5",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat fungsi yang mengembalikan record (jumlahKata, jumlahHuruf) dari sebuah kalimat."
+  },
+  {
+   "id": "oop",
+   "title": "Class, Mixin & Sealed Class",
+   "level": "Menengah",
+   "summary": "OOP di Dart.",
+   "explanation": "- Constructor singkat `Hewan(this.nama);` dan **named constructor** `Hewan.kucing()`\n- `extends` (pewarisan), `implements` (kontrak), `with` (mixin — berbagi kemampuan)\n- `_nama` (underscore) = privat untuk file\n- `sealed class` + switch = semua subtipe wajib ditangani (cocok untuk state UI)",
+   "code": "mixin BisaBerenang {\n  String berenang() => 'berenang 🌊';\n}\n\nclass Hewan {\n  final String nama;\n  Hewan(this.nama);\n  Hewan.anonim() : nama = 'Tanpa nama';\n  String suara() => '...';\n}\n\nclass Hiu extends Hewan with BisaBerenang {\n  Hiu(super.nama);\n  @override\n  String suara() => 'blub';\n}\n\nsealed class StatusMuat {}\nclass Memuat extends StatusMuat {}\nclass Sukses extends StatusMuat {\n  final int jumlah;\n  Sukses(this.jumlah);\n}\nclass Gagal extends StatusMuat {\n  final String pesan;\n  Gagal(this.pesan);\n}\n\nString tampil(StatusMuat s) => switch (s) {\n      Memuat() => 'Loading...',\n      Sukses(:var jumlah) => 'Dapat $jumlah data',\n      Gagal(:var pesan) => 'Error: $pesan',\n    };\n\nvoid main() {\n  var h = Hiu('Sharx');\n  print('${h.nama}: ${h.suara()}, ${h.berenang()}');\n  print(Hewan.anonim().nama);\n  for (var s in [Memuat(), Sukses(12), Gagal('offline')]) {\n    print(tampil(s));\n  }\n}",
+   "output": "Sharx: blub, berenang 🌊\nTanpa nama\nLoading...\nDapat 12 data\nError: offline",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat class Mobil dengan constructor bernama Mobil.listrik() dan method info()."
+  },
+  {
+   "id": "async",
+   "title": "Async: Future & Stream",
+   "level": "Lanjut",
+   "summary": "Menunggu data dari jaringan atau timer.",
+   "explanation": "- `Future<T>` — nilai yang tersedia nanti (seperti Promise)\n- `async` / `await` — menunggu Future dengan kode yang rapi\n- `Stream<T>` — rangkaian nilai dari waktu ke waktu (`async*` + `yield`)\n- `try/catch` juga menangkap error dari Future\n\nDi Flutter, `FutureBuilder` dan `StreamBuilder` menampilkan data async ke UI.",
+   "code": "Future<String> ambilProfil() async {\n  await Future.delayed(Duration(milliseconds: 200));\n  return 'Profil: Wijaya (Flutter Dev)';\n}\n\nFuture<int> ambilSaldo(bool gagal) async {\n  await Future.delayed(Duration(milliseconds: 100));\n  if (gagal) throw Exception('Server sibuk');\n  return 250000;\n}\n\nStream<int> hitungMundur(int dari) async* {\n  for (var i = dari; i > 0; i--) {\n    await Future.delayed(Duration(milliseconds: 50));\n    yield i;\n  }\n}\n\nFuture<void> main() async {\n  print('Memuat...');\n  print(await ambilProfil());\n  try {\n    await ambilSaldo(true);\n  } catch (e) {\n    print('Gagal: $e');\n  }\n  await for (var n in hitungMundur(3)) {\n    print('Hitung: $n');\n  }\n  print('Selesai!');\n}",
+   "output": "Memuat...\nProfil: Wijaya (Flutter Dev)\nGagal: Exception: Server sibuk\nHitung: 3\nHitung: 2\nHitung: 1\nSelesai!",
+   "html": "",
+   "preview": "",
+   "exercise": "Buat Stream yang memancarkan hitung mundur 3, 2, 1 lalu cetak \"Mulai!\"."
+  },
+  {
+   "id": "widget",
+   "title": "Flutter: Widget Pertama",
+   "level": "Lanjut",
+   "summary": "Semua di Flutter adalah widget.",
+   "explanation": "Di Flutter, **semua adalah widget** — teks, tombol, layout, bahkan aplikasi itu sendiri.\n- `MaterialApp` — akar aplikasi bergaya Material Design\n- `Scaffold` — kerangka layar (AppBar, body, FloatingActionButton)\n- `StatelessWidget` — widget tanpa state, digambar dari `build()`\n- `Center`, `Column`, `Text`, `Icon` — widget dasar\n\nKode Flutter berjalan di ponsel/emulator, jadi di sini tampilannya ditampilkan sebagai **Pratinjau UI** di tab Visual.",
+   "code": "import 'package:flutter/material.dart';\n\nvoid main() => runApp(const SharxApp());\n\nclass SharxApp extends StatelessWidget {\n  const SharxApp({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return MaterialApp(\n      title: 'SHARX',\n      theme: ThemeData(colorSchemeSeed: const Color(0xFF0B1D3A)),\n      home: Scaffold(\n        appBar: AppBar(title: const Text('Halo Flutter')),\n        body: const Center(\n          child: Column(\n            mainAxisSize: MainAxisSize.min,\n            children: [\n              Icon(Icons.flutter_dash, size: 72, color: Colors.blue),\n              Text('Selamat datang di Flutter!', style: TextStyle(fontSize: 20)),\n            ],\n          ),\n        ),\n      ),\n    );\n  }\n}",
+   "output": "(Aplikasi Flutter — lihat Pratinjau UI di tab Visual)",
+   "html": "",
+   "preview": "<div style=\"font-family:Roboto,sans-serif;background:#ECEFF4;min-height:100vh;display:flex;justify-content:center;padding:12px;box-sizing:border-box\">\n <div style=\"width:300px;height:520px;background:#FDFBFF;border-radius:28px;border:8px solid #0B1D3A;overflow:hidden;display:flex;flex-direction:column\">\n  <div style=\"background:#DDE3F5;padding:16px 16px 14px;font-size:20px;color:#1A1C22\">Halo Flutter</div>\n  <div style=\"flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px\">\n   <div style=\"font-size:64px\">🐦</div>\n   <div style=\"font-size:20px;color:#1A1C22\">Selamat datang di Flutter!</div>\n  </div>\n </div>\n</div>",
+   "exercise": "Ubah warna AppBar menjadi navy dan tambahkan Text kedua berisi namamu."
+  },
+  {
+   "id": "state",
+   "title": "Flutter: StatefulWidget & Layout",
+   "level": "Lanjut",
+   "summary": "Widget yang bisa berubah dengan setState.",
+   "explanation": "`StatefulWidget` menyimpan **state** (data yang bisa berubah). Memanggil `setState(() { ... })` membuat Flutter menggambar ulang widget.\n\nLayout utama:\n- `Column` (vertikal) & `Row` (horizontal) dengan `mainAxisAlignment`\n- `Padding`, `SizedBox` (jarak), `Container` (kotak berwarna)\n- `ElevatedButton`, `FloatingActionButton`",
+   "code": "import 'package:flutter/material.dart';\n\nclass Penghitung extends StatefulWidget {\n  const Penghitung({super.key});\n  @override\n  State<Penghitung> createState() => _PenghitungState();\n}\n\nclass _PenghitungState extends State<Penghitung> {\n  int _angka = 0;\n\n  void _tambah() => setState(() => _angka++);\n  void _kurang() => setState(() => _angka--);\n\n  @override\n  Widget build(BuildContext context) {\n    return Scaffold(\n      appBar: AppBar(title: const Text('Penghitung')),\n      body: Center(\n        child: Column(\n          mainAxisAlignment: MainAxisAlignment.center,\n          children: [\n            const Text('Kamu menekan tombol:'),\n            Text('$_angka', style: Theme.of(context).textTheme.displayLarge),\n            const SizedBox(height: 16),\n            Row(\n              mainAxisAlignment: MainAxisAlignment.center,\n              children: [\n                ElevatedButton(onPressed: _kurang, child: const Text('−')),\n                const SizedBox(width: 12),\n                ElevatedButton(onPressed: _tambah, child: const Text('+')),\n              ],\n            ),\n          ],\n        ),\n      ),\n    );\n  }\n}",
+   "output": "(Aplikasi Flutter — lihat Pratinjau UI di tab Visual. Tombol pratinjau bisa ditekan.)",
+   "html": "",
+   "preview": "<div style=\"font-family:Roboto,sans-serif;background:#ECEFF4;min-height:100vh;display:flex;justify-content:center;padding:12px;box-sizing:border-box\">\n <div style=\"width:300px;height:520px;background:#FDFBFF;border-radius:28px;border:8px solid #0B1D3A;overflow:hidden;display:flex;flex-direction:column\">\n  <div style=\"background:#DDE3F5;padding:16px;font-size:20px\">Penghitung</div>\n  <div style=\"flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center\">\n   <div>Kamu menekan tombol:</div>\n   <div id=\"n\" style=\"font-size:57px\">0</div>\n   <div style=\"display:flex;gap:12px;margin-top:16px\">\n    <button onclick=\"n.textContent=+n.textContent-1\" style=\"border:0;border-radius:20px;padding:10px 22px;background:#F0F0F7;color:#3F51B5;box-shadow:0 1px 3px #0003;font-size:18px\">−</button>\n    <button onclick=\"n.textContent=+n.textContent+1\" style=\"border:0;border-radius:20px;padding:10px 22px;background:#F0F0F7;color:#3F51B5;box-shadow:0 1px 3px #0003;font-size:18px\">+</button>\n   </div>\n  </div>\n </div>\n</div>",
+   "exercise": "Tambahkan tombol reset yang mengembalikan counter ke 0."
+  },
+  {
+   "id": "proyek",
+   "title": "Proyek Akhir: Aplikasi Daftar Kursus Flutter",
+   "level": "Proyek",
+   "summary": "ListView, model data, navigasi, dan tema.",
+   "explanation": "Proyek akhir Flutter: aplikasi **daftar kursus** dengan:\n1. Model data `Kursus` (class + list)\n2. `ListView.builder` untuk daftar panjang yang efisien\n3. `Card` + `ListTile` untuk tampilan item\n4. State favorit dengan `setState`\n5. `ThemeData` warna navy-kuning seperti SHARX\n\nJalankan di proyek Flutter: `flutter create sharx && flutter run`.",
+   "code": "import 'package:flutter/material.dart';\n\nclass Kursus {\n  final String nama, kelompok;\n  final int materi;\n  bool favorit;\n  Kursus(this.nama, this.kelompok, this.materi, {this.favorit = false});\n}\n\nvoid main() => runApp(MaterialApp(\n      debugShowCheckedModeBanner: false,\n      theme: ThemeData(\n        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0B1D3A)),\n      ),\n      home: const DaftarKursus(),\n    ));\n\nclass DaftarKursus extends StatefulWidget {\n  const DaftarKursus({super.key});\n  @override\n  State<DaftarKursus> createState() => _DaftarKursusState();\n}\n\nclass _DaftarKursusState extends State<DaftarKursus> {\n  final data = [\n    Kursus('Flutter Dasar', 'UI', 13, favorit: true),\n    Kursus('Kotlin Android', 'UI', 12),\n    Kursus('Go REST API', 'Backend', 12),\n    Kursus('SQL Database', 'Backend', 10),\n  ];\n\n  @override\n  Widget build(BuildContext context) {\n    return Scaffold(\n      appBar: AppBar(\n        backgroundColor: const Color(0xFF0B1D3A),\n        foregroundColor: const Color(0xFFFFE58F),\n        title: const Text('Kursus SHARX'),\n      ),\n      body: ListView.builder(\n        padding: const EdgeInsets.all(12),\n        itemCount: data.length,\n        itemBuilder: (context, i) {\n          final k = data[i];\n          return Card(\n            child: ListTile(\n              leading: CircleAvatar(child: Text(k.nama[0])),\n              title: Text(k.nama),\n              subtitle: Text('${k.kelompok} • ${k.materi} materi'),\n              trailing: IconButton(\n                icon: Icon(k.favorit ? Icons.star : Icons.star_border,\n                    color: const Color(0xFFFFC107)),\n                onPressed: () => setState(() => k.favorit = !k.favorit),\n              ),\n            ),\n          );\n        },\n      ),\n    );\n  }\n}",
+   "output": "(Aplikasi Flutter — lihat Pratinjau UI di tab Visual. Bintang favorit bisa diketuk.)",
+   "html": "",
+   "preview": "<style>\n.f{font-family:Roboto,sans-serif;background:#ECEFF4;min-height:100vh;display:flex;justify-content:center;padding:12px;box-sizing:border-box}\n.p{width:300px;height:540px;background:#F7F8FC;border-radius:28px;border:8px solid #0B1D3A;overflow:hidden}\n.bar{background:#0B1D3A;color:#FFE58F;padding:16px;font-size:20px}\n.c{background:#fff;margin:10px 12px;border-radius:12px;box-shadow:0 1px 3px #0002;display:flex;align-items:center;padding:12px;gap:12px}\n.av{width:40px;height:40px;border-radius:50%;background:#DDE3F5;display:grid;place-items:center;color:#0B1D3A;font-weight:bold}\n.t{flex:1}.t b{display:block;font-weight:500}.t small{color:#666}\n.s{font-size:24px;color:#FFC107;cursor:pointer;user-select:none}\n</style>\n<div class=\"f\"><div class=\"p\">\n <div class=\"bar\">Kursus SHARX</div>\n <div class=\"c\"><div class=\"av\">F</div><div class=\"t\"><b>Flutter Dasar</b><small>UI • 13 materi</small></div><span class=\"s\" onclick=\"this.textContent=this.textContent=='★'?'☆':'★'\">★</span></div>\n <div class=\"c\"><div class=\"av\">K</div><div class=\"t\"><b>Kotlin Android</b><small>UI • 12 materi</small></div><span class=\"s\" onclick=\"this.textContent=this.textContent=='★'?'☆':'★'\">☆</span></div>\n <div class=\"c\"><div class=\"av\">G</div><div class=\"t\"><b>Go REST API</b><small>Backend • 12 materi</small></div><span class=\"s\" onclick=\"this.textContent=this.textContent=='★'?'☆':'★'\">☆</span></div>\n <div class=\"c\"><div class=\"av\">S</div><div class=\"t\"><b>SQL Database</b><small>Backend • 10 materi</small></div><span class=\"s\" onclick=\"this.textContent=this.textContent=='★'?'☆':'★'\">☆</span></div>\n</div></div>",
+   "exercise": "Tambahkan halaman detail yang dibuka dengan Navigator.push saat kursus diketuk."
+  }
+ ]
+}
