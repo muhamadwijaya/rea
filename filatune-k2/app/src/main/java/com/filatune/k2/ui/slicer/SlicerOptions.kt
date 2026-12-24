@@ -519,6 +519,14 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
             Note("Dibatasi aliran ${f1(mvs)} mm³/s: ${tuned.limitedFeatures.joinToString()}. Naikkan Aliran maksimum (filamen high-speed/suhu lebih panas) atau tipiskan layer.")
         }
 
+        val rated = vm.calibration.maxVolumetricSpeed ?: base.maxVolumetricSpeed
+        if (mvs > rated + 1e-6) {
+            Note(
+                "Aliran ${f1(mvs)} mm³/s di atas nilai uji filamen ini (${f1(rated)} mm³/s). Di atas itu nozzle tidak sempat " +
+                    "melelehkan filamen saat mempercepat keluar dari pojok dan di awal garis, jadi bagian itu kurang isi. " +
+                    "Ukur aliran nyata dengan Kalibrasi → Max volumetric speed (bisa setelah menaikkan suhu nozzle), atau turunkan aliran.",
+            )
+        }
         SliderRow(
             "Aliran maksimum (MVS)", mvs, SpeedTune.FLOW_RANGE, 0.5, "${f1(mvs)} mm³/s",
             "Profil filamen ${f1(base.maxVolumetricSpeed)} mm³/s, batas hotend K2 ${f1(K2Pro.HOTEND_MAX_FLOW)} mm³/s. Di atas nilai filamen " +
@@ -540,10 +548,34 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
         SpeedRow("Travel", sp.travel, s.travel, b.travel) { set(sp.copy(travel = it)) }
 
         val a = tuned.accels
+        Text("Rapi di kecepatan tinggi", color = SharxGreen, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        Text(
+            "Pengaturan di bawah ini tidak mengubah kecepatan garis lurus. Yang diatur hanya cara printer mengerem, berbelok, dan mempercepat, " +
+                "supaya pojok dan ujung garis tetap terisi dan presisi.",
+            color = TextLow, fontSize = 11.sp, lineHeight = 15.sp,
+        )
         SliderRow(
-            "Akselerasi (Acceleration)", a.normal.toDouble(), SpeedTune.ACCEL_RANGE.first.toDouble()..SpeedTune.ACCEL_RANGE.last.toDouble(), 500.0,
+            "Perlambatan halus (Accel to decel)", tuned.decelPercent.toDouble(),
+            SpeedTune.DECEL_RANGE.first.toDouble()..SpeedTune.DECEL_RANGE.last.toDouble(), 5.0, "${tuned.decelPercent}%",
+            "Profil ${base.decelPercent}% (seperti OrcaSlicer). Printer mengerem ke pojok dengan ${tuned.decelPercent}% akselerasi, " +
+                "jadi tekanan lelehan tidak anjlok mendadak. 100% = bawaan firmware K2 (pengereman paling keras, pojok bisa kurang isi).",
+        ) { set(sp.copy(decelPercent = it.roundToInt())) }
+        SliderRow(
+            "Belok pojok dinding luar (Square corner velocity)", tuned.jerks.outerWall.toDouble(),
+            K2Pro.CORNER_RANGE.first.toDouble()..K2Pro.CORNER_RANGE.last.toDouble(), 1.0, "${tuned.jerks.outerWall} mm/s",
+            "Profil ${base.jerks.outerWall} mm/s, bawaan firmware K2 ${K2Pro.FIRMWARE_CORNER_VELOCITY} mm/s. Kecepatan saat berbelok 90° " +
+                "di dinding luar & permukaan atas. Lebih kecil = pojok lebih tajam dan terisi.",
+        ) { set(sp.copy(cornerSpeed = it.roundToInt())) }
+        SliderRow(
+            "Akselerasi dinding luar & atas", a.outerWall.toDouble(),
+            SpeedTune.OUTER_ACCEL_RANGE.first.toDouble()..SpeedTune.OUTER_ACCEL_RANGE.last.toDouble(), 500.0, "${a.outerWall} mm/s²",
+            "Profil ${base.accels.outerWall} mm/s². Terpisah dari akselerasi lain: lebih rendah = dinding luar lebih presisi " +
+                "(pojok tidak bergelombang); kecepatan garis lurus tetap.",
+        ) { set(sp.copy(outerAccel = it.roundToInt())) }
+        SliderRow(
+            "Akselerasi (dinding dalam, infill, travel)", a.normal.toDouble(), SpeedTune.ACCEL_RANGE.first.toDouble()..SpeedTune.ACCEL_RANGE.last.toDouble(), 500.0,
             "${a.normal} mm/s²",
-            "Profil ${base.accels.normal}. Dinding luar ${a.outerWall} · infill ${a.sparseInfill} · travel ${a.travel} mm/s². " +
+            "Profil ${base.accels.normal}. Dinding dalam ${a.innerWall} · infill ${a.sparseInfill} · travel ${a.travel} mm/s². " +
                 "Garis pendek hanya mencapai kecepatan penuh bila akselerasinya tinggi.",
         ) { set(sp.copy(accel = it.roundToInt())) }
         SliderRow(

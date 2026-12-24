@@ -514,6 +514,8 @@ class ScreenTourTest {
         shot("25b-slicer-kecepatan")
         scrollTo("Infill (Sparse infill)")
         shot("25c-slicer-kecepatan-baris")
+        scrollTo("Belok pojok dinding luar (Square corner velocity)")
+        shot("25d-slicer-kecepatan-pojok")
         rule.runOnUiThread { tvm.tune = tvm.tune.copy(speed = com.filatune.k2.backend.slicer.SpeedTune()) }
         rule.waitForIdle()
 

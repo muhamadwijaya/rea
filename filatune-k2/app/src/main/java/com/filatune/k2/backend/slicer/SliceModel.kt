@@ -412,9 +412,15 @@ data class SpeedTune(
     val travel: Int? = null,
     /** Aliran maksimum (MVS, mm³/s). */
     val maxFlow: Double? = null,
-    /** Akselerasi cetak (mm/s²); dinding luar, isian, dan travel mengikuti perbandingan profil. */
+    /** Akselerasi cetak (mm/s²) untuk dinding dalam, isian, support, dan travel (mengikuti perbandingan profil). */
     val accel: Int? = null,
+    /** Akselerasi dinding luar & permukaan atas (mm/s²): terpisah supaya permukaan luar tetap presisi. */
+    val outerAccel: Int? = null,
     val firstLayerAccel: Int? = null,
+    /** Kecepatan belok pojok dinding luar & permukaan atas (mm/s, SQUARE_CORNER_VELOCITY). */
+    val cornerSpeed: Int? = null,
+    /** Perlambatan sebagai persen akselerasi (ACCEL_TO_DECEL). */
+    val decelPercent: Int? = null,
     /** Waktu layer minimum (detik); 0 = layer kecil tidak diperlambat. */
     val minLayerTime: Int? = null,
 ) {
@@ -431,7 +437,9 @@ data class SpeedTune(
             )
             return (listOfNotNull(mm.takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = " mm/s")) + listOfNotNull(
                 maxFlow?.let { "aliran ${java.lang.String.format(java.util.Locale.US, "%.1f", it)} mm³/s" },
-                accel?.let { "akselerasi $it" }, firstLayerAccel?.let { "akselerasi layer pertama $it" },
+                accel?.let { "akselerasi $it" }, outerAccel?.let { "akselerasi dinding luar $it" },
+                firstLayerAccel?.let { "akselerasi layer pertama $it" }, cornerSpeed?.let { "belok pojok $it mm/s" },
+                decelPercent?.let { "perlambatan $it%" },
                 minLayerTime?.let { "layer min $it s" },
             )).joinToString(" · ").ifEmpty { "Profil" }
         }
@@ -449,7 +457,10 @@ data class SpeedTune(
         travel?.let { put("travel", it) }
         maxFlow?.let { put("maxFlow", it) }
         accel?.let { put("accel", it) }
+        outerAccel?.let { put("outerAccel", it) }
         firstLayerAccel?.let { put("firstLayerAccel", it) }
+        cornerSpeed?.let { put("cornerSpeed", it) }
+        decelPercent?.let { put("decelPercent", it) }
         minLayerTime?.let { put("minLayerTime", it) }
     }
 
@@ -497,18 +508,26 @@ data class SpeedTune(
         accel?.let { a ->
             val f = a.coerceIn(ACCEL_RANGE).toDouble() / max(1, v.accels.normal)
             fun scale(x: Int) = ((x * f / 100).roundToInt() * 100).coerceIn(300, K2Pro.MAX_ACCEL)
+            // Dinding luar & permukaan atas tidak ikut: akselerasinya diatur sendiri ([outerAccel]).
             accels = accels.copy(
-                normal = a.coerceIn(ACCEL_RANGE), outerWall = scale(v.accels.outerWall), innerWall = scale(v.accels.innerWall),
-                topSurface = scale(v.accels.topSurface), sparseInfill = scale(v.accels.sparseInfill), travel = scale(v.accels.travel),
+                normal = a.coerceIn(ACCEL_RANGE), innerWall = scale(v.accels.innerWall),
+                sparseInfill = scale(v.accels.sparseInfill), travel = scale(v.accels.travel),
             )
+        }
+        outerAccel?.let { a ->
+            val oa = a.coerceIn(OUTER_ACCEL_RANGE)
+            accels = accels.copy(outerWall = oa, topSurface = oa)
         }
         firstLayerAccel?.let { a ->
             val fa = a.coerceIn(FIRST_ACCEL_RANGE)
             accels = accels.copy(firstLayer = fa, firstLayerTravel = max(v.accels.firstLayerTravel, fa))
         }
+        val jerks = cornerSpeed?.coerceIn(K2Pro.CORNER_RANGE)?.let { c -> v.jerks.copy(outerWall = c, topSurface = c) } ?: v.jerks
         return v.copy(
             speeds = speeds,
             accels = accels,
+            jerks = jerks,
+            decelPercent = decelPercent?.coerceIn(DECEL_RANGE) ?: v.decelPercent,
             maxVolumetricSpeed = mvs,
             minLayerTime = minLayerTime?.coerceIn(LAYER_TIME_RANGE) ?: v.minLayerTime,
             infillFlow = Math.round(h * w.sparseInfill * speeds.sparseInfill * 10) / 10.0,
@@ -522,6 +541,8 @@ data class SpeedTune(
         /** Aliran maksimum yang bisa dipilih (mm³/s); 40 = batas hotend seri K2. */
         val FLOW_RANGE = 2.0..K2Pro.HOTEND_MAX_FLOW
         val ACCEL_RANGE = 1000..K2Pro.MAX_ACCEL
+        val OUTER_ACCEL_RANGE = 500..K2Pro.MAX_ACCEL
+        val DECEL_RANGE = 25..100
         val FIRST_ACCEL_RANGE = 300..10_000
         val LAYER_TIME_RANGE = 0..30
 
@@ -535,7 +556,9 @@ data class SpeedTune(
                 supportInterface = i("supportInterface")?.coerceIn(SPEED_RANGE), firstLayer = i("firstLayer")?.coerceIn(SPEED_RANGE),
                 firstLayerInfill = i("firstLayerInfill")?.coerceIn(SPEED_RANGE), travel = i("travel")?.coerceIn(SPEED_RANGE),
                 maxFlow = if (j.has("maxFlow")) j.optDouble("maxFlow").takeIf { it.isFinite() }?.coerceIn(FLOW_RANGE) else null,
-                accel = i("accel")?.coerceIn(ACCEL_RANGE), firstLayerAccel = i("firstLayerAccel")?.coerceIn(FIRST_ACCEL_RANGE),
+                accel = i("accel")?.coerceIn(ACCEL_RANGE), outerAccel = i("outerAccel")?.coerceIn(OUTER_ACCEL_RANGE),
+                firstLayerAccel = i("firstLayerAccel")?.coerceIn(FIRST_ACCEL_RANGE),
+                cornerSpeed = i("cornerSpeed")?.coerceIn(K2Pro.CORNER_RANGE), decelPercent = i("decelPercent")?.coerceIn(DECEL_RANGE),
                 minLayerTime = i("minLayerTime")?.coerceIn(LAYER_TIME_RANGE),
             )
         }

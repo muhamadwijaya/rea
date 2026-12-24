@@ -18,6 +18,15 @@ object K2Pro {
     const val MAX_SPEED = 600
     const val MAX_ACCEL = 20_000
 
+    /**
+     * Nilai gerak bawaan firmware K2 Pro (printer.cfg F012 di k2_series_klipper): perlambatan sama dengan akselerasi
+     * dan kecepatan belok pojok 10 mm/s. Dipasang lagi di akhir cetak setelah slicer mengubahnya.
+     */
+    const val FIRMWARE_ACCEL_TO_DECEL = 20_000
+    const val FIRMWARE_CORNER_VELOCITY = 10
+    /** Batas kecepatan belok pojok yang bisa dipilih (mm/s). */
+    val CORNER_RANGE = 1..20
+
     /** Laju alir hotend seri K2 (diuji Creality dengan ABS 280 °C). */
     const val HOTEND_MAX_FLOW = 40.0
     const val MIN_LAYER = 0.05

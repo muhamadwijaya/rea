@@ -257,7 +257,10 @@ data class ProfileValues(
     val overhangSpeeds: OverhangSpeeds,
     val slowLayers: Int,
     val accels: Accels,
+    /** Kecepatan belok pojok per fitur (Klipper SQUARE_CORNER_VELOCITY, "jerk" di Creality Print), mm/s. */
     val jerks: Jerks,
+    /** Perlambatan sebagai persen akselerasi (Klipper ACCEL_TO_DECEL); lebih kecil = pengereman ke pojok lebih halus. */
+    val decelPercent: Int = DEFAULT_DECEL_PERCENT,
     val maxVolumetricSpeed: Double,
     val flowRatio: Double,
     val bridgeFlow: Double,
@@ -294,6 +297,9 @@ data class ProfileValues(
     val temps get() = TempSet(nozzleTemp, nozzleTempFirstLayer, bedTemp, bedTempFirstLayer, chamberTemp)
     val customTemps get() = temps != presetTemps
 }
+
+/** Perlambatan bawaan slicer (Klipper/OrcaSlicer "accel_to_decel" 50 %). */
+const val DEFAULT_DECEL_PERCENT = 50
 
 enum class Severity { INFO, CAUTION, DANGER }
 

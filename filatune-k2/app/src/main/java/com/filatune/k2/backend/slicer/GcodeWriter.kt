@@ -68,6 +68,9 @@ internal class GcodeWriter(
     private var hopped = false
     private var fan = -1
     private var accel = -1
+    /** ACCEL_TO_DECEL & SQUARE_CORNER_VELOCITY yang terakhir dikirim (-1 = belum/tidak diketahui). */
+    private var decel = -1
+    private var corner = -1
     private var feature: Feature? = null
     private var time = 0.0
     private var filament = startPurge.filamentMm
@@ -163,9 +166,12 @@ internal class GcodeWriter(
 
     // ---------- estimasi waktu ----------
 
+    /** Pengali waktu percepatan + perlambatan terhadap simetris: (1/a + 1/(a·r)) / (2/a), r = perlambatan/akselerasi. */
+    private val rampFactor = 0.5 + 0.5 * 100.0 / v.decelPercent.coerceIn(1, 100)
+
     private fun moveTime(d: Double, speed: Double, a: Int): Double {
         val acc = max(a, 100).toDouble()
-        return if (d >= speed * speed / acc) d / speed + speed / acc else 2 * sqrt(d / acc)
+        return if (d >= speed * speed / acc * rampFactor) d / speed + speed / acc * rampFactor else 2 * sqrt(d * rampFactor / acc)
     }
 
     private fun pathTime(p: ExtrusionPath, speed: Double, a: Int): Double {
@@ -185,7 +191,7 @@ internal class GcodeWriter(
             }
         }
         val acc = max(a, 100).toDouble()
-        return len / speed + speed / acc * (1 + 0.5 * corners)
+        return len / speed + speed / acc * rampFactor * (1 + 0.5 * corners)
     }
 
     /** Perkiraan waktu layer pada kecepatan penuh (dipakai untuk kipas & perlambatan). */
@@ -279,7 +285,7 @@ internal class GcodeWriter(
                 feature = p.feature
             }
             sb.append(";WIDTH:").append(num(p.width, 3)).append('\n')
-            setAccel(sb, accelFor(p.feature, i))
+            setMotion(sb, accelFor(p.feature, i), cornerFor(p.feature, i))
             val boost = (p.feature == Feature.OVERHANG_WALL || p.feature == Feature.BRIDGE) && i >= v.noFanFirstLayers
             if (boost && v.overhangFan > layerFan) setFan(sb, v.overhangFan) else if (fan != layerFan) setFan(sb, layerFan)
             val pa = p.pressureAdvance ?: plan?.pressureAdvanceAt?.invoke(sx, sy, layerTop)
@@ -306,7 +312,7 @@ internal class GcodeWriter(
                 sb.append("G1 Z").append(num(layerZ + v.zHop, 3)).append(" F600\n"); z = layerZ + v.zHop; hopped = true
             }
         }
-        setAccel(sb, accelFor(null, i))
+        setMotion(sb, accelFor(null, i), cornerFor(null, i))
         val sp = travelSpeed(i)
         val from = hypot(tx - x, ty - y)
         sb.append("G1 X").append(num(tx, 3)).append(" Y").append(num(ty, 3)).append(" F").append((sp * 60).roundToInt()).append('\n')
@@ -382,6 +388,8 @@ internal class GcodeWriter(
         feature = null
         fan = -1
         accel = -1
+        decel = -1
+        corner = -1
         afterChange = true
         time += TOOL_CHANGE_SECONDS
         toolChanges++
@@ -470,11 +478,38 @@ internal class GcodeWriter(
         sb.append("M106 S").append(pwm(percent)).append('\n')
     }
 
-    private fun setAccel(sb: StringBuilder, a: Int) {
+    /**
+     * Akselerasi (M204), lalu perlambatan & kecepatan belok pojok (SET_VELOCITY_LIMIT firmware K2). M204 menghitung
+     * ulang ACCEL_TO_DECEL di firmware, jadi keduanya dikirim lagi setiap kali akselerasi berubah. Perlambatan lebih
+     * halus dari akselerasi membuat tekanan lelehan tidak anjlok saat mengerem ke pojok, sehingga pojok & ujung garis
+     * tetap terisi pada kecepatan tinggi; kecepatan garis lurus tidak berubah.
+     */
+    private fun setMotion(sb: StringBuilder, a: Int, scv: Int) {
         val clamped = a.coerceIn(100, K2Pro.MAX_ACCEL)
-        if (clamped == accel) return
-        accel = clamped
-        sb.append("M204 S").append(clamped).append('\n')
+        val changed = clamped != accel
+        if (changed) {
+            accel = clamped
+            sb.append("M204 S").append(clamped).append('\n')
+        }
+        val d = max(100, (clamped * v.decelPercent / 100.0).roundToInt())
+        val c = scv.coerceIn(K2Pro.CORNER_RANGE)
+        if (changed || d != decel || c != corner) {
+            decel = d
+            corner = c
+            sb.append("SET_VELOCITY_LIMIT ACCEL_TO_DECEL=").append(d).append(" SQUARE_CORNER_VELOCITY=").append(c).append('\n')
+        }
+    }
+
+    private fun cornerFor(f: Feature?, i: Int): Int = with(v.jerks) {
+        if (i == 0) return firstLayer
+        when (f) {
+            null -> travel
+            Feature.OUTER_WALL, Feature.OVERHANG_WALL -> outerWall
+            Feature.INNER_WALL -> innerWall
+            Feature.TOP, Feature.IRONING -> topSurface
+            Feature.SPARSE, Feature.SOLID, Feature.BOTTOM -> infill
+            else -> default
+        }
     }
 
     private fun pwm(percent: Int) = (percent.coerceIn(0, 100) * 255 / 100.0).roundToInt()
@@ -598,6 +633,8 @@ internal class GcodeWriter(
         append(";TYPE:Custom\n")
         if (!retracted && retractLen > 0) append("G1 E-").append(num(retractLen, 3)).append(" F").append(v.retractSpeed * 60).append('\n')
         append("M106 S0\n")
+        append("SET_VELOCITY_LIMIT ACCEL_TO_DECEL=").append(K2Pro.FIRMWARE_ACCEL_TO_DECEL)
+            .append(" SQUARE_CORNER_VELOCITY=").append(K2Pro.FIRMWARE_CORNER_VELOCITY).append(" ; nilai bawaan printer\n")
         append("END_PRINT\n")
         append("; filament used [mm] = ").append(perTool(st, grams = false)).append('\n')
         append("; filament used [g] = ").append(perTool(st, grams = true)).append('\n')

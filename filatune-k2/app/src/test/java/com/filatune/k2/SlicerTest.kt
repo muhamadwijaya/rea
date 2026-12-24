@@ -252,6 +252,56 @@ class SlicerTest {
         return out
     }
 
+    /** Akselerasi, perlambatan, dan kecepatan belok pojok yang berlaku saat garis tiap jenis diekstrusi (layer ≥ [from]). */
+    private fun motionByType(g: String, from: Int): Map<String, Set<Triple<Int, Int, Int>>> {
+        val out = HashMap<String, MutableSet<Triple<Int, Int, Int>>>()
+        var layer = -1
+        var type = ""
+        var accel = -1; var decel = -1; var scv = -1
+        for (line in g.lineSequence()) {
+            when {
+                line.startsWith(";LAYER_CHANGE") -> layer++
+                line.startsWith(";TYPE:") -> type = line.substring(6)
+                line.startsWith("M204 S") -> accel = line.substring(6).substringBefore(' ').toDouble().toInt()
+                line.startsWith("SET_VELOCITY_LIMIT") -> {
+                    decel = Regex("ACCEL_TO_DECEL=(\\d+)").find(line)!!.groupValues[1].toInt()
+                    scv = Regex("SQUARE_CORNER_VELOCITY=(\\d+)").find(line)!!.groupValues[1].toInt()
+                }
+                line.startsWith("G1 ") && layer >= from && " E" in line && ("X" in line || "Y" in line) && !line.contains(" E-") ->
+                    out.getOrPut(type) { HashSet() } += Triple(accel, decel, scv)
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun cornersStayFilledAtHighSpeedWithSmoothDecelAndCornerVelocity() {
+        val p = profile()
+        // Akselerasi global tidak lagi menaikkan akselerasi dinding luar.
+        assertEquals(p.accels.outerWall, TuneOptions(speed = SpeedTune(accel = 20000)).applyTo(p).accels.outerWall)
+        val tune = TuneOptions(speed = SpeedTune(outerWall = 300, sparseInfill = 400, maxFlow = 40.0, accel = 20000, outerAccel = 4000, cornerSpeed = 5))
+        val v = tune.applyTo(p)
+        assertEquals(4000, v.accels.outerWall)
+        assertEquals(20000, v.accels.normal)
+        assertEquals(5, v.jerks.outerWall)
+        assertEquals(50, v.decelPercent)
+        val g = slice(SampleModels.cube(), SliceSettings(v, tune = tune)).gcode.readText()
+        val m = motionByType(g, 1)
+        // Dinding luar: akselerasi 4000, perlambatan 2000 (50 %), belok pojok 5 mm/s; kecepatan garis tetap 300 mm/s.
+        assertEquals(setOf(Triple(4000, 2000, 5)), m["Outer wall"])
+        for ((type, set) in m) for ((a, d, c) in set) {
+            assertEquals("$type perlambatan $d untuk akselerasi $a", (a * 0.5).toInt(), d)
+            assertTrue("$type belok pojok $c", c in 1..20)
+        }
+        assertEquals(300.0, extrusionFeeds(g).filterKeys { it.first >= v.slowLayers && it.second == "Outer wall" }.values.max(), 0.5)
+        // Nilai bawaan firmware dipasang lagi di akhir cetak.
+        assertTrue(g.substringAfterLast(";TYPE:Custom").contains("SET_VELOCITY_LIMIT ACCEL_TO_DECEL=20000 SQUARE_CORNER_VELOCITY=10"))
+        // Perlambatan 100 % = perilaku firmware lama.
+        val hard = TuneOptions(speed = SpeedTune(decelPercent = 100))
+        val gh = slice(SampleModels.cube(), SliceSettings(hard.applyTo(p), tune = hard)).gcode.readText()
+        for ((_, set) in motionByType(gh, 1)) for ((a, d, _) in set) assertEquals(a, d)
+    }
+
     @Test
     fun speedOverridesInMmPerSecondReachGcode() {
         val p = profile()
