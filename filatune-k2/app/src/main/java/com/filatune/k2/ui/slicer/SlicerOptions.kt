@@ -57,6 +57,7 @@ import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.slicer.SpeedTune
 import com.filatune.k2.backend.model.ProfileValues
+import com.filatune.k2.backend.model.SpeedLine
 import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.backend.slicer.BrimMode
@@ -71,6 +72,7 @@ import com.filatune.k2.backend.slicer.topShellCount
 import com.filatune.k2.ui.components.Panel
 import com.filatune.k2.ui.components.chipColors
 import com.filatune.k2.ui.theme.Amber
+import com.filatune.k2.ui.theme.Coral
 import com.filatune.k2.ui.theme.Cyan
 import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.Navy600
@@ -363,7 +365,10 @@ fun SurfaceSection(vm: SlicerViewModel, v: ProfileValues) {
                 set(s.copy(ironingSpacing = it), ParamFocus.IRONING)
             }
         }
-        IroningDiagram(type, s.ironingPattern, s.ironingSpacing ?: v.ironing?.spacing ?: 0.1, Modifier.fillMaxWidth().height(150.dp).padding(top = 6.dp))
+        IroningDiagram(
+            type, s.ironingPattern, s.ironingSpacing ?: v.ironing?.spacing ?: 0.1, s.ironingFlow ?: v.ironing?.flowPercent ?: 10,
+            Modifier.fillMaxWidth().height(150.dp).padding(top = 6.dp),
+        )
         Spacer(Modifier.height(8.dp))
         Text("Dampak ke model 3D", color = TextHigh, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         SliceImpactView(vm.impactInput(v), focusText(vm.focus.takeIf { it == ParamFocus.SURFACE || it == ParamFocus.IRONING } ?: ParamFocus.SURFACE, vm, v), vm.impactSpeedPercent, Modifier.testTag("impact-surface"), height = 220.dp)
@@ -375,12 +380,14 @@ fun SurfaceSection(vm: SlicerViewModel, v: ProfileValues) {
  * kanan tampak atas lintasan ironing (pola & jarak) yang dilewati nozzle.
  */
 @Composable
-private fun IroningDiagram(type: IroningType, pattern: IroningPattern, spacing: Double, modifier: Modifier) {
+private fun IroningDiagram(type: IroningType, pattern: IroningPattern, spacing: Double, flow: Int, modifier: Modifier) {
     val phase = rowPhase(4200)
     val lines by produceState<List<List<Offset>>?>(null, pattern, spacing) {
         value = withContext(Dispatchers.Default) { PatternSamples.unit(PatternSampler.ironing(pattern, (spacing * 4).coerceAtLeast(0.3))) }
     }
-    val desc = "Animasi ironing ${type.label}, pola ${pattern.label}, jarak ${f2(spacing)} mm"
+    val desc = "Animasi ironing ${type.label}, pola ${pattern.label}, jarak ${f2(spacing)} mm, flow $flow%"
+    // Flow ironing: garis setrika makin tebal; di atas ±25% lelehan berlebih menumpuk di ujung lintasan.
+    val thick = (0.5f + flow / 15f).coerceIn(0.6f, 2.6f)
     Canvas(modifier.clip(RoundedCornerShape(12.dp)).background(Navy950).semantics { contentDescription = desc }) {
         val t = phase.value - floor(phase.value)
         val d = density
@@ -406,7 +413,8 @@ private fun IroningDiagram(type: IroningType, pattern: IroningPattern, spacing: 
             if (ironed) {
                 val sweep = ((t * 1.25f) % 1f)
                 val x1 = pad + (right - pad) * sweep
-                drawRect(Color.White.copy(alpha = 0.75f), Offset(pad, yb - bandH), androidx.compose.ui.geometry.Size(x1 - pad, 2.2f * d))
+                drawRect(Color.White.copy(alpha = 0.75f), Offset(pad, yb - bandH - (thick - 1f) * d), androidx.compose.ui.geometry.Size(x1 - pad, 1.4f * thick * d))
+                if (flow > 25) drawCircle(Coral, (flow - 20) / 10f * d, Offset(x1, yb - bandH - thick * d))
                 drawCircle(SharxGreen, 3 * d, Offset(x1, yb - bandH - 2 * d))
             }
         }
@@ -422,7 +430,7 @@ private fun IroningDiagram(type: IroningType, pattern: IroningPattern, spacing: 
                 val s = box * zoom
                 val o = Offset(bx + (box - s) / 2, by + (box - s) / 2)
                 val map: (Offset) -> Offset = { u -> Offset(o.x + u.x * s, o.y + u.y * s) }
-                val head = traceLines(ls, map, t, Color.White.copy(alpha = 0.8f), max(1f, 1.2f * d))
+                val head = traceLines(ls, map, t, Color.White.copy(alpha = 0.8f), max(1f, thick * d))
                 head?.let { drawCircle(SharxGreen, 3 * d, it) }
             }
         }
@@ -550,20 +558,40 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
             "Profil filamen ${f1(base.maxVolumetricSpeed)} mm³/s, batas hotend K2 ${f1(K2Pro.HOTEND_MAX_FLOW)} mm³/s. Di atas nilai filamen " +
                 "perlu filamen high-speed dan suhu lebih panas; kalau garis tipis/berlubang, turunkan lagi.",
         ) { set(sp.copy(maxFlow = it)) }
+        SettingVisual(Visual.VolumetricSpeed(mvs), "Animasi aliran maksimum ${f1(mvs)} mm³/s", height = 120.dp)
 
         val s = tuned.speeds
         val b = base.speeds
-        SpeedRow("Dinding luar (Outer wall)", sp.outerWall, s.outerWall, b.outerWall) { set(sp.copy(outerWall = it)) }
-        SettingVisual(Visual.Speed(s.outerWall), "Animasi kecepatan dinding luar ${s.outerWall} mm/s", height = 110.dp)
-        SpeedRow("Dinding dalam (Inner wall)", sp.innerWall, s.innerWall, b.innerWall) { set(sp.copy(innerWall = it)) }
-        SpeedRow("Infill (Sparse infill)", sp.sparseInfill, s.sparseInfill, b.sparseInfill) { set(sp.copy(sparseInfill = it)) }
-        SpeedRow("Infill padat & alas (Solid infill)", sp.solidInfill, s.solidInfill, b.solidInfill) { set(sp.copy(solidInfill = it)) }
-        SpeedRow("Permukaan atas (Top surface)", sp.topSurface, s.topSurface, b.topSurface) { set(sp.copy(topSurface = it)) }
-        SpeedRow("Support", sp.support, s.support, b.support) { set(sp.copy(support = it)) }
-        SpeedRow("Atap & alas support (Support interface)", sp.supportInterface, s.supportInterface, b.supportInterface) { set(sp.copy(supportInterface = it)) }
-        SpeedRow("Layer pertama (Initial layer)", sp.firstLayer, s.firstLayer, b.firstLayer, "Layer pertama lebih cepat bisa kurang menempel di plat.") { set(sp.copy(firstLayer = it)) }
-        SpeedRow("Infill layer pertama (Initial layer infill)", sp.firstLayerInfill, s.firstLayerInfill, b.firstLayerInfill) { set(sp.copy(firstLayerInfill = it)) }
-        SpeedRow("Travel", sp.travel, s.travel, b.travel) { set(sp.copy(travel = it)) }
+        val w = tuned.widths
+        val h = tuned.layerHeight
+        val h0 = tuned.firstLayerHeight
+        @Composable
+        fun row(label: String, own: Int?, actual: Int, profile: Int, line: SpeedLine, width: Double, layer: Double, extra: String? = null, onChange: (Int) -> Unit) {
+            SpeedRow(label, own, actual, profile, extra, onChange)
+            val flow = if (line == SpeedLine.TRAVEL) null else actual * width * layer
+            SettingVisual(
+                Visual.Speed(actual, line, own, flow),
+                "Animasi kecepatan ${line.label} $actual mm/s",
+                Modifier.testTag("speed-anim-${line.name.lowercase()}"),
+                height = 110.dp,
+            )
+        }
+        row("Dinding luar (Outer wall)", sp.outerWall, s.outerWall, b.outerWall, SpeedLine.OUTER_WALL, w.outerWall, h) { set(sp.copy(outerWall = it)) }
+        row("Dinding dalam (Inner wall)", sp.innerWall, s.innerWall, b.innerWall, SpeedLine.INNER_WALL, w.innerWall, h) { set(sp.copy(innerWall = it)) }
+        row("Infill (Sparse infill)", sp.sparseInfill, s.sparseInfill, b.sparseInfill, SpeedLine.SPARSE_INFILL, w.sparseInfill, h) { set(sp.copy(sparseInfill = it)) }
+        row("Infill padat & alas (Solid infill)", sp.solidInfill, s.solidInfill, b.solidInfill, SpeedLine.SOLID_INFILL, w.solidInfill, h) { set(sp.copy(solidInfill = it)) }
+        row("Permukaan atas (Top surface)", sp.topSurface, s.topSurface, b.topSurface, SpeedLine.TOP_SURFACE, w.topSurface, h) { set(sp.copy(topSurface = it)) }
+        row("Support", sp.support, s.support, b.support, SpeedLine.SUPPORT, w.support, h) { set(sp.copy(support = it)) }
+        row("Atap & alas support (Support interface)", sp.supportInterface, s.supportInterface, b.supportInterface, SpeedLine.SUPPORT_INTERFACE, w.support, h) {
+            set(sp.copy(supportInterface = it))
+        }
+        row("Layer pertama (Initial layer)", sp.firstLayer, s.firstLayer, b.firstLayer, SpeedLine.FIRST_LAYER, w.firstLayer, h0, "Layer pertama lebih cepat bisa kurang menempel di plat.") {
+            set(sp.copy(firstLayer = it))
+        }
+        row("Infill layer pertama (Initial layer infill)", sp.firstLayerInfill, s.firstLayerInfill, b.firstLayerInfill, SpeedLine.FIRST_LAYER_INFILL, w.firstLayer, h0) {
+            set(sp.copy(firstLayerInfill = it))
+        }
+        row("Travel", sp.travel, s.travel, b.travel, SpeedLine.TRAVEL, 0.0, 0.0) { set(sp.copy(travel = it)) }
 
         val a = tuned.accels
         Text("Rapi di kecepatan tinggi", color = SharxGreen, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
@@ -578,6 +606,7 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
             "Profil ${base.decelPercent}% (seperti OrcaSlicer). Printer mengerem ke pojok dengan ${tuned.decelPercent}% akselerasi, " +
                 "jadi tekanan lelehan tidak anjlok mendadak. 100% = bawaan firmware K2 (pengereman paling keras, pojok bisa kurang isi).",
         ) { set(sp.copy(decelPercent = it.roundToInt())) }
+        SettingVisual(Visual.Acceleration(a.outerWall, tuned.decelPercent, "dinding luar"), "Animasi perlambatan ${tuned.decelPercent}%", height = 120.dp)
         SliderRow(
             "Sambungan isian ke dinding (Infill/Wall overlap)", tuned.infillWallOverlap.toDouble(),
             SpeedTune.OVERLAP_RANGE.first.toDouble()..SpeedTune.OVERLAP_RANGE.last.toDouble(), 5.0, "${tuned.infillWallOverlap}%",
@@ -585,35 +614,41 @@ fun SpeedSection(vm: SlicerViewModel, base: ProfileValues, tuned: ProfileValues)
                 "garis disambung di tepi dinding, jadi isian menyatu dengan dinding walau cepat. Naikkan bila masih ada celah " +
                 "antara isian dan dinding; terlalu tinggi membuat tepi permukaan atas sedikit menebal.",
         ) { set(sp.copy(infillWallOverlap = it.roundToInt())) }
+        SettingVisual(Visual.WallOverlap(tuned.infillWallOverlap), "Animasi sambungan isian ke dinding ${tuned.infillWallOverlap}%", height = 120.dp)
         SliderRow(
             "Belok pojok dinding luar (Square corner velocity)", tuned.jerks.outerWall.toDouble(),
             K2Pro.CORNER_RANGE.first.toDouble()..K2Pro.CORNER_RANGE.last.toDouble(), 1.0, "${tuned.jerks.outerWall} mm/s",
             "Profil ${base.jerks.outerWall} mm/s, bawaan firmware K2 ${K2Pro.FIRMWARE_CORNER_VELOCITY} mm/s. Kecepatan saat berbelok 90° " +
                 "di dinding luar & permukaan atas. Lebih kecil = pojok lebih tajam dan terisi.",
         ) { set(sp.copy(cornerSpeed = it.roundToInt())) }
+        SettingVisual(Visual.Jerk(tuned.jerks.outerWall, corner = true), "Animasi belok pojok ${tuned.jerks.outerWall} mm/s", height = 150.dp)
         SliderRow(
             "Akselerasi dinding luar & atas", a.outerWall.toDouble(),
             SpeedTune.OUTER_ACCEL_RANGE.first.toDouble()..SpeedTune.OUTER_ACCEL_RANGE.last.toDouble(), 500.0, "${a.outerWall} mm/s²",
             "Profil ${base.accels.outerWall} mm/s². Terpisah dari akselerasi lain: lebih rendah = dinding luar lebih presisi " +
                 "(pojok tidak bergelombang); kecepatan garis lurus tetap.",
         ) { set(sp.copy(outerAccel = it.roundToInt())) }
+        SettingVisual(Visual.Acceleration(a.outerWall, tuned.decelPercent, "dinding luar"), "Animasi akselerasi dinding luar ${a.outerWall} mm/s²", height = 120.dp)
         SliderRow(
             "Akselerasi (dinding dalam, infill, travel)", a.normal.toDouble(), SpeedTune.ACCEL_RANGE.first.toDouble()..SpeedTune.ACCEL_RANGE.last.toDouble(), 500.0,
             "${a.normal} mm/s²",
             "Profil ${base.accels.normal}. Dinding dalam ${a.innerWall} · infill ${a.sparseInfill} · travel ${a.travel} mm/s². " +
                 "Garis pendek hanya mencapai kecepatan penuh bila akselerasinya tinggi.",
         ) { set(sp.copy(accel = it.roundToInt())) }
+        SettingVisual(Visual.Acceleration(a.normal, tuned.decelPercent, "normal"), "Animasi akselerasi ${a.normal} mm/s²", height = 120.dp)
         SliderRow(
             "Akselerasi layer pertama", a.firstLayer.toDouble(), SpeedTune.FIRST_ACCEL_RANGE.first.toDouble()..SpeedTune.FIRST_ACCEL_RANGE.last.toDouble(), 100.0,
             "${a.firstLayer} mm/s²",
             "Profil ${base.accels.firstLayer} mm/s². Rendah = layer pertama lebih menempel tetapi lebih lama.",
         ) { set(sp.copy(firstLayerAccel = it.roundToInt())) }
+        SettingVisual(Visual.Acceleration(a.firstLayer, tuned.decelPercent, "layer pertama"), "Animasi akselerasi layer pertama ${a.firstLayer} mm/s²", height = 120.dp)
         SliderRow(
             "Waktu layer minimum", tuned.minLayerTime.toDouble(), SpeedTune.LAYER_TIME_RANGE.first.toDouble()..SpeedTune.LAYER_TIME_RANGE.last.toDouble(), 1.0,
             if (tuned.minLayerTime == 0) "Mati" else "${tuned.minLayerTime} s",
             "Profil ${base.minLayerTime} s. Layer kecil yang selesai lebih cepat dari ini diperlambat agar sempat dingin. " +
                 "0 = tidak pernah diperlambat; model kecil bisa meleleh atau melengkung.",
         ) { set(sp.copy(minLayerTime = it.roundToInt())) }
+        SettingVisual(Visual.LayerTime(tuned.minLayerTime, tuned.slowDownLayerTime), "Animasi waktu layer minimum ${tuned.minLayerTime} s", height = 130.dp)
     }
 }
 

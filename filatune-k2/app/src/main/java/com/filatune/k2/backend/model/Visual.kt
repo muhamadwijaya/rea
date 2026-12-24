@@ -12,9 +12,19 @@ sealed interface Visual {
     data class WallGen(val arachne: Boolean) : Visual
     data class Shells(val top: Int, val bottom: Int) : Visual
     data class Infill(val pattern: InfillPattern, val density: Int) : Visual
-    data class Speed(val mmPerSec: Int) : Visual
-    data class Acceleration(val mmPerSec2: Int) : Visual
-    data class Jerk(val mmPerSec: Int) : Visual
+    /**
+     * Kecepatan [mmPerSec] (nyata, setelah batas aliran) untuk jenis garis [line]: nozzle menyusuri garis itu
+     * secepat nilainya. [requested] = pilihan pengguna bila dipotong batas aliran; [flow] = aliran mm³/s di kecepatan itu.
+     */
+    data class Speed(val mmPerSec: Int, val line: SpeedLine = SpeedLine.GENERIC, val requested: Int? = null, val flow: Double? = null) : Visual
+    /** Akselerasi; [decelPercent] < 100 = pengereman lebih halus (accel_to_decel). [label] = jenis gerak. */
+    data class Acceleration(val mmPerSec2: Int, val decelPercent: Int = 100, val label: String? = null) : Visual
+    /** Jerk / square corner velocity; [corner] = tampilkan sebagai kecepatan belok pojok K2 (1–20 mm/s). */
+    data class Jerk(val mmPerSec: Int, val corner: Boolean = false) : Visual
+    /** Waktu layer minimum [seconds] (0 = mati) dibanding waktu dingin profil [coolSeconds] untuk bagian kecil. */
+    data class LayerTime(val seconds: Int, val coolSeconds: Int) : Visual
+    /** Ujung garis isian masuk ke dinding sejauh [percent] % lebar garis. */
+    data class WallOverlap(val percent: Int) : Visual
     data class Temperature(val target: HeatTarget, val celsius: Int) : Visual
     data class Fan(val percent: Int, val kind: FanKind) : Visual
     data class Retraction(val length: Double, val zHop: Double, val wipe: Boolean) : Visual
@@ -44,5 +54,20 @@ sealed interface Visual {
 }
 
 enum class HeatTarget { NOZZLE, BED, CHAMBER }
+
+/** Jenis garis yang digambar animasi kecepatan. */
+enum class SpeedLine(val label: String) {
+    GENERIC("garis"),
+    OUTER_WALL("dinding luar"),
+    INNER_WALL("dinding dalam"),
+    SPARSE_INFILL("infill"),
+    SOLID_INFILL("infill padat"),
+    TOP_SURFACE("permukaan atas"),
+    SUPPORT("support"),
+    SUPPORT_INTERFACE("interface support"),
+    FIRST_LAYER("layer pertama"),
+    FIRST_LAYER_INFILL("infill layer pertama"),
+    TRAVEL("travel"),
+}
 
 enum class FanKind { PART, AUX, OVERHANG, EXHAUST }

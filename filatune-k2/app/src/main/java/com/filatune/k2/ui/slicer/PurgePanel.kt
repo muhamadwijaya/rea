@@ -162,13 +162,31 @@ private fun PurgeDiagram(p: PurgeOptions, multi: Boolean, colors: List<String>?,
         drawRoundRect(Navy700, Offset(bx, pad + 16f), Size(bw, boxH), CornerRadius(6f))
         drawText(measurer, "Infill", Offset(bx, pad - 2f), TextStyle(color = TextMid, fontSize = 10.sp))
         val lines = 7
+        // Lap nozzle: sikat di bawah kotak infill, nozzle digosok dulu sebelum kembali mencetak.
+        val brushH = if (p.wipe) 16.dp.toPx() else 0f
+        val wipeEnd = if (p.wipe) 0.25f else 0f
+        if (p.wipe) {
+            val bx0 = bx + 6f
+            val bx1 = bx + bw - 6f
+            val by = pad + 16f + boxH - 7.dp.toPx()
+            drawRoundRect(Color(0xFF8A97A8), Offset(bx0, by), Size(bx1 - bx0, 5.dp.toPx()), CornerRadius(3f))
+            for (k in 0..10) {
+                val x = bx0 + (bx1 - bx0) * k / 10f
+                drawLine(Color(0xFFB8C2D0), Offset(x, by), Offset(x, by - 4.dp.toPx()), 1.dp.toPx())
+            }
+            if (t < wipeEnd) {
+                val q = (t / wipeEnd * 4f) % 2f
+                val xn = bx0 + (bx1 - bx0) * (if (q < 1f) q else 2f - q)
+                drawCircle(Amber, 3.5f.dp.toPx(), Offset(xn, by - 5.dp.toPx()))
+            }
+        }
         for (k in 0 until lines) {
             val f = (k + 1f) / lines
-            val shown = (t * 1.2f * lines - k).coerceIn(0f, 1f)
+            val shown = ((t - wipeEnd) / (1f - wipeEnd) * 1.2f * lines - k).coerceIn(0f, 1f)
             if (shown <= 0f) continue
             val mix = if (infill > 0.5f) (f * 1.6f).coerceAtMost(1f) else 1f
             val c = lerp(colA, colB, mix)
-            val y = pad + 16f + boxH * (k + 0.5f) / lines
+            val y = pad + 16f + (boxH - brushH) * (k + 0.5f) / lines
             drawLine(c, Offset(bx + 6f, y), Offset(bx + 6f + (bw - 12f) * shown, y), 3.dp.toPx(), StrokeCap.Round)
         }
         if (infill < 0.5f) drawText(measurer, "mati", Offset(bx + 6f, pad + 18f), TextStyle(color = TextLow, fontSize = 10.sp))

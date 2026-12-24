@@ -2,6 +2,7 @@ package com.filatune.k2.backend.engine
 
 import com.filatune.k2.backend.model.DataSource
 import com.filatune.k2.backend.model.FanKind
+import com.filatune.k2.backend.model.SpeedLine
 import com.filatune.k2.backend.model.FilamentCategory
 import com.filatune.k2.backend.model.HeatTarget
 import com.filatune.k2.backend.model.InfillPattern
@@ -311,7 +312,7 @@ object ProfileSheet {
                 set("Bottom shell layers", "${v.bottomLayers}", shells, "Jumlah layer padat di bawah infill (alas model).",
                     note = "≈ ${fmt(round2(v.firstLayerHeight + (v.bottomLayers - 1) * v.layerHeight))} mm")
                 set("Bottom shell thickness", mm(v.bottomShellMm), shells, "Tebal minimum alas; slicer menambah layer bila belum tercapai.")
-                keep("Top/Bottom solid infill/wall overlap", "25%", shells, "Tumpang tindih garis padat atas/bawah dengan dinding agar tidak ada celah di tepi permukaan.")
+                keep("Top/Bottom solid infill/wall overlap", "25%", Visual.WallOverlap(25), "Tumpang tindih garis padat atas/bawah dengan dinding agar tidak ada celah di tepi permukaan.")
             }
             group("Infill", note = "Parameter skin, skeleton, dan lattice hanya berlaku untuk pola Locked Zag atau Lateral Lattice.") {
                 set("Sparse infill density", "${v.infillPercent}%", infill,
@@ -335,7 +336,7 @@ object ProfileSheet {
                 set("Apply gap fill", "Top and bottom surfaces", Visual.LineWidth(w.default * 0.6, v.nozzle),
                     "Mengisi celah sempit yang tidak muat garis normal. Membatasi ke permukaan atas & bawah menghemat waktu dan mengurangi getaran.")
                 keep("Filter out tiny gaps", "0", Visual.LineWidth(w.default * 0.6, v.nozzle), "Celah lebih kecil dari ini tidak diisi.")
-                set("Infill/Wall overlap", "20%", walls, "Tumpang tindih infill dengan dinding agar infill terikat kuat ke dinding.")
+                set("Infill/Wall overlap", "${v.infillWallOverlap}%", Visual.WallOverlap(v.infillWallOverlap), "Tumpang tindih infill dengan dinding agar infill terikat kuat ke dinding.")
                 keep("Anchor solid infill by X mm", "Default", solid, "Panjang jangkar infill padat ke dinding.")
                 keep("Fill multiline", "1", Visual.LineWidth(w.sparseInfill, v.nozzle), "Setiap garis infill dicetak sebagai beberapa garis berdampingan; 1 berarti normal.")
                 val lattice = Visual.Infill(InfillPattern.CROSS_HATCH, v.infillPercent.coerceAtLeast(5))
@@ -370,24 +371,24 @@ object ProfileSheet {
 
         fun speed() = tab("Speed", note = "Kecepatan otomatis dibatasi MVS: v ≤ ${fmt(v.maxVolumetricSpeed)} ÷ (layer × lebar garis).") {
             group("Initial layer speed") {
-                set("Initial layer", "${s.firstLayer} mm/s", Visual.Speed(s.firstLayer), "Kecepatan dinding layer pertama. Lambat agar plastik menempel kuat ke plat.", limitedNote("layer pertama"))
-                set("Initial layer infill", "${s.firstLayerInfill} mm/s", Visual.Speed(s.firstLayerInfill), "Kecepatan isian padat layer pertama.", limitedNote("infill layer pertama"))
-                keep("Initial layer travel speed", "100%", Visual.Speed(s.travel), "Kecepatan travel di layer pertama, persen dari travel normal.")
+                set("Initial layer", "${s.firstLayer} mm/s", Visual.Speed(s.firstLayer, SpeedLine.FIRST_LAYER), "Kecepatan dinding layer pertama. Lambat agar plastik menempel kuat ke plat.", limitedNote("layer pertama"))
+                set("Initial layer infill", "${s.firstLayerInfill} mm/s", Visual.Speed(s.firstLayerInfill, SpeedLine.FIRST_LAYER_INFILL), "Kecepatan isian padat layer pertama.", limitedNote("infill layer pertama"))
+                keep("Initial layer travel speed", "100%", Visual.Speed(s.travel, SpeedLine.TRAVEL), "Kecepatan travel di layer pertama, persen dari travel normal.")
                 set("Number of slow layers", "${v.slowLayers}", layers, "Kecepatan dinaikkan bertahap dari kecepatan layer pertama ke kecepatan normal selama sekian layer.")
             }
             group("Other layers speed") {
-                set("Outer wall", "${s.outerWall} mm/s", Visual.Speed(s.outerWall),
+                set("Outer wall", "${s.outerWall} mm/s", Visual.Speed(s.outerWall, SpeedLine.OUTER_WALL),
                     "Dinding luar menentukan tampilan. Lebih lambat membuat permukaan lebih halus dan ringing/ghosting berkurang.",
                     limitedNote("dinding luar").ifEmpty { "Turunkan bila masih terlihat ghosting" })
-                set("Inner wall", "${s.innerWall} mm/s", Visual.Speed(s.innerWall), "Dinding dalam tidak terlihat sehingga boleh lebih cepat dari dinding luar.", limitedNote("dinding dalam"))
+                set("Inner wall", "${s.innerWall} mm/s", Visual.Speed(s.innerWall, SpeedLine.INNER_WALL), "Dinding dalam tidak terlihat sehingga boleh lebih cepat dari dinding luar.", limitedNote("dinding dalam"))
                 keep("Small perimeters", "50%", Visual.Speed(s.outerWall / 2), "Dinding pada lingkaran atau fitur kecil diperlambat (persen dari dinding luar) agar sempat dingin dan rapi.")
                 keep("Small perimeters threshold", "6.5 mm", Visual.Speed(s.outerWall / 2), "Fitur dengan radius lebih kecil dari ini dianggap kecil.")
-                set("Sparse infill", "${s.sparseInfill} mm/s", Visual.Speed(s.sparseInfill), "Infill tidak terlihat; kecepatannya dibatasi MVS agar plastik tetap meleleh sempurna.", limitedNote("infill"))
-                set("Internal solid infill", "${s.solidInfill} mm/s", Visual.Speed(s.solidInfill), "Kecepatan isian padat di dalam model.", limitedNote("infill padat"))
-                set("Top surface", "${s.topSurface} mm/s", Visual.Speed(s.topSurface), "Permukaan atas terlihat; lebih lambat memberi garis yang rata dan rapat.", limitedNote("permukaan atas"))
+                set("Sparse infill", "${s.sparseInfill} mm/s", Visual.Speed(s.sparseInfill, SpeedLine.SPARSE_INFILL), "Infill tidak terlihat; kecepatannya dibatasi MVS agar plastik tetap meleleh sempurna.", limitedNote("infill"))
+                set("Internal solid infill", "${s.solidInfill} mm/s", Visual.Speed(s.solidInfill, SpeedLine.SOLID_INFILL), "Kecepatan isian padat di dalam model.", limitedNote("infill padat"))
+                set("Top surface", "${s.topSurface} mm/s", Visual.Speed(s.topSurface, SpeedLine.TOP_SURFACE), "Permukaan atas terlihat; lebih lambat memberi garis yang rata dan rapat.", limitedNote("permukaan atas"))
                 set("Gap infill", "${s.gapFill} mm/s", Visual.Speed(s.gapFill), "Kecepatan mengisi celah sempit di antara dinding.")
-                set("Support", "${s.support} mm/s", Visual.Speed(s.support), "Kecepatan mencetak badan support. Support tidak perlu rapi sehingga boleh lebih cepat dari dinding.", limitedNote("support"))
-                set("Support interface", "${s.supportInterface} mm/s", Visual.Speed(s.supportInterface), "Lapisan antarmuka yang menyentuh model dicetak lebih lambat agar permukaan bawah model rapi.")
+                set("Support", "${s.support} mm/s", Visual.Speed(s.support, SpeedLine.SUPPORT), "Kecepatan mencetak badan support. Support tidak perlu rapi sehingga boleh lebih cepat dari dinding.", limitedNote("support"))
+                set("Support interface", "${s.supportInterface} mm/s", Visual.Speed(s.supportInterface, SpeedLine.SUPPORT_INTERFACE), "Lapisan antarmuka yang menyentuh model dicetak lebih lambat agar permukaan bawah model rapi.")
             }
             group("Overhang speed") {
                 val o = v.overhangSpeeds
@@ -405,22 +406,22 @@ object ProfileSheet {
                 keep("Smooth coefficient", "Default", Visual.Speed(s.outerWall), "Seberapa kuat penghalusan perubahan kecepatan.")
             }
             group("Travel speed") {
-                set("Travel", "${s.travel} mm/s", Visual.Travel(avoidWalls = true), "Kecepatan bergerak tanpa mencetak. Lebih cepat mempersingkat waktu dan mengurangi stringing.")
+                set("Travel", "${s.travel} mm/s", Visual.Speed(s.travel, SpeedLine.TRAVEL), "Kecepatan bergerak tanpa mencetak. Lebih cepat mempersingkat waktu dan mengurangi stringing.")
             }
             group("Acceleration") {
                 set("Normal printing", "${a.normal} mm/s²", Visual.Acceleration(a.normal),
                     "Akselerasi bawaan untuk gerakan yang tidak diatur khusus. Akselerasi tinggi mempersingkat waktu tetapi menambah getaran (ringing).")
-                set("Outer wall", "${a.outerWall} mm/s²", Visual.Acceleration(a.outerWall), "Akselerasi rendah di dinding luar mengurangi ringing/ghosting di permukaan.")
-                set("Inner wall", "${a.innerWall} mm/s²", Visual.Acceleration(a.innerWall), "Akselerasi dinding dalam. Tidak terlihat dari luar sehingga boleh lebih tinggi dari dinding luar.")
+                set("Outer wall", "${a.outerWall} mm/s²", Visual.Acceleration(a.outerWall, label = "dinding luar"), "Akselerasi rendah di dinding luar mengurangi ringing/ghosting di permukaan.")
+                set("Inner wall", "${a.innerWall} mm/s²", Visual.Acceleration(a.innerWall, label = "dinding dalam"), "Akselerasi dinding dalam. Tidak terlihat dari luar sehingga boleh lebih tinggi dari dinding luar.")
                 keep("Bridge", "50%", Visual.Acceleration(a.outerWall / 2), "Akselerasi jembatan, persen dari akselerasi dinding luar.")
-                set("Sparse infill", "${a.sparseInfill} mm/s²", Visual.Acceleration(a.sparseInfill), "Infill tidak terlihat sehingga boleh memakai akselerasi tinggi.")
+                set("Sparse infill", "${a.sparseInfill} mm/s²", Visual.Acceleration(a.sparseInfill, label = "infill"), "Infill tidak terlihat sehingga boleh memakai akselerasi tinggi.")
                 keep("Internal solid infill", "100%", Visual.Acceleration(a.normal), "Akselerasi infill padat, persen dari akselerasi normal.")
-                set("Initial layer", "${a.firstLayer} mm/s²", Visual.Acceleration(a.firstLayer), "Akselerasi rendah di layer pertama agar garis tidak tertarik lepas dari plat.")
-                set("Top surface", "${a.topSurface} mm/s²", Visual.Acceleration(a.topSurface), "Akselerasi permukaan atas; rendah agar garis atas rata.")
-                set("Travel", "${a.travel} mm/s²", Visual.Acceleration(a.travel), "Akselerasi travel; tinggi agar perpindahan singkat dan plastik tidak sempat menetes.")
+                set("Initial layer", "${a.firstLayer} mm/s²", Visual.Acceleration(a.firstLayer, label = "layer pertama"), "Akselerasi rendah di layer pertama agar garis tidak tertarik lepas dari plat.")
+                set("Top surface", "${a.topSurface} mm/s²", Visual.Acceleration(a.topSurface, label = "permukaan atas"), "Akselerasi permukaan atas; rendah agar garis atas rata.")
+                set("Travel", "${a.travel} mm/s²", Visual.Acceleration(a.travel, label = "travel"), "Akselerasi travel; tinggi agar perpindahan singkat dan plastik tidak sempat menetes.")
                 set("Initial layer travel", "${a.firstLayerTravel} mm/s²", Visual.Acceleration(a.firstLayerTravel), "Akselerasi travel di layer pertama, lebih rendah agar garis yang baru menempel tidak terganggu.")
-                keep("Enable accel_to_decel", "On", Visual.Acceleration(a.normal), "Membatasi perlambatan Klipper sebagai persentase akselerasi sehingga gerakan zig-zag pendek lebih halus.")
-                keep("accel_to_decel", "50%", Visual.Acceleration(a.normal), "Persentase akselerasi yang dipakai untuk perlambatan.")
+                keep("Enable accel_to_decel", "On", Visual.Acceleration(a.normal, v.decelPercent), "Membatasi perlambatan Klipper sebagai persentase akselerasi sehingga gerakan zig-zag pendek lebih halus.")
+                set("accel_to_decel", "${v.decelPercent}%", Visual.Acceleration(a.normal, v.decelPercent), "Persentase akselerasi yang dipakai untuk perlambatan.")
                 keep("Travel short distance acceleration", "Default", Visual.Acceleration(a.travel / 2), "Akselerasi untuk travel jarak pendek.")
                 keep("Travel short distance threshold", "Default", Visual.Acceleration(a.travel / 2), "Batas jarak yang dianggap travel pendek.")
             }
@@ -677,7 +678,7 @@ object ProfileSheet {
                     "Kipas naik ke kecepatan maksimum bila waktu layer lebih singkat dari waktu ini (layer kecil butuh pendinginan lebih).",
                     origin = from(v.fanMax == base.fanMax))
                 set("Keep fan always on", onOff(v.keepFanAlwaysOn), Visual.Fan(v.fanMin, part), "Kipas tidak pernah dimatikan setelah layer awal (minimal di kecepatan minimum).")
-                set("Slow printing down for better layer cooling", "On", Visual.Speed(10),
+                set("Slow printing down for better layer cooling", "On", Visual.LayerTime(v.minLayerTime, v.slowDownLayerTime),
                     "Bila satu layer selesai lebih cepat dari ${v.slowDownLayerTime} s, printer diperlambat agar layer sempat dingin sebelum layer berikutnya.", origin = src)
                 keep("Min print speed", "10 mm/s", Visual.Speed(10), "Kecepatan terendah saat printer diperlambat untuk pendinginan.")
                 keep("Don't slow down outer walls", "Off", Visual.Speed(s.outerWall), "Dinding luar tidak ikut diperlambat agar teksturnya tetap seragam.")

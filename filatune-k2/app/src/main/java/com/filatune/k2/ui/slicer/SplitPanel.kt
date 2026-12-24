@@ -331,6 +331,61 @@ private fun SplitOptionsEditor(o: SplitOptions, onChange: (SplitOptions) -> Unit
         onChange(o.copy(shell = it))
     }
     Text("Warna yang dilukis di permukaan dibuat setebal ini agar bagiannya cukup kuat untuk dicetak dan dilem.", color = TextLow, fontSize = 11.sp)
+    SurfaceDiagram(o.smooth, o.shell)
+}
+
+/**
+ * Penampang permukaan bagian warna: lengkung halus (Haluskan permukaan) atau anak tangga per layer, dan lapisan warna
+ * setebal "Tebal bagian warna" di atas bagian dasar. Cahaya menyapu permukaan agar beda halus/bergerigi terlihat.
+ */
+@Composable
+private fun SurfaceDiagram(smooth: Boolean, shell: Double) {
+    val phase = com.filatune.k2.ui.components.loopPhase(0f, 1f, 3600, "split-surface")
+    val desc = "Animasi permukaan ${if (smooth) "halus" else "bertingkat per layer"}, tebal bagian warna ${mm(shell, 1)} mm"
+    Canvas(
+        Modifier.fillMaxWidth().height(110.dp).padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0B1424))
+            .semantics { contentDescription = desc },
+    ) {
+        val t = phase.value
+        val d = density
+        val pad = 10 * d
+        val w = size.width - 2 * pad
+        val base = size.height - pad
+        val scale = (size.height - 2 * pad) / 14f
+        fun surf(x: Float): Float = base - scale * (3f + 6f * kotlin.math.sin((x / w) * kotlin.math.PI.toFloat()))
+        val step = 0.2f * scale * 3f
+        fun shape(x: Float): Float = if (smooth) surf(x) else kotlin.math.floor((surf(x) - base) / step) * step + base
+        val shellPx = shell.toFloat() * scale
+        val lower = Color(0xFF5B8DEF)
+        val upper = Color(0xFFE0A33A)
+        val n = 120
+        val body = androidx.compose.ui.graphics.Path()
+        val skin = androidx.compose.ui.graphics.Path()
+        body.moveTo(pad, base)
+        for (i in 0..n) {
+            val x = w * i / n
+            body.lineTo(pad + x, shape(x))
+        }
+        body.lineTo(pad + w, base); body.close()
+        for (i in 0..n) {
+            val x = w * i / n
+            val y = shape(x) - shellPx
+            if (i == 0) skin.moveTo(pad + x, y) else skin.lineTo(pad + x, y)
+        }
+        for (i in n downTo 0) {
+            val x = w * i / n
+            skin.lineTo(pad + x, shape(x))
+        }
+        skin.close()
+        drawPath(body, lower.copy(alpha = 0.55f))
+        drawPath(skin, upper)
+        // Cahaya menyapu: tepi bergerigi memantulkan kilau putus-putus, tepi halus kilaunya menerus.
+        val sx = pad + w * t
+        val y = shape(sx - pad) - shellPx
+        drawCircle(Color.White.copy(alpha = 0.8f), 3.5f * d, Offset(sx, y))
+        drawLine(Color.White.copy(alpha = 0.25f), Offset(sx, pad), Offset(sx, y), 1f * d)
+        drawLine(Color.White.copy(alpha = 0.7f), Offset(pad + 4 * d, base - 3 * scale), Offset(pad + 4 * d, base - 3 * scale - shellPx), 2f * d)
+    }
 }
 
 /** Penampang pasak di lubang: diameter, panjang, celah, dan chamfer ujung berubah mengikuti slider. */

@@ -514,8 +514,15 @@ class ScreenTourTest {
         shot("25b-slicer-kecepatan")
         scrollTo("Infill (Sparse infill)")
         shot("25c-slicer-kecepatan-baris")
+        // Tiap baris kecepatan punya animasi jenis garisnya sendiri (nilai nyata setelah batas aliran).
+        for (line in com.filatune.k2.backend.model.SpeedLine.entries.filter { it != com.filatune.k2.backend.model.SpeedLine.GENERIC }) {
+            rule.onNodeWithTag("speed-anim-${line.name.lowercase()}", useUnmergedTree = true).assertExists()
+        }
+        rule.onNodeWithContentDescription("Animasi kecepatan infill 600 mm/s", substring = true).assertDoesNotExist()
         scrollTo("Belok pojok dinding luar (Square corner velocity)")
         shot("25d-slicer-kecepatan-pojok")
+        scrollTo("Waktu layer minimum")
+        shot("25e-slicer-kecepatan-animasi")
         rule.runOnUiThread { tvm.tune = tvm.tune.copy(speed = com.filatune.k2.backend.slicer.SpeedTune()) }
         rule.waitForIdle()
 

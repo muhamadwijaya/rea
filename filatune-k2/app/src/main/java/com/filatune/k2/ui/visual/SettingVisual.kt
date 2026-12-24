@@ -9,7 +9,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.State
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -46,6 +52,7 @@ import com.filatune.k2.backend.model.HeatTarget
 import com.filatune.k2.backend.model.InfillPattern
 import com.filatune.k2.backend.model.K2Pro
 import com.filatune.k2.backend.model.SeamMode
+import com.filatune.k2.backend.model.SpeedLine
 import com.filatune.k2.backend.model.Visual
 import com.filatune.k2.backend.model.WallOrder
 import com.filatune.k2.ui.theme.Amber
@@ -59,6 +66,7 @@ import com.filatune.k2.ui.theme.Mint
 import com.filatune.k2.ui.theme.TextHigh
 import com.filatune.k2.ui.theme.TextLow
 import com.filatune.k2.ui.theme.TextMid
+import com.filatune.k2.ui.theme.Violet
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,7 +94,9 @@ private const val START = 0.42f
 /** Ilustrasi animasi untuk satu pengaturan; nilai pengaturan ikut tergambar. */
 @Composable
 fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modifier, height: Dp = 170.dp) {
-    val raw by loopPhase(START, START + 1f, PERIOD_MS, label = "visual")
+    // Animasi hanya berjalan saat terlihat di layar: daftar parameter panjang tetap ringan walau tiap baris punya animasi.
+    var onScreen by remember { mutableStateOf(true) }
+    val phase: State<Float> = if (onScreen) loopPhase(START, START + 1f, PERIOD_MS, label = "visual") else remember { mutableFloatStateOf(START) }
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val painter = remember(measurer) { VisualPainter(measurer) }
     if (visual is Visual.Infill && PatternSamples.morphs(visual.pattern)) {
@@ -99,8 +109,10 @@ fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modi
             .height(height)
             .clip(RoundedCornerShape(12.dp))
             .background(Navy950)
+            .onGloballyPositioned { c -> onScreen = c.boundsInWindow().let { it.width > 0f && it.height > 0f } }
             .semantics { contentDescription = description },
     ) {
+        val raw = phase.value
         val t = raw - floor(raw)
         with(painter) { draw(visual, t) }
     }
@@ -109,6 +121,7 @@ fun SettingVisual(visual: Visual, description: String, modifier: Modifier = Modi
 private val Brass = Color(0xFFD6A84E)
 private val Metal = Color(0xFF8A97A8)
 private val BedColor = Color(0xFF3B4A5E)
+private val SupportGray = Color(0xFFB8C2D0)
 
 private enum class Align { Start, Center, End }
 
@@ -125,9 +138,11 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         is Visual.WallGen -> wallGen(t, v)
         is Visual.Shells -> shells(t, v)
         is Visual.Infill -> infill(t, v.pattern, v.density)
-        is Visual.Speed -> speed(t, v.mmPerSec)
-        is Visual.Acceleration -> acceleration(t, v.mmPerSec2)
-        is Visual.Jerk -> jerk(t, v.mmPerSec)
+        is Visual.Speed -> if (v.line == SpeedLine.GENERIC) speed(t, v.mmPerSec) else speedLine(t, v)
+        is Visual.Acceleration -> acceleration(t, v)
+        is Visual.Jerk -> jerk(t, v.mmPerSec, v.corner)
+        is Visual.LayerTime -> layerTime(t, v)
+        is Visual.WallOverlap -> wallOverlap(t, v.percent)
         is Visual.Temperature -> temperature(t, v)
         is Visual.Fan -> fan(t, v)
         is Visual.Retraction -> retraction(t, v)
@@ -680,15 +695,20 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         text("maks K2 Pro", g.x, g.y + 28 * d, TextLow, 10.sp, Align.Center)
     }
 
-    private fun DrawScope.acceleration(t: Float, mmPerSec2: Int) {
+    private fun DrawScope.acceleration(t: Float, v: Visual.Acceleration) {
         val d = density
+        val mmPerSec2 = v.mmPerSec2
         val a = max(100, mmPerSec2).toDouble()
+        val decel = v.decelPercent.coerceIn(10, 100)
+        val ad = a * decel / 100.0
         val length = 100.0
         var vt = 300.0
         var ramp = vt * vt / (2 * a)
-        if (2 * ramp > length) {
-            vt = sqrt(a * length)
-            ramp = length / 2
+        var rampDown = vt * vt / (2 * ad)
+        if (ramp + rampDown > length) {
+            vt = sqrt(2 * length * a * ad / (a + ad))
+            ramp = vt * vt / (2 * a)
+            rampDown = vt * vt / (2 * ad)
         }
         val gl = pad + 6 * d
         val gr = size.width - pad
@@ -697,23 +717,28 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         fun gx(sv: Double) = (gl + sv / length * (gr - gl)).toFloat()
         fun gy(v: Double) = (gb - v / 300.0 * (gb - gt)).toFloat()
         val curve = Path().apply {
-            moveTo(gx(0.0), gy(0.0)); lineTo(gx(ramp), gy(vt)); lineTo(gx(length - ramp), gy(vt)); lineTo(gx(length), gy(0.0))
+            moveTo(gx(0.0), gy(0.0)); lineTo(gx(ramp), gy(vt)); lineTo(gx(length - rampDown), gy(vt)); lineTo(gx(length), gy(0.0))
         }
         val fill = Path().apply { addPath(curve); close() }
         drawPath(fill, Cyan.copy(alpha = 0.14f))
         drawPath(curve, Cyan, style = Stroke(2.5f * d, join = StrokeJoin.Round))
         drawLine(Navy600, Offset(gl, gb), Offset(gr, gb), 1.5f * d)
         val tAcc = vt / a
-        val tCruise = (length - 2 * ramp) / vt
-        val total = 2 * tAcc + tCruise
+        val tDec = vt / ad
+        val tCruise = (length - ramp - rampDown) / vt
+        val total = tAcc + tCruise + tDec
         val tau = t * total
         val (sPos, vel) = when {
             tau < tAcc -> 0.5 * a * tau * tau to a * tau
             tau < tAcc + tCruise -> ramp + vt * (tau - tAcc) to vt
             else -> {
-                val t2 = tau - tAcc - tCruise
-                length - ramp + vt * t2 - 0.5 * a * t2 * t2 to vt - a * t2
+                val t2 = (tau - tAcc - tCruise).coerceAtMost(tDec)
+                length - rampDown + vt * t2 - 0.5 * ad * t2 * t2 to (vt - ad * t2).coerceAtLeast(0.0)
             }
+        }
+        if (decel < 100) {
+            // Bagian rem (lebih landai) ditandai: tekanan lelehan turun pelan sehingga pojok tetap terisi.
+            drawLine(Amber, Offset(gx(length - rampDown), gy(vt)), Offset(gx(length), gy(0.0)), 3 * d, StrokeCap.Round)
         }
         drawCircle(Amber, 5 * d, Offset(gx(sPos), gy(vel)))
         val trackY = pad + 36 * d
@@ -721,10 +746,14 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         nozzle(Offset(gx(sPos), trackY), 0.55f)
         text("$mmPerSec2 mm/s²", gl, pad - 2 * d, Cyan, 15.sp, bold = true)
         text("kecepatan ${vel.roundToInt()} mm/s", gr, pad, TextMid, 11.sp, Align.End)
-        text("${fmt((ramp * 10).roundToInt() / 10.0)} mm untuk mencapai ${vt.roundToInt()} mm/s", gl, gb + 2 * d, TextLow, 10.sp)
+        val who = v.label?.let { "$it: " } ?: ""
+        val reach = "${fmt((ramp * 10).roundToInt() / 10.0)} mm"
+        val line = if (decel < 100) "$who$reach naik ke ${vt.roundToInt()} mm/s · rem $decel%: ${fmt((rampDown * 10).roundToInt() / 10.0)} mm"
+        else "$who$reach untuk mencapai ${vt.roundToInt()} mm/s"
+        text(line, gl, gb + 2 * d, if (decel < 100) Amber else TextLow, 10.sp)
     }
 
-    private fun DrawScope.jerk(t: Float, mmPerSec: Int) {
+    private fun DrawScope.jerk(t: Float, mmPerSec: Int, corner: Boolean = false) {
         val d = density
         val x0 = pad + 10 * d
         val yb = size.height - pad - 16 * d
@@ -732,7 +761,7 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val yt = pad + 14 * d
         val path = Path().apply { moveTo(x0, yb); lineTo(xc, yb); lineTo(xc, yt) }
         drawPath(path, Navy700, style = Stroke(6 * d, join = StrokeJoin.Round))
-        val vmax = 200f
+        val vmax = if (corner) 60f else 200f
         val k = (mmPerSec / vmax).coerceIn(0.02f, 1f)
         val l1 = xc - x0
         val l2 = yb - yt
@@ -757,13 +786,245 @@ internal class VisualPainter(private val tm: TextMeasurer) {
         val vf = if (first) 1 - (1 - k) * t * 2 else k + (1 - k) * (t * 2 - 1)
         val bx = size.width * 0.58f
         val bw = size.width - pad - bx
-        text("Jerk $mmPerSec mm/s", bx, pad, Cyan, 15.sp, bold = true)
-        text("kecepatan di sudut", bx, pad + 20 * d, TextMid, 10.sp)
+        text(if (corner) "Belok $mmPerSec mm/s" else "Jerk $mmPerSec mm/s", bx, pad, Cyan, 15.sp, bold = true)
+        text(if (corner) "pojok 90° dinding luar" else "kecepatan di sudut", bx, pad + 20 * d, TextMid, 10.sp)
         text("Kecepatan saat ini", bx, size.height * 0.5f, TextLow, 10.sp)
         drawRoundRect(Navy700, Offset(bx, size.height * 0.5f + 16 * d), Size(bw, 10 * d), CornerRadius(5 * d))
         drawRoundRect(Amber, Offset(bx, size.height * 0.5f + 16 * d), Size(bw * vf, 10 * d), CornerRadius(5 * d))
         text("${(vf * vmax).roundToInt()} mm/s", bx, size.height * 0.5f + 30 * d, TextHigh, 11.sp)
         text("gelombang = ringing", bx, size.height - pad - 14 * d, TextLow, 10.sp)
+    }
+
+    // ---------- Kecepatan per jenis garis ----------
+
+    private val scenes = HashMap<SpeedLine, Pair<List<List<Offset>>, List<List<Offset>>>>()
+
+    private fun square(i: Float) = listOf(Offset(i, i), Offset(1 - i, i), Offset(1 - i, 1 - i), Offset(i, 1 - i), Offset(i, i))
+
+    /** Zig-zag [n] garis: horizontal (x0..x1, baris y0..y1) atau vertikal bila [vertical]. */
+    private fun zig(x0: Float, x1: Float, y0: Float, y1: Float, n: Int, vertical: Boolean = false): List<Offset> {
+        val out = ArrayList<Offset>(2 * n)
+        for (k in 0 until n) {
+            val c = y0 + (y1 - y0) * k / (n - 1).coerceAtLeast(1)
+            val (a, b) = if (k % 2 == 0) x0 to x1 else x1 to x0
+            if (vertical) {
+                out += Offset(c, a); out += Offset(c, b)
+            } else {
+                out += Offset(a, c); out += Offset(b, c)
+            }
+        }
+        return out
+    }
+
+    /** (latar, lintasan) dalam kotak satuan untuk tiap jenis garis, tampak atas. */
+    private fun scene(line: SpeedLine): Pair<List<List<Offset>>, List<List<Offset>>> {
+        val walls = listOf(square(0.06f), square(0.16f))
+        return when (line) {
+            SpeedLine.OUTER_WALL -> listOf(square(0.16f), square(0.26f)) to listOf(square(0.06f))
+            SpeedLine.INNER_WALL -> listOf(square(0.06f), square(0.26f)) to listOf(square(0.16f))
+            SpeedLine.SPARSE_INFILL -> walls to listOf(zig(0.24f, 0.76f, 0.26f, 0.74f, 5), zig(0.24f, 0.76f, 0.26f, 0.74f, 5, vertical = true))
+            SpeedLine.SOLID_INFILL, SpeedLine.TOP_SURFACE -> walls to listOf(zig(0.23f, 0.77f, 0.25f, 0.75f, 10))
+            SpeedLine.SUPPORT -> listOf(square(0.06f)) to listOf(zig(0.1f, 0.9f, 0.14f, 0.86f, 6, vertical = true))
+            SpeedLine.SUPPORT_INTERFACE -> listOf(zig(0.1f, 0.9f, 0.14f, 0.86f, 6, vertical = true)) to listOf(zig(0.1f, 0.9f, 0.12f, 0.88f, 13))
+            SpeedLine.FIRST_LAYER -> emptyList<List<Offset>>() to walls
+            SpeedLine.FIRST_LAYER_INFILL -> walls to listOf(zig(0.24f, 0.76f, 0.26f, 0.74f, 8))
+            SpeedLine.TRAVEL -> emptyList<List<Offset>>() to listOf(
+                listOf(Offset(0.2f, 0.78f), Offset(0.8f, 0.22f), Offset(0.8f, 0.78f), Offset(0.2f, 0.22f), Offset(0.2f, 0.78f)),
+            )
+            SpeedLine.GENERIC -> emptyList<List<Offset>>() to listOf(listOf(Offset(0.1f, 0.5f), Offset(0.9f, 0.5f)))
+        }
+    }
+
+    /**
+     * Kecepatan satu jenis garis: kiri, nozzle menyusuri garis itu (tampak atas) secepat nilainya, jadi nilai yang
+     * lebih tinggi langsung terlihat lebih cepat; kanan, nilai, batang terhadap batas K2, dan aliran mm³/s.
+     */
+    private fun DrawScope.speedLine(t: Float, v: Visual.Speed) {
+        val d = density
+        val line = v.line
+        val (back, path) = scenes.getOrPut(line) { scene(line) }
+        val s = min(size.height - 2 * pad, size.width * 0.4f)
+        val left = pad
+        val top = (size.height - s) / 2
+        val first = line == SpeedLine.FIRST_LAYER || line == SpeedLine.FIRST_LAYER_INFILL
+        drawRoundRect(if (first) BedColor else Navy800, Offset(left, top), Size(s, s), CornerRadius(8 * d))
+        val map: (Offset) -> Offset = { o -> Offset(left + o.x * s, top + o.y * s) }
+        val lw = s * if (first) 0.055f else 0.04f
+        val color = when (line) {
+            SpeedLine.OUTER_WALL, SpeedLine.INNER_WALL, SpeedLine.FIRST_LAYER -> Cyan
+            SpeedLine.SPARSE_INFILL, SpeedLine.SOLID_INFILL, SpeedLine.FIRST_LAYER_INFILL -> Violet
+            SpeedLine.TOP_SURFACE -> Amber
+            SpeedLine.SUPPORT, SpeedLine.SUPPORT_INTERFACE -> SupportGray
+            SpeedLine.TRAVEL, SpeedLine.GENERIC -> TextMid
+        }
+        val backColor = if (line == SpeedLine.SUPPORT_INTERFACE) SupportGray.copy(alpha = 0.35f) else Cyan.copy(alpha = 0.3f)
+        polylines(back, map, backColor, lw)
+        // Panjang lintasan yang ditempuh dalam satu putaran animasi sebanding dengan mm/s (600 mm/s ≈ 16 sisi kotak).
+        val unit = path.sumOf { l -> (1 until l.size).sumOf { (l[it] - l[it - 1]).getDistance().toDouble() } }.toFloat()
+        val laps = max(0.3f, v.mmPerSec / K2Pro.MAX_SPEED.toFloat() * 16f / unit)
+        val f = (t * laps) % 1f
+        val head = if (line == SpeedLine.TRAVEL) {
+            for (c in listOf(Offset(0.2f, 0.22f), Offset(0.8f, 0.22f), Offset(0.8f, 0.78f), Offset(0.2f, 0.78f))) {
+                val o = map(c - Offset(0.1f, 0.1f))
+                drawRoundRect(Cyan.copy(alpha = 0.55f), o, Size(0.2f * s, 0.2f * s), CornerRadius(3 * d))
+            }
+            val dash = PathEffect.dashPathEffect(floatArrayOf(5 * d, 4 * d))
+            val ghost = Path().apply { path[0].forEachIndexed { i, o -> val p = map(o); if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+            drawPath(ghost, TextLow, style = Stroke(1.5f * d, pathEffect = dash))
+            tracedPolylines(path, map, f, Color.Transparent, 1f)
+        } else {
+            polylines(path, map, color.copy(alpha = 0.18f), lw)
+            tracedPolylines(path, map, f, color, lw)
+        }
+        head?.let {
+            drawCircle(Amber, max(3.5f * d, lw * 0.9f), it)
+            drawCircle(Navy950, max(1.2f * d, lw * 0.3f), it)
+        }
+        // --- kanan: nilai
+        val x = left + s + 14 * d
+        val x1 = size.width - pad
+        val frac = (v.mmPerSec / K2Pro.MAX_SPEED.toFloat()).coerceIn(0f, 1f)
+        val tone = when {
+            frac > 0.66f -> Coral
+            frac > 0.33f -> Amber
+            else -> Mint
+        }
+        text(line.label.replaceFirstChar { it.uppercase() }, x, pad - 2 * d, TextMid, 11.sp)
+        text("${v.mmPerSec} mm/s", x, pad + 13 * d, tone, 17.sp, bold = true)
+        val by = pad + 40 * d
+        drawRoundRect(Navy700, Offset(x, by), Size(x1 - x, 8 * d), CornerRadius(4 * d))
+        drawRoundRect(tone, Offset(x, by), Size((x1 - x) * frac, 8 * d), CornerRadius(4 * d))
+        text("maks ${K2Pro.MAX_SPEED}", x1, by + 10 * d, TextLow, 9.sp, Align.End)
+        var y = by + 12 * d
+        if (line == SpeedLine.TRAVEL) {
+            text("tanpa ekstrusi: makin cepat, makin sedikit netes", x, y, TextLow, 10.sp)
+        } else {
+            v.requested?.takeIf { it > v.mmPerSec }?.let {
+                text("pilihan $it → nyata ${v.mmPerSec} (batas aliran)", x, y, Coral, 10.sp)
+                y += 14 * d
+            }
+            v.flow?.let { text("aliran ${fmt((it * 10).roundToInt() / 10.0)} mm³/s", x, y, TextLow, 10.sp) }
+        }
+    }
+
+    // ---------- Waktu layer minimum ----------
+
+    /**
+     * Bagian kecil (mis. huruf) dicetak berlapis: bila layer selesai sebelum sempat dingin, layer di bawahnya masih panas
+     * (merah) dan melebar. Waktu layer minimum memperlambat layer itu sehingga sempat dingin (biru).
+     */
+    private fun DrawScope.layerTime(t: Float, v: Visual.LayerTime) {
+        val d = density
+        val natural = 3f
+        val layerSec = if (v.seconds > 0) max(natural, v.seconds.toFloat()) else natural
+        val cool = max(1, v.coolSeconds).toFloat()
+        val hot = (1f - layerSec / cool).coerceIn(0f, 1f)
+        val bedY = size.height - pad - 6 * d
+        val x0 = pad + 14 * d
+        val tw = size.width * 0.22f
+        bed(bedY, pad, x0 + tw + 34 * d)
+        val n = 7
+        val lh = (bedY - pad - 34 * d) / (n + 1)
+        for (i in 0 until n) {
+            var heat = hot
+            repeat(n - 1 - i) { heat *= hot }
+            val bulge = heat * 5 * d
+            val y = bedY - (i + 1) * lh
+            val wob = sin(i * 1.7f + t * 6.283f) * heat * 2.5f * d
+            drawRoundRect(lerp(Cyan, Coral, heat), Offset(x0 - bulge + wob, y + 0.5f * d), Size(tw + 2 * bulge, lh - 1f * d), CornerRadius(lh / 2))
+        }
+        val sweeps = (8f / layerSec).roundToInt().coerceIn(1, 3)
+        val phase = t * sweeps
+        val p = phase % 1f
+        val forward = phase.toInt() % 2 == 0
+        val yTop = bedY - (n + 1) * lh
+        val xs = if (forward) x0 + tw * p else x0 + tw * (1 - p)
+        val bead = lerp(Amber, Coral, hot)
+        drawLine(bead, Offset(if (forward) x0 else x0 + tw, yTop + lh / 2), Offset(xs, yTop + lh / 2), lh - 1f * d, StrokeCap.Round)
+        nozzle(Offset(xs, yTop), 0.7f)
+        // Aliran udara kipas ke arah model.
+        repeat(3) { k ->
+            val q = (t * 2f + k / 3f) % 1f
+            val ax = x0 + tw + 30 * d - q * 22 * d
+            val ay = yTop + lh * (1.5f + k)
+            drawLine(Cyan.copy(alpha = 0.5f * (1 - q)), Offset(ax, ay), Offset(ax + 8 * d, ay), 1.5f * d, StrokeCap.Round)
+        }
+        val x = x0 + tw + 44 * d
+        text("Waktu layer minimum", x, pad - 2 * d, TextMid, 10.sp)
+        text(if (v.seconds == 0) "Mati" else "${v.seconds} s", x, pad + 11 * d, Cyan, 16.sp, bold = true)
+        text("layer kecil ±${natural.roundToInt()} s → dicetak ${fmt((layerSec * 10).roundToInt() / 10.0)} s", x, pad + 35 * d, TextHigh, 10.sp)
+        text("perlu ±${cool.roundToInt()} s agar dingin", x, pad + 49 * d, TextLow, 10.sp)
+        val bx1 = size.width - pad
+        val by = pad + 66 * d
+        drawRoundRect(Navy700, Offset(x, by), Size(bx1 - x, 8 * d), CornerRadius(4 * d))
+        drawRoundRect(lerp(Cyan, Coral, hot), Offset(x, by), Size((bx1 - x) * max(0.06f, hot), 8 * d), CornerRadius(4 * d))
+        if (hot > 0.35f) {
+            text("masih panas: meleleh, tepi tidak rapi", x, by + 12 * d, Coral, 10.sp)
+        } else {
+            text("sempat dingin: tepi tajam & rapi", x, by + 12 * d, Mint, 10.sp)
+        }
+    }
+
+    // ---------- Sambungan isian ke dinding ----------
+
+    /** Tampak atas diperbesar: garis isian zig-zag yang ujungnya masuk ke dinding dalam sejauh [percent] % lebar garis. */
+    private fun DrawScope.wallOverlap(t: Float, percent: Int) {
+        val d = density
+        val w = size.width * 0.56f
+        val bw = min((size.height - 2 * pad) / 6.4f, 16 * d)
+        val outerX = pad + bw / 2
+        val innerX = outerX + bw * 0.92f
+        val edge = innerX + bw / 2
+        val end = edge - percent / 100f * bw
+        val top = pad + bw * 0.5f
+        val rows = 5
+        val pts = ArrayList<Offset>()
+        for (k in 0 until rows) {
+            val y = top + k * bw * 1.05f
+            if (k % 2 == 0) {
+                pts += Offset(w, y); pts += Offset(end, y)
+            } else {
+                pts += Offset(end, y); pts += Offset(w, y)
+            }
+        }
+        val yb = top + (rows - 1) * bw * 1.05f
+        clipRect(pad, pad, w, size.height - pad) {
+            // Dua dinding (luar redup, dalam terang) dengan batas dalam dinding ditandai garis putus-putus.
+            drawLine(Cyan.copy(alpha = 0.55f), Offset(outerX, pad), Offset(outerX, size.height - pad), bw * 0.9f, StrokeCap.Butt)
+            drawLine(Cyan, Offset(innerX, pad), Offset(innerX, size.height - pad), bw * 0.9f, StrokeCap.Butt)
+            val bead = bw * 0.86f
+            val gap = ((20 - percent) / 10f).coerceIn(0f, 1f)
+            val ghost = Path().apply { pts.forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) } }
+            drawPath(ghost, Violet.copy(alpha = 0.18f), style = Stroke(bead, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val head = tracedPolylines(listOf(pts.map { Offset(it.x / size.width, it.y / size.height) }), { o -> Offset(o.x * size.width, o.y * size.height) }, t, Violet, bead)
+            // Bagian isian yang masuk ke dinding disorot hijau: makin besar overlap, makin lebar.
+            val inside = end - bead / 2
+            if (edge > inside) drawRect(Mint.copy(alpha = 0.45f), Offset(inside, top - bead / 2), Size(edge - inside, yb - top + bead))
+            drawLine(Color.White.copy(alpha = 0.7f), Offset(edge, pad), Offset(edge, size.height - pad), 1.2f * d, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * d, 3 * d)))
+            head?.let { drawCircle(Amber, bw * 0.3f, it) }
+            if (gap > 0f) {
+                // Rongga kecil di antara ujung garis isian dan dinding bila ujungnya kurang masuk.
+                for (k in 0 until rows - 1) {
+                    val y = top + (k + 0.5f) * bw * 1.05f
+                    val r = gap * bw * 0.24f
+                    drawCircle(Coral, r, Offset(edge + r * 0.4f, y))
+                }
+            }
+            if (percent > 35) {
+                val bump = ((percent - 35) / 15f).coerceIn(0f, 1f) * bw * 0.3f
+                for (k in 0 until rows) drawCircle(Amber.copy(alpha = 0.8f), bump, Offset(innerX - bw * 0.2f, top + k * bw * 1.05f))
+            }
+        }
+        val x = w + 12 * d
+        text("Infill/Wall overlap", x, pad - 2 * d, TextMid, 10.sp)
+        text("$percent%", x, pad + 11 * d, Cyan, 16.sp, bold = true)
+        text("ujung isian masuk", x, pad + 35 * d, TextHigh, 10.sp)
+        text("${fmt((percent / 100.0 * 0.45 * 100).roundToInt() / 100.0)} mm ke dinding", x, pad + 49 * d, TextHigh, 10.sp)
+        when {
+            percent < 20 -> text("ada celah kecil", x, pad + 67 * d, Coral, 10.sp)
+            percent > 40 -> text("tepi atas bisa menebal", x, pad + 67 * d, Amber, 10.sp)
+            else -> text("menyatu tanpa celah", x, pad + 67 * d, Mint, 10.sp)
+        }
     }
 
     // ---------- Suhu, kipas, retraksi, aliran ----------
