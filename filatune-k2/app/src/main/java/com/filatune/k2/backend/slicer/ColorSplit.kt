@@ -141,16 +141,32 @@ object ColorSplit {
         val ms = MeshSlicer(mesh)
         val regions = Array(toolCount) { Array(n) { geo.empty } }
         val outlines = arrayOfNulls<Geometry>(n)
+        val slices = arrayOfNulls<Geometry>(n)
+        val cuts = arrayOfNulls<ToolCut>(n)
         for (i in 0 until n) {
             if (cancelled()) return null
             val cut = ms.sliceTools((bottoms[i] + tops[i]) / 2, cr::toolOfTri, toolCount)
             val slice = geo.clean(PolygonBuilder.build(cut.all, geo.gf, 0.01), minArea = 0.05)
             if (!slice.isEmpty) {
                 outlines[i] = slice.boundary
-                val areas = cr.regions(i, slice, cut.compact(0.01))
-                for (t in 0 until toolCount) regions[t][i] = areas[t]
+                slices[i] = slice
+                cuts[i] = cut.compact(0.01)
             }
-            progress(0.35f * (i + 1) / n)
+            progress(0.15f * (i + 1) / n)
+        }
+        // Warna bagian dalam dari jarak 3D ke permukaan tiap warna (bidang sambungan halus antar layer).
+        val field = runCatching {
+            ColorField.build(mesh, cr::toolOfTri, toolCount, FIELD_CELL, slices, cuts, bottoms, tops, geo, cancelled)
+        }.getOrNull()
+        if (cancelled()) return null
+        for (i in 0 until n) {
+            if (cancelled()) return null
+            val slice = slices[i] ?: continue
+            val cut = cuts[i] ?: continue
+            val areas = field?.let { f -> runCatching { f.regions(i, (bottoms[i] + tops[i]) / 2, slice, geo) }.getOrNull() }
+                ?: cr.regions(i, slice, cut)
+            for (t in 0 until toolCount) regions[t][i] = areas[t]
+            progress(0.2f + 0.15f * (i + 1) / n)
         }
 
         // Jalan masuk: tiap keping bisa dimasukkan lurus ke rakitan bagian yang lebih besar.
@@ -213,6 +229,8 @@ object ColorSplit {
 
     /** Sudut overhang yang masih tercetak tanpa support (dari tegak). */
     private const val OVERHANG_DEG = 50.0
+    /** Sel kisi medan warna 3D paling halus (mm). */
+    private const val FIELD_CELL = 0.4
 
     /** Alas paling sempit (bagian dari alas terluas di antara posisi lurus) yang masih dianggap rebah datar. */
     private const val MIN_BASE_SHARE = 0.35

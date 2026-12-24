@@ -2,6 +2,9 @@ package com.filatune.k2
 
 import com.filatune.k2.backend.slicer.ColorSplit
 import com.filatune.k2.backend.slicer.EntryDir
+import com.filatune.k2.backend.slicer.Geo
+import com.filatune.k2.backend.slicer.MeshSlicer
+import com.filatune.k2.backend.slicer.PolygonBuilder
 import com.filatune.k2.backend.slicer.Mesh
 import com.filatune.k2.backend.slicer.MeshColors
 import com.filatune.k2.backend.slicer.ModelColor
@@ -233,5 +236,62 @@ class ColorSplitTest {
         assertTrue(requireNotNull(belt.entry).dir.vertical)
         assertTrue(requireNotNull(caps.entry).base)
         assertTrue(r.joints.none { it.side })
+    }
+
+    /** Isi (mm³) yang ditempati dua bagian sekaligus, dari irisan tiap 0,1 mm. */
+    private fun overlap(a: FloatArray, b: FloatArray, z0: Double, z1: Double): Double {
+        val geo = Geo()
+        val sa = MeshSlicer(Mesh("a", a)); val sb = MeshSlicer(Mesh("b", b))
+        var v = 0.0
+        var z = z0 + 0.05
+        while (z < z1) {
+            val pa = PolygonBuilder.build(sa.slice(z), geo.gf, 0.0)
+            val pb = PolygonBuilder.build(sb.slice(z), geo.gf, 0.0)
+            if (!pa.isEmpty && !pb.isEmpty) v += geo.inter(pa, pb).area * 0.1
+            z += 0.1
+        }
+        return v
+    }
+
+    @Test
+    fun wavyColourBorderGivesSmoothPartsThatDoNotCollide() {
+        // Tutup hijau dengan batas bergelombang di bola putih: batas warna miring landai melintasi banyak layer.
+        // Bagian dalam mengikuti jarak 3D ke permukaan, jadi bidang sambungan di layer berurutan hanya bergeser
+        // sedikit (tidak melompat/bergerigi), dan kedua bagian tidak saling tembus.
+        val ball = sphere(150f, 150f, 20f, 20f, 96, 48)
+        val ids = ByteArray(ball.size / 9) { t ->
+            val x = (ball[t * 9] + ball[t * 9 + 3] + ball[t * 9 + 6]) / 3 - 150f
+            val y = (ball[t * 9 + 1] + ball[t * 9 + 4] + ball[t * 9 + 7]) / 3 - 150f
+            val z = (ball[t * 9 + 2] + ball[t * 9 + 5] + ball[t * 9 + 8]) / 3
+            if (z > 30f + 3f * sin(5 * kotlin.math.atan2(y, x))) 1 else 0
+        }
+        val mesh = Mesh("daun", ball, MeshColors(ids, listOf(red, blue)))
+        val r = split(mesh)
+        assertEquals(2, r.parts.size)
+        val a = r.parts[0]; val b = r.parts[1]
+        val both = overlap(a.tris, b.tris, 0.0, 40.0)
+        assertTrue("tumpang tindih $both mm³", both < 0.5)
+        // Bidang sambungan tidak bergerigi: dari layer ke layer penampang hijau hanya tumbuh (tidak maju-mundur) dan
+        // tumbuhnya merata. Pembagian per irisan 2D dulu melompat beberapa mm di banyak layer (anak tangga); sekarang
+        // paling banyak satu bidang datar (tempat dua sisi bertemu).
+        val geo = Geo()
+        val green = MeshSlicer(Mesh("hijau", r.parts.first { it.tool == 1 }.tris))
+        val whole = MeshSlicer(mesh)
+        var last: org.locationtech.jts.geom.Geometry? = null
+        var back = 0.0
+        var jumps = 0
+        var z = 25.1
+        while (z < 39.0) {
+            val cur = PolygonBuilder.build(green.slice(z), geo.gf, 0.0)
+            val inside = PolygonBuilder.build(whole.slice(z), geo.gf, 0.0)
+            last?.let {
+                back = maxOf(back, geo.diff(geo.inter(it, inside), cur).area)
+                if (geo.diff(cur, it).area > 50.0) jumps++
+            }
+            last = cur
+            z += 0.2
+        }
+        assertTrue("penampang hijau mundur $back mm²", back < 1.0)
+        assertTrue("lompatan $jumps", jumps <= 1)
     }
 }
