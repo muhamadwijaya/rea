@@ -37,19 +37,19 @@ class CompanyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         return Result.success()
     }
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Tim sedang bekerja", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(
-            applicationContext, 0, Intent(applicationContext, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val note = NotificationCompat.Builder(applicationContext, CHANNEL).setSmallIcon(R.drawable.ic_note)
-            .setContentTitle("Tim Studio 3D sedang bekerja").setContentText("Buka dashboard untuk melihatnya langsung")
-            .setContentIntent(open).setOngoing(true).build()
-        return ForegroundInfo(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    }
+    override suspend fun getForegroundInfo() = notice(applicationContext, 1, "Tim Studio 3D sedang bekerja", "Buka dashboard untuk melihatnya langsung")
 
     companion object {
+        /** Notifikasi layanan latar depan, wajib supaya Android membiarkan pekerjaan panjang selesai. */
+        fun notice(context: Context, id: Int, title: String, text: String): ForegroundInfo {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Tim sedang bekerja", NotificationManager.IMPORTANCE_LOW))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val note = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_note)
+                .setContentTitle(title).setContentText(text).setContentIntent(open).setOngoing(true).build()
+            return ForegroundInfo(id, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        }
+
         private const val CHANNEL = "kerja"
         private const val TAG_NOW = "sekarang"
         private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

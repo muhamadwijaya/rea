@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Facebook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -16,6 +17,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,29 +44,35 @@ fun StudioUi(app: StudioApp) = StudioTheme {
     val state by app.store.state.collectAsStateWithLifecycle()
     val working by app.store.working.collectAsStateWithLifecycle()
     val secrets by app.secrets.values.collectAsStateWithLifecycle()
+    val shop by app.workshop.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { app.workshop.refreshLogin() }
     var page by rememberSaveable { mutableStateOf("kantor") }
-    BackHandler(page != "kantor") { page = "kantor" }
+    BackHandler(page != "kantor") { page = if (page.startsWith("bengkel:")) "bengkel" else if (page == "bengkel") "pengaturan" else "kantor" }
     Scaffold(
         containerColor = Paper,
         bottomBar = {
             NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
                 @Composable fun item(key: String, label: String, icon: ImageVector, tint: Color) = NavigationBarItem(
-                    selected = page == key || (key == "kantor" && page == "pengaturan"), onClick = { page = key },
-                    icon = { Icon(icon, null) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    selected = page == key || (key == "kantor" && (page == "pengaturan" || page.startsWith("bengkel"))), onClick = { page = key },
+                    icon = { Icon(icon, null) }, label = { Text(if (label == "Instagram") "Insta" else label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = Color.White, indicatorColor = tint, selectedTextColor = Ink, unselectedIconColor = Muted, unselectedTextColor = Muted,
                     ),
                 )
                 item("kantor", "Kantor", Icons.Filled.Apartment, Ink)
                 for (p in Platform.entries) item(p.name, p.label, p.icon, p.color)
+                item("clipper", "Clipper", Icons.Filled.ContentCut, ClipperColor)
             }
         },
     ) { inner ->
         Box(Modifier.padding(inner)) {
             when (page) {
-                "kantor" -> Office(state, working, secrets, onOpen = { page = it })
-                "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" })
-                else -> ChannelPage(app, Platform.valueOf(page), state, working, secrets)
+                "kantor" -> Office(state, working, secrets, shop.loggedIn == true || !app.workshop.supported, onOpen = { page = it })
+                "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" }, onWorkshop = { page = "bengkel" })
+                "bengkel" -> WorkshopPage(app, state, onBack = { page = "pengaturan" }, onOpenModel = { page = "bengkel:$it" })
+                "clipper" -> ClipperPage(app, state, working)
+                else -> if (page.startsWith("bengkel:")) ModelEditor(app, page.removePrefix("bengkel:")) { page = "bengkel" }
+                else ChannelPage(app, Platform.valueOf(page), state, working, secrets)
             }
         }
     }

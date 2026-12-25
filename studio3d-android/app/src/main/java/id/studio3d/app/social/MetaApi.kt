@@ -70,7 +70,8 @@ class InstagramApi(private val graph: MetaGraph, private val secrets: Secrets, p
     override val connected get() = secrets[SecretKeys.META_IG] != null
     private val ig get() = secrets[SecretKeys.META_IG] ?: throw SocialException("Halaman Facebook ini belum ditautkan ke akun Instagram profesional")
 
-    override suspend fun publish(video: File, script: Script, privacy: String, beforeCommit: () -> Unit): Published {
+    override suspend fun publish(post: Post, beforeCommit: () -> Unit): Published {
+        val video = post.video; val script = post.script
         val container = graph.post(
             "$ig/media", "media_type" to "REELS", "upload_type" to "resumable",
             "caption" to script.fullCaption(2200), "share_to_feed" to "true",
@@ -113,7 +114,8 @@ class FacebookApi(private val graph: MetaGraph, private val secrets: Secrets, pr
     override val connected get() = secrets[SecretKeys.META_PAGE] != null
     private val page get() = secrets[SecretKeys.META_PAGE] ?: throw SocialException("Halaman Facebook belum dipilih")
 
-    override suspend fun publish(video: File, script: Script, privacy: String, beforeCommit: () -> Unit): Published {
+    override suspend fun publish(post: Post, beforeCommit: () -> Unit): Published {
+        val video = post.video; val script = post.script; val privacy = post.privacy
         val start = graph.post("$page/video_reels", "upload_phase" to "start")
         val id = start["video_id"].text ?: throw SocialException("Facebook tidak memberi video_id")
         graph.upload(start["upload_url"].text ?: throw SocialException("Facebook tidak memberi alamat unggah"), video)

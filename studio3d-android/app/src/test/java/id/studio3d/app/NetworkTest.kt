@@ -2,8 +2,10 @@ package id.studio3d.app
 
 import id.studio3d.app.agents.AgentException
 import id.studio3d.app.agents.Brief
-import id.studio3d.app.agents.BudgetException
-import id.studio3d.app.agents.ClaudeBrain
+import id.studio3d.app.agents.FreeBrain
+import id.studio3d.app.agents.Gemini
+import id.studio3d.app.agents.PausedException
+import id.studio3d.app.agents.SpokenWord
 import id.studio3d.app.core.*
 import id.studio3d.app.social.*
 import kotlinx.coroutines.runBlocking
@@ -48,7 +50,7 @@ class NetworkTest {
         } }
         var committed = false
         val api = YouTubeApi(Http(), MemorySecrets(SecretKeys.YT_ID to "i", SecretKeys.YT_SECRET to "s", SecretKeys.YT_REFRESH to "r"), url(), url())
-        val out = api.publish(video(), script, "public") { committed = true }
+        val out = api.publish(Post(video(), script, "public")) { committed = true }
         assertEquals("vid", out.id); assertTrue(out.note!!.contains("private")); assertTrue(committed)
         assertTrue(seen[1].second.contains("\"privacyStatus\":\"public\"")); assertEquals("PUT", seen[2].first.method); assertEquals("Bearer T", seen[2].first.getHeader("Authorization"))
     }
@@ -62,7 +64,7 @@ class NetworkTest {
             else -> ok("""{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[7123]},"error":{"code":"ok"}}""")
         } }
         val secrets = MemorySecrets(SecretKeys.TT_KEY to "k", SecretKeys.TT_SECRET to "s", SecretKeys.TT_REFRESH to "lama")
-        val out = TikTokApi(Http(), secrets, url(), 1).publish(video(), script, "public") {}
+        val out = TikTokApi(Http(), secrets, url(), 1).publish(Post(video(), script, "public")) {}
         assertEquals("https://www.tiktok.com/@robo/video/7123", out.url); assertEquals("baru", secrets[SecretKeys.TT_REFRESH])
         assertEquals("bytes 0-999/1000", seen.first { it.first.path == "/up" }.first.getHeader("Content-Range"))
     }
@@ -74,7 +76,7 @@ class NetworkTest {
             else -> ok("""{"error":{"code":"unaudited_client_can_only_post_to_private_accounts","message":"x"}}""").setResponseCode(403)
         } }
         val api = TikTokApi(Http(), MemorySecrets(SecretKeys.TT_KEY to "k", SecretKeys.TT_SECRET to "s", SecretKeys.TT_REFRESH to "r"), url(), 1)
-        val e = runCatching { api.publish(video(), script, "public") { fail("tidak boleh lanjut") } }.exceptionOrNull() as SocialException
+        val e = runCatching { api.publish(Post(video(), script, "public")) { fail("tidak boleh lanjut") } }.exceptionOrNull() as SocialException
         assertTrue(e.message!!.contains("audit")); assertTrue(e.definite)
     }
 
@@ -89,7 +91,7 @@ class NetworkTest {
             p == "/ig/media_publish" -> ok("""{"id":"m1"}""")
             else -> ok("""{"permalink":"https://ig/r/1"}""")
         } }
-        val out = InstagramApi(MetaGraph(Http(), meta, url()), meta, 1).publish(video(), script, "public") { assertEquals(2, polls) }
+        val out = InstagramApi(MetaGraph(Http(), meta, url()), meta, 1).publish(Post(video(), script, "public")) { assertEquals(2, polls) }
         assertEquals("m1", out.id); assertEquals("https://ig/r/1", out.url)
         seen.first { it.first.path == "/rup" }.first.run { assertEquals("1000", getHeader("file_size")); assertEquals("OAuth PT", getHeader("Authorization")) }
     }
@@ -100,43 +102,97 @@ class NetworkTest {
             p == "/rup" -> ok("""{"success":true}""")
             else -> ok("""{"status":{"video_status":"ready","publishing_phase":{"status":"complete"}}}""")
         } }
-        val out = FacebookApi(MetaGraph(Http(), meta, url()), meta, 1).publish(video(), script, "private") {}
+        val out = FacebookApi(MetaGraph(Http(), meta, url()), meta, 1).publish(Post(video(), script, "private")) {}
         assertEquals("v1", out.id); assertTrue(seen.any { "upload_phase=finish" in it.second && "video_state=DRAFT" in it.second })
     }
 
-    private fun claude(content: String, stop: String = "end_turn") = ok(
-        """{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[$content],"stop_reason":"$stop","stop_sequence":null,"usage":{"input_tokens":1000,"output_tokens":500}}""",
-    )
-    private fun brain(store: Store) = ClaudeBrain(MemorySecrets(SecretKeys.CLAUDE to "sk-uji"), store, url())
+    @Test fun `konten afiliasi diberi label iklan resmi`() = runBlocking {
+        serve { p, _ -> when {
+            p == "/token" -> ok("""{"access_token":"T","expires_in":3600}""")
+            p.startsWith("/upload") -> ok("{}").setHeader("Location", url("/sesi"))
+            else -> ok("""{"id":"vid"}""")
+        } }
+        YouTubeApi(Http(), MemorySecrets(SecretKeys.YT_ID to "i", SecretKeys.YT_SECRET to "s", SecretKeys.YT_REFRESH to "r"), url(), url()).publish(Post(video(), script, "public", ad = true)) {}
+        assertTrue(seen[1].first.path!!.contains("paidProductPlacementDetails")); assertTrue("\"hasPaidProductPlacement\":true" in seen[1].second)
+    }
+
+    private fun model(id: String, created: Int, extra: String = "", params: String = "\"response_format\"") =
+        """{"id":"$id","created":$created,"context_length":131072,"architecture":{"output_modalities":["text"]},"pricing":{"prompt":"0","completion":"0"$extra},"supported_parameters":[$params]}"""
+    private val catalog get() = """{"data":[${listOf(
+        model("a/lama:free", 1), model("b/baru:free", 9), model("c/skema:free", 2, params = "\"response_format\",\"structured_outputs\""),
+        model("d/berbayar:free", 99, ",\"request\":\"0.04\""), model("e/kecil-3b:free", 98), model("~f/alias:free", 97), model("openrouter/free", 96), model("g/tanpa-label", 95),
+    ).joinToString()}]}"""
+    private fun answer(text: String) = ok("""{"choices":[{"message":{"content":${kotlinx.serialization.json.JsonPrimitive(text)}},"finish_reason":"stop"}]}""")
     private fun store() = Store(File(tmp.root, "s.json"))
+    private fun brain(store: Store) = FreeBrain(Http(), MemorySecrets(SecretKeys.OPENROUTER to "sk-or"), store, url())
+    private fun modelsAsked() = seen.filter { "chat" in it.first.path!! }.map { AppJson.parseToJsonElement(it.second)["model"].text }
 
-    @Test fun `claude mengirim skema dan mencatat biaya`() = runBlocking {
-        serve { _, _ -> claude("""{"type":"text","text":"{\"ideaNumber\":2,\"brief\":\"b\"}"}""") }
-        val s = store()
-        assertEquals(Brief(2, "b"), brain(s).decide("sys", "halo", Brief.serializer()))
-        val body = AppJson.parseToJsonElement(seen.single().second)
-        assertEquals("claude-opus-5-6", body["model"].text); assertEquals("default", body["fallbacks"].text)
-        assertEquals("json_schema", body["output_config"]["format"]["type"].text)
-        assertEquals("integer", body["output_config"]["format"]["schema"]["properties"]["ideaNumber"]["type"].text)
-        assertTrue("kunci aplikasi yang harus terkirim", seen.single().first.getHeader("Authorization") == "Bearer sk-uji")
-        assertEquals(0.014, s.state.value.spend.usd, 1e-9)
+    @Test fun `hanya model yang benar-benar gratis, yang mendukung skema didahulukan`() {
+        assertEquals(listOf("c/skema:free", "b/baru:free", "a/lama:free", "openrouter/free"), FreeBrain.freeModels(AppJson.parseToJsonElement(catalog)).map { it.id })
     }
 
-    @Test fun `riset web melanjutkan giliran yang dijeda`() = runBlocking {
-        var n = 0
-        serve { _, _ -> if (n++ == 0) claude("""{"type":"text","text":"setengah"}""", "pause_turn") else claude("""{"type":"text","text":"selesai"}""") }
-        assertEquals("selesai", brain(store()).research("sys", "cari"))
-        val second = AppJson.parseToJsonElement(seen[1].second)
-        assertEquals("assistant", second["messages"][1]["role"].text)
-        assertEquals("web_search_20260318", second["tools"][0]["type"].text)
-    }
-
-    @Test fun `penolakan, kunci salah, dan pagu biaya dijelaskan`() = runBlocking {
-        serve { _, b -> if ("tolak" in b) claude("", "refusal") else ok("""{"type":"error","error":{"type":"authentication_error","message":"x"}}""").setResponseCode(401) }
+    @Test fun `model gratis yang gagal diganti berikutnya sampai berhasil`() = runBlocking {
+        serve { p, b -> when {
+            "models" in p -> ok(catalog)
+            "c/skema" in b -> ok("""{"error":{"code":429,"message":"Provider returned error"}}""").setResponseCode(429)
+            "b/baru" in b -> ok("""{"choices":[{"error":{"code":502,"message":"mati"},"finish_reason":"error"}]}""")
+            "a/lama" in b -> answer("Maaf, saya tidak bisa")
+            else -> answer("<think>{x}</think>Ini:\n```json\n{\"ideaNumber\":2,\"brief\":\"b\"}\n```")
+        } }
         val s = store(); val b = brain(s)
-        assertTrue((runCatching { b.decide("s", "tolak", Brief.serializer()) }.exceptionOrNull() as AgentException).message!!.contains("menolak"))
-        assertTrue((runCatching { b.decide("s", "x", Brief.serializer()) }.exceptionOrNull() as AgentException).message!!.contains("Kunci API"))
-        s.update { it.copy(company = it.company.copy(dailyBudgetUsd = 0.001)) }
-        assertTrue(runCatching { b.decide("s", "x", Brief.serializer()) }.exceptionOrNull() is BudgetException)
+        assertEquals(Brief(2, "b"), b.decide("sys", "halo", Brief.serializer()))
+        assertEquals(listOf("c/skema:free", "b/baru:free", "a/lama:free", "openrouter/free"), modelsAsked())
+        assertEquals("json_schema", AppJson.parseToJsonElement(seen[1].second)["response_format"]["type"].text)
+        assertEquals("Bearer sk-or", seen[1].first.getHeader("Authorization"))
+        assertEquals("openrouter/free", s.state.value.ai.lastModel); assertEquals(3, s.state.value.ai.switches)
+        b.decide("sys", "lagi", Brief.serializer())
+        assertEquals("model yang baru gagal diistirahatkan", "openrouter/free", modelsAsked().last())
+        assertEquals(1, seen.count { "models" in it.first.path!! })
+    }
+
+    @Test fun `jawaban yang ditolak pemeriksa memicu model lain`() = runBlocking {
+        serve { p, b -> if ("models" in p) ok(catalog) else answer("""{"ideaNumber":${if ("c/skema" in b) 0 else 3},"brief":"b"}""") }
+        assertEquals(3, brain(store()).decide("s", "x", Brief.serializer()) { require(it.ideaNumber > 0) }.ideaNumber)
+    }
+
+    @Test fun `jatah harian habis ditunda sampai jamnya tanpa mencoba model lain`() = runBlocking {
+        val reset = System.currentTimeMillis() + 7_000_000
+        serve { p, _ -> if ("models" in p) ok(catalog) else ok("""{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day","metadata":{"headers":{"X-RateLimit-Reset":"$reset"}}}}""").setResponseCode(429) }
+        val s = store(); val b = brain(s)
+        assertTrue(runCatching { b.decide("s", "x", Brief.serializer()) }.exceptionOrNull() is PausedException)
+        assertEquals(1, modelsAsked().size); assertEquals(reset, s.state.value.ai.blockedUntil); assertFalse(b.available)
+    }
+
+    @Test fun `semua model gagal ditunda, kunci salah langsung dijelaskan`() = runBlocking {
+        var code = 503
+        serve { p, _ -> if ("models" in p) ok(catalog) else ok("""{"error":{"code":$code,"message":"x"}}""").setResponseCode(code) }
+        assertTrue(runCatching { brain(store()).decide("s", "x", Brief.serializer()) }.exceptionOrNull() is PausedException)
+        code = 401
+        val e = runCatching { brain(Store(File(tmp.root, "t.json"))).decide("s", "x", Brief.serializer()) }.exceptionOrNull()
+        assertTrue((e as AgentException).message!!.contains("ditolak"))
+    }
+
+    @Test fun `suara gemini pindah model saat jatah habis`() = runBlocking {
+        val wav = java.util.Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))
+        serve { _, b ->
+            if ("lite" !in b) ok("""{"error":{"code":429,"message":"quota"}}""").setResponseCode(429)
+            else ok("""{"steps":[{"type":"thought"},{"type":"model_output","content":[{"type":"audio","data":"$wav"}]}]}""")
+        }
+        assertArrayEquals(byteArrayOf(1, 2, 3), Gemini(Http(), MemorySecrets(SecretKeys.GEMINI to "g"), url()).speak("halo", "Puck", "ceria"))
+        val body = AppJson.parseToJsonElement(seen.last().second)
+        assertEquals("Puck", body["generation_config"]["speech_config"][0]["voice"].text); assertEquals("audio", body["response_format"]["type"].text)
+        assertEquals("ceria", body["input"][0]["content"][0]["annotations"][0]["style"].text); assertEquals("g", seen.last().first.getHeader("x-goog-api-key"))
+    }
+
+    @Test fun `transkrip mengunggah, membaca waktu kata, lalu menghapus berkas`() = runBlocking {
+        serve { p, _ -> when {
+            p.startsWith("/upload") -> ok("{}").setHeader("X-Goog-Upload-URL", url("/sesi"))
+            p == "/sesi" -> ok("""{"file":{"name":"files/abc","uri":"https://g/files/abc"}}""")
+            p.endsWith("interactions") -> ok("""{"steps":[{"type":"model_output","content":[{"type":"text","text":"Halo","annotations":[{"type":"word_info","text":"Halo","start_offset":"0.100s","end_offset":"0.400s"}]}]}]}""")
+            else -> ok("{}")
+        } }
+        assertEquals(listOf(SpokenWord("Halo", 0.1, 0.4)), Gemini(Http(), MemorySecrets(SecretKeys.GEMINI to "g"), url()).transcribe(video(), "audio/m4a", listOf("id-ID")))
+        assertEquals("DELETE", seen.last().first.method); assertEquals("/v1beta/files/abc", seen.last().first.path)
+        assertTrue("https://g/files/abc" in seen[2].second)
     }
 }

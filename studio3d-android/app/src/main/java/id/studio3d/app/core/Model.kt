@@ -23,9 +23,12 @@ enum class Role(val title: String) {
     PUBLISHER("Staf Penayangan"),
     ANALYST("Analis Data"),
     SPECIALIST("Spesialis Tren"),
+    MODELER("Desainer Model 3D"),
+    CLIPPER("Editor Klip"),
+    AFFILIATE("Manajer Afiliasi"),
 }
 
-/** Satu karyawan. [jobDesk] ikut masuk ke instruksi Claude, jadi mengeditnya mengubah cara kerja agen. */
+/** Satu karyawan. [jobDesk] ikut masuk ke instruksi AI, jadi mengeditnya mengubah cara kerja agen. */
 @Serializable
 data class Employee(
     val id: String,
@@ -67,6 +70,8 @@ data class Shot(
     val mood: Mood,
     val camera: CameraMove,
     val props: List<Prop>,
+    /** Benda utama yang dimodelkan khusus di SolidCraft, kosong bila cukup dengan properti bawaan. */
+    val hero: String = "",
 )
 
 @Serializable data class Storyboard(val music: MusicMood, val shots: List<Shot>)
@@ -92,12 +97,59 @@ data class Script(
 
 @Serializable
 enum class Stage(val label: String) {
-    IDEA("Pilih ide"), SCRIPT("Naskah"), STORYBOARD("Storyboard"), QC("Kontrol mutu"), RENDER("Render 3D"),
-    APPROVAL("Menunggu izinmu"), READY("Siap tayang"), UPLOADING("Mengunggah"), LIVE("Tayang"), FAILED("Gagal"),
+    IDEA("Pilih ide"), SCRIPT("Naskah"), STORYBOARD("Storyboard"), QC("Kontrol mutu"), MODEL("Model 3D"), RENDER("Render"),
+    APPROVAL("Menunggu izinmu"), READY("Siap tayang"), UPLOADING("Mengunggah"), LIVE("Tayang"), SHARE("Siap dibagikan"), FAILED("Gagal"),
 }
 
 @Serializable
 data class Metrics(val views: Long = 0, val likes: Long = 0, val comments: Long = 0, val shares: Long = 0, val at: Long = 0)
+
+@Serializable enum class JobKind(val label: String) { SHORT("Video 3D"), CLIP("Klip"), AFFILIATE("Afiliasi") }
+
+/** Potongan dari [ClipSource], dalam detik. */
+@Serializable data class ClipCut(val sourceId: String, val start: Double, val end: Double)
+
+@Serializable enum class SourceStage(val label: String) { DOWNLOAD("Mengunduh"), LISTEN("Mentranskrip"), PICK("Memilih momen"), DONE("Selesai"), FAILED("Gagal") }
+
+/** Video panjang yang dipotong jadi klip vertikal. [uri] bisa berkas ponsel, atau tautan sampai selesai diunduh. */
+@Serializable
+data class ClipSource(
+    val id: String,
+    val title: String,
+    val uri: String,
+    val createdAt: Long,
+    val platforms: List<Platform>,
+    val count: Int = 3,
+    val seconds: Int = 35,
+    /** true: gambar memenuhi layar dan sisi kiri-kanan terpotong. */
+    val crop: Boolean = true,
+    val credit: String = "",
+    val rules: String = "",
+    /** Bayaran kampanye clipper per 1.000 tayangan, dalam rupiah. */
+    val ratePerMille: Long = 0,
+    val productId: String? = null,
+    val stage: SourceStage = SourceStage.LISTEN,
+    val failedStage: SourceStage? = null,
+    val attempts: Int = 0,
+    val error: String? = null,
+)
+
+@Serializable enum class AffiliateStore(val label: String) { SHOPEE("Shopee"), TIKTOK_SHOP("TikTok Shop"), TOKOPEDIA("Tokopedia"), LAZADA("Lazada"), YOUTUBE("YouTube Shopping"), LAIN("Lainnya") }
+
+@Serializable
+data class Product(
+    val id: String,
+    val name: String,
+    val store: AffiliateStore,
+    val link: String,
+    val facts: String,
+    val price: String = "",
+    val photoPath: String? = null,
+    val platforms: List<Platform> = emptyList(),
+    /** Satu video baru per hari per platform. */
+    val daily: Boolean = false,
+    val lastOrderedAt: Long = 0,
+)
 
 @Serializable
 data class Job(
@@ -121,6 +173,13 @@ data class Job(
     /** Tahap yang diulang ketika pemilik menekan "Coba lagi". */
     val failedStage: Stage? = null,
     val attempts: Int = 0,
+    val kind: JobKind = JobKind.SHORT,
+    val clip: ClipCut? = null,
+    val productId: String? = null,
+    /** Tujuan tanpa API unggah (Shopee Video): video dibagikan sendiri oleh pemilik. */
+    val shareTo: String? = null,
+    /** Nomor shot ke berkas GLB buatan SolidCraft. */
+    val models: Map<Int, String> = emptyMap(),
 )
 
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
@@ -147,7 +206,9 @@ data class ChannelSettings(
     val seconds: Int = 30,
     val autoPublish: Boolean = true,
     val privacy: String = "public",
-    /** Pita suara maskot, 1.0 = asli. */
+    /** Nama suara Gemini. */
+    val voice: String = "Puck",
+    /** Nada suara bawaan ponsel, dipakai hanya bila Gemini tidak tersedia. 1.0 = asli. */
     val voicePitch: Float = 1.15f,
 )
 
@@ -172,14 +233,22 @@ data class Channel(
 
 @Serializable
 data class CompanySettings(
-    val model: String = "claude-opus-5-6",
-    val dailyBudgetUsd: Double = 5.0,
+    /** Riset web memakai Claude Code (kuota langganan) bila sudah login. */
+    val claudeResearch: Boolean = true,
+    /** Alias model Claude Code untuk bengkel 3D. */
+    val claudeModel: String = "sonnet",
     val country: String = "ID",
     val language: String = "Bahasa Indonesia",
     val fullHd: Boolean = true,
 )
 
-@Serializable data class Spend(val day: String = "", val usd: Double = 0.0, val totalUsd: Double = 0.0, val calls: Int = 0)
+/** Keadaan model gratis OpenRouter. [blockedUntil] diisi saat jatah harian habis atau semua model sibuk. */
+@Serializable
+data class FreeAi(
+    val day: String = "", val calls: Int = 0, val switches: Int = 0,
+    val lastModel: String = "", val models: List<String> = emptyList(), val refreshedAt: Long = 0,
+    val blockedUntil: Long = 0, val note: String = "",
+)
 
 @Serializable
 data class AppState(
@@ -189,11 +258,15 @@ data class AppState(
     val jobs: List<Job> = emptyList(),
     val log: List<LogEntry> = emptyList(),
     val report: DailyReport? = null,
-    val spend: Spend = Spend(),
+    val ai: FreeAi = FreeAi(),
+    val sources: List<ClipSource> = emptyList(),
+    val products: List<Product> = emptyList(),
 ) {
     fun channel(p: Platform) = channels.first { it.platform == p }
     fun staffOf(p: Platform) = staff.filter { it.platform == p }
     fun employee(p: Platform?, role: Role) = staff.first { it.platform == p && it.role == role }
     fun withChannel(p: Platform, f: (Channel) -> Channel) = copy(channels = channels.map { if (it.platform == p) f(it) else it })
+    fun withSource(id: String, f: (ClipSource) -> ClipSource) = copy(sources = sources.map { if (it.id == id) f(it) else it })
+    fun product(id: String?) = products.firstOrNull { it.id == id }
     fun withJob(id: String, f: (Job) -> Job) = copy(jobs = jobs.map { if (it.id == id) f(it) else it })
 }

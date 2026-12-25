@@ -19,8 +19,10 @@ const val SAMPLE_RATE = 48_000
 class VoiceClip(val samples: FloatArray, val voiced: Boolean) { val seconds get() = samples.size / SAMPLE_RATE.toFloat() }
 
 object Audio {
-    fun readWav(file: File): FloatArray {
-        val b = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    fun readWav(file: File) = readWav(file.readBytes())
+
+    fun readWav(bytes: ByteArray): FloatArray {
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         require(b.limit() > 44 && b.getInt(0) == 0x46464952) { "Bukan berkas WAV" }
         var channels = 1; var rate = 0; var bits = 16; var pos = 12
         while (pos + 8 <= b.limit()) {
@@ -40,6 +42,50 @@ object Audio {
             pos += 8 + size + (size and 1)
         }
         error("Berkas WAV tidak berisi data")
+    }
+
+    /**
+     * Memotong satu rekaman menjadi baris-barisnya. Batas dicari pada jeda hening yang paling panjang dan paling dekat
+     * dengan posisi yang diperkirakan dari panjang teks; bila jedanya kurang, dipotong menurut perkiraan itu.
+     */
+    fun split(x: FloatArray, lines: List<String>): List<FloatArray> {
+        val hop = SAMPLE_RATE / 100
+        val level = FloatArray(x.size / hop) { i -> var s = 0f; for (k in i * hop until (i + 1) * hop) s += abs(x[k]); s / hop }
+        val floor = (level.maxOrNull() ?: 0f) * 0.035f
+        fun quiet(i: Int) = level[i] <= floor
+        val first = level.indices.firstOrNull { !quiet(it) } ?: return lines.map { FloatArray(SAMPLE_RATE) }
+        val last = level.indices.last { !quiet(it) }
+        val pauses = mutableListOf<IntRange>()
+        var i = first
+        while (i <= last) {
+            if (!quiet(i)) { i++; continue }
+            val from = i
+            while (quiet(i)) i++
+            if (i - from >= 12) pauses += from until i
+        }
+        val weights = lines.map { it.length + 6f }
+        val expected = weights.dropLast(1).runningFold(0f) { a, w -> a + w }.drop(1).map { first + (last - first) * it / weights.sum() }
+        val span = (last - first).toFloat().coerceAtLeast(1f)
+        fun cost(p: IntRange, at: Float) = abs((p.first + p.last) / 2f - at) / span * 6 - minOf(p.count(), 120) / 100f
+        val cuts: List<IntRange> = if (pauses.size < expected.size) expected.map { it.toInt()..it.toInt() } else {
+            // Pemrograman dinamis: pilih jeda berurutan dengan total biaya terkecil.
+            val best = Array(expected.size) { FloatArray(pauses.size) { Float.MAX_VALUE } }
+            val from = Array(expected.size) { IntArray(pauses.size) { -1 } }
+            for (c in expected.indices) for (p in c until pauses.size) {
+                val before = if (c == 0) 0f else { val k = (c - 1 until p).minBy { best[c - 1][it] }; from[c][p] = k; best[c - 1][k] }
+                best[c][p] = before + cost(pauses[p], expected[c])
+            }
+            val out = mutableListOf<IntRange>()
+            var p = if (expected.isEmpty()) -1 else pauses.indices.minBy { best.last()[it] }
+            for (c in expected.indices.reversed()) { out += pauses[p]; p = from[c][p] }
+            out.reversed()
+        }
+        val pad = 4
+        return lines.indices.map { n ->
+            val a = if (n == 0) first else cuts[n - 1].last + 1
+            val b = if (n == cuts.size) last + 1 else cuts[n].first
+            x.copyOfRange(((a - pad).coerceAtLeast(0)) * hop, ((b + pad).coerceAtMost(level.size) * hop).coerceAtLeast((a + 1) * hop))
+        }
     }
 
     /** Nada sinus meluruh. Memakai osilator rekursif supaya tidak ada sin/exp per sampel. */

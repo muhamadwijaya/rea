@@ -1,6 +1,8 @@
 package id.studio3d.app
 
+import id.studio3d.app.agents.SpokenWord
 import id.studio3d.app.agents.jsonSchemaOf
+import id.studio3d.app.clip.Transcript
 import id.studio3d.app.core.*
 import id.studio3d.app.render.Audio
 import id.studio3d.app.render.SAMPLE_RATE
@@ -8,6 +10,7 @@ import id.studio3d.app.render.PropFactory
 import id.studio3d.app.render.timeWords
 import id.studio3d.app.social.TikTokApi
 import id.studio3d.app.trend.TrendSources
+import id.studio3d.app.workshop.Archives
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -51,7 +54,7 @@ class CoreTest {
         Store(f).update { it.withChannel(Platform.TIKTOK) { c -> c.copy(accountName = "robo") } }
         assertEquals("robo", Store(f).state.value.channel(Platform.TIKTOK).accountName)
         f.writeText("{rusak")
-        assertEquals(37, Store(f).state.value.staff.size)
+        assertEquals(43, Store(f).state.value.staff.size)
         assertEquals("{rusak", java.io.File(f.path + ".rusak").readText())
     }
 
@@ -95,4 +98,46 @@ class CoreTest {
     }
 
     @Test fun `pkce tiktok memakai hex`() = assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", TikTokApi.hexSha256("abc"))
+
+    @Test fun `data versi lama mendapat karyawan baru tanpa menimpa yang disunting`() {
+        val f = tmp.newFile()
+        val old = Roster.initial(0).filter { it.role != Role.MODELER && it.platform != null }.map { if (it.role == Role.WRITER) it.copy(jobDesk = "suntingan") else it }
+        f.writeText(AppJson.encodeToString(AppState.serializer(), AppState(staff = old)))
+        val staff = Store(f).state.value.staff
+        assertEquals(43, staff.size); assertEquals(4, staff.count { it.jobDesk == "suntingan" })
+    }
+
+    @Test fun `satu rekaman dipotong tepat di jeda antarbaris`() {
+        fun tone(sec: Double) = FloatArray((sec * SAMPLE_RATE).toInt()) { kotlin.math.sin(it * 0.05f) * 0.5f }
+        fun hush(sec: Double) = FloatArray((sec * SAMPLE_RATE).toInt())
+        // Baris kedua punya jeda koma 0,25 detik yang tidak boleh dianggap batas.
+        val x = hush(0.3) + tone(2.0) + hush(0.7) + tone(1.0) + hush(0.25) + tone(1.0) + hush(0.6) + tone(1.5) + hush(0.4)
+        val out = Audio.split(x, listOf("dua puluh huruf kira2", "dua puluh huruf kira2", "lima belas hurf"))
+        listOf(2.0, 2.25, 1.5).zip(out).forEach { (want, got) -> assertEquals(want, got.size / SAMPLE_RATE.toDouble(), 0.12) }
+        assertEquals(3, Audio.split(tone(3.0), listOf("a", "b", "c")).size)
+        assertEquals(2, Audio.split(hush(1.0), listOf("a", "b")).size)
+    }
+
+    @Test fun `arsip tar dibuka lengkap dengan tautan dan izin`() {
+        val src = tmp.newFolder(); java.io.File(src, "bin").mkdir(); val long = "n".repeat(120)
+        java.io.File(src, "bin/alat").apply { writeText("halo"); setExecutable(true) }; java.io.File(src, long).writeText("panjang")
+        java.nio.file.Files.createSymbolicLink(java.io.File(src, "tautan").toPath(), java.io.File("bin/alat").toPath())
+        java.nio.file.Files.createLink(java.io.File(src, "kembar").toPath(), java.io.File(src, "bin/alat").toPath())
+        for (format in listOf("gnu", "pax")) {
+            val gz = java.io.File(tmp.root, "$format.tgz"); val out = java.io.File(tmp.root, "out-$format")
+            assertEquals(0, ProcessBuilder("tar", "--format=$format", "-czf", gz.path, "-C", src.path, ".").start().waitFor())
+            Archives.untar(gz.inputStream(), out)
+            assertEquals("halo", java.io.File(out, "tautan").readText()); assertEquals("halo", java.io.File(out, "kembar").readText())
+            assertEquals("panjang", java.io.File(out, long).readText()); assertTrue(java.io.File(out, "bin/alat").canExecute())
+        }
+        assertTrue(runCatching { Archives.untar(java.io.File(tmp.root, "gnu.tgz").inputStream(), java.io.File(tmp.root, "z")) { "../jahat" } }.isFailure)
+    }
+
+    @Test fun `teks klip mengikuti waktu relatif potongan`() {
+        val w = listOf(SpokenWord("a", 9.0, 9.4), SpokenWord("b", 10.0, 10.4), SpokenWord("c", 10.5, 11.0), SpokenWord("d", 20.0, 20.5))
+        val c = Transcript.captions(w, 9.9, 12.0)
+        assertEquals(listOf("b", "c"), c.map { it.word }); assertEquals(0.1f, c[0].start, 0.001f); assertEquals(0.6f, c[0].end, 0.001f)
+        val lines = Transcript.lines(List(3000) { SpokenWord("k$it", it.toDouble(), it + 0.9) })
+        assertEquals("semua baris terbaca sekali", lines.indices.toList(), Transcript.windows(lines).flatten())
+    }
 }

@@ -83,7 +83,8 @@ class YouTubeApi(
         return "Bearer $t"
     }
 
-    override suspend fun publish(video: File, script: Script, privacy: String, beforeCommit: () -> Unit): Published {
+    override suspend fun publish(post: Post, beforeCommit: () -> Unit): Published {
+        val video = post.video; val script = post.script; val privacy = post.privacy
         val body = buildJsonObject {
             putJsonObject("snippet") {
                 put("title", script.title.take(100).replace("<", "").replace(">", ""))
@@ -95,9 +96,10 @@ class YouTubeApi(
                 put("privacyStatus", privacy)
                 put("selfDeclaredMadeForKids", false)
             }
+            if (post.ad) putJsonObject("paidProductPlacementDetails") { put("hasPaidProductPlacement", true) }
         }
         val start = http.send(
-            Request.Builder().url("$api/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status")
+            Request.Builder().url("$api/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status${if (post.ad) ",paidProductPlacementDetails" else ""}")
                 .header("Authorization", bearer()).header("X-Upload-Content-Type", "video/mp4")
                 .header("X-Upload-Content-Length", video.length().toString())
                 .post(body.toString().toRequestBody("application/json; charset=UTF-8".toMediaType())).build(),

@@ -104,7 +104,8 @@ class TikTokApi(
             .post(body.toString().toRequestBody("application/json; charset=UTF-8".toMediaType())).build(),
     ).json["data"]
 
-    override suspend fun publish(video: File, script: Script, privacy: String, beforeCommit: () -> Unit): Published {
+    override suspend fun publish(post: Post, beforeCommit: () -> Unit): Published {
+        val video = post.video; val script = post.script; val privacy = post.privacy
         val creator = post("/v2/post/publish/creator_info/query/", JsonObject(emptyMap()))
         val allowed = creator["privacy_level_options"].items.mapNotNull { it.text }
         val level = if (privacy == "public") "PUBLIC_TO_EVERYONE" else "SELF_ONLY"
@@ -117,7 +118,8 @@ class TikTokApi(
                     putJsonObject("post_info") {
                         put("title", script.fullCaption(2200)); put("privacy_level", level)
                         put("disable_duet", false); put("disable_comment", false); put("disable_stitch", false)
-                        put("brand_content_toggle", false); put("brand_organic_toggle", false); put("is_aigc", true)
+                        // TikTok menolak label kerja sama berbayar pada video pribadi.
+                        put("brand_content_toggle", post.ad && level != "SELF_ONLY"); put("brand_organic_toggle", false); put("is_aigc", post.ai)
                     }
                     // Satu potongan utuh berlaku sampai 64 MB; video 60 detik kita jauh di bawahnya.
                     putJsonObject("source_info") {

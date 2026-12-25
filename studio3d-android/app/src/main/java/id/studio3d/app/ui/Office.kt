@@ -55,20 +55,20 @@ fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
 )
 
 @Composable
-fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, onOpen: (String) -> Unit) {
+fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
                 Column(Modifier.weight(1f)) {
                     val n = working.size
                     Text(if (n == 0) "Kantor sedang tenang" else "$n orang sedang bekerja", style = MaterialTheme.typography.headlineLarge)
-                    Note("${state.staff.size} karyawan di 4 tim. Biaya Claude hari ini \$%.2f dari \$%.2f".format(todaySpend(state), state.company.dailyBudgetUsd), Modifier.padding(top = 6.dp))
+                    Note("${state.staff.size} karyawan di 4 tim. ${aiNote(state)}", Modifier.padding(top = 6.dp))
                 }
                 IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
             }
         }
         item { Desks(state, working) }
-        item { Setup(state, secrets, onOpen) }
+        item { Setup(state, secrets, workshopReady, onOpen) }
         state.report?.let { r ->
             item {
                 Section("Resume harian") {
@@ -82,7 +82,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
             }
         }
         item {
-            val queue = state.jobs.filter { it.stage !in setOf(Stage.LIVE, Stage.FAILED) }.sortedBy { it.slotAt }
+            val queue = state.jobs.filter { it.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE) }.sortedBy { it.slotAt }
             Section("Jadwal tayang") {
                 Panel {
                     if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", color = Muted)
@@ -103,7 +103,11 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
     }
 }
 
-private fun todaySpend(s: AppState) = if (s.spend.day == java.time.LocalDate.now().toString()) s.spend.usd else 0.0
+private fun aiNote(s: AppState) = when {
+    s.ai.blockedUntil > System.currentTimeMillis() -> "${s.ai.note} (sampai ${s.ai.blockedUntil.at("d MMM HH.mm")})."
+    s.ai.lastModel.isEmpty() -> "Berpikir memakai model AI gratis."
+    else -> "Berpikir dengan ${s.ai.lastModel.substringAfter('/')}, gratis."
+}
 
 @Composable
 private fun Desks(state: AppState, working: Map<String, Working>) {
@@ -127,9 +131,11 @@ private fun Desks(state: AppState, working: Map<String, Working>) {
 }
 
 @Composable
-private fun Setup(state: AppState, secrets: Map<String, String>, onOpen: (String) -> Unit) {
+private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
     val steps = buildList {
-        if (!secrets.containsKey(SecretKeys.CLAUDE)) add(Triple("Isi kunci API Claude", "Semua agen berpikir memakai kunci ini", "pengaturan"))
+        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Isi kunci OpenRouter", "Otak semua karyawan, memakai model gratis", "pengaturan"))
+        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator dan transkrip klip", "pengaturan"))
+        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude membuat model di SolidCraft dengan akun langgananmu", "bengkel"))
         for (p in Platform.entries) if (!connected(p, secrets)) add(Triple("Hubungkan ${p.label}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }
@@ -144,7 +150,7 @@ private fun Setup(state: AppState, secrets: Map<String, String>, onOpen: (String
     }
 }
 
-private val pipeline = listOf(Stage.IDEA, Stage.SCRIPT, Stage.STORYBOARD, Stage.QC, Stage.RENDER, Stage.READY, Stage.UPLOADING)
+private val pipeline = listOf(Stage.IDEA, Stage.SCRIPT, Stage.STORYBOARD, Stage.QC, Stage.MODEL, Stage.RENDER, Stage.READY, Stage.UPLOADING)
 
 @Composable
 fun StageBar(job: Job) {

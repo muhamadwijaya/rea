@@ -18,9 +18,9 @@ import java.util.concurrent.TimeUnit
 class SocialException(message: String, val code: String = "", val definite: Boolean = true, cause: Throwable? = null) :
     Exception(message, cause)
 
-class Http(client: OkHttpClient = OkHttpClient()) {
+class Http(client: OkHttpClient = OkHttpClient(), readMinutes: Long = 3) {
     private val client = client.newBuilder().connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.MINUTES).writeTimeout(10, TimeUnit.MINUTES).build()
+        .readTimeout(readMinutes, TimeUnit.MINUTES).writeTimeout(10, TimeUnit.MINUTES).build()
 
     class Reply(val code: Int, val headers: okhttp3.Headers, val body: String) {
         val json: JsonElement by lazy { runCatching { AppJson.parseToJsonElement(body) }.getOrDefault(JsonObject(emptyMap())) }

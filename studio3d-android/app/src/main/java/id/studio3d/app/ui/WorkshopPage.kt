@@ -1,0 +1,212 @@
+package id.studio3d.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.webkit.WebViewAssetLoader
+import id.studio3d.app.StudioApp
+import id.studio3d.app.core.AppState
+import id.studio3d.app.work.WorkshopWorker
+import id.studio3d.app.workshop.Need
+import id.studio3d.app.workshop.WorkshopState
+import kotlinx.coroutines.launch
+import java.io.File
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenModel: (String) -> Unit) {
+    val shop by app.workshop.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    fun ask(n: Need) = WorkshopWorker.run(app, n)
+    // Halaman masuk dibuka otomatis satu kali; tombolnya tetap ada bila tertutup.
+    LaunchedEffect(shop.loginPage) { shop.loginPage?.let { openPage(context, it) } }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
+            Text("Bengkel 3D", style = MaterialTheme.typography.titleLarge)
+        }
+        Body(
+            "Claude Code mengoperasikan SolidCraft langsung di ponsel ini, dan tetap bekerja saat aplikasi ditutup. Kamu masuk dengan akun Claude langganan, tanpa kunci API.",
+            Modifier.padding(horizontal = 16.dp), color = Muted,
+        )
+        shop.error?.let { Panel(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) { Body(it, color = Danger) } }
+        Section("1. Pasang") { Panel { Install(shop, { ask(Need.INSTALL) }, { ask(Need.UPDATE) }, { WorkshopWorker.cancel(app) }) } }
+        Section("2. Masuk ke Claude") {
+            Panel {
+                when {
+                    shop.loginPage != null || shop.doing?.startsWith("Menunggu") == true -> {
+                        Body("Setujui di peramban. Setelah itu halaman ini berubah sendiri.")
+                        shop.loginPage?.let { page -> Button({ openPage(context, page) }) { Text("Buka halaman masuk") } }
+                        var code by remember { mutableStateOf("") }
+                        Field("Kode dari peramban", "", "Hanya bila peramban menampilkan kode untuk disalin") { code = it }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ scope.launch { app.workshop.pasteCode(code) } }, enabled = code.isNotBlank()) { Text("Kirim kode") }
+                            TextButton({ WorkshopWorker.cancel(app) }) { Text("Batal") }
+                        }
+                    }
+                    shop.loggedIn == true -> {
+                        Body("Sudah masuk. Pemakaian mengurangi jatah langganan Claude-mu, sama seperti memakai Claude Code di komputer.")
+                        TextButton({ scope.launch { app.workshop.logOut() } }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
+                    }
+                    else -> {
+                        Body("Halaman masuk resmi Anthropic terbuka di peramban. Aplikasi ini tidak melihat atau menyimpan kata sandi maupun token akunmu; Claude Code menyimpannya sendiri.")
+                        Button({ ask(Need.LOGIN) }, enabled = shop.installed && shop.doing == null) { Text("Masuk ke Claude") }
+                    }
+                }
+            }
+        }
+        Section("Cara Claude bekerja") {
+            Panel {
+                Body("Model untuk membuat benda 3D")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((id, why) in listOf("haiku" to "hemat jatah", "sonnet" to "seimbang", "opus" to "paling teliti")) {
+                        FilterChip(state.company.claudeModel == id, { app.store.update { it.copy(company = it.company.copy(claudeModel = id)) } }, { Text("${id.replaceFirstChar(Char::uppercase)}, $why") })
+                    }
+                }
+                Toggle("Riset web dengan Claude", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.store.update { it.copy(company = it.company.copy(claudeResearch = v)) } }
+                Note("Paling banyak dua model per video. Bila jatah langganan habis, video tetap dibuat dengan properti bawaan.")
+            }
+        }
+        Section("SolidCraft Web") {
+            Panel {
+                Body("Buka dan ubah model buatan Claude di dalam aplikasi, tanpa internet setelah diunduh.")
+                if (shop.web) Button({ onOpenModel("") }) { Text("Buka SolidCraft") }
+                else Button({ ask(Need.WEB) }, enabled = shop.doing == null) { Text("Unduh (120 MB)") }
+                Note("Butuh memori besar; ponsel dengan RAM di bawah 6 GB bisa menutup halamannya.")
+            }
+        }
+        val models = state.jobs.sortedByDescending { it.createdAt }.flatMap { j -> j.models.values.map { j to File(it) } }.filter { it.second.exists() }.take(12)
+        Section("Model terbaru") {
+            if (models.isEmpty()) Panel { Body("Model yang dibuat Claude untuk videomu akan muncul di sini.", color = Muted) }
+            for ((job, file) in models) Panel {
+                val picture = remember(file.path) { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + ".png")?.asImageBitmap() }
+                picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
+                val shot = job.models.entries.first { it.value == file.path }.key
+                Text(job.storyboard?.shots?.getOrNull(shot)?.hero.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                Note("Untuk \"${job.script?.title}\"")
+                if (shop.web) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
+            }
+        }
+        if (shop.installed) TextButton({ scope.launch { app.workshop.remove() } }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
+        Note("Memakai Claude Code (Anthropic), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun Install(shop: WorkshopState, install: () -> Unit, update: () -> Unit, cancel: () -> Unit) {
+    val waiting = shop.doing?.startsWith("Menunggu") == true
+    if (shop.doing != null && !waiting) {
+        Body("${shop.doing}${if (shop.percent in 1..99) " ${shop.percent}%" else ""}")
+        LinearProgressIndicator({ shop.percent / 100f }, Modifier.fillMaxWidth())
+        Note("Boleh pindah aplikasi. Unduhan yang terputus dilanjutkan, bukan diulang.")
+        TextButton(cancel) { Text("Hentikan") }
+    } else if (shop.installed) {
+        Body("Terpasang. Claude Code ${shop.version}, SolidCraft 0.72.0.")
+        OutlinedButton(update, enabled = shop.doing == null) { Text("Perbarui Claude Code") }
+    } else {
+        Body("Mengunduh sekitar 350 MB dan memakai ruang sekitar 1,2 GB. Sebaiknya memakai Wi-Fi.")
+        Button(install) { Text("Pasang bengkel") }
+    }
+}
+
+private fun openPage(context: android.content.Context, url: String) {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+}
+
+private const val HOST = "appassets.androidplatform.net"
+
+/** SolidCraft versi web, dilayani dari penyimpanan ponsel. [model] adalah jalur relatif desain di folder kerja bengkel. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ModelEditor(app: StudioApp, model: String, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
+        Text("SolidCraft", style = MaterialTheme.typography.titleLarge)
+    }
+    AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+        fun files(root: File) = WebViewAssetLoader.PathHandler { path ->
+            val f = File(root, path.ifEmpty { "index.html" })
+            if (!f.canonicalPath.startsWith(root.canonicalPath + "/") || !f.isFile) WebResourceResponse(null, null, 404, "Tidak ada", emptyMap(), null)
+            else {
+                val type = when (f.extension) { "js" -> "text/javascript"; "wasm" -> "application/wasm"; "webmanifest" -> "application/manifest+json"; else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension) ?: "application/octet-stream" }
+                WebResourceResponse(type, if (type.startsWith("text/")) "utf-8" else null, 200, "OK", mapOf("Content-Length" to f.length().toString()), f.inputStream())
+            }
+        }
+        val loader = WebViewAssetLoader.Builder().setDomain(HOST).addPathHandler("/kerja/", files(app.workshop.modelsOf(""))).addPathHandler("/", files(app.workshop.webRoot)).build()
+        ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
+        })
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
+                // Tautan keluar dibuka di peramban, bukan di dalam editor.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (request.url.host == HOST) return false
+                    if (request.isForMainFrame) openPage(context, request.url.toString())
+                    return true
+                }
+                // Tanpa ini, halaman yang kehabisan memori ikut menutup seluruh aplikasi.
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    android.widget.Toast.makeText(context, "SolidCraft Web kehabisan memori di ponsel ini", android.widget.Toast.LENGTH_LONG).show()
+                    onBack()
+                    return true
+                }
+            }
+            loadUrl("https://$HOST/?embed=editor" + if (model.isEmpty()) "" else "&open=/kerja/$model")
+        }
+    }, onRelease = { it.destroy() })
+}

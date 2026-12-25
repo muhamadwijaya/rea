@@ -65,15 +65,15 @@ class ScreensTest {
     @Test fun `kantor menampilkan siapa yang sedang bekerja`() {
         val s = sample()
         val live = mapOf("YOUTUBE-RENDER" to Working("Merender \"Kenapa sehari di Venus lebih lama dari setahun?\"", now - 75_000), "TIKTOK-WRITER" to Working("Menulis naskah", now - 12_000))
-        show { Office(s, live, mapOf(SecretKeys.CLAUDE to "x"), {}) }
+        show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}) }
         rule.onNodeWithText("2 orang sedang bekerja").assertIsDisplayed()
         shot("kantor")
     }
 
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
-        show { Office(AppState(staff = Roster.initial(now)), emptyMap(), emptyMap()) { opened = it } }
-        rule.onNodeWithText("Isi kunci API Claude").performClick()
+        show { Office(AppState(staff = Roster.initial(now)), emptyMap(), emptyMap(), false) { opened = it } }
+        rule.onNodeWithText("Isi kunci OpenRouter").performClick()
         assertEquals("pengaturan", opened)
         shot("kantor-kosong")
     }
@@ -88,4 +88,31 @@ class ScreensTest {
     @Test fun `halaman analitik`() = channel("Analitik", "channel-analitik")
     @Test fun `halaman tim`() = channel("Tim", "channel-tim")
     @Test fun `halaman atur`() = channel("Atur", "channel-atur")
+    @Test fun `halaman kantor channel`() = channel("Kantor", "channel-kantor")
+
+    private fun clipper(tab: String) {
+        val s = sample().run { copy(
+            sources = listOf(ClipSource("s", "Podcast bareng founder kopi", "x", now, listOf(Platform.TIKTOK), stage = SourceStage.DONE, ratePerMille = 20_000)),
+            products = listOf(Product("p", "Blender Mini Portabel", AffiliateStore.SHOPEE, "https://x", "f", platforms = listOf(Platform.TIKTOK), daily = true)),
+            jobs = jobs + Job("c", Platform.TIKTOK, now, now, Stage.LIVE, kind = JobKind.CLIP, clip = ClipCut("s", 1.0, 30.0), script = Script("Modal 5 juta jadi 40 cabang", "", emptyList(), emptyList()), publishedAt = now, metrics = Metrics(48_200)) +
+                Job("a", Platform.TIKTOK, now, now, Stage.SHARE, kind = JobKind.AFFILIATE, productId = "p", shareTo = "Shopee Video", videoPath = "/x.mp4", script = Script("Jus segar tanpa colokan", "", emptyList(), emptyList())),
+        ) }
+        show { ClipperPage(rule.activity.application as StudioApp, s, mapOf("clipper" to Working("Memilih momen terbaik", now))) }
+        rule.onNodeWithText(tab).performClick()
+        shot("clipper-" + tab.lowercase())
+    }
+
+    @Test fun `clipper klip`() = clipper("Klip")
+    @Test fun `clipper afiliasi`() = clipper("Afiliasi")
+    @Test fun `clipper hasil`() = clipper("Hasil")
+    @Test fun `clipper kantor`() = clipper("Kantor")
+
+    @Test fun `bengkel dan pengaturan`() {
+        val app = rule.activity.application as StudioApp
+        val page = androidx.compose.runtime.mutableStateOf(0)
+        show { if (page.value == 0) WorkshopPage(app, sample(), {}, {}) else CompanySettingsPage(app, sample(), emptyMap(), {}, {}) }
+        shot("bengkel"); page.value = 1; shot("pengaturan")
+    }
+
+    @Test fun `bilah bawah memuat semua tab`() { rule.setContent { StudioUi(rule.activity.application as StudioApp) }; rule.onNodeWithText("Clipper").assertIsDisplayed(); shot("utama") }
 }

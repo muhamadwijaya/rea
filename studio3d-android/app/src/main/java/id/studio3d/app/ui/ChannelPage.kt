@@ -46,11 +46,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import id.studio3d.app.StudioApp
+import id.studio3d.app.agents.Gemini
 import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Channel
 import id.studio3d.app.core.ChannelSettings
 import id.studio3d.app.core.Employee
 import id.studio3d.app.core.Job
+import id.studio3d.app.core.JobKind
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
 import id.studio3d.app.core.Schedule
@@ -60,6 +62,7 @@ import id.studio3d.app.core.Working
 import id.studio3d.app.social.DeviceCode
 import id.studio3d.app.social.MetaPage
 import id.studio3d.app.social.TikTokApi
+import id.studio3d.app.social.fullCaption
 import id.studio3d.app.work.CompanyWorker
 import kotlinx.coroutines.launch
 import java.io.File
@@ -87,25 +90,26 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             )
         }
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = p.color) }) {
-            listOf("Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
+            listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
-                0 -> {
+                0 -> office(p.label, p.color, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state)
+                1 -> {
                     item {
                         Section("Produksi", action = { TextButton({ app.company.orderNow(p); CompanyWorker.runNow(app) }) { Text("Buat video sekarang") } }) {
-                            if (state.jobs.none { it.platform == p }) Panel { Body("Belum ada video. Tim membuatnya otomatis empat jam sebelum tiap jam tayang.", color = Muted) }
+                            if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Tim membuatnya otomatis empat jam sebelum tiap jam tayang.", color = Muted) }
                         }
                     }
-                    items(state.jobs.filter { it.platform == p }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it) }
+                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it) }
                     if (ch.ideas.isNotEmpty()) item {
                         Section("Ide di meja riset") {
                             Panel { for (i in ch.ideas) Column { Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}") } }
                         }
                     }
                 }
-                1 -> analytics(state, ch)
-                2 -> {
+                2 -> analytics(state, ch)
+                3 -> {
                     item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk menulis ulang job desk; cara kerja karyawan langsung mengikutinya. Spesialis direkrut dan dilepas otomatis oleh Analis Data mengikuti tren.") } }
                     items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id]) }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
@@ -166,21 +170,36 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JobCard(app: StudioApp, job: Job) {
+fun JobCard(app: StudioApp, job: Job) {
     val context = LocalContext.current
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
         Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
-        if (job.stage !in setOf(Stage.LIVE, Stage.FAILED)) StageBar(job)
-        Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
+        if (job.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE)) StageBar(job)
+        Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         job.error?.let { Body(it, color = Danger) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.company.approve(job.id); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
             if (job.stage == Stage.FAILED) Button({ app.company.retry(job.id); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
-            if (job.videoPath != null) OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
+            if (job.videoPath != null) {
+                OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
+                if (job.stage == Stage.SHARE) Button({ shareVideo(context, job) }) { Text("Bagikan ke ${job.shareTo}") }
+                else OutlinedButton({ shareVideo(context, job) }) { Text("Bagikan") }
+            }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
-            if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY)) TextButton({ app.company.discard(job.id) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+            if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY, Stage.SHARE)) TextButton({ app.company.discard(job.id) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
         }
     }
+}
+
+/** Untuk tempat tanpa API unggah: caption disalin ke papan klip, videonya diserahkan ke aplikasi yang dipilih. */
+fun shareVideo(context: Context, job: Job) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(job.videoPath!!))
+    val caption = job.script?.fullCaption(2200).orEmpty()
+    context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Caption", caption))
+    android.widget.Toast.makeText(context, "Caption disalin, tinggal tempel", android.widget.Toast.LENGTH_LONG).show()
+    val intent = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, caption).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    intent.clipData = ClipData.newRawUri("", uri)
+    context.startActivity(Intent.createChooser(intent, "Bagikan video"))
 }
 
 fun openVideo(context: Context, file: File) {
@@ -266,6 +285,7 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     Section("Arah konten") {
@@ -281,8 +301,10 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             Slider(s.postsPerDay.toFloat(), { v -> edit { it.copy(postsPerDay = v.toInt()) } }, valueRange = 1f..5f, steps = 3)
             Body("Durasi sekitar ${s.seconds} detik")
             Slider(s.seconds.toFloat(), { v -> edit { it.copy(seconds = v.toInt() / 5 * 5) } }, valueRange = 15f..p.maxSeconds.toFloat(), steps = 8)
-            Body("Nada suara maskot ${"%.2f".format(s.voicePitch)}")
-            Slider(s.voicePitch, { v -> edit { it.copy(voicePitch = v) } }, valueRange = 0.7f..1.6f)
+            Body("Suara maskot")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((name, kind) in Gemini.VOICES) FilterChip(s.voice == name, { edit { it.copy(voice = name) } }, { Text("$name, $kind") })
+            }
             Toggle("Tayang otomatis", "Bila dimatikan, setiap video menunggu izinmu dulu", s.autoPublish) { v -> edit { it.copy(autoPublish = v) } }
             if (p != Platform.INSTAGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(s.privacy == "public", { edit { it.copy(privacy = "public") } }, { Text("Publik") })

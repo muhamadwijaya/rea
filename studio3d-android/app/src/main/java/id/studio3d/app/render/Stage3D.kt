@@ -39,8 +39,12 @@ import kotlin.math.sin
 private class Look(val top: Int, val bottom: Int, val ground: Int, val sun: Int, val lux: Float, val scenery: List<Prop>)
 
 /** Panggung 3D di atas Filament (mesin render PBR Google). Semua fungsi harus dipanggil dari satu thread yang sama. */
-class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int) {
-    private class Placed(val asset: FilamentAsset, val x: Float, val y: Float, val z: Float, val size: Float, val floats: Boolean, val delay: Float)
+class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null) {
+    /** [center] titik tengah model asli yang diletakkan di (x, y, z); [spin] membuatnya berputar pelan. */
+    private class Placed(
+        val asset: FilamentAsset, val x: Float, val y: Float, val z: Float, val size: Float, val floats: Boolean, val delay: Float,
+        val center: FloatArray = FloatArray(3), val spin: Boolean = false, val stretch: Float = 1f, val swing: Float = 24f,
+    )
 
     private val engine = Engine.create()
     private val entities = EntityManager.get()
@@ -74,6 +78,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     private val skyTexture = texture(4, 256, Texture.InternalFormat.SRGB8_A8)
     private var world = listOf<Placed>()
     private var shot: Shot? = null
+    private val photoTexture = photo?.let { p -> texture(p.width, p.height, Texture.InternalFormat.SRGB8_A8).also { TextureHelper.setBitmap(engine, it, 0, p.copy(Bitmap.Config.ARGB_8888, false)) } }
 
     init {
         for (v in listOf(view, overlayView)) v.viewport = Viewport(0, 0, width, height)
@@ -124,13 +129,18 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
 
     fun setOverlay(bitmap: Bitmap) = TextureHelper.setBitmap(engine, overlayTexture, 0, bitmap)
 
-    fun begin(next: Shot, index: Int) {
+    /** [hero] GLB khusus untuk shot ini. Mengembalikan false bila berkasnya tidak bisa dimuat. */
+    fun begin(next: Shot, index: Int, hero: ByteArray?): Boolean {
         val previous = shot
         shot = next
-        if (previous == null || previous.setting != next.setting || previous.props != next.props) build(next, index)
+        if (previous != null && previous.setting == next.setting && previous.props == next.props && hero == null && !hadHero) return true
+        hadHero = hero != null
+        return build(next, index, hero)
     }
 
-    private fun build(s: Shot, index: Int) {
+    private var hadHero = false
+
+    private fun build(s: Shot, index: Int, hero: ByteArray?): Boolean {
         val look = looks.getValue(s.setting)
         for (p in world) { scene.removeEntities(p.asset.entities); loader.destroyAsset(p.asset) }
         val placed = mutableListOf<Placed>()
@@ -151,7 +161,26 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         val groundSpots = listOf(-0.85f to 0.45f, 0.85f to 0.45f, -1.05f to -1.1f, 1.05f to -1.1f)
         val airSpots = listOf(-0.75f to 1.75f, 0.75f to 1.8f, -0.95f to 1.2f, 0.95f to 1.25f)
         var g = index; var f = index
-        s.props.forEachIndexed { i, p ->
+        val model = hero?.let { runCatching { load(it) }.getOrNull() }
+        if (model != null) {
+            val box = model.boundingBox
+            val scale = HERO_SIZE / (box.halfExtent.max() * 2).coerceAtLeast(1e-6f)
+            scene.addEntities(model.entities)
+            // Berdiri di depan samping maskot, bergantian kiri dan kanan.
+            val side = if (index % 2 == 0) 0.62f else -0.62f
+            placed += Placed(model, side, box.halfExtent[1] * scale + 0.12f, 0.75f, scale, true, 0.1f, box.center.copyOf(), spin = true)
+        }
+        photoTexture?.let { texture ->
+            val board = load(MeshBuilder.texturedQuad(blend = false))
+            bind(board, texture)
+            scene.addEntities(board.entities)
+            val ratio = photo!!.width.toFloat() / photo.height
+            val high = minOf(0.5f, 0.55f / ratio)
+            placed += Placed(board, if (index % 2 == 0) 0.6f else -0.6f, 1.05f + high * 0.4f, 0.7f, high, true, 0.1f, stretch = ratio, swing = 9f)
+        }
+        // Benda utama harus jelas terlihat, jadi properti kecilnya dikurangi.
+        val props = if (model != null || photoTexture != null) s.props.take(1) else s.props
+        props.forEachIndexed { i, p ->
             val delay = 0.12f + i * 0.16f
             if (p in PropFactory.floating) airSpots[f++ % 4].let { (x, y) -> put(PropFactory.build(p), x, y, -0.25f, 0.6f, true, delay) }
             else groundSpots[g++ % 4].let { (x, z) -> put(PropFactory.build(p), x, 0f, z, 0.62f, false, delay) }
@@ -175,6 +204,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for (c in 0..2) { sh[c] = 0.35f + (up[c] + down[c]) * 0.35f; sh[3 + c] = 0.12f + (up[c] - down[c]) * 0.1f }
         ambient = IndirectLight.Builder().irradiance(2, sh).intensity(look.lux * 0.34f).build(engine)
         scene.indirectLight = ambient
+        return hero == null || model != null
     }
 
     /** Merender satu frame. [t] detik sejak awal shot, [progress] 0..1, [talk] kekerasan suara. */
@@ -184,8 +214,8 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for (p in world) {
             val pop = if (p.delay < 0) 1f else popIn((t - p.delay) / 0.38f)
             val bob = if (p.floats) 0.07f * sin(t * 2.3f + p.x * 3) else 0f
-            val turn = if (p.floats) 24f * sin(t * 1.5f + p.x) else 0f
-            transform(p.asset.root, p.x, p.y + bob, p.z, p.size * pop.coerceAtLeast(0.001f), turn)
+            val turn = when { p.spin -> t * 55f - 25f; p.floats -> p.swing * sin(t * 1.5f + p.x); else -> 0f }
+            transform(p.asset.root, p.x, p.y + bob, p.z, p.size * pop.coerceAtLeast(0.001f), turn, p.center, p.stretch)
         }
         aim(s.camera, progress)
         renderer.beginFrame(swapChain, ptsNanos)
@@ -245,12 +275,13 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         engine.transformManager.run { setTransform(getInstance(backdrop.root), m) }
     }
 
-    private fun transform(entity: Int, x: Float, y: Float, z: Float, scale: Float, turn: Float) {
+    private fun transform(entity: Int, x: Float, y: Float, z: Float, scale: Float, turn: Float, center: FloatArray = ORIGIN, stretch: Float = 1f) {
         val m = FloatArray(16)
         Matrix.setIdentityM(m, 0)
         Matrix.translateM(m, 0, x, y, z)
         Matrix.rotateM(m, 0, turn, 0f, 1f, 0f)
-        Matrix.scaleM(m, 0, scale, scale, scale)
+        Matrix.scaleM(m, 0, scale * stretch, scale, scale)
+        Matrix.translateM(m, 0, -center[0], -center[1], -center[2])
         engine.transformManager.run { setTransform(getInstance(entity), m) }
     }
 
@@ -281,6 +312,8 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         init { Filament.init(); Gltfio.init() }
 
         const val ROBOT_HEIGHT = 1.9f
+        const val HERO_SIZE = 0.95f
+        val ORIGIN = FloatArray(3)
         const val OPAQUE = 0xFF shl 24
         val HOLD = setOf(Move.JATUH, Move.DUDUK)
         val ONCE = HOLD + setOf(Move.LOMPAT, Move.MEMUKUL, Move.JEMPOL, Move.MENGANGGUK, Move.MENGGELENG, Move.MELAMBAI)

@@ -5,3 +5,4 @@ local.properties
 *.jks
 app/src/main/assets/robot.glb
 .kotlin/
+app/src/main/jniLibs/

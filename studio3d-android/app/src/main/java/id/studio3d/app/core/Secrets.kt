@@ -65,7 +65,8 @@ class KeystoreSecrets(context: Context) : Secrets {
 }
 
 object SecretKeys {
-    const val CLAUDE = "claude.key"
+    const val OPENROUTER = "openrouter.key"
+    const val GEMINI = "gemini.key"
     const val YT_ID = "yt.client_id"; const val YT_SECRET = "yt.client_secret"
     const val YT_REFRESH = "yt.refresh"
     const val TT_KEY = "tt.client_key"; const val TT_SECRET = "tt.client_secret"

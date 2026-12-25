@@ -31,7 +31,7 @@ class Store(private val file: File, private val clock: () -> Long = System::curr
                 AppState()
             }
         } else AppState()
-        return if (saved.staff.isEmpty()) saved.copy(staff = Roster.initial(clock())) else saved
+        return saved.copy(staff = Roster.complete(saved.staff, clock()))
     }
 
     fun update(f: (AppState) -> AppState): AppState = synchronized(lock) {

@@ -24,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,8 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.studio3d.app.StudioApp
-import id.studio3d.app.agents.ClaudeBrain
 import id.studio3d.app.core.AppState
 import id.studio3d.app.core.CompanySettings
 import id.studio3d.app.core.Platform
@@ -50,7 +49,7 @@ import java.io.File
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onBack: () -> Unit) {
+fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onBack: () -> Unit, onWorkshop: () -> Unit) {
     val c = state.company
     fun edit(f: (CompanySettings) -> CompanySettings) = app.store.update { it.copy(company = f(it.company)) }
     val scope = rememberCoroutineScope()
@@ -60,15 +59,42 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
             Text("Pengaturan perusahaan", style = MaterialTheme.typography.titleLarge)
         }
-        Section("Otak agen") {
+        Section("Otak karyawan") {
             Panel {
-                Field("Kunci API Claude", secrets[SecretKeys.CLAUDE].orEmpty(), "Dari platform.claude.com. Disimpan terenkripsi hanya di ponsel ini.", secret = true) { app.secrets.put(SecretKeys.CLAUDE to it.trim()) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, price) in ClaudeBrain.PRICES) FilterChip(c.model == id, { edit { it.copy(model = id) } }, { Text(id.removePrefix("claude-") + " (\$${price.second.toString().removeSuffix(".0")} per juta token keluar)") })
-                }
-                Body("Pagu biaya \$%.0f per hari".format(c.dailyBudgetUsd))
-                Slider(c.dailyBudgetUsd.toFloat(), { v -> edit { it.copy(dailyBudgetUsd = v.toInt().toDouble()) } }, valueRange = 1f..30f, steps = 28)
-                Note("Total terpakai \$%.2f (perkiraan dari jumlah token). Tim berhenti sampai besok saat pagu tercapai.".format(state.spend.totalUsd))
+                Field("Kunci OpenRouter", secrets[SecretKeys.OPENROUTER].orEmpty(), "Gratis dari openrouter.ai/keys. Disimpan terenkripsi hanya di ponsel ini.", secret = true) { app.secrets.put(SecretKeys.OPENROUTER to it.trim().ifEmpty { null }) }
+                Body(
+                    if (state.ai.models.isEmpty()) "Daftar model gratis diambil otomatis saat tim mulai bekerja."
+                    else "${state.ai.models.size} model gratis tersedia, diperbarui ${state.ai.refreshedAt.at("d MMM HH.mm")}. Bila satu gagal, tim langsung pindah ke berikutnya.",
+                )
+                if (state.ai.lastModel.isNotEmpty()) Note("Terakhir dipakai: ${state.ai.lastModel}. Hari ini ${state.ai.calls} panggilan, ${state.ai.switches} kali pindah model.")
+                if (state.ai.blockedUntil > System.currentTimeMillis()) Body("${state.ai.note} (${state.ai.blockedUntil.at("d MMM HH.mm")})", color = Danger)
+                var refreshing by remember { mutableStateOf<String?>(null) }
+                OutlinedButton({
+                    scope.launch {
+                        refreshing = "Memperbarui"
+                        refreshing = try { "${app.brain.refresh().size} model gratis ditemukan" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message }
+                    }
+                }, enabled = refreshing != "Memperbarui") { Text("Perbarui daftar model") }
+                refreshing?.let { Note(it) }
+                Note("Batas OpenRouter untuk akun gratis: 50 panggilan per hari, atau 1.000 bila pernah membeli kredit \$10. Satu video memakai sekitar 6-9 panggilan.")
+            }
+        }
+        Section("Suara AI") {
+            Panel {
+                Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator dan transkrip klip.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }
+                Note("Pilih suaranya per channel di tab Atur. Bila jatah gratis habis, video memakai suara bawaan ponsel.")
+            }
+        }
+        Section("Bengkel 3D") {
+            Panel {
+                val shop by app.workshop.state.collectAsStateWithLifecycle()
+                Body(when {
+                    !app.workshop.supported -> "Ponsel 32-bit ini tidak bisa menjalankan bengkel. Video memakai properti bawaan."
+                    !shop.installed -> "Claude Code dan SolidCraft belum dipasang."
+                    shop.loggedIn == true -> "Claude Code masuk ke akunmu dan siap membuat model."
+                    else -> "Terpasang, tinggal masuk ke akun Claude."
+                })
+                if (app.workshop.supported) Button(onWorkshop) { Text("Buka bengkel") }
             }
         }
         Section("Pasar dan bahasa") {
@@ -90,14 +116,14 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                         percent = 0; result = null
                         try {
                             file.parentFile?.mkdirs()
-                            app.video.render(Samples.demo, Platform.YOUTUBE.accent(), 1.15f, if (c.fullHd) RenderSpec.FULL_HD else RenderSpec.HD, file) { percent = it }
+                            app.video.render(Samples.demo, Platform.YOUTUBE.accent(), state.channel(Platform.YOUTUBE).settings, if (c.fullHd) RenderSpec.FULL_HD else RenderSpec.HD, file) { percent = it }
                             result = "Contoh selesai"
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { result = "Render gagal: ${e.message}" } finally { percent = null }
                     }
                 }, enabled = percent == null) { Text(percent?.let { "Merender $it%" } ?: "Buat video contoh") }
                 percent?.let { p -> LinearProgressIndicator({ p / 100f }) }
                 result?.let { Body(it); if (file.exists()) OutlinedButton({ openVideo(context, file) }) { Text("Putar contoh") } }
-                Note("Tidak memakai API, jadi bisa dicoba sebelum mengisi kunci apa pun.")
+                Note("Bisa dicoba sebelum mengisi kunci apa pun; dengan kunci Google AI Studio, contohnya langsung bersuara AI.")
             }
         }
         Section("Kerja di latar belakang") {
