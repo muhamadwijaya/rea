@@ -32,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import id.studio3d.app.StudioApp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +73,9 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
         item { OfficeView(room, working, state, state.company.board) }
         item { Panel(Modifier.padding(horizontal = 16.dp)) { Field("Catatan di papan tulis", state.company.board, "Tampil di papan kantor, dan semua tim mengikutinya", lines = 2, onChange = onNote) } }
         item { Desks(state, working) }
+        item { GodTarget(LocalContext.current.applicationContext as? StudioApp, state) }
         item { Setup(state, secrets, workshopReady, onOpen) }
+        item { WishBox(LocalContext.current.applicationContext as? StudioApp, state) }
         state.report?.let { r ->
             item {
                 Section("Resume harian") {
@@ -108,6 +112,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
 
 private fun aiNote(s: AppState) = when {
     s.ai.blockedUntil > System.currentTimeMillis() -> "${s.ai.note} (sampai ${s.ai.blockedUntil.at("d MMM HH.mm")})."
+    s.ai.lastModel == "Claude" -> "Jatah AI gratis habis, Claude mengambil alih lewat akunmu."
     s.ai.lastModel.isEmpty() -> "Berpikir memakai model AI gratis."
     else -> "Berpikir dengan ${s.ai.lastModel.substringAfter('/')}, gratis."
 }

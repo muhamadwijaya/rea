@@ -127,9 +127,21 @@ fn teks_klip_relatif_terhadap_potongan() {
     assert_eq!(transcript::windows(&lines).into_iter().flatten().collect::<Vec<_>>(), (0..lines.len()).collect::<Vec<_>>(), "semua baris terbaca sekali");
 }
 
+fn bricks() -> Vec<Part> {
+    let part = |form, color: &str| Part { form, color: color.into(), x: 0, y: 50, z: 0, w: 40, h: 100, d: 40, tilt: 10, turn: 0, glow: true };
+    vec![part(Form::BOLA, "#FF0000"), part(Form::CINCIN, "00ff00"), part(Form::TABUNG, "bukan warna"), part(Form::KERUCUT, "0000FF")]
+}
+
+#[test]
+fn halaman_web_dibaca_isinya_saja() {
+    let (t, x) = studio::film::readable_page("<html><head><title>Cadangan</title><meta property=\"og:title\" content=\"Kenapa &quot;laut&quot; asin?\"><meta name=\"description\" content=\"Garam dari batu\"></head><body><nav><p>Menu</p></nav><script>var p='<p>bukan isi artikel yang panjang sekali sampai empat puluh huruf</p'</script><p class=\"a\">Air hujan melarutkan <b>garam</b> dari batuan lalu membawanya ke laut.</p></body></html>");
+    assert_eq!(t, "Kenapa \"laut\" asin?"); assert!(x.starts_with("Garam dari batu")); assert!(x.contains("melarutkan garam dari")); assert!(!x.contains("Menu"));
+    assert!(mesh::assembled(&bricks()[..1]).is_none());
+}
+
 #[test]
 fn semua_model_bawaan_berupa_glb_sah() {
-    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true), studio::office::Office::new(10, 1).room(0xEC4647, false)]);
+    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true), studio::office::Office::new(10, 1).room(0xEC4647, false)]);
     for b in all {
         let at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
         assert_eq!(at(0), 0x46546C67); assert_eq!(at(8), b.len());

@@ -45,6 +45,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Channel
@@ -85,6 +89,10 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     ch.accountName.ifEmpty { if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung" } + if (ch.settings.enabled) ", tim aktif" else ", tim libur",
                     color = Color.White, style = MaterialTheme.typography.titleMedium,
                 )
+                state.employee(p, Role.CHANNEL_HEAD)?.let { d ->
+                    val goal = state.strategy?.orders?.firstOrNull { it.platform == p }?.goal
+                    Text("Direktur: ${d.name}" + if (goal != null && state.company.godAmount > 0) ", mengejar ${rupiah(goal)} per ${state.company.godPeriod.label}" else "", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                }
             }
             Switch(
                 ch.settings.enabled, { on -> edit { it.copy(enabled = on) }; if (on) CompanyWorker.runNow(app) },
@@ -101,6 +109,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             when (tab) {
                 0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board) { t -> edit { it.copy(board = t) } }
                 1 -> {
+                    item { WishBox(app, state, p) }
                     item {
                         Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }) { Text("Buat video sekarang") } }) {
                             if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
@@ -115,9 +124,10 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                 }
                 2 -> analytics(state, ch)
                 3 -> {
-                    item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk menulis ulang job desk; cara kerja karyawan langsung mengikutinya. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") } }
+                    item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") } }
                     item { Recruit(app, state, p) }
                     items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id]) }
+                    item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
                 }
                 else -> { item { Account(app, p, secrets) }; item { Settings(p, ch.settings, ::edit) } }
@@ -229,15 +239,52 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?) {
             TextButton({ editing = !editing }) { Text(if (editing) "Selesai" else "Ubah") }
         }
         work?.let { Body("Sekarang: ${it.task}") }
-        if (editing) Field("Job desk", e.jobDesk, lines = 3) { v ->
-            app.core.send("jobDesk", args("id" to e.id, "text" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(jobDesk = v) else it }) }
+        if (e.done + e.faults > 0) Note("${e.done} tugas selesai, ${e.faults} dikembalikan atau gagal")
+        if (editing) {
+            Field("Nama", e.name) { v -> if (v.isNotBlank()) app.core.send("rename", args("id" to e.id, "name" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(name = v) else it }) } }
+            Field("Job desk", e.jobDesk, lines = 3) { v ->
+                app.core.send("jobDesk", args("id" to e.id, "text" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(jobDesk = v) else it }) }
+            }
+            CharacterPicker(app, e)
+            var sure by remember(e.id) { mutableStateOf(false) }
+            if (!sure) TextButton({ sure = true }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Pecat ${e.name}") }
+            else {
+                Body(if (e.role == Role.SPECIALIST) "${e.name} dilepas dari tim." else "${e.name} diberhentikan dan langsung digantikan ${e.title} baru, supaya produksi tidak berhenti.", color = Danger)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ app.core.send("dismiss", args("id" to e.id)); sure = false; editing = false }, colors = ButtonDefaults.buttonColors(containerColor = Danger)) { Text("Ya, pecat") }
+                    TextButton({ sure = false }) { Text("Batal") }
+                }
+            }
         }
         else Body(e.jobDesk, color = Muted)
-        if (e.role == Role.SPECIALIST) {
-            Note("Bergabung ${e.hiredAt.at("d MMM")}: ${e.hiredBecause}")
-            TextButton({ app.core.send("dismiss", args("id" to e.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Lepas") }
-        } else if (e.skill.isNotEmpty()) Note("Memakai panduan kerja The Agency")
+        if (e.role == Role.SPECIALIST || e.hiredBecause.startsWith("Menggantikan")) Note("Bergabung ${e.hiredAt.at("d MMM")}: ${e.hiredBecause}")
+        else if (e.skill.isNotEmpty()) Note("Memakai panduan kerja The Agency")
     }
+}
+
+/** Karakter 3D sendiri: berkas .glb disalin ke dalam aplikasi, lalu diperiksa inti sebelum dipakai. */
+@Composable
+private fun CharacterPicker(app: StudioApp, e: Employee) {
+    val scope = rememberCoroutineScope()
+    var message by remember(e.id) { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) scope.launch {
+            message = "Memeriksa model"
+            message = try {
+                val file = withContext(Dispatchers.IO) {
+                    File(app.filesDir, "karakter").apply { mkdirs() }.resolve("${e.id}-${System.currentTimeMillis()}.glb").also { f ->
+                        checkNotNull(app.contentResolver.openInputStream(u)) { "Berkas tidak bisa dibuka" }.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                    }
+                }
+                app.core.call("character", args("id" to e.id, "file" to file.path)); "Karakter dipakai. Lihat ${e.name} di tab Kantor."
+            } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) { x.message }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text(if (e.character.isEmpty()) "Unggah karakter 3D" else "Ganti karakter 3D") }
+        if (e.character.isNotEmpty()) TextButton({ app.core.send("character", args("id" to e.id, "file" to "")) }) { Text("Pakai robot") }
+    }
+    Note(message ?: "Berkas .glb sampai 25 MB. Bila punya gerakan bernama Idle, Walk, atau Sit, gerakan itu dipakai.")
 }
 
 @Composable
@@ -307,7 +354,7 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             Body("Durasi sekitar ${s.seconds} detik")
             Slider(s.seconds.toFloat(), { v -> edit { it.copy(seconds = (v / 5).roundToInt() * 5) } }, valueRange = 15f..p.maxSeconds.toFloat(), steps = (p.maxSeconds - 15) / 5 - 1)
             Note("Paling panjang ${p.maxSeconds} detik di ${p.label}. Makin panjang videonya, makin lama rendernya.")
-            Body("Suara maskot")
+            Body("Suara narator")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((name, kind) in VOICES) FilterChip(s.voice == name, { edit { it.copy(voice = name) } }, { Text("$name, $kind") })
             }

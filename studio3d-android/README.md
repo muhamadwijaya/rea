@@ -9,7 +9,8 @@ Tidak ada server perantara; semua berjalan di ponsel.
 
 | Pekerjaan | Yang mengerjakan |
 |---|---|
-| Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Model gratis OpenRouter. Daftarnya selalu diperbarui; bila satu gagal, model gratis berikutnya dicoba |
+| Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Model gratis OpenRouter, berpindah otomatis bila satu gagal. Saat jatahnya habis, Claude Code mengambil alih lewat login langganan pemilik, lalu Gemini gratis |
+| Strategi target pemilik, memahami tautan, melatih tim | Claude Code bila sudah masuk; selain itu model gratis |
 | Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio; suara bawaan ponsel sebagai cadangan |
 | Membuat benda 3D | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
@@ -37,13 +38,38 @@ Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sen
 - Balon ucapan berisi pesan yang ditulis agen saat menyerahkan pekerjaan, atau teguran atasan yang disusun dari
   keadaan pekerjaan sebenarnya. Tidak ada percakapan acak.
 - Papan tulis menampilkan target, antrean, jam FYP, dan catatan pemilik. Catatan itu ikut masuk ke tugas setiap agen.
-- TV dan monitor menampilkan foto halaman web sungguhan (YouTube, Google Trends, Wikipedia) yang diperbarui berkala.
+- Monitor menampilkan hasil kerja terakhir karyawannya: naskah, storyboard, catatan pemeriksaan, atau halaman yang ia baca.
+- TV dan monitor periset menampilkan foto halaman web sungguhan (YouTube, Google Trends) yang diperbarui berkala; teks
+  di TV ikut dibaca Periset Tren. Halamannya digulir GPU mengikuti kecepatan layar.
   Bisa dimatikan di Pengaturan untuk menghemat kuota.
+
+## Alur produksi
+
+1. Periset membaca bahan fakta (Wikipedia) sebelum naskah ditulis. Naskah dengan istilah produksi atau kalimat lebih dari 32
+   kata ditolak otomatis.
+2. Tiap baris naskah punya satu benda utama yang tampil besar di adegannya, dengan gerak, partikel, dan benda pendukung.
+   Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
+3. Benda di luar 80 lebih properti bawaan dibuat Claude di bengkel, atau disusun Desainer Model dari bentuk dasar.
+4. Editor yang menemukan kesalahan langsung menulis versi benarnya. Setelah perbaikan kedua video diteruskan; topik yang
+   tidak layak diganti satu kali pada putaran yang sama.
+
+## Target, tautan, dan pelatihan
+
+- **Target GOD** di beranda: nominal per minggu, bulan, atau tahun. Direktur utama membaginya ke tiap direktur channel dan
+  memperbarui strateginya setiap hari. Target memandu kerja, bukan jaminan penghasilan. Uang masuk dicatat pemilik karena
+  API yang dipakai aplikasi ini tidak memberi angka pendapatan.
+- **Tautan**: video YouTube ditonton lewat Gemini; TikTok hanya terbaca judul dan deskripsinya; artikel dibaca teksnya.
+  Isi tautan diperlakukan sebagai data, dan videonya dibuat orisinal.
+- **Pelatihan**: seluruh aktivitas disimpan di `aktivitas.jsonl` pada ponsel, lalu diringkas sekali sehari menjadi paling
+  banyak 24 pelajaran yang dibaca karyawan sebelum bekerja. Ini ingatan perusahaan, bukan melatih ulang model AI.
+- **Karyawan** bisa diganti nama, job desk, dan karakter 3D-nya (`.glb` sampai 25 MB), atau dipecat. Jabatan inti langsung
+  diisi orang baru.
 
 ## Batasan
 
 - OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
-- Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video.
+- Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
+- Isi tugas yang dikirim ke tingkat gratis Google AI Studio boleh dipakai Google untuk menyempurnakan produknya.
 - Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
 - Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok

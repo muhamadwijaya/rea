@@ -8,7 +8,10 @@ import android.graphics.Paint
 import android.os.Bundle
 import android.util.Log
 import id.studio3d.app.core.AppJson
+import id.studio3d.app.core.Action
 import id.studio3d.app.core.CameraMove
+import id.studio3d.app.core.Effect
+import id.studio3d.app.core.Presenter
 import id.studio3d.app.core.Mood
 import id.studio3d.app.core.Move
 import id.studio3d.app.core.MusicMood
@@ -42,6 +45,7 @@ class RenderTestActivity : Activity() {
                 when (intent.getStringExtra("uji")) {
                     "antrean" -> runOnUiThread { bare() }
                     "kantor" -> runOnUiThread { hiddenOffice() }
+                    "tulang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { bones(true); bones(false) }
                     "layar" -> kotlinx.coroutines.withContext(Dispatchers.Main) { screens() }
                     "bengkel" -> workshop(intent.getStringExtra("url")!!)
                     "klip" -> Clipper(app).cut(
@@ -49,6 +53,8 @@ class RenderTestActivity : Activity() {
                     ) { false }
                     "model" -> shoot(scenes().run { copy(shots = shots.take(2)) }, mapOf("0" to File(dir, "model.glb").path, "1" to File(dir, "model.glb").path))
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
+                    "diam" -> stills()
+                    "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }
                     "contoh" -> app.core.call("sample", args("out" to File(dir, "uji.mp4").path))
                     else -> shoot(scenes())
                 }
@@ -69,10 +75,54 @@ class RenderTestActivity : Activity() {
     }
 
     /** Kantor yang belum punya layar tidak boleh menumpuk perintah gambar. */
+    /** Kantor dari dekat dan jauh, dengan satu karakter unggahan. */
+    private suspend fun room() {
+        val w = 540; val h = 420; val n = 14; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
+        val o = id.studio3d.app.media.Office3D(this, id.studio3d.app.core.Native.officeOpen(n, 1), n, 0xEC4647, false)
+        o.surface(reader.surface); o.resize(w, h)
+        val own = File(filesDir, "uji-karakter.glb").apply { writeBytes(id.studio3d.app.core.Native.mesh("KUCING", 0, 0)) }
+        Log.i("UJI", "karakter ${o.character(2, own.path)}, berkas rusak ${o.character(3, "/tidak/ada")}")
+        o.mood(0, true, false); o.mood(1, false, true)
+        val sheet = Bitmap.createBitmap(w * 2, h * 2, Bitmap.Config.ARGB_8888)
+        val ink = android.graphics.Paint().apply { textSize = 60f }
+        val page = Bitmap.createBitmap(640, 1440, Bitmap.Config.ARGB_8888).apply { eraseColor(-1); Canvas(this).run { for (y in 1..18) drawText("Baris $y dari 18", 40f, y * 78f, ink) } }
+        val cover = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply { Canvas(this).run { drawColor(0); drawRect(0f, 0f, 640f, 50f, ink.apply { color = 0xFFEC4647.toInt() }) } }
+        val tv = id.studio3d.app.media.Sheet("uji", page, cover, 16 / 9f)
+        for (i in 1..6) o.picture(i, tv); for (i in 0 until n) o.paint(i, 0xEC4647)
+        for ((k, z) in listOf(1f, 0.5f, 1f, 1f).withIndex()) {
+            o.zoom = z; if (k >= 2) o.focus = id.studio3d.app.media.Office3D.TV
+            for (s in 1..45) { o.step(0.05f, BooleanArray(n) { it % 2 == 0 }); if (k == 0 && s > 25 || s > 42) o.render(System.nanoTime()) else if (s % 10 == 0) delay(1) }
+            delay(1500)
+            reader.acquireLatestImage()?.use { img ->
+                val p = img.planes[0]; val b = Bitmap.createBitmap(p.rowStride / 4, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }
+                Canvas(sheet).drawBitmap(b, (k % 2) * w * 1f, (k / 2) * h * 1f, null)
+            }
+        }
+        File(dir, "ruang.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        o.close()
+    }
+
     private fun hiddenOffice() {
         val sim = id.studio3d.app.core.Native.officeOpen(16, 1); val o = id.studio3d.app.media.Office3D(this, sim, 16, 0xEC4647, false)
         repeat(600) { o.step(0.033f, BooleanArray(16)); o.render(System.nanoTime()) }
         o.close(); o.step(0.033f, BooleanArray(16)); Log.i("UJI", "KANTOR 600 langkah tanpa layar aman")
+    }
+
+    /** Ukuran tulang tiap 100 langkah; tanpa [rest] sebagai pembanding (cara v3.1). */
+    private suspend fun bones(rest: Boolean) {
+        val n = 3; val sim = id.studio3d.app.core.Native.officeOpen(n, 1); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647, false)
+        fun <T> peek(name: String): T { @Suppress("UNCHECKED_CAST") return o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o) as T }
+        val e = peek<com.google.android.filament.Engine>("engine"); val robots = peek<Array<com.google.android.filament.gltfio.FilamentInstance>>("robots"); val team = peek<com.google.android.filament.gltfio.FilamentAsset>("team"); val m = FloatArray(16)
+        o.surface(android.view.Surface(android.graphics.SurfaceTexture(false))); o.resize(64, 64)
+        if (!rest) for (b in peek<List<Any>>("bodies")) b.javaClass.getDeclaredField("moved").apply { isAccessible = true }.set(b, IntArray(0))
+        for (k in 1..600) {
+            o.step(0.033f, BooleanArray(n) { (k / 150 + it) % 3 == 0 }); e.flush(); if (k % 50 == 0) { e.flushAndWait(); delay(1) }
+            if (k % 100 != 0) continue
+            var worst = 0f; var where = ""
+            robots.forEachIndexed { i, r -> for (x in r.entities) { e.transformManager.run { getTransform(getInstance(x), m) }; val name = team.getName(x); for (c in 0..2) { val l = kotlin.math.sqrt(m[c * 4] * m[c * 4] + m[c * 4 + 1] * m[c * 4 + 1] + m[c * 4 + 2] * m[c * 4 + 2]); if (name in BONES && l > worst) { worst = l; where = "$i $name" } } } }
+            Log.i("UJI", "rest=$rest langkah $k skala terbesar $worst di $where")
+        }
+        o.close()
     }
 
     /** Halaman sungguhan yang tampil di TV dan monitor kantor. */
@@ -84,16 +134,40 @@ class RenderTestActivity : Activity() {
         for ((name, url) in listOf("youtube" to s.tvAddress(yt, state)) + state.staff.filter { it.platform == yt }.mapNotNull { e -> s.address(e, state)?.let { e.role.name to it } }.distinctBy { it.second }) {
             b.visit(listOf(url)); val page = b.page(url); Log.i("UJI", "$name ${if (page == null) "kosong" else "terisi"} $url"); page?.let { save(name, it.image) }
         }
-        save("tv", s.tv(yt, state, b::page, 0f)); b.close()
+        s.tv(yt, state, b::page, null).let { save("tv", it.page); save("tv-depan", it.cover) }; b.close()
+    }
+
+    /** Beberapa saat dari tiap adegan sebagai gambar kecil; jauh lebih cepat daripada merekam video di emulator. */
+    private fun stills() {
+        val w = 360; val h = 640; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
+        val stage = id.studio3d.app.media.Stage3D(reader.surface, w, h, assets.open("robot.glb").use { it.readBytes() }, 0xEC4647)
+        stage.setOverlay(Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)); var n = 0L
+        scenes().shots.forEachIndexed { i, s ->
+            stage.begin(s, i, null)
+            val sheet = Bitmap.createBitmap(w * 3, h, Bitmap.Config.ARGB_8888)
+            for ((k, t) in listOf(0.5f, 1.7f, 3.4f).withIndex()) {
+                n++; stage.frame(t, t / 4f, 0.3f, n * 40_000_000); Thread.sleep(60)
+                reader.acquireLatestImage()?.use { img ->
+                    val p = img.planes[0]; val b = Bitmap.createBitmap(p.rowStride / 4, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }
+                    Canvas(sheet).drawBitmap(b, w * k * 1f, 0f, null)
+                }
+            }
+            File(dir, "adegan-$i.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            Log.i("UJI", "adegan $i ${s.subject} ${s.action} ${s.effect}")
+        }
+        stage.close(); reader.close()
     }
 
     private suspend fun shoot(board: Storyboard, models: Map<String, String> = emptyMap(), photo: String? = null) =
         app.core.call("shoot", args("board" to AppJson.encodeToJsonElement(board), "models" to args(*models.toList().toTypedArray()), "photo" to photo, "out" to File(dir, "uji.mp4").path))
 
     private fun scenes(): Storyboard {
-        val props = Prop.entries.chunked(3)
+        // Tiap adegan memakai gerak dan partikel lain; "ke" memilih kelompok bendanya.
+        val from = intent.getStringExtra("ke")?.toInt() ?: 0; val props = Prop.entries.filter { it != Prop.KHUSUS }
+        fun at(n: Int) = props[(from * 32 + n) % props.size]
         return Storyboard(MusicMood.CERIA, Setting3D.entries.mapIndexed { i, s ->
-            Shot("Adegan ${s.name.lowercase()} diuji", s.name.replace('_', ' '), s, Move.entries[i], Mood.entries[i % 4], CameraMove.entries[i % 7], props[i % props.size])
+            Shot("Adegan ${s.name.lowercase()} diuji", s.name.replace('_', ' '), s, Move.entries[i], Mood.entries[i % 4], CameraMove.entries[(i + from) % 7], listOf(at(i * 4 + 1), at(i * 4 + 2), at(i * 4 + 3)), subject = at(i * 4),
+                action = Action.entries[(from * 8 + i) % Action.entries.size], effect = Effect.entries[1 + (from * 8 + i) % (Effect.entries.size - 1)], robot = Presenter.entries[i % 3])
         })
     }
 
@@ -112,4 +186,6 @@ class RenderTestActivity : Activity() {
         Log.i("UJI", "MODEL $made, galat ${core.shop.value.error}")
         made.jsonObject.values.firstOrNull()?.let { File(it.jsonPrimitive.content).copyTo(File(dir, "model.glb"), overwrite = true) }
     }
+
+    private companion object { val BONES = setOf("Head", "Torso", "UpperArm.L", "UpperArm.R", "LowerArm.L", "LowerArm.R") }
 }

@@ -14,6 +14,7 @@ pub struct Store {
     write: Mutex<()>,
     working: Mutex<BTreeMap<String, Working>>,
     clock: Clock,
+    archive: PathBuf,
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -29,7 +30,7 @@ impl Store {
         };
         for p in Platform::ALL { if !state.channels.iter().any(|c| c.platform == *p) { state.channels.push(Channel { platform: *p, ..Default::default() }) } }
         roster::complete(&mut state.staff, clock());
-        Store { file, state: RwLock::new(Arc::new(state)), write: Mutex::new(()), working: Mutex::default(), clock, changed }
+        Store { archive: file.with_file_name("aktivitas.jsonl"), file, state: RwLock::new(Arc::new(state)), write: Mutex::new(()), working: Mutex::default(), clock, changed }
     }
 
     pub fn now(&self) -> i64 { (self.clock)() }
@@ -55,8 +56,26 @@ impl Store {
     }
 
     pub fn log(&self, text: impl Into<String>, by: Option<&Employee>, platform: Option<Platform>, is_error: bool) {
-        let entry = LogEntry { at: self.now(), employee_id: by.map(|e| e.id.clone()), platform: by.and_then(|e| e.platform).or(platform), text: text.into(), is_error };
+        let text = text.into();
+        self.record(if is_error { "kendala" } else { "kerja" }, by, platform, &text);
+        let entry = LogEntry { at: self.now(), employee_id: by.map(|e| e.id.clone()), platform: by.and_then(|e| e.platform).or(platform), text, is_error };
         self.update(|s| { s.log.insert(0, entry); s.log.truncate(400) })
+    }
+
+    /// Arsip lengkap semua aktivitas, bahan latihan tim. Berkas penuh digeser menjadi satu arsip lama.
+    pub fn record(&self, kind: &str, by: Option<&Employee>, platform: Option<Platform>, text: &str) {
+        use std::io::Write;
+        let line = serde_json::json!({"at": self.now(), "kind": kind, "who": by.map(|e| &e.name), "role": by.map(|e| e.role.name()), "platform": by.and_then(|e| e.platform).or(platform), "text": take(text, 6000)});
+        let _one = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        if std::fs::metadata(&self.archive).is_ok_and(|m| m.len() > 8_000_000) { let _ = std::fs::rename(&self.archive, self.archive.with_extension("lama.jsonl")); }
+        // Gagal menulis arsip tidak boleh menghentikan produksi; state utama melaporkan sendiri bila disk penuh.
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.archive) { let _ = writeln!(f, "{line}"); }
+    }
+
+    /// Aktivitas sejak [since], terbaru di belakang.
+    pub fn records(&self, since: i64) -> Vec<serde_json::Value> {
+        [self.archive.with_extension("lama.jsonl"), self.archive.clone()].iter().filter_map(|f| std::fs::read_to_string(f).ok())
+            .flat_map(|t| t.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|v| v["at"].long() >= since).collect::<Vec<_>>()).collect()
     }
 
     /// Menandai karyawan sedang bekerja selama [f], sehingga dashboard menampilkannya langsung.
@@ -67,6 +86,9 @@ impl Store {
         self.working.lock().unwrap().insert(who.id.clone(), Working { task: task.clone(), since: self.now() });
         let _done = Done(self, &who.id);
         self.log(task, Some(who), None, false);
-        f()
+        let out = f();
+        // Menunggu jatah AI bukan kesalahan karyawannya.
+        if !out.as_ref().is_err_and(|e| e.kind == Kind::Paused) { let ok = out.is_ok(); self.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == who.id) { if ok { e.done += 1 } else { e.faults += 1 } }) }
+        out
     }
 }

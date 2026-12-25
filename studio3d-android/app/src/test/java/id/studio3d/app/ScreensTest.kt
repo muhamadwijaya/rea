@@ -14,8 +14,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import id.studio3d.app.core.*
 import id.studio3d.app.ui.*
 import org.junit.Assert.assertEquals
@@ -29,7 +34,10 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.LocalDate
 
-class QuietApp : StudioApp() { override fun startHeartbeat() = Unit }
+class QuietApp : StudioApp() {
+    /** Tugas latar belakang diterima tetapi tidak pernah dijalankan. */
+    override fun startHeartbeat() { runCatching { androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().setExecutor { }.setTaskExecutor { }.build()) } }
+}
 
 /** Memeriksa layar dengan data contoh dan menyimpan gambarnya di build/screens untuk ditinjau mata. */
 @RunWith(RobolectricTestRunner::class)
@@ -70,6 +78,13 @@ class ScreensTest {
             ),
             log = listOf(LogEntry(now, "YOUTUBE-RENDER", Platform.YOUTUBE, "Merender video"), LogEntry(now, null, Platform.TIKTOK, "Koneksi terputus", true)),
             report = DailyReport(now, "YouTube memimpin, TikTok perlu hook lebih cepat", listOf("Tayangan YouTube naik", "Facebook belum aktif"), "Uji hook di bawah 2 detik di TikTok"),
+            company = CompanySettings(godAmount = 10_000_000, godPeriod = Period.BULAN), earnedAll = 1_250_000, earned = mapOf(Platform.YOUTUBE to 1_250_000L),
+            incomes = listOf(Income("i", now, Platform.YOUTUBE, 1_250_000)),
+            strategy = Strategy(now, 10_000_000, Period.BULAN, true, "Fokus fakta teknologi yang dicari pembeli gawai", "Berat bila pengikut masih di bawah 1.000", listOf("Daftar program afiliasi"),
+                listOf(Order(Platform.YOUTUBE, 6_000_000, "Fakta gawai sehari-hari", listOf("a", "b", "c")), Order(Platform.TIKTOK, 4_000_000, "Produk rumah unik", listOf("a")))),
+            wishes = listOf(Wish("w", now, "https://youtu.be/x", platforms = listOf(Platform.YOUTUBE), stage = WishStage.DONE, title = "Kenapa laut asin?", understood = "Pemilik ingin penjelasan asal garam laut")),
+            lessons = listOf(Lesson(now, null, Role.WRITER, "Pakai kalimat pendek")),
+            desks = mapOf("YOUTUBE-WRITER" to Desk(now, "Naskah", (1..40).joinToString("\n") { "Baris naskah ke-$it" })),
         )
     }
 
@@ -78,12 +93,14 @@ class ScreensTest {
         val live = mapOf("YOUTUBE-RENDER" to Working("Merender \"Kenapa sehari di Venus lebih lama dari setahun?\"", now - 75_000), "TIKTOK-WRITER" to Working("Menulis naskah", now - 12_000))
         show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}, {}) }
         rule.onNodeWithText("2 orang sedang bekerja").assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Rp10.000.000"))
         shot("kantor")
     }
 
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
         show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}) { opened = it } }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Isi kunci OpenRouter"))
         rule.onNodeWithText("Isi kunci OpenRouter").performClick()
         assertEquals("pengaturan", opened)
         shot("kantor-kosong")
@@ -141,6 +158,34 @@ class ScreensTest {
         app.core.company { it.copy(tool = Tool.SOLIDCRAFT) }
         val file = File(app.filesDir, "perusahaan.json")
         rule.waitUntil(10_000) { file.exists() && "Uji niche" in file.readText() && "\"tool\":\"SOLIDCRAFT\"" in file.readText() }
+    }
+
+    @Test fun `target pemilik tersimpan dan uang masuk dihitung`() {
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { val s by app.core.state.collectAsState(); GodTarget(app, s) } }
+        rule.onNodeWithText("Nominal target").performTextInput("5000000x"); rule.onNodeWithText("Per tahun").performClick(); rule.onNodeWithText("Tetapkan target").performClick()
+        rule.waitUntil(10_000) { app.core.state.value.company.let { it.godAmount == 5_000_000L && it.godPeriod == Period.TAHUN } }
+        app.core.send("income", args("amount" to 750_000, "platform" to Platform.YOUTUBE))
+        rule.waitUntil(10_000) { app.core.state.value.run { earnedAll == 750_000L && earned[Platform.YOUTUBE] == 750_000L } }
+        shot("target")
+    }
+
+    @Test fun `karyawan diganti nama lalu dipecat`() {
+        val id = "YOUTUBE-WRITER"; val old = app.core.state.value.staff.first { it.id == id }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { EmployeeCard(app, s.staff.first { it.id == id }, null) } }
+        rule.onNodeWithText("Ubah").performClick(); shot("karyawan")
+        rule.onNodeWithText("Pecat ${old.name}").performScrollTo().performClick(); rule.onNodeWithText("Ya, pecat").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.core.state.value.staff.first { it.id == id }.name != old.name }
+        rule.onNodeWithText("Menggantikan ${old.name}", substring = true).assertExists()
+    }
+
+    @Test fun `layar monitor berisi hasil kerja dan hanya dibuat ulang bila berubah`() {
+        val s = sample(); val screens = id.studio3d.app.media.Screens { 0 }; val e = staff.first { it.id == "YOUTUBE-WRITER" }
+        val a = screens.monitor(e, null, s, true, { null }, null)
+        assertTrue(a.seen < 0.5f); assertEquals(0f, a.top(0f), 0f)
+        assertTrue((0..2000).map { a.top(it * 0.1f) }.let { t -> t.max() + a.seen <= 1.001f && t.min() >= 0f && t.zipWithNext().all { (x, y) -> kotlin.math.abs(x - y) < 0.02f } })
+        val b = screens.monitor(e, Working("Menulis naskah", now), s, true, { null }, a); assertTrue(a !== b)
+        for ((n, x) in listOf("monitor" to a.page, "papan" to screens.board(null, "Papan Produksi Kantor", "Catatan", s, null).page, "papan-yt" to screens.board(Platform.YOUTUBE, "Papan Produksi YouTube", "", s, null).page))
+            File("build/screens").apply { mkdirs() }.resolve("$n.png").outputStream().use { x.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test fun `karyawan yang bekerja selalu mendapat meja`() {

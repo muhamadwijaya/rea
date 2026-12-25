@@ -22,13 +22,13 @@ use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), poll: 5000,
         }
     }
 }
@@ -63,8 +63,8 @@ impl App {
         let workshop = Arc::new(Workshop::new(Sandbox::new(&setup.files, setup.natives.clone(), setup.arm, dns), store.clone(), changed(&host)));
         let gemini = Arc::new(Gemini::new(secret.clone(), &l.gemini));
         let w = workshop.clone();
-        let brain = Arc::new(FreeBrain::new(secret, store.clone(), &l.openrouter, Box::new(move |s, p| w.research(s, p))));
-        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone() });
+        let brain = Arc::new(FreeBrain::new(secret, store.clone(), &l.openrouter, w, Some(gemini.clone())));
+        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone() });
         let socials: Socials = [
             (Platform::YOUTUBE, youtube.clone() as Arc<dyn Social>), (Platform::TIKTOK, tiktok.clone()),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -87,6 +87,8 @@ impl App {
             "state" => {
                 let s = self.store.get(); let mut v = json!({"state": &*s, "working": self.store.working(), "shop": self.workshop.state()});
                 // Skor jam yang benar-benar dipakai jadwal, sudah digabung dengan performa nyata.
+                v["state"]["earned"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(s.earned(now(), Some(c.platform))))).collect::<serde_json::Map<_, _>>().into();
+                v["state"]["earnedAll"] = json!(s.earned(now(), None));
                 v["state"]["fyp"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::blend(&c.hours, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>())))).collect::<serde_json::Map<_, _>>().into();
                 return Ok(v);
             }
@@ -100,8 +102,27 @@ impl App {
             "jobDesk" => { let text: String = get(a, "text")?; self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id()) { e.job_desk = text }) }
             "recruit" => c.recruit(&id(), get(a, "platform")?)?,
             "dismiss" => c.dismiss(&id()),
+            "rename" => c.rename(&id(), &get::<String>(a, "name")?)?,
+            "character" => c.character(&id(), &get::<String>(a, "file")?)?,
+            "train" => c.train(true)?,
             "agency" => return Ok(json!(roster::agency())),
 
+            "god" => {
+                let (amount, period): (i64, Period) = (get(a, "amount")?, get(a, "period")?);
+                self.store.record("pemilik", None, None, &format!("Menetapkan target {amount} rupiah per {}", period.label()));
+                self.store.update(|s| { s.company.god_amount = amount.max(0); s.company.god_period = period; if amount <= 0 { s.strategy = None } })
+            }
+            "income" => {
+                let i = Income { id: random_hex(8), at: now(), platform: get(a, "platform")?, amount: get(a, "amount")?, note: a["note"].text().unwrap_or_default() };
+                if i.amount == 0 { return Err(fail("Isi nominalnya dulu")) }
+                self.store.record("uang", None, i.platform, &format!("Uang masuk {} rupiah. {}", i.amount, i.note));
+                self.store.update(|s| { s.incomes.insert(0, i); s.incomes.truncate(500) })
+            }
+            "removeIncome" => self.store.update(|s| s.incomes.retain(|i| i.id != id())),
+            "wish" => c.wish(&get::<String>(a, "url")?, &a["note"].text().unwrap_or_default(), get(a, "platforms")?)?,
+            "retryWish" => c.retry_wish(&id()),
+            "removeWish" => self.store.update(|s| s.wishes.retain(|w| w.id != id())),
+            "seen" => { let (p, text): (Platform, String) = (get(a, "platform")?, get(a, "text")?); let at = now(); self.store.update(|s| { let c = s.channel_mut(p); c.seen = take(&text, 4000); c.seen_at = at }) }
             "order" => c.order_now(get(a, "platform")?),
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
@@ -158,11 +179,14 @@ impl App {
 /// Video contoh yang bisa dibuat tanpa akun apa pun.
 pub fn sample() -> Storyboard {
     use {CameraMove as C, Mood as M, Move as G, Prop as P, Setting3D as S};
-    let shot = |narration: &str, headline: &str, setting, r#move, mood, camera, props: &[P]| Shot { narration: narration.into(), headline: headline.into(), setting, r#move, mood, camera, props: props.to_vec(), hero: String::new() };
+    use {Action as A, Effect as E, Presenter as R};
+    let shot = |narration: &str, headline: &str, setting, subject, action, effect, robot, camera, props: &[P]| Shot {
+        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), subject, action, effect, robot,
+    };
     Storyboard { music: MusicMood::CERIA, shots: vec![
-        shot("Satu hari di planet Venus lebih lama dari satu tahunnya!", "SERIUS?", S::LUAR_ANGKASA, G::MELAMBAI, M::KAGET, C::MENDEKAT, &[P::PLANET, P::TANDA_TANYA]),
-        shot("Venus berputar sangat lambat, sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "243 HARI", S::LUAR_ANGKASA, G::JALAN, M::NETRAL, C::ORBIT, &[P::PLANET, P::ROKET]),
-        shot("Padahal mengelilingi matahari cuma dua ratus dua puluh lima hari.", "225 HARI", S::PASIR, G::MENGANGGUK, M::NETRAL, C::RENDAH, &[P::GRAFIK_NAIK, P::LAMPU_IDE]),
-        shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, G::JOGET, M::KAGET, C::MENJAUH, &[P::KADO, P::BINTANG, P::HATI]),
+        shot("Satu hari di planet Venus lebih lama dari satu tahunnya! Kok bisa?", "VENUS", S::LUAR_ANGKASA, P::PLANET, A::MEMBESAR, E::KILAU, R::DI_SAMPING, C::MENDEKAT, &[P::JAM, P::TANDA_TANYA]),
+        shot("Venus berputar sangat lambat. Sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "BERPUTAR LAMBAT", S::LUAR_ANGKASA, P::PLANET, A::BERPUTAR, E::DEBU, R::TIDAK_ADA, C::ORBIT, &[P::JAM_PASIR, P::BUMI]),
+        shot("Padahal mengelilingi matahari cuma dua ratus dua puluh lima hari.", "MENGELILINGI MATAHARI", S::LUAR_ANGKASA, P::MATAHARI, A::MENGORBIT, E::API, R::TIDAK_ADA, C::TURUN_DARI_ATAS, &[P::PLANET, P::BUMI]),
+        shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, P::KADO, A::MELOMPAT, E::CONFETTI, R::DI_SAMPING, C::MENJAUH, &[P::BALON, P::BINTANG, P::KEMBANG_API]),
     ] }
 }

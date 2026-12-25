@@ -1,5 +1,5 @@
 //! Pembuat model low-poly. Hasilnya GLB standar sehingga dimuat lewat jalur yang sama dengan maskot.
-use crate::model::Prop;
+use crate::model::{Effect, Form, Part, Prop};
 use std::f32::consts::PI;
 
 type V = [f32; 3];
@@ -8,18 +8,22 @@ const GLOW: u32 = 0xEE00_0000;
 pub const fn glow(rgb: u32) -> u32 { GLOW | (rgb & 0xFF_FFFF) }
 
 #[derive(Default)]
-pub struct Mesh { parts: Vec<(u32, Vec<[f32; 6]>)>, origin: V, tilt: f32, turn: f32 }
+pub struct Mesh { parts: Vec<(u32, Vec<[f32; 6]>)>, origin: V, tilt: f32, turn: f32, stretch: Option<V> }
 
 impl Mesh {
     pub fn new() -> Mesh { Mesh::default() }
     /// Menempatkan bentuk berikutnya.
-    pub fn at(&mut self, x: f32, y: f32, z: f32) -> &mut Self { self.origin = [x, y, z]; self.tilt = 0.0; self.turn = 0.0; self }
+    pub fn at(&mut self, x: f32, y: f32, z: f32) -> &mut Self { self.origin = [x, y, z]; self.tilt = 0.0; self.turn = 0.0; self.stretch = None; self }
     /// Memutar bentuk berikutnya terhadap sumbu Z, dalam derajat.
     pub fn tilt(&mut self, deg: f32) -> &mut Self { self.tilt = deg * PI / 180.0; self }
     /// Memutar bentuk berikutnya terhadap sumbu tegak, dalam derajat.
     pub fn turn(&mut self, deg: f32) -> &mut Self { self.turn = deg * PI / 180.0; self }
 
+    /// Menarik bentuk berikutnya, sebelum diputar.
+    pub fn stretch(&mut self, x: f32, y: f32, z: f32) -> &mut Self { self.stretch = Some([x, y, z]); self }
+
     fn place(&self, v: V) -> V {
+        let v = self.stretch.map_or(v, |k| [v[0] * k[0], v[1] * k[1], v[2] * k[2]]);
         let (s, c) = self.tilt.sin_cos(); let (x, y, z) = (v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]);
         let (s, c) = self.turn.sin_cos();
         [x * c + z * s + self.origin[0], y + self.origin[1], z * c - x * s + self.origin[2]]
@@ -50,6 +54,10 @@ impl Mesh {
         self.lathe(color, &p, 14)
     }
     pub fn sphere(&mut self, color: u32, r: f32) -> &mut Self { self.ball(color, r, 8) }
+    pub fn ring(&mut self, color: u32, r: f32, thick: f32) -> &mut Self {
+        let p: Vec<_> = (0..=8).map(|i| { let a = 2.0 * PI * i as f32 / 8.0; (r + thick * a.cos(), thick * a.sin()) }).collect();
+        self.lathe(color, &p, 24)
+    }
     /// Koin atau cakram yang menghadap kamera.
     pub fn disc(&mut self, color: u32, r: f32, depth: f32, sides: usize) -> &mut Self {
         let p: Vec<_> = (0..sides).map(|i| { let a = 2.0 * PI * i as f32 / sides as f32; (r * a.cos(), r * a.sin()) }).collect();
@@ -127,9 +135,9 @@ pub fn textured(blend: bool) -> Vec<u8> {
     for (x, y) in corners { for v in [(x + 1.0) / 2.0, (1.0 - y) / 2.0] { bin.extend(v.to_le_bytes()) } }
     bin.extend(PNG);
     pack(&serde_json::json!({
-        "asset": {"version": "2.0"}, "extensionsUsed": ["KHR_materials_unlit"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "asset": {"version": "2.0"}, "extensionsUsed": ["KHR_materials_unlit", "KHR_texture_transform"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
-        "materials": [{"extensions": {"KHR_materials_unlit": {}}, "doubleSided": true, "alphaMode": if blend { "BLEND" } else { "OPAQUE" }, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        "materials": [{"extensions": {"KHR_materials_unlit": {}}, "doubleSided": true, "alphaMode": if blend { "BLEND" } else { "OPAQUE" }, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"scale": [1, 1]}}}}}],
         "textures": [{"source": 0}], "images": [{"bufferView": 2, "mimeType": "image/png"}],
         "accessors": [{"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3", "min": [-1, -1, 0], "max": [1, 1, 0]}, {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}],
         "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72}, {"buffer": 0, "byteOffset": 72, "byteLength": 48}, {"buffer": 0, "byteOffset": 120, "byteLength": PNG.len()}],
@@ -205,8 +213,150 @@ pub fn prop(p: Prop) -> Vec<u8> {
             for i in 0..9 { let a = PI * (1.0 - i as f32 * 0.165); m.at(0.2 * a.cos(), 0.2 + 0.2 * a.sin(), 0.0).sphere(0x7B4DE0, 0.085); }
             m.at(0.0, -0.06, 0.0).cylinder(0x7B4DE0, 0.08, 0.16).at(0.0, -0.32, 0.0).sphere(0x7B4DE0, 0.1);
         }
+        Prop::MATAHARI => {
+            m.at(0.0, 0.0, 0.0).ball(glow(0xFFB81F), 0.32, 12);
+            for i in 0..10 { let a = i as f32 * 36.0; let (s, c) = (a * PI / 180.0).sin_cos(); m.at(-s * 0.44, c * 0.44, 0.0).tilt(a).cone(glow(0xFFD84A), 0.07, 0.16, 0.0, 6); }
+        }
+        Prop::BULAN => { m.at(0.0, 0.0, 0.0).ball(0xE8E6DC, 0.42, 14); for (x, y, r) in [(-0.14, 0.12, 0.1), (0.15, 0.2, 0.06), (0.08, -0.1, 0.12), (-0.2, -0.16, 0.06)] { let z = (0.42f32 * 0.42 - x * x - y * y).sqrt(); m.at(x, y, z - r * 0.25).ball(0xC2C0B8, r, 6); } }
+        Prop::BUMI => {
+            m.at(0.0, 0.0, 0.0).ball(0x2F86D6, 0.42, 14);
+            for i in 0..16 { let a = i as f32 * 2.4; let y = -0.32 + i as f32 * 0.043; let r = (0.42f32 * 0.42 - y * y).sqrt(); m.at(a.cos() * r * 0.93, y, a.sin() * r * 0.93).ball(0x4DB560, 0.085 + (i % 3) as f32 * 0.025, 5); }
+            m.at(0.0, 0.4, 0.0).stretch(1.0, 0.25, 1.0).ball(0xFFFFFF, 0.14, 6);
+        }
+        Prop::METEOR => { m.at(-0.14, -0.14, 0.0).ball(0x6B4A3A, 0.22, 5); for (i, c) in [0xFF5A1F, 0xFF9A2E, 0xFFD84A].into_iter().enumerate() { m.at(0.1 + i as f32 * 0.04, 0.1 + i as f32 * 0.04, -0.02 + i as f32 * 0.03).tilt(-45.0).cone(glow(c), 0.2 - i as f32 * 0.05, 0.75 - i as f32 * 0.16, 0.0, 9); } }
+        Prop::LUBANG_HITAM => { m.at(0.0, 0.0, 0.0).ball(0x050508, 0.24, 12).tilt(16.0).ring(glow(0xFFB04A), 0.33, 0.025).ring(glow(0xFF7A2E), 0.41, 0.03).ring(glow(0xC94A8A), 0.49, 0.02); }
+        Prop::SATELIT => { m.at(0.0, 0.0, 0.0).boxy(0xD9DEE7, 0.24, 0.3, 0.24).at(0.0, 0.2, 0.0).cone(0xFFC83D, 0.05, 0.14, 0.14, 12); for s in [-1.0, 1.0] { m.at(s * 0.33, 0.0, 0.0).boxy(0x2F5FD1, 0.36, 0.24, 0.03); for k in 0..3 { m.at(s * (0.22 + k as f32 * 0.11), 0.0, 0.018).boxy(0x8FB8FF, 0.012, 0.24, 0.01); } } }
+        Prop::API => { let p = |k: f32| [(0.0, 0.0), (0.2 * k, 0.03 * k), (0.28 * k, 0.24 * k), (0.17 * k, 0.55 * k), (0.06 * k, 0.8 * k), (0.0, 0.95 * k)]; m.at(0.0, 0.0, 0.0).lathe(glow(0xF2451C), &p(1.0), 9).at(0.0, 0.0, 0.14).lathe(glow(0xFF9A2E), &p(0.68), 9).at(0.0, 0.0, 0.24).lathe(glow(0xFFE45C), &p(0.38), 9).at(-0.2, 0.0, 0.05).tilt(12.0).lathe(glow(0xF2451C), &p(0.55), 8).at(0.2, 0.0, 0.05).tilt(-12.0).lathe(glow(0xF2451C), &p(0.6), 8); }
+        Prop::AIR => { m.at(0.0, 0.0, 0.0).lathe(0x3FA9F5, &[(0.0, -0.42), (0.17, -0.38), (0.28, -0.22), (0.28, -0.06), (0.18, 0.16), (0.07, 0.36), (0.0, 0.5)], 18).at(-0.1, -0.1, 0.24).stretch(0.6, 1.2, 0.4).ball(0xCFEBFF, 0.07, 6); }
+        Prop::OMBAK => for (i, c) in [0x1B6FB8, 0x2F8FDB, 0x5BB8F5].into_iter().enumerate() {
+            // Tiga lapis gelombang rapat yang makin ke depan makin rendah, berbuih di puncaknya.
+            let z = 0.2 - (2 - i) as f32 * 0.2; let base = (2 - i) as f32 * 0.16;
+            for k in 0..14 {
+                let x = -0.52 + k as f32 * 0.08; let h = 0.16 + 0.1 * (k as f32 * 0.9 + i as f32 * 1.7).sin();
+                m.at(x, (base + h) / 2.0, z).stretch(1.0, (base + h) / 0.16, 1.5).ball(c, 0.08, 7);
+                if h > 0.2 { m.at(x, base + h, z + 0.03).ball(0xF2FBFF, 0.045, 5); }
+            }
+        },
+        Prop::ES => { m.at(0.0, 0.32, 0.0).turn(20.0).boxy(0xA9E2FA, 0.6, 0.6, 0.6).at(-0.08, 0.42, 0.12).turn(20.0).boxy(0xE4F8FF, 0.2, 0.2, 0.52).at(0.3, 0.1, 0.32).turn(-12.0).boxy(0xBFEBFC, 0.22, 0.2, 0.22); }
+        Prop::GUNUNG_API => {
+            m.at(0.0, 0.35, 0.0).cone(0x6B4A3F, 0.52, 0.7, 0.16, 9).at(0.0, 0.71, 0.0).cone(glow(0xFF6A1F), 0.17, 0.05, 0.13, 9).at(0.0, 0.88, 0.0).cone(glow(0xFFA02E), 0.05, 0.34, 0.13, 8);
+            for (x, y, z, h) in [(0.18, 0.5, 0.17, 0.4), (-0.2, 0.42, 0.22, 0.5), (0.02, 0.38, 0.34, 0.5)] { m.at(x, y, z).tilt(x * 100.0).boxy(glow(0xFF5A1F), 0.06, h, 0.05); }
+        }
+        Prop::PELANGI => for (i, c) in [0xE8423F, 0xFF9A2E, 0xFFD84A, 0x4DB560, 0x3FA9F5, 0x7B4DE0].into_iter().enumerate() { let r = 0.5 - i as f32 * 0.05; for k in 0..18 { let a = PI * (k as f32 + 0.5) / 18.0; m.at(r * a.cos(), r * a.sin(), 0.0).tilt(a * 180.0 / PI).boxy(c, 0.052, r * PI / 18.0 * 1.12, 0.09); } },
+        Prop::BUNGA => { m.at(0.0, 0.28, 0.0).cylinder(0x4DA050, 0.025, 0.56).at(0.12, 0.24, 0.0).tilt(-40.0).stretch(0.5, 1.4, 0.3).ball(0x5BBF5E, 0.1, 6); for i in 0..7 { let a = i as f32 * 2.0 * PI / 7.0; m.at(0.19 * a.cos(), 0.72 + 0.19 * a.sin(), 0.0).stretch(1.0, 1.0, 0.45).ball(0xF25F8E, 0.12, 6); } m.at(0.0, 0.72, 0.05).ball(0xFFC83D, 0.11, 7); }
+        Prop::DAUN => { m.at(0.0, 0.0, 0.0).tilt(-25.0).stretch(0.55, 1.25, 0.14).ball(0x4DB560, 0.36, 9).at(0.0, -0.02, 0.05).tilt(-25.0).boxy(0x2E8B46, 0.025, 0.9, 0.03); for k in 0..4 { let y = -0.2 + k as f32 * 0.14; for s in [-1.0, 1.0] { m.at(0.42 * y + s * 0.07, y + 0.03, 0.052).tilt(-25.0 - s * 45.0).boxy(0x2E8B46, 0.014, 0.17, 0.02); } } }
+        Prop::KRISTAL => for (x, z, h, a, c) in [(0.0, 0.0, 0.9, 0.0, 0x9A6BFF), (-0.2, 0.08, 0.6, 18.0, 0x6BC8FF), (0.21, 0.05, 0.65, -16.0, 0xD87BFF), (0.06, 0.2, 0.4, -6.0, 0x8FE3FF)] { m.at(x, 0.0, z).tilt(a).lathe(c, &[(0.0, 0.0), (h * 0.14, 0.02), (h * 0.18, h * 0.7), (0.0, h)], 6); },
+        Prop::KUCING | Prop::ANJING => {
+            let cat = p == Prop::KUCING; let (fur, light, dark) = if cat { (0xF29A3F, 0xFFE3BF, 0xC4701F) } else { (0xB9794A, 0xF2DEC4, 0x6B4226) };
+            m.at(0.0, 0.3, -0.08).stretch(0.85, 1.0, 1.25).ball(fur, 0.24, 9).at(0.0, 0.66, 0.12).stretch(1.1, 0.95, 0.95).ball(fur, 0.24, 10).at(0.0, 0.59, 0.31).stretch(1.1, 0.8, if cat { 0.7 } else { 1.3 }).ball(light, 0.1, 7).at(0.0, 0.63, if cat { 0.38 } else { 0.45 }).ball(0x2B2330, 0.032, 5);
+            for s in [-1.0, 1.0] {
+                m.at(s * 0.1, 0.72, 0.32).ball(0x20242E, 0.04, 6).at(s * 0.09, 0.735, 0.352).ball(0xFFFFFF, 0.014, 4).at(s * 0.13, 0.07, 0.16).ball(light, 0.08, 6).at(s * 0.15, 0.07, -0.22).ball(light, 0.08, 6).at(s * 0.13, 0.16, 0.14).cylinder(fur, 0.06, 0.2);
+                if cat { m.at(s * 0.15, 0.9, 0.1).tilt(-s * 14.0).cone(fur, 0.09, 0.2, 0.0, 5); for k in 0..2 { m.at(s * 0.2, 0.585 + k as f32 * 0.04, 0.33).tilt(s * (k as f32 * 14.0 - 7.0)).boxy(0xFFFFFF, 0.16, 0.008, 0.008); } } else { m.at(s * 0.24, 0.66, 0.08).tilt(s * 14.0).stretch(0.4, 1.3, 0.8).ball(dark, 0.14, 6); }
+            }
+            for k in 0..5 { let a = k as f32 * 0.32; m.at(0.1 + a.sin() * 0.16, 0.34 + k as f32 * 0.09, -0.38 - a.cos() * 0.03).ball(if k == 4 { light } else { fur }, 0.05, 5); }
+        }
+        Prop::IKAN => { m.at(0.0, 0.0, 0.0).stretch(1.4, 0.9, 0.55).ball(0xFF8A2E, 0.28, 10).at(-0.14, 0.0, 0.0).stretch(0.16, 0.86, 0.6).ball(0xFFFFFF, 0.28, 8).at(0.45, 0.0, 0.0).prism(0xF2661C, &[(-0.1, 0.0), (0.16, -0.2), (0.09, 0.0), (0.16, 0.2)], 0.04).at(0.02, 0.27, 0.0).prism(0xF2661C, &[(-0.14, -0.04), (0.16, -0.04), (0.1, 0.12)], 0.04); for s in [-1.0, 1.0] { m.at(-0.27, 0.06, s * 0.1).ball(0xFFFFFF, 0.055, 6).at(-0.3, 0.06, s * 0.13).ball(0x20242E, 0.03, 5); } }
+        Prop::BURUNG => { m.at(0.0, 0.0, 0.0).stretch(1.25, 1.0, 0.95).ball(0x3FA9F5, 0.2, 9).at(-0.2, 0.15, 0.0).ball(0x3FA9F5, 0.14, 8).at(-0.37, 0.14, 0.0).tilt(90.0).cone(0xFFB02E, 0.045, 0.13, 0.0, 6).at(-0.02, -0.06, 0.0).stretch(1.0, 0.8, 0.9).ball(0xF2FBFF, 0.18, 7).at(0.3, 0.05, 0.0).tilt(18.0).boxy(0x1B6FB8, 0.26, 0.03, 0.14); for s in [-1.0, 1.0] { m.at(0.03, 0.1, s * 0.3).stretch(0.55, 0.15, 1.3).ball(0x1B6FB8, 0.22, 7).at(-0.27, 0.19, s * 0.09).ball(0x20242E, 0.028, 5); } }
+        Prop::LEBAH => { for k in 0..5 { let x = -0.2 + k as f32 * 0.1; let r = (0.25f32 * 0.25 - x * x * 0.8).sqrt(); m.at(x, 0.0, 0.0).tilt(90.0).cylinder(if k % 2 == 0 { 0xFFC928 } else { 0x2B2330 }, r, 0.1); } m.at(-0.33, 0.03, 0.0).ball(0x2B2330, 0.14, 7).at(0.34, 0.0, 0.0).tilt(-90.0).cone(0x2B2330, 0.06, 0.16, 0.0, 6); for s in [-1.0, 1.0] { m.at(0.02, 0.3, s * 0.13).tilt(-12.0).stretch(0.7, 1.2, 0.18).ball(0xDDF3FF, 0.2, 7).at(-0.42, 0.07, s * 0.08).ball(0xFFFFFF, 0.04, 5).at(-0.4, 0.2, s * 0.06).tilt(18.0).cylinder(0x2B2330, 0.012, 0.16); } }
+        Prop::GAJAH => {
+            let c = 0x8FA3B8; m.at(0.08, 0.42, 0.0).stretch(1.25, 1.0, 1.0).ball(c, 0.27, 10).at(-0.3, 0.56, 0.0).ball(c, 0.2, 9);
+            for (x, z) in [(-0.1, -0.14), (-0.1, 0.14), (0.28, -0.14), (0.28, 0.14)] { m.at(x, 0.12, z).cylinder(0x7B8FA6, 0.085, 0.26); }
+            for k in 0..6 { m.at(-0.46 - (k as f32 * 0.5).sin() * 0.06, 0.52 - k as f32 * 0.07, 0.0).ball(c, 0.07 - k as f32 * 0.005, 6); }
+            for s in [-1.0, 1.0] { m.at(-0.22, 0.6, s * 0.23).stretch(0.9, 1.1, 0.25).ball(0xA9BBCD, 0.18, 7).at(-0.43, 0.63, s * 0.11).ball(0x20242E, 0.027, 5).at(-0.45, 0.44, s * 0.09).tilt(-60.0).cone(0xFFF8E7, 0.0, 0.17, 0.028, 6); }
+        }
+        Prop::DINOSAURUS => {
+            let (c, b) = (0x5BB55E, 0xD8F0A8); m.at(0.05, 0.42, 0.0).tilt(18.0).stretch(1.0, 1.25, 0.85).ball(c, 0.24, 9).at(-0.03, 0.42, 0.0).stretch(0.8, 1.2, 0.7).ball(b, 0.22, 8).at(-0.14, 0.84, 0.0).stretch(1.35, 0.95, 0.9).ball(c, 0.17, 9).at(-0.3, 0.76, 0.0).boxy(b, 0.16, 0.04, 0.18);
+            for k in 0..6 { m.at(0.24 + k as f32 * 0.08, 0.27 - k as f32 * 0.03, 0.0).ball(c, 0.14 - k as f32 * 0.02, 6); }
+            for k in 0..6 { m.at(0.06 + k as f32 * 0.07, 0.94 - k as f32 * 0.115, 0.0).tilt(-35.0 - k as f32 * 6.0).cone(0xF29A3F, 0.05, 0.12, 0.0, 4); }
+            for s in [-1.0, 1.0] { m.at(0.06, 0.13, s * 0.14).cylinder(0x4DA050, 0.08, 0.26).at(0.0, 0.03, s * 0.14).boxy(0x4DA050, 0.22, 0.06, 0.13).at(-0.2, 0.5, s * 0.14).tilt(60.0).cylinder(0x4DA050, 0.03, 0.16).at(-0.22, 0.91, s * 0.12).ball(0xFFFFFF, 0.045, 6).at(-0.25, 0.91, s * 0.145).ball(0x20242E, 0.026, 5); }
+        }
+        Prop::ORANG => { m.at(0.0, 0.8, 0.0).ball(0xE8B08A, 0.15, 9).at(0.0, 0.87, -0.02).stretch(1.05, 0.75, 1.05).ball(0x3A2A20, 0.155, 8).at(0.0, 0.45, 0.0).cone(0x2F7DD1, 0.15, 0.38, 0.17, 12); for s in [-1.0, 1.0] { m.at(s * 0.08, 0.13, 0.0).cylinder(0x2B3140, 0.06, 0.28).at(s * 0.08, 0.02, 0.04).boxy(0xF5F5F5, 0.1, 0.05, 0.18).at(s * 0.22, 0.46, 0.0).tilt(s * 16.0).cylinder(0x2F7DD1, 0.045, 0.32).at(s * 0.265, 0.29, 0.0).ball(0xE8B08A, 0.05, 6).at(s * 0.055, 0.8, 0.14).ball(0x20242E, 0.02, 5); } }
+        Prop::OTAK => { for s in [-1.0f32, 1.0] { m.at(s * 0.16, 0.05, 0.0).stretch(0.75, 0.9, 1.15).ball(0xF08CA6, 0.3, 9); for i in 0..11 { let a = i as f32 * 1.9; let y = 0.9 - i as f32 * 0.15; let r = (1.0 - y * y).max(0.0).sqrt(); m.at(s * 0.16 + a.cos() * r * 0.19, 0.05 + y * 0.24, a.sin() * r * 0.3).ball(if i % 2 == 0 { 0xF7A8BC } else { 0xE8728F }, 0.09, 6); } } m.at(0.0, -0.26, -0.1).cylinder(0xE8728F, 0.07, 0.2); }
+        Prop::MATA => { m.at(0.0, 0.0, 0.0).ball(0xFFFFFF, 0.4, 14).at(0.0, 0.0, 0.345).stretch(1.0, 1.0, 0.35).ball(0x2F86D6, 0.19, 10).at(0.0, 0.0, 0.395).stretch(1.0, 1.0, 0.3).ball(0x10131A, 0.1, 8).at(0.06, 0.07, 0.425).ball(0xFFFFFF, 0.03, 5); }
+        Prop::GIGI => { m.at(0.0, 0.14, 0.0).stretch(1.1, 0.85, 0.85).ball(0xFDFDFB, 0.32, 10); for (x, z) in [(-0.17, 0.09), (0.17, 0.09), (-0.17, -0.09), (0.17, -0.09)] { m.at(x * 0.95, -0.2, z).cone(0xF3F0E6, 0.05, 0.42, 0.13, 9).at(x * 0.9, 0.36, z).ball(0xFFFFFF, 0.12, 6); } m.at(-0.13, 0.2, 0.24).stretch(0.7, 1.3, 0.4).ball(glow(0xFFFFFF), 0.05, 5); }
+        Prop::TULANG => { m.at(0.0, 0.0, 0.0).tilt(-45.0).cylinder(0xF5EFDF, 0.075, 0.62); for s in [-1.0, 1.0] { for (x, y) in [(0.27, 0.17), (0.17, 0.27)] { m.at(s * x, s * y, 0.0).ball(0xF5EFDF, 0.11, 8); } } }
+        Prop::VIRUS => { m.at(0.0, 0.0, 0.0).ball(0x6BBF4A, 0.27, 9); for i in 0..20 { let y = 1.0 - 2.0 * (i as f32 + 0.5) / 20.0; let r = (1.0 - y * y).sqrt(); let a = i as f32 * 2.4; let (x, z) = (a.cos() * r, a.sin() * r); m.at(x * 0.32, y * 0.32, z * 0.32).ball(0x4A8F33, 0.035, 4).at(x * 0.4, y * 0.4, z * 0.4).ball(0xF2553F, 0.05, 5); } }
+        Prop::DNA => for i in 0..13 { let a = i as f32 * 0.52; let y = i as f32 * 0.078 - 0.47; let (s, c) = a.sin_cos(); m.at(c * 0.2, y, s * 0.2).ball(0xE8423F, 0.055, 6).at(-c * 0.2, y, -s * 0.2).ball(0x2F7DD1, 0.055, 6).at(0.0, y, 0.0).turn(-a * 180.0 / PI).boxy(if i % 2 == 0 { 0xFFD84A } else { 0x4DB560 }, 0.38, 0.025, 0.025); },
+        Prop::ATOM => { for (i, (x, y, z)) in [(0.0, 0.06, 0.05), (0.07, -0.03, 0.05), (-0.07, -0.03, 0.05), (0.0, 0.02, -0.07)].into_iter().enumerate() { m.at(x, y, z).ball(if i % 2 == 0 { 0xE8423F } else { 0xFFC83D }, 0.085, 7); } for (k, a) in [0.0f32, 60.0, 120.0].into_iter().enumerate() { let (s, c) = (a * PI / 180.0).sin_cos(); for i in 0..28 { let q = i as f32 * 2.0 * PI / 28.0; let (x, y) = (0.46 * q.cos(), 0.17 * q.sin()); m.at(x * c - y * s, x * s + y * c, 0.1 * q.sin()).ball(0x5A7DF0, 0.016, 4); } let q = k as f32 * 2.1; let (x, y) = (0.46 * q.cos(), 0.17 * q.sin()); m.at(x * c - y * s, x * s + y * c, 0.1 * q.sin()).ball(glow(0x4FE0FF), 0.05, 7); } }
+        Prop::JAM => {
+            m.at(0.0, 0.0, 0.0).disc(0xE8423F, 0.44, 0.14, 28).disc(0xFFFFFF, 0.37, 0.16, 28);
+            for i in 0..12 { let a = i as f32 * PI / 6.0; m.at(a.sin() * 0.31, a.cos() * 0.31, 0.085).tilt(-(i as f32) * 30.0).boxy(0x2B3140, 0.02, if i % 3 == 0 { 0.08 } else { 0.04 }, 0.01); }
+            m.at(0.05, 0.06, 0.095).tilt(-40.0).boxy(0x1B2130, 0.035, 0.19, 0.02).at(-0.04, 0.1, 0.1).tilt(20.0).boxy(0x1B2130, 0.025, 0.27, 0.02).at(0.0, 0.0, 0.1).disc(0xE8423F, 0.03, 0.03, 10);
+            for s in [-1.0, 1.0] { m.at(s * 0.27, 0.42, 0.0).ball(0xFFC83D, 0.1, 7).at(s * 0.22, -0.44, 0.0).tilt(s * 24.0).cylinder(0x2B3140, 0.035, 0.14); }
+        }
+        Prop::JAM_PASIR => { for y in [0.05, 0.95] { m.at(0.0, y, 0.0).cylinder(0x8A5A3B, 0.28, 0.08); } for k in 0..3 { let a = k as f32 * 2.094 + 0.5; m.at(a.cos() * 0.24, 0.5, a.sin() * 0.24).cylinder(0xC98F5A, 0.022, 0.86); } m.at(0.0, 0.5, 0.0).lathe(0xD5F0FA, &[(0.2, -0.41), (0.19, -0.26), (0.03, 0.0), (0.19, 0.26), (0.2, 0.41)], 16).at(0.0, 0.19, 0.0).cone(0xF2B84A, 0.21, 0.2, 0.04, 14).at(0.0, 0.66, 0.0).cone(0xF2B84A, 0.05, 0.16, 0.205, 14); }
+        Prop::KOMPUTER => { m.at(0.0, 0.52, 0.0).boxy(0x20242E, 0.95, 0.6, 0.06).at(0.0, 0.53, 0.035).boxy(glow(0x1E3A6B), 0.87, 0.5, 0.01).at(0.0, 0.14, -0.03).boxy(0x5B6470, 0.08, 0.2, 0.05).at(0.0, 0.03, 0.0).boxy(0x5B6470, 0.34, 0.04, 0.22).at(0.0, 0.02, 0.33).boxy(0xF5F5F5, 0.66, 0.04, 0.2); for (i, (w, c)) in [(0.5, 0x4FE0A0), (0.34, 0xFFD84A), (0.6, 0x8FB8FF), (0.42, 0x4FE0A0), (0.25, 0xFF7A9A)].into_iter().enumerate() { m.at(-0.38 + w / 2.0, 0.7 - i as f32 * 0.085, 0.045).boxy(glow(c), w, 0.03, 0.01); } }
+        Prop::KAMERA => { m.at(0.0, 0.3, 0.0).boxy(0x2B3140, 0.8, 0.5, 0.26).at(0.0, 0.58, 0.0).boxy(0x3A4152, 0.28, 0.1, 0.2).at(0.0, 0.3, 0.17).disc(0x5B6470, 0.2, 0.14, 20).disc(0x10131A, 0.15, 0.2, 20).disc(0x4F7DF0, 0.08, 0.23, 14).at(0.29, 0.45, 0.14).boxy(glow(0xFFF3D6), 0.12, 0.08, 0.03).at(-0.28, 0.57, 0.0).cylinder(0xE8423F, 0.05, 0.05); }
+        Prop::TELEVISI => { m.at(0.0, 0.42, 0.0).boxy(0xC98F5A, 0.95, 0.7, 0.4).at(-0.1, 0.43, 0.2).boxy(glow(0x8FD3F4), 0.62, 0.52, 0.03).at(0.34, 0.57, 0.21).disc(0x2B3140, 0.05, 0.05, 12).at(0.34, 0.42, 0.21).disc(0x2B3140, 0.05, 0.05, 12); for s in [-1.0, 1.0] { m.at(s * 0.14, 0.9, 0.0).tilt(-s * 30.0).cylinder(0x5B6470, 0.015, 0.35).at(s * 0.32, 0.03, 0.0).cylinder(0x7A4B2A, 0.03, 0.1); } }
+        Prop::SPEAKER => { m.at(0.0, 0.48, 0.0).boxy(0x2B3140, 0.55, 0.96, 0.4); for (y, r) in [(0.3, 0.2), (0.72, 0.12)] { m.at(0.0, y, 0.2).disc(0x5B6470, r, 0.04, 20).disc(0x10131A, r * 0.82, 0.06, 20).at(0.0, y, 0.22).ball(0xFFC83D, r * 0.35, 6); } }
+        Prop::MIKROFON => { m.at(0.0, 0.78, 0.0).ball(0xB9C0CB, 0.17, 9).at(0.0, 0.66, 0.0).cylinder(0xE8423F, 0.165, 0.05).at(0.0, 0.42, 0.0).cone(0x2B3140, 0.07, 0.46, 0.13, 14).at(0.0, 0.12, 0.0).cylinder(0x5B6470, 0.03, 0.2).at(0.0, 0.03, 0.0).cylinder(0x2B3140, 0.22, 0.05); }
+        Prop::GITAR => { m.at(0.0, 0.24, 0.0).stretch(1.0, 0.85, 1.0).disc(0xD9843B, 0.27, 0.12, 22).at(0.0, 0.5, 0.0).disc(0xD9843B, 0.19, 0.12, 20).at(0.0, 0.4, 0.062).disc(0x3A2418, 0.08, 0.01, 14).at(0.0, 0.8, 0.05).boxy(0x5A3A26, 0.07, 0.5, 0.05).at(0.0, 1.08, 0.04).boxy(0x3A2418, 0.13, 0.15, 0.05).at(0.0, 0.18, 0.07).boxy(0x3A2418, 0.17, 0.035, 0.03); for k in 0..4 { m.at(-0.024 + k as f32 * 0.016, 0.62, 0.085).boxy(0xF5F5F5, 0.004, 0.88, 0.004); } }
+        Prop::KUNCI => { for i in 0..14 { let a = i as f32 * 2.0 * PI / 14.0; m.at(-0.27 + 0.16 * a.cos(), 0.16 * a.sin(), 0.0).ball(0xFFC83D, 0.055, 6); } m.at(0.14, 0.0, 0.0).boxy(0xFFC83D, 0.56, 0.08, 0.08).at(0.26, -0.1, 0.0).boxy(0xF2B01E, 0.07, 0.15, 0.07).at(0.38, -0.08, 0.0).boxy(0xF2B01E, 0.07, 0.12, 0.07); }
+        Prop::GEMBOK => { m.at(0.0, 0.3, 0.0).boxy(0xFFC83D, 0.62, 0.52, 0.26).at(0.0, 0.33, 0.13).disc(0x3A2A20, 0.07, 0.03, 14).at(0.0, 0.23, 0.13).boxy(0x3A2A20, 0.05, 0.16, 0.03); for i in 0..=12 { let a = PI * i as f32 / 12.0; m.at(0.2 * a.cos(), 0.68 + 0.2 * a.sin(), 0.0).ball(0x9AA3AF, 0.05, 6); } for s in [-1.0, 1.0] { m.at(s * 0.2, 0.6, 0.0).cylinder(0x9AA3AF, 0.05, 0.18); } }
+        Prop::UANG => { for k in 0..5 { m.at((k % 2) as f32 * 0.03, 0.05 + k as f32 * 0.085, 0.0).turn(k as f32 * 5.0 - 10.0).boxy(if k % 2 == 0 { 0x4DB57A } else { 0x3E9B66 }, 0.86, 0.07, 0.44).at((k % 2) as f32 * 0.03, 0.05 + k as f32 * 0.085, 0.0).turn(k as f32 * 5.0 - 10.0).boxy(0xF5EFDF, 0.14, 0.075, 0.45); } m.at(0.28, 0.62, 0.05).turn(30.0).disc(0xF2B01E, 0.17, 0.06, 20).disc(0xFFD54A, 0.13, 0.08, 20); }
+        Prop::BOLA => { m.at(0.0, 0.4, 0.0).ball(0xFFFFFF, 0.4, 14); for i in 0..12 { let y = 1.0 - 2.0 * (i as f32 + 0.5) / 12.0; let r = (1.0 - y * y).sqrt(); let a = i as f32 * 2.4; m.at(a.cos() * r * 0.32, 0.4 + y * 0.32, a.sin() * r * 0.32).ball(0x20242E, 0.1, 5); } }
+        Prop::BALON => for (x, y, c) in [(-0.2, 0.62, 0xE8423F), (0.2, 0.68, 0x3FA9F5), (0.0, 0.84, 0xFFC928)] { m.at(x, y, 0.0).stretch(1.0, 1.2, 1.0).ball(c, 0.19, 10).at(x, y - 0.24, 0.0).cone(c, 0.05, 0.06, 0.0, 6).at(x * 0.55, y / 2.0 - 0.14, 0.0).tilt(-x * 70.0).cylinder(0xF5F5F5, 0.007, y - 0.26); },
+        Prop::KEMBANG_API => for i in 0..26 { let y = 1.0 - 2.0 * (i as f32 + 0.5) / 26.0; let r = (1.0 - y * y).sqrt(); let a = i as f32 * 2.4; let c = glow([0xFF5A8A, 0x4FC3F7, 0xFFD84A, 0x8AF07A][i % 4]); for k in 0..4 { let d = 0.14 + k as f32 * 0.11; m.at(a.cos() * r * d, y * d, a.sin() * r * d).ball(c, 0.018 + k as f32 * 0.006, 4); } },
+        Prop::LAMPION => { m.at(0.0, 0.0, 0.0).stretch(1.0, 0.85, 1.0).ball(glow(0xE8332E), 0.36, 10); for s in [-1.0, 1.0] { m.at(0.0, s * 0.3, 0.0).cylinder(0xFFC83D, 0.17, 0.06); } for k in 0..5 { m.at(-0.08 + k as f32 * 0.04, -0.44, 0.0).cylinder(0xFFC83D, 0.012, 0.2); } m.at(0.0, 0.42, 0.0).cylinder(0x8A5A3B, 0.015, 0.2); }
+        Prop::PAYUNG => { for k in 0..8 { let a = k as f32 * PI / 4.0; let b = a + PI / 4.0; let c = if k % 2 == 0 { 0xE8423F } else { 0xFFF4E0 }; m.at(0.0, 0.62, 0.0); let e = |q: f32, r: f32, y: f32| [q.cos() * r, y, q.sin() * r]; let (p1, p2, q1, q2, top) = (e(a, 0.5, 0.0), e(b, 0.5, 0.0), e(a, 0.3, 0.24), e(b, 0.3, 0.24), [0.0, 0.36, 0.0]); m.quad(c, p2, p1, q1, q2); m.tri(c, q2, q1, top); m.quad(c, p1, p2, q2, q1); m.tri(c, q1, q2, top); } m.at(0.0, 0.5, 0.0).cylinder(0x5A3A26, 0.018, 0.96).at(0.05, 0.04, 0.0).ball(0x5A3A26, 0.05, 6); }
+        Prop::PINTU => { m.at(0.0, 0.52, -0.02).boxy(0x7A4B2A, 0.66, 1.04, 0.08).at(0.0, 0.5, 0.02).boxy(0xC98F5A, 0.54, 0.98, 0.08); for y in [0.27, 0.72] { m.at(0.0, y, 0.065).boxy(0xE2B07C, 0.38, 0.34, 0.02); } m.at(0.2, 0.5, 0.09).ball(0xFFC83D, 0.04, 6); }
+        Prop::CERMIN => { m.at(0.0, 0.58, 0.0).stretch(0.75, 1.0, 1.0).disc(0xD9A03B, 0.45, 0.07, 28).disc(0xDDF3FF, 0.38, 0.09, 28).at(-0.08, 0.68, 0.05).tilt(-30.0).boxy(glow(0xFFFFFF), 0.04, 0.34, 0.01).at(0.02, 0.6, 0.05).tilt(-30.0).boxy(glow(0xFFFFFF), 0.02, 0.26, 0.01).at(0.0, 0.05, 0.0).boxy(0xD9A03B, 0.4, 0.1, 0.24); }
+        Prop::TEKO => { m.at(0.0, 0.28, 0.0).lathe(0x3BA7A0, &[(0.0, -0.26), (0.22, -0.26), (0.31, -0.06), (0.26, 0.14), (0.12, 0.24), (0.0, 0.24)], 18).at(0.0, 0.56, 0.0).ball(0xFFC83D, 0.05, 6).at(-0.36, 0.34, 0.0).tilt(38.0).cone(0x3BA7A0, 0.09, 0.32, 0.04, 9); for i in 0..9 { let a = -1.3 + i as f32 * 0.33; m.at(0.28 + 0.15 * a.cos(), 0.31 + 0.17 * a.sin(), 0.0).ball(0x33938D, 0.035, 5); } }
+        Prop::BOTOL => { m.at(0.0, 0.45, 0.0).lathe(0x7FD0F0, &[(0.0, -0.45), (0.19, -0.45), (0.2, 0.15), (0.08, 0.33), (0.08, 0.44)], 16).at(0.0, 0.92, 0.0).cylinder(0x2F7DD1, 0.095, 0.09).at(0.0, 0.36, 0.0).cylinder(0xFFFFFF, 0.207, 0.22); }
+        Prop::PESAWAT => { m.at(0.0, 0.0, 0.0).tilt(90.0).lathe(0xF5F7FA, &[(0.0, -0.5), (0.05, -0.45), (0.11, -0.2), (0.11, 0.25), (0.07, 0.42), (0.0, 0.5)], 14).at(-0.33, 0.07, 0.0).boxy(0x4FA8F0, 0.12, 0.05, 0.12).at(0.42, 0.17, 0.0).tilt(-18.0).boxy(0xE8423F, 0.14, 0.24, 0.025); for s in [-1.0, 1.0] { m.at(0.04, -0.02, s * 0.33).turn(s * 22.0).boxy(0xD5DAE1, 0.2, 0.025, 0.52).at(0.4, 0.05, s * 0.14).turn(s * 22.0).boxy(0xE8423F, 0.12, 0.02, 0.22).at(-0.04, -0.08, s * 0.27).tilt(90.0).cylinder(0x5B6470, 0.045, 0.16); } }
+        Prop::KAPAL => { m.at(0.0, 0.16, 0.0).prism(0xB5463A, &[(-0.34, -0.14), (0.34, -0.14), (0.5, 0.12), (-0.5, 0.12)], 0.34).at(0.0, 0.3, 0.0).boxy(0xF7E3C4, 0.84, 0.05, 0.3).at(0.02, 0.66, 0.0).cylinder(0x7A4B2A, 0.022, 0.72).at(0.05, 0.62, 0.0).prism(0xFFFFFF, &[(0.0, -0.24), (0.36, -0.24), (0.0, 0.32)], 0.02).at(-0.02, 0.6, 0.0).prism(0xFFF4E0, &[(0.0, -0.22), (0.0, 0.24), (-0.28, -0.22)], 0.02).at(0.09, 1.0, 0.0).boxy(0xE8423F, 0.14, 0.07, 0.01); }
+        Prop::KERETA => { m.at(-0.12, 0.36, 0.0).tilt(90.0).cylinder(0x2F7DD1, 0.17, 0.62).at(0.28, 0.43, 0.0).boxy(0xE8423F, 0.32, 0.5, 0.4).at(0.28, 0.71, 0.0).boxy(0x2B3140, 0.4, 0.06, 0.46).at(0.28, 0.54, 0.0).boxy(0x8FD3F4, 0.2, 0.16, 0.42).at(-0.32, 0.6, 0.0).cone(0x2B3140, 0.05, 0.2, 0.08, 10).at(0.0, 0.16, 0.0).boxy(0x2B3140, 0.9, 0.08, 0.32).at(-0.44, 0.36, 0.0).tilt(90.0).cylinder(0xFFC83D, 0.1, 0.05); for x in [-0.3, 0.0, 0.3] { for z in [-0.17, 0.17] { m.at(x, 0.11, z).disc(0xE8583F, 0.11, 0.05, 14).disc(0xFFC83D, 0.04, 0.07, 10); } } }
+        Prop::SEPEDA => { for x in [-0.32, 0.32] { for i in 0..22 { let a = i as f32 * 2.0 * PI / 22.0; m.at(x + 0.21 * a.cos(), 0.23 + 0.21 * a.sin(), 0.0).ball(0x2B3140, 0.027, 4); } for k in 0..4 { m.at(x, 0.23, 0.0).tilt(k as f32 * 45.0).cylinder(0xB9C0CB, 0.006, 0.4); } } let mut bar = |x1: f32, y1: f32, x2: f32, y2: f32, c: u32| { let (dx, dy) = (x2 - x1, y2 - y1); m.at((x1 + x2) / 2.0, (y1 + y2) / 2.0, 0.0).tilt(-dx.atan2(dy) * 180.0 / PI).cylinder(c, 0.022, (dx * dx + dy * dy).sqrt()); }; for (a, b, c, d) in [(-0.32, 0.23, -0.2, 0.62), (-0.23, 0.5, 0.12, 0.5), (-0.2, 0.52, 0.02, 0.22), (0.02, 0.22, 0.14, 0.58), (0.02, 0.22, 0.32, 0.23), (0.12, 0.5, 0.32, 0.23)] { bar(a, b, c, d, 0xE8423F) } m.at(-0.21, 0.64, 0.0).boxy(0x2B3140, 0.05, 0.03, 0.32).at(0.15, 0.6, 0.0).boxy(0x2B3140, 0.2, 0.05, 0.1); }
+        Prop::PIZZA => { m.at(0.0, 0.0, 0.0).tilt(8.0).prism(0xFFD05A, &[(-0.36, 0.36), (0.0, -0.46), (0.36, 0.36)], 0.09).at(-0.05, 0.38, 0.0).tilt(98.0).cylinder(0xD98F45, 0.075, 0.76); for (x, y) in [(-0.13, 0.2), (0.12, 0.12), (-0.03, -0.1), (0.17, 0.28)] { m.at(x, y, 0.05).disc(0xD9402E, 0.075, 0.04, 12); } for (x, y) in [(0.02, 0.27), (-0.12, 0.04), (0.06, -0.02)] { m.at(x, y, 0.05).tilt(40.0).boxy(0x4DB560, 0.08, 0.03, 0.04); } }
+        Prop::KOPI => { m.at(0.0, 0.03, 0.0).cone(0xFFFFFF, 0.3, 0.05, 0.42, 22).at(0.0, 0.26, 0.0).cone(0xFFFFFF, 0.16, 0.4, 0.27, 18).at(0.0, 0.462, 0.0).cylinder(0x5A3420, 0.235, 0.01); for i in 0..8 { let a = -1.3 + i as f32 * 0.37; m.at(0.25 + 0.12 * a.cos(), 0.28 + 0.12 * a.sin(), 0.0).ball(0xFFFFFF, 0.034, 5); } for (x, k) in [(-0.08, 0.0), (0.07, 1.4)] { for i in 0..7 { m.at(x + ((i as f32) * 0.9 + k).sin() * 0.03, 0.55 + i as f32 * 0.06, 0.0).ball(0xF2F5F8, 0.028, 4); } } }
+        Prop::APEL => { m.at(0.0, 0.36, 0.0).lathe(0xE0342E, &[(0.0, -0.3), (0.16, -0.35), (0.32, -0.15), (0.36, 0.08), (0.26, 0.28), (0.1, 0.3), (0.0, 0.22)], 18).at(0.02, 0.7, 0.0).tilt(-10.0).cylinder(0x6B4226, 0.022, 0.2).at(0.14, 0.74, 0.0).tilt(-55.0).stretch(0.5, 1.2, 0.25).ball(0x5BBF5E, 0.12, 6); }
+        Prop::TELUR => { m.at(0.0, 0.42, 0.0).lathe(0xF7E3C4, &[(0.0, -0.4), (0.17, -0.36), (0.29, -0.2), (0.31, -0.02), (0.25, 0.2), (0.14, 0.37), (0.0, 0.44)], 20); }
+        Prop::NASI => { m.at(0.0, 0.18, 0.0).cone(0x2F7DD1, 0.2, 0.34, 0.42, 20).at(0.0, 0.02, 0.0).cylinder(0x2F7DD1, 0.18, 0.04).at(0.0, 0.34, 0.0).stretch(1.0, 0.75, 1.0).ball(0xFFFFFF, 0.39, 9).at(0.12, 0.63, 0.14).ball(0xE8583F, 0.07, 6); for s in [0.0, 0.07] { m.at(0.32 + s, 0.62, 0.0).tilt(-32.0).cylinder(0x8A5A3B, 0.016, 0.75); } }
+        Prop::ES_KRIM => { m.at(0.0, 0.24, 0.0).cone(0xE0A050, 0.0, 0.5, 0.21, 12).at(0.0, 0.56, 0.0).ball(0xF7A8BC, 0.23, 9).at(0.0, 0.8, 0.0).ball(0xFFF4E0, 0.18, 8).at(0.0, 1.0, 0.0).ball(0xE0342E, 0.06, 6); for i in 0..9 { let a = i as f32 * 2.4; m.at(a.cos() * 0.2, 0.62 + (i % 3) as f32 * 0.05, a.sin() * 0.2).tilt(i as f32 * 50.0).boxy([0x3FA9F5, 0xFFD84A, 0x4DB560][i % 3], 0.05, 0.016, 0.016); } }
+        Prop::MAGNET => { for i in 0..=14 { let a = PI + PI * i as f32 / 14.0; m.at(0.27 * a.cos(), 0.27 * a.sin() - 0.05, 0.0).tilt(a * 180.0 / PI).boxy(0xE0342E, 0.19, 0.075, 0.18); } for s in [-1.0, 1.0] { m.at(s * 0.27, 0.07, 0.0).boxy(0xE0342E, 0.19, 0.26, 0.18).at(s * 0.27, 0.27, 0.0).boxy(0xE9EDF5, 0.19, 0.15, 0.18).at(s * 0.27, 0.46, 0.0).tilt(-20.0).boxy(glow(0xFFD84A), 0.03, 0.14, 0.03); } }
+        Prop::LABU_KIMIA => { m.at(0.0, 0.2, 0.0).lathe(0x4FD08A, &[(0.0, -0.18), (0.36, -0.18), (0.25, 0.12), (0.0, 0.12)], 18).at(0.0, 0.5, 0.0).lathe(0xD5F0FA, &[(0.24, -0.17), (0.09, 0.13), (0.09, 0.38), (0.13, 0.42)], 18); for (x, y, r) in [(-0.1, 0.44, 0.045), (0.06, 0.52, 0.035), (0.0, 0.98, 0.05), (0.11, 1.08, 0.035)] { m.at(x, y, 0.08).ball(glow(0x8AF0B8), r, 6); } }
+        Prop::TELESKOP => { m.at(-0.04, 0.72, 0.0).tilt(58.0).cylinder(0x2F5FD1, 0.12, 0.56).at(-0.3, 0.88, 0.0).tilt(58.0).cylinder(0xFFC83D, 0.145, 0.09).at(0.25, 0.54, 0.0).tilt(58.0).cylinder(0x2B3140, 0.06, 0.16); for a in [0.5f32, 2.6, 4.7] { m.at(a.cos() * 0.13, 0.3, a.sin() * 0.13).tilt(a.cos() * 24.0).cylinder(0x7A4B2A, 0.024, 0.64); } }
+        Prop::TERMOMETER => { m.at(0.0, 0.58, 0.0).cylinder(0xF5F7FA, 0.1, 0.8).at(0.0, 0.98, 0.0).ball(0xF5F7FA, 0.1, 7).at(0.0, 0.15, 0.0).ball(glow(0xE0342E), 0.17, 9).at(0.0, 0.48, 0.09).boxy(glow(0xE0342E), 0.055, 0.62, 0.04); for k in 0..6 { m.at(0.075, 0.4 + k as f32 * 0.1, 0.085).boxy(0x2B3140, 0.06, 0.012, 0.02); } }
+        Prop::TIMBANGAN => { m.at(0.0, 0.03, 0.0).cylinder(0x8A5A3B, 0.24, 0.06).at(0.0, 0.45, 0.0).cylinder(0xFFC83D, 0.03, 0.8).at(0.0, 0.86, 0.0).ball(0xFFC83D, 0.055, 7).at(0.0, 0.8, 0.0).tilt(9.0).boxy(0xF2B01E, 0.84, 0.035, 0.035); for (x, y) in [(-0.4, 0.73), (0.4, 0.86)] { for s in [-1.0, 1.0] { m.at(x + s * 0.06, y - 0.17, 0.0).tilt(s * 20.0).cylinder(0x9AA3AF, 0.007, 0.34); } m.at(x, y - 0.35, 0.0).cone(0xFFC83D, 0.07, 0.06, 0.17, 16); } }
+        Prop::PANAH => { m.at(-0.12, 0.0, 0.0).boxy(glow(0xFF7A2E), 0.5, 0.18, 0.13).at(0.26, 0.0, 0.0).prism(glow(0xFF7A2E), &[(-0.13, -0.26), (0.24, 0.0), (-0.13, 0.26)], 0.13); }
+        Prop::CENTANG => { m.at(-0.2, -0.1, 0.0).tilt(45.0).boxy(glow(0x34C77B), 0.15, 0.38, 0.14).at(0.12, 0.05, 0.0).tilt(-38.0).boxy(glow(0x34C77B), 0.15, 0.78, 0.14); }
+        Prop::SILANG => { for s in [-1.0, 1.0] { m.at(0.0, 0.0, 0.0).tilt(s * 45.0).boxy(glow(0xF0403C), 0.17, 0.92, 0.14); } }
+        Prop::KHUSUS => { m.at(0.0, 0.35, 0.0).boxy(0x7B4DE0, 0.7, 0.7, 0.7).at(0.0, 0.35, 0.0).boxy(0xFFD54A, 0.16, 0.72, 0.72).boxy(0xFFD54A, 0.72, 0.72, 0.16).at(0.0, 0.48, 0.37).disc(0xFFFFFF, 0.14, 0.04, 16); }
     }
     mesh.glb()
+}
+
+/// Butir partikel yang disebar di sekitar benda utama.
+pub fn bit(e: Effect) -> Vec<u8> {
+    let mut mesh = Mesh::new(); let m = mesh.at(0.0, 0.0, 0.0);
+    match e {
+        Effect::CONFETTI | Effect::DAUN => { m.stretch(1.0, 0.6, 0.12).ball(0xFFFFFF, 0.5, 5); }
+        Effect::KILAU | Effect::TIDAK_ADA => { m.prism(glow(0xFFFFFF), &star(4, 0.5, 0.13), 0.1); }
+        Effect::API | Effect::PERCIKAN | Effect::LEDAKAN | Effect::LISTRIK => { m.cone(glow(0xFFFFFF), 0.3, 0.9, 0.0, 5); }
+        Effect::HUJAN => { m.stretch(0.22, 1.0, 0.22).ball(0xFFFFFF, 0.5, 5); }
+        Effect::HATI => return prop(Prop::HATI),
+        Effect::KOIN => return prop(Prop::KOIN),
+        _ => { m.ball(0xFFFFFF, 0.5, 6); }
+    }
+    mesh.glb()
+}
+
+/// Benda susunan Desainer Model. Bagian yang tidak masuk akal dilewati.
+pub fn assembled(parts: &[Part]) -> Option<Vec<u8>> {
+    let mut mesh = Mesh::new();
+    let size = |v: i64| v.clamp(1, 300) as f32 / 100.0; let spot = |v: i64| v.clamp(-300, 300) as f32 / 100.0;
+    let mut used = 0;
+    for p in parts.iter().take(60) {
+        let Ok(rgb) = u32::from_str_radix(p.color.trim().trim_start_matches('#'), 16) else { continue };
+        let c = if p.glow { glow(rgb) } else { rgb & 0xFF_FFFF }; let (w, h, d) = (size(p.w), size(p.h), size(p.d));
+        let m = mesh.at(spot(p.x), spot(p.y), spot(p.z)).tilt(p.tilt as f32).turn(p.turn as f32).stretch(w, h, d);
+        match p.form {
+            Form::KOTAK => m.boxy(c, 1.0, 1.0, 1.0), Form::BOLA => m.ball(c, 0.5, 10), Form::TABUNG => m.cone(c, 0.5, 1.0, 0.5, 18),
+            Form::KERUCUT => m.cone(c, 0.5, 1.0, 0.0, 18), Form::CINCIN => m.ring(c, 0.4, 0.1),
+        };
+        used += 1;
+    }
+    (used >= 2).then(|| mesh.glb())
 }
 
 fn star(points: usize, outer: f32, inner: f32) -> Vec<(f32, f32)> {

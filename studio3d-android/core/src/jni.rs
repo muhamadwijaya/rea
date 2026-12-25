@@ -3,7 +3,7 @@ use crate::app::{App, Setup};
 use crate::base::*;
 use crate::film::Host;
 use crate::mesh;
-use crate::model::Prop;
+use crate::model::{Effect, Prop};
 use crate::office::Office;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
@@ -80,6 +80,7 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _:
         "ground" => mesh::ground(a as u32),
         "stage" => mesh::stage(a as u32, b as u32),
         "quad" => mesh::textured(a != 0),
+        n if n.starts_with("bit:") => mesh::bit(*Effect::ALL.iter().find(|e| e.name() == &n[4..]).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?),
         n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
     }));
     bytes(&mut env, r)

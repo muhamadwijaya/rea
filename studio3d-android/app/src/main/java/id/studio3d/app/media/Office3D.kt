@@ -11,6 +11,7 @@ import com.google.android.filament.EntityManager
 import com.google.android.filament.Filament
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
+import com.google.android.filament.MaterialInstance
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
 import com.google.android.filament.SwapChainFlags
@@ -20,6 +21,7 @@ import com.google.android.filament.View
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.TextureHelper
 import com.google.android.filament.gltfio.AssetLoader
+import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.FilamentInstance
 import com.google.android.filament.gltfio.Gltfio
 import com.google.android.filament.gltfio.ResourceLoader
@@ -27,6 +29,13 @@ import com.google.android.filament.gltfio.UbershaderProvider
 import id.studio3d.app.core.Native
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
@@ -53,14 +62,19 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private val grading = ColorGrading.Builder().saturation(1.25f).contrast(1.08f).build(engine)
     private val room = checkNotNull(loader.createAsset(direct(Native.officeRoom(sim, accent, if (night) 1 else 0)))) { "Ruangan tidak bisa dimuat" }
     private val robots = arrayOfNulls<FilamentInstance>(people)
-    private val team = checkNotNull(loader.createInstancedAsset(direct(context.assets.open("robot.glb").use { it.readBytes() }), robots)) { "Robot tidak bisa dimuat" }
+    private val team = checkNotNull(loader.createInstancedAsset(direct(plain(context.assets.open("robot.glb").use { it.readBytes() })), robots)) { "Robot tidak bisa dimuat" }
     private val bodies: List<Body>
     private val clips: List<Int>
     /** Papan tulis, TV, lalu monitor tiap meja. */
     private val places = Native.officeScreens(sim)
     private val panes = arrayOfNulls<FilamentInstance>(places.size / 6)
     private val glass = checkNotNull(loader.createInstancedAsset(direct(Native.mesh("quad", 0, 0)), panes)) { "Layar tidak bisa dimuat" }
-    private val pictures = arrayOfNulls<Texture>(panes.size)
+    /** Lapisan tembus pandang di depan tiap layar: bilah alamat dan tugas yang diam selagi halamannya bergulir. */
+    private val covers = arrayOfNulls<FilamentInstance>(panes.size)
+    private val film = checkNotNull(loader.createInstancedAsset(direct(Native.mesh("quad", 1, 0)), covers)) { "Layar tidak bisa dimuat" }
+    private val pictures = arrayOfNulls<Texture>(panes.size * 2)
+    private val sheets = arrayOfNulls<Sheet>(panes.size)
+    private val characters = arrayOfNulls<Character>(people)
     private var closed = false
     private val scale: Float
     private var swapChain: SwapChain? = null
@@ -94,15 +108,17 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         val names = (0 until first.animationCount).associateBy(first::getAnimationName)
         clips = CLIPS.map(names::getValue)
         bodies = robots.map { Body(it!!) }
-        resources.loadResources(glass); glass.releaseSourceData()
+        resources.loadResources(glass); glass.releaseSourceData(); resources.loadResources(film); film.releaseSourceData()
         for (i in panes.indices) {
             val o = i * 6
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, places[o], places[o + 1], places[o + 2]); Matrix.rotateM(m, 0, places[o + 3], 0f, 1f, 0f)
             Matrix.scaleM(m, 0, places[o + 4] / 2, places[o + 5] / 2, 1f)
             engine.transformManager.run { setTransform(getInstance(panes[i]!!.root), m) }
+            Matrix.translateM(m, 0, 0f, 0f, 0.006f)
+            engine.transformManager.run { setTransform(getInstance(covers[i]!!.root), m) }
         }
         scale = HEIGHT / (team.boundingBox.halfExtent[1] * 2)
-        scene.addEntities(room.entities); scene.addEntities(team.entities); scene.addEntities(glass.entities)
+        scene.addEntities(room.entities); scene.addEntities(team.entities); scene.addEntities(glass.entities); scene.addEntities(film.entities)
         val night1 = if (night) 0.62f else 1f
         val c = linear(if (night) 0xFFE2BD else 0xFFF3DD)
         LightManager.Builder(LightManager.Type.DIRECTIONAL).color(c[0], c[1], c[2]).intensity(62_000f * night1).direction(-0.55f, -1f, -0.35f).castShadows(true).build(engine, sun)
@@ -120,18 +136,68 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
 
     private fun direct(b: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(b.size).order(ByteOrder.nativeOrder()).put(b).apply { flip() }
 
-    /** Mengganti isi satu layar. Gambarnya tidak boleh diubah lagi setelah dikirim. */
-    fun picture(i: Int, bmp: Bitmap) {
-        if (closed || swapChain == null || i !in panes.indices) return
-        val old = pictures[i]
-        val t = old?.takeIf { it.getWidth(0) == bmp.width && it.getHeight(0) == bmp.height } ?: Texture.Builder().width(bmp.width).height(bmp.height).levels(5)
+    /** Mengganti isi satu layar. Sesudahnya halaman digulir oleh GPU, jadi gambarnya cukup dikirim sekali. */
+    fun picture(i: Int, sheet: Sheet): Boolean {
+        if (closed || swapChain == null || i !in panes.indices) return false
+        upload(i, panes[i]!!, sheet.page); upload(panes.size + i, covers[i]!!, sheet.cover)
+        sheets[i] = sheet
+        scroll(i)
+        return true
+    }
+
+    private fun upload(slot: Int, pane: FilamentInstance, bmp: Bitmap) {
+        val old = pictures[slot]
+        val t = old?.takeIf { it.getWidth(0) == bmp.width && it.getHeight(0) == bmp.height } ?: Texture.Builder().width(bmp.width).height(bmp.height).levels(4)
             .sampler(Texture.Sampler.SAMPLER_2D).format(Texture.InternalFormat.SRGB8_A8).usage(Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE).build(engine)
         TextureHelper.setBitmap(engine, t, 0, bmp); t.generateMipmaps(engine)
         if (t === old) return
         val smooth = TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.CLAMP_TO_EDGE).apply { anisotropy = 4f }
-        panes[i]!!.materialInstances.forEach { it.setParameter("baseColorMap", t, smooth) }
+        pane.materialInstances.forEach { it.setParameter("baseColorMap", t, smooth) }
         old?.let(engine::destroyTexture)
-        pictures[i] = t
+        pictures[slot] = t
+    }
+
+    private val uv = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    private fun scroll(i: Int) {
+        val s = sheets[i] ?: return
+        uv[4] = s.seen; uv[5] = s.top(clock + i * 7f)
+        for (x in panes[i]!!.materialInstances) x.setParameter("baseColorUvMatrix", MaterialInstance.FloatElement.MAT3, uv, 0, 1)
+    }
+
+    /** Memakai karakter 3D pilihan pemilik di kursi [i], atau kembali ke robot bila [file] kosong. false bila modelnya tidak bisa dibuka. */
+    fun character(i: Int, file: String): Boolean {
+        if (closed || (characters[i]?.file ?: "") == file) return true
+        characters[i]?.let { scene.removeEntities(it.asset.entities); loader.destroyAsset(it.asset) }
+        characters[i] = null
+        val asset = if (file.isEmpty()) null else runCatching { loader.createAsset(direct(plain(java.io.File(file).readBytes()))) }.getOrNull()
+        if (asset != null) { resources.loadResources(asset); asset.releaseSourceData(); scene.addEntities(asset.entities); characters[i] = Character(file, asset) }
+        return file.isEmpty() || asset != null
+    }
+
+    /** Karakter unggahan. Gerak bawaannya dipakai bila namanya dikenali; selain itu badannya digerakkan langsung. */
+    private inner class Character(val file: String, val asset: FilamentAsset) {
+        private val animator = asset.instance.animator
+        private val names = (0 until animator.animationCount).associateBy { animator.getAnimationName(it).lowercase() }
+        private fun find(vararg words: String) = words.firstNotNullOfOrNull { w -> names.entries.firstOrNull { w in it.key }?.value }
+        private val idle = find("idle", "stand", "breath"); private val still = idle ?: names.values.firstOrNull()
+        private val own = listOf(idle, find("walk", "jalan", "run"), find("sit", "duduk"), find("wave", "hello"), find("thumb", "cheer"), find("yes", "nod"), find("no_", "shake"))
+        private val box = asset.boundingBox.let { b -> b.center.copyOf() to b.halfExtent.copyOf() }
+        private val size = HEIGHT / maxOf(box.second[1] * 2, maxOf(box.second[0], box.second[2]) * 1.4f, 1e-4f)
+
+        fun live(o: Int, clip: Int, t: Float, talking: Boolean) {
+            val c = own[clip] ?: still
+            if (c != null) { animator.applyAnimation(c, t % animator.getAnimationDuration(c).coerceAtLeast(0.01f)); animator.updateBoneMatrices() }
+            val walking = clip == 1 && own[1] == null
+            val hop = if (walking) kotlin.math.abs(sin(t * 8f)) * 0.05f else 0f
+            val lean = if (walking) sin(t * 8f) * 5f else if (talking) sin(t * 5f) * 3f else sin(clock * 1.6f + o) * 0.8f
+            Matrix.setIdentityM(m, 0)
+            Matrix.translateM(m, 0, at[o], SEAT * at[o + 5] + hop, at[o + 1])
+            Matrix.rotateM(m, 0, Math.toDegrees(at[o + 2].toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.rotateM(m, 0, lean, 0f, 0f, 1f)
+            Matrix.scaleM(m, 0, size, size, size)
+            Matrix.translateM(m, 0, -box.first[0], box.second[1] - box.first[1], -box.first[2])
+            engine.transformManager.run { setTransform(getInstance(asset.root), m) }
+        }
     }
 
     fun surface(s: Surface?) {
@@ -154,6 +220,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         // Tanpa layar, perintah gambar tidak pernah dikosongkan dan antreannya meluap sampai aplikasi tertutup paksa.
         if (swapChain == null) return
         for (i in 0 until people) pose(i, busy.getOrElse(i) { false })
+        for (i in sheets.indices) scroll(i)
         aim(dt)
     }
 
@@ -161,7 +228,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     fun says(i: Int) = at[2 + i * STRIDE + 7].toInt()
     fun atDesk(i: Int) = at[2 + i * STRIDE + 5] > 0.9f
 
-    /** Perasaan di wajah: marah atau sedih, 0..1. */
+    /** Perasaan dari gerak badan: yang marah condong sambil menggeleng, yang ditegur menunduk. */
     fun mood(i: Int, angry: Boolean, sad: Boolean) { bodies[i].angry = if (angry) 0.55f else 0f; bodies[i].sad = if (sad) 0.8f else 0f }
 
     private fun pose(i: Int, busy: Boolean) {
@@ -169,7 +236,14 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         val clip = at[o + 3].toInt(); val t = at[o + 4]; val seat = at[o + 5]
         if (clip != shown[i]) { before[i] = shown[i]; beforeAt[i] = lastAt[i]; shown[i] = clip }
         lastAt[i] = t
+        characters[i]?.let { c ->
+            c.live(o, clip, t, at[o + 7] != 0f)
+            Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, -50f, 0f); engine.transformManager.run { setTransform(getInstance(robots[i]!!.root), m) }
+            return
+        }
         val a = robots[i]!!.animator
+        // Animasi bawaan tidak menyentuh semua tulang ini. Tanpa dikembalikan dulu, putaran tiap gambar menumpuk di atas yang sebelumnya.
+        bodies[i].rest()
         a.applyAnimation(clips[clip], moment(a.getAnimationDuration(clips[clip]), clip, t))
         if (before[i] >= 0 && t < BLEND) a.applyCrossFade(clips[before[i]], moment(a.getAnimationDuration(clips[before[i]]), before[i], beforeAt[i] + t), t / BLEND)
         Matrix.setIdentityM(m, 0)
@@ -189,16 +263,19 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         private fun bone(name: String) = parts.getValue(name).map(tm::getInstance).maxBy(tm::getChildCount)
         private val head = bone("Head"); private val torso = bone("Torso")
         private val upper = intArrayOf(bone("UpperArm.L"), bone("UpperArm.R")); private val lower = intArrayOf(bone("LowerArm.L"), bone("LowerArm.R"))
-        private val faces = parts.getValue("Head").map { engine.renderableManager.getInstance(it) }.filter { it != 0 }
+        private val moved = intArrayOf(head, torso, upper[0], upper[1], lower[0], lower[1])
+        private val rests = moved.map { b -> FloatArray(16).also { tm.getTransform(b, it) } }
         private var typing = 0f; private var telling = 0f; private var anger = 0f; private var gloom = 0f
         var angry = 0f; var sad = 0f
+
+        fun rest() { for (k in moved.indices) tm.setTransform(moved[k], rests[k]) }
 
         fun live(root: FloatArray, clip: Int, seat: Float, look: Float, types: Boolean, tells: Boolean, t: Float) {
             typing += ((if (types) 1f else 0f) - typing) * 0.14f; telling += ((if (tells) 1f else 0f) - telling) * 0.14f
             anger += (angry - anger) * 0.1f; gloom += (sad - gloom) * 0.1f
-            spin(torso, sin(t * 1.6f) * 1.2f + telling * sin(t * 2.7f) * 1.6f, 0f)
+            spin(torso, sin(t * 1.6f) * 1.2f + telling * sin(t * 2.7f) * 1.6f + anger * 12f, 0f)
             val nod = telling * sin(t * 6.3f) * 3.5f + gloom * 14f + if (typing > 0.5f) 6f + sin(t * 0.9f) * 2f else 0f
-            spin(head, nod, Math.toDegrees(look.toDouble()).toFloat())
+            spin(head, nod, Math.toDegrees(look.toDouble()).toFloat() + anger * sin(t * 7f) * 7f)
             if (seat > 0.5f) for (k in 0..1) {
                 // Siku sedikit terbuka, ujung tangan bergantian menekan papan ketik.
                 val s = if (k == 0) 1f else -1f; val tap = maxOf(0f, sin(t * 11f + k * 2.2f)) * maxOf(0f, sin(t * 1.3f)) * 0.05f
@@ -209,7 +286,6 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
                 val up = 0.72f + sin(t * 3.1f) * 0.13f
                 reach(upper[1], root, -0.5f, 0.55f, 0.2f, telling * 0.85f); reach(lower[1], root, -0.34f + sin(t * 2.1f) * 0.12f, up, 0.62f, telling * 0.85f)
             }
-            for (f in faces) engine.renderableManager.setMorphWeights(f, floatArrayOf(anger, 0f, gloom), 0)
         }
 
         private val a = FloatArray(16); private val b = FloatArray(16); private val c = FloatArray(16); private val r = FloatArray(16)
@@ -310,7 +386,8 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     fun close() {
         if (closed) return
         surface(null); closed = true
-        loader.destroyAsset(room); loader.destroyAsset(team); loader.destroyAsset(glass)
+        loader.destroyAsset(room); loader.destroyAsset(team); loader.destroyAsset(glass); loader.destroyAsset(film)
+        characters.filterNotNull().forEach { loader.destroyAsset(it.asset) }
         pictures.filterNotNull().forEach(engine::destroyTexture)
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
         engine.destroyIndirectLight(light); engine.destroyColorGrading(grading); engine.destroyEntity(sun)
@@ -334,5 +411,27 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         /** Urutannya sama dengan CLIPS di core/src/office.rs. */
         val CLIPS = listOf("Idle", "Walking", "Sitting", "Wave", "ThumbsUp", "Yes", "No")
         val LOOPS = setOf(0, 1)
+
+        /**
+         * Karakter tanpa perubahan bentuk wajah (morph). Di sebuah ponsel pemilik, kepala karyawan sesekali membesar menutupi ruangan;
+         * hanya kepala yang memakai morph, sedangkan tulangnya terukur tetap.
+         */
+        fun plain(glb: ByteArray): ByteArray {
+            val source = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN); val length = source.getInt(12)
+            fun JsonObject.but(vararg keys: String, change: Map<String, JsonElement> = emptyMap()) = JsonObject(filterKeys { it !in keys } + change)
+            fun JsonObject.each(key: String, f: (JsonObject) -> JsonObject) = JsonArray(get(key)?.jsonArray.orEmpty().map { f(it.jsonObject) })
+            val g = Json.parseToJsonElement(String(glb, 20, length)).jsonObject
+            // Nama morph di "extras" ikut dibuang: tanpa morph-nya, Filament menulis nama itu di luar memorinya.
+            val out = g.but(change = mapOf(
+                "meshes" to g.each("meshes") { m -> m.but("weights", "extras", change = mapOf("primitives" to m.each("primitives") { it.but("targets") })) },
+                "nodes" to g.each("nodes") { it.but("weights") },
+                "animations" to g.each("animations") { a ->
+                    a.but(change = mapOf("channels" to JsonArray(a.getValue("channels").jsonArray.filter { it.jsonObject.getValue("target").jsonObject.getValue("path").jsonPrimitive.content != "weights" })))
+                },
+            ).filterKeys(g::containsKey)).toString().toByteArray()
+            val json = out + ByteArray((4 - out.size % 4) % 4) { ' '.code.toByte() }; val rest = glb.size - 20 - length
+            return ByteBuffer.allocate(20 + json.size + rest).order(ByteOrder.LITTLE_ENDIAN).put(glb, 0, 8).putInt(20 + json.size + rest)
+                .putInt(json.size).put(glb, 16, 4).put(json).put(glb, 20 + length, rest).array()
+        }
     }
 }

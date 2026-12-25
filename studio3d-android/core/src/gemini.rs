@@ -42,6 +42,32 @@ impl Gemini {
         Err(fail(format!("Suara Gemini tidak tersedia: {last}")))
     }
 
+    /// Jawaban teks; dipakai sebagai cadangan gratis kedua untuk otak karyawan.
+    pub fn write(&self, system: &str, prompt: &str, schema: Option<&Value>) -> Res<String> {
+        let mut last = fail("Gemini tidak menjawab");
+        for model in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"] {
+            let mut body = json!({"model": model, "input": [{"type": "text", "text": format!("{system}\n\n{prompt}")}]});
+            if let Some(s) = schema { body["response_format"] = json!({"type": "text", "mime_type": "application/json", "schema": s}) }
+            match self.interact(&body) {
+                Ok(r) => { let t: String = output(&r).iter().filter_map(|c| c["text"].text()).collect(); if !t.trim().is_empty() { return Ok(t) } }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// Menonton video YouTube publik lewat alamatnya, lalu menuliskan isinya.
+    pub fn watch(&self, url: &str, ask: &str) -> Res<String> {
+        let mut last = fail("Gemini tidak menjawab");
+        for model in ["gemini-3.8-flash", "gemini-3.5-flash-lite"] {
+            match self.interact(&json!({"model": model, "input": [{"type": "text", "text": ask}, {"type": "video", "uri": url}]})) {
+                Ok(r) => { let t: String = output(&r).iter().filter_map(|c| c["text"].text()).collect(); if !t.trim().is_empty() { return Ok(t) } }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
     /// Transkrip dengan waktu tiap kata, dalam detik sejak awal [audio]. Bahasa dideteksi sendiri.
     pub fn transcribe(&self, audio: &Path, mime: &str) -> Res<Vec<SpokenWord>> {
         let size = std::fs::metadata(audio)?.len();

@@ -156,8 +156,8 @@ android {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "3.1.0"
+        versionCode = 5
+        versionName = "3.2.0"
     }
     buildTypes {
         // Ditandatangani kunci debug supaya bisa langsung dipasang; ganti dengan keystore sendiri untuk Play Store.

@@ -16,7 +16,7 @@ enum class Platform(val label: String, val videoName: String, val maxSeconds: In
 @Serializable
 enum class Role(val title: String) {
     DIRECTOR_GENERAL("Direktur Utama"),
-    CHANNEL_HEAD("Kepala Channel"),
+    CHANNEL_HEAD("Direktur Channel"),
     TREND("Periset Tren"),
     TIMING("Analis Jam FYP"),
     WRITER("Penulis Naskah"),
@@ -44,6 +44,10 @@ data class Employee(
     val hiredBecause: String = "",
     /** Nama keahlian dari The Agency yang dipelajari karyawan ini, kosong bila tidak ada. */
     val skill: String = "",
+    /** Berkas GLB pilihan pemilik, kosong bila memakai robot bawaan. */
+    val character: String = "",
+    val done: Int = 0,
+    val faults: Int = 0,
 )
 
 @Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG }
@@ -60,9 +64,23 @@ enum class Move(val clip: String) {
 
 @Serializable
 enum class Prop {
-    POHON, GEDUNG, RUMAH, KOIN, ROKET, PONSEL, HATI, BINTANG, KADO, BUKU, PIALA, PLANET, AWAN, GRAFIK_NAIK,
-    LAMPU_IDE, PETIR, MOBIL, BURGER, GUNUNG, TANDA_TANYA,
+    POHON, GEDUNG, RUMAH, KOIN, ROKET, PONSEL, HATI, BINTANG, KADO, BUKU, PIALA, PLANET,
+    AWAN, GRAFIK_NAIK, LAMPU_IDE, PETIR, MOBIL, BURGER, GUNUNG, TANDA_TANYA, MATAHARI, BULAN, BUMI, METEOR,
+    LUBANG_HITAM, SATELIT, API, AIR, OMBAK, ES, GUNUNG_API, PELANGI, BUNGA, DAUN, KRISTAL, KUCING,
+    ANJING, IKAN, BURUNG, LEBAH, GAJAH, DINOSAURUS, ORANG, OTAK, MATA, GIGI, TULANG, VIRUS,
+    DNA, ATOM, JAM, JAM_PASIR, KOMPUTER, KAMERA, TELEVISI, SPEAKER, MIKROFON, GITAR, KUNCI, GEMBOK,
+    UANG, BOLA, BALON, KEMBANG_API, LAMPION, PAYUNG, PINTU, CERMIN, TEKO, BOTOL, PESAWAT, KAPAL,
+    KERETA, SEPEDA, PIZZA, KOPI, APEL, TELUR, NASI, ES_KRIM, MAGNET, LABU_KIMIA, TELESKOP, TERMOMETER,
+    TIMBANGAN, PANAH, CENTANG, SILANG, KHUSUS,
 }
+
+/** Gerak benda utama; penjelasan tiap nilai ada di core/src/model.rs. */
+@Serializable enum class Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
+
+@Serializable enum class Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN }
+
+/** Peran robot di satu adegan. */
+@Serializable enum class Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
 
 @Serializable enum class MusicMood { CERIA, TEGANG, SANTAI, EPIK }
 
@@ -77,6 +95,11 @@ data class Shot(
     val props: List<Prop>,
     /** Benda utama yang dimodelkan khusus di bengkel, kosong bila cukup dengan properti bawaan. */
     val hero: String = "",
+    /** Benda yang sedang dijelaskan; tampil besar di tengah selama robot bukan pemeran utama. */
+    val subject: Prop = Prop.BINTANG,
+    val action: Action = Action.MUNCUL,
+    val effect: Effect = Effect.TIDAK_ADA,
+    val robot: Presenter = Presenter.UTAMA,
 )
 
 @Serializable data class Storyboard(val music: MusicMood, val shots: List<Shot>)
@@ -98,6 +121,7 @@ data class Script(
     val caption: String,
     val hashtags: List<String>,
     val lines: List<String>,
+    val shows: List<String> = emptyList(),
 )
 
 @Serializable
@@ -186,6 +210,9 @@ data class Job(
     /** Nomor shot ke berkas GLB buatan bengkel. */
     val models: Map<Int, String> = emptyMap(),
     val pushes: Int = 0,
+    /** Bahan fakta yang dibaca tim, dan alamatnya. */
+    val facts: String = "",
+    val factUrl: String = "",
 )
 
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
@@ -257,7 +284,39 @@ data class CompanySettings(
     val board: String = "",
     /** Layar di kantor 3D memuat halaman web sungguhan. */
     val liveScreens: Boolean = true,
+    /** Claude mengambil alih seluruh tim saat jatah model gratis habis. */
+    val claudeBackup: Boolean = true,
+    /** Target uang dari pemilik, dalam rupiah; 0 bila belum diisi. */
+    val godAmount: Long = 0,
+    val godPeriod: Period = Period.BULAN,
 )
+
+@Serializable enum class Period(val label: String) { MINGGU("minggu"), BULAN("bulan"), TAHUN("tahun") }
+
+/** Hasil kerja nyata terakhir seorang karyawan. */
+@Serializable data class Desk(val at: Long = 0, val task: String = "", val text: String = "", val url: String = "")
+
+@Serializable data class Income(val id: String = "", val at: Long = 0, val platform: Platform? = null, val amount: Long = 0, val note: String = "")
+
+@Serializable data class Order(val platform: Platform, val goal: Long, val focus: String, val steps: List<String> = emptyList())
+
+/** Rencana direktur utama untuk mengejar target pemilik. */
+@Serializable
+data class Strategy(
+    val at: Long = 0, val amount: Long = 0, val period: Period = Period.BULAN, val byClaude: Boolean = false,
+    val summary: String = "", val reality: String = "", val needs: List<String> = emptyList(), val orders: List<Order> = emptyList(),
+)
+
+@Serializable enum class WishStage { READ, DONE, FAILED }
+
+/** Permintaan pemilik lewat tautan. */
+@Serializable
+data class Wish(
+    val id: String = "", val at: Long = 0, val url: String = "", val note: String = "", val platforms: List<Platform> = emptyList(),
+    val stage: WishStage = WishStage.READ, val error: String? = null, val title: String = "", val understood: String = "",
+)
+
+@Serializable data class Lesson(val at: Long = 0, val platform: Platform? = null, val role: Role? = null, val text: String = "")
 
 /** Keadaan model gratis OpenRouter. [blockedUntil] diisi saat jatah harian habis atau semua model sibuk. */
 @Serializable
@@ -265,6 +324,8 @@ data class FreeAi(
     val day: String = "", val calls: Int = 0, val switches: Int = 0,
     val lastModel: String = "", val models: List<String> = emptyList(), val refreshedAt: Long = 0,
     val blockedUntil: Long = 0, val note: String = "",
+    /** Yang hari ini diambil alih Claude lewat akun pemilik. */
+    val claudeCalls: Int = 0, val claudeTokens: Long = 0,
 )
 
 @Serializable
@@ -282,6 +343,15 @@ data class AppState(
     val talks: List<Talk> = emptyList(),
     /** Skor jam yang dipakai jadwal: perkiraan analis digabung dengan performa nyata, dihitung inti Rust. */
     val fyp: Map<Platform, List<HourScore>> = emptyMap(),
+    val desks: Map<String, Desk> = emptyMap(),
+    val incomes: List<Income> = emptyList(),
+    val strategy: Strategy? = null,
+    val wishes: List<Wish> = emptyList(),
+    val lessons: List<Lesson> = emptyList(),
+    val trainedAt: Long = 0,
+    /** Uang masuk pada periode target berjalan, dihitung inti Rust. */
+    val earned: Map<Platform, Long> = emptyMap(),
+    val earnedAll: Long = 0,
 ) {
     fun channel(p: Platform) = channels.first { it.platform == p }
     fun staffOf(p: Platform) = staff.filter { it.platform == p }

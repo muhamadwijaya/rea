@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Satu halaman yang sudah difoto dari peramban, lebih tinggi dari layarnya supaya bisa digulir. */
-class Page(val url: String, val image: Bitmap, val at: Long)
+class Page(val url: String, val image: Bitmap, val at: Long) { /** Teks yang terbaca di halaman, kosong bila belum diambil. */ var text = "" }
 
 /**
  * Peramban sungguhan di balik layar-layar kantor. Halamannya dibuka satu per satu lalu difoto, jadi hanya ada satu WebView
@@ -38,7 +38,7 @@ class Browser(context: Context) {
         }
     }
     private var dead = false
-    private val pages = object : LinkedHashMap<String, Page>(16, 0.75f, true) { override fun removeEldestEntry(e: Map.Entry<String, Page>) = size > 14 }
+    private val pages: MutableMap<String, Page> = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Page>(16, 0.75f, true) { override fun removeEldestEntry(e: Map.Entry<String, Page>) = size > 14 })
 
     fun page(url: String): Page? = pages[url]
 
@@ -64,7 +64,8 @@ class Browser(context: Context) {
             val bmp = Bitmap.createBitmap(view.width / 2, view.height / 2, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bmp).apply { drawColor(android.graphics.Color.WHITE); scale(0.5f, 0.5f) })
             if (empty(bmp)) { bmp.recycle(); continue }
-            pages[url] = Page(url, bmp, System.currentTimeMillis())
+            val page = Page(url, bmp, System.currentTimeMillis()); pages[url] = page
+            view.evaluateJavascript("document.body.innerText.slice(0,4000)") { t -> page.text = runCatching { org.json.JSONArray("[$t]").optString(0) }.getOrDefault("").replace(Regex("\\s*\n\\s*"), "\n") }
             if (++good == 2) break
         }
         if (good == 0) failed[url] = System.currentTimeMillis()

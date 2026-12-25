@@ -67,6 +67,9 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 )
                 if (state.ai.lastModel.isNotEmpty()) Note("Terakhir dipakai: ${state.ai.lastModel}. Hari ini ${state.ai.calls} panggilan, ${state.ai.switches} kali pindah model.")
                 if (state.ai.blockedUntil > System.currentTimeMillis()) Body("${state.ai.note} (${state.ai.blockedUntil.at("d MMM HH.mm")})", color = Danger)
+                Toggle("Claude mengambil alih saat jatah habis", "Memakai akun Claude yang masuk di Bengkel, bukan API. Jatah langgananmu ikut terpakai", c.claudeBackup) { v -> edit { it.copy(claudeBackup = v) } }
+                if (state.ai.claudeCalls > 0) Note("Hari ini Claude mengerjakan ${state.ai.claudeCalls} tugas, sekitar ${(state.ai.claudeTokens / 1000).coerceAtLeast(1)} ribu token.")
+                Note("Bila keduanya tidak tersedia, tim memakai Gemini gratis dari Google AI Studio. Isi tugas pada jatah gratis Google boleh dipakai Google untuk menyempurnakan produknya.")
                 var refreshing by remember { mutableStateOf<String?>(null) }
                 OutlinedButton({
                     scope.launch {
@@ -126,6 +129,22 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Bisa dicoba sebelum mengisi kunci apa pun; dengan kunci Google AI Studio, contohnya langsung bersuara AI.")
             }
         }
+        Section("Pelajaran tim") {
+            Panel {
+                Body(if (state.lessons.isEmpty()) "Belum ada pelajaran. Semua aktivitas disimpan di ponsel ini dan diringkas sekali sehari." else "${state.lessons.size} pelajaran dibaca tim sebelum bekerja" + if (state.trainedAt > 0) ", diringkas ${state.trainedAt.at("d MMM HH.mm")}." else ".")
+                for (l in state.lessons.take(6)) Body(l.text, color = Muted)
+                var training by remember { mutableStateOf<String?>(null) }
+                OutlinedButton({
+                    scope.launch {
+                        training = "Melatih"
+                        training = try { app.core.call("train"); "Selesai" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message }
+                    }
+                }, enabled = training != "Melatih") { Text("Latih sekarang") }
+                training?.let { Note(it) }
+            }
+        }
+        Section("Kantor pusat") { Note("Direktur utama memimpin keempat direktur channel.") }
+        for (e in state.staff) if (e.platform == null && e.role != Role.SPECIALIST) EmployeeCard(app, e, null)
         Section("Spesialis untuk semua channel") {
             Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.")
         }

@@ -43,12 +43,12 @@ const NAMES: [[&str; 10]; 4] = [
     ["Bayu", "Ratna", "Surya", "Indah", "Krisna", "Dewi", "Panji", "Kartika", "Hendra", "Joko"],
 ];
 const TEAM: [(Role, &str); 10] = [
-    (Role::CHANNEL_HEAD, "Memilih ide terbaik dari meja riset, menulis brief produksi, dan menjaga arah channel sesuai niche dan playbook."),
+    (Role::CHANNEL_HEAD, "Memimpin tim channel mencapai bagian target uang dari pemilik: memilih ide yang paling menghasilkan, menulis brief produksi, dan menjaga arah channel."),
     (Role::TREND, "Memantau tren, topik panas, dan format yang sedang naik, lalu mengubahnya jadi ide video 3D pendek yang orisinal."),
     (Role::TIMING, "Meriset jam ramai penonton per hari dan menggabungkannya dengan performa nyata channel untuk menentukan jadwal tayang."),
     (Role::WRITER, "Menulis hook 2 detik pertama, naskah narasi, judul, caption, dan hashtag."),
-    (Role::DIRECTOR, "Menerjemahkan naskah jadi adegan 3D: latar, gerak maskot, ekspresi, kamera, dan properti."),
-    (Role::QC, "Memeriksa fakta, hak cipta, aturan platform, dan daya tarik hook sebelum video dirender. Berhak menolak."),
+    (Role::DIRECTOR, "Menerjemahkan tiap kalimat naskah jadi adegan 3D yang memperlihatkan benda yang sedang dijelaskan, lengkap dengan gerak, partikel, dan kameranya."),
+    (Role::QC, "Memeriksa fakta, kejelasan, dan kecocokan gambar sebelum video dirender, lalu langsung membetulkan yang salah."),
     (Role::RENDER, "Merender adegan 3D, suara, musik, dan teks menjadi video vertikal 9:16 di ponsel ini."),
     (Role::PUBLISHER, "Mengunggah video tepat pada slotnya dan memastikan statusnya tayang."),
     (Role::ANALYST, "Membaca angka performa, memperbarui playbook, dan mengusulkan perekrutan spesialis saat tren berubah."),
@@ -61,7 +61,7 @@ fn person(id: String, platform: Option<Platform>, role: Role, name: &str, desk: 
 
 pub fn initial(now: i64) -> Vec<Employee> {
     let mut all = vec![
-        person("ceo".into(), None, Role::DIRECTOR_GENERAL, "Ibu Maharani", "Mengawasi keempat tim, membandingkan hasil antar channel, dan menulis resume harian untuk pemilik.", now),
+        person("ceo".into(), None, Role::DIRECTOR_GENERAL, "Ibu Maharani", "Memimpin keempat direktur channel mencapai target uang pemilik, mencari ide yang menghasilkan, melatih tim, dan menulis resume harian.", now),
         person("clipper".into(), None, Role::CLIPPER, "Rangga", "Mendengarkan video panjang, memilih momen paling kuat, lalu memotongnya jadi klip vertikal berteks.", now),
         person("affiliate".into(), None, Role::AFFILIATE, "Vina", "Menyusun sudut jual yang jujur untuk produk afiliasi dan membagi videonya ke tiap platform.", now),
     ];
@@ -71,19 +71,40 @@ pub fn initial(now: i64) -> Vec<Employee> {
     all
 }
 
+/// Job desk bawaan sampai versi 3.1.
+const BEFORE: [&str; 4] = [
+    "Memilih ide terbaik dari meja riset, menulis brief produksi, dan menjaga arah channel sesuai niche dan playbook.",
+    "Menerjemahkan naskah jadi adegan 3D: latar, gerak maskot, ekspresi, kamera, dan properti.",
+    "Memeriksa fakta, hak cipta, aturan platform, dan daya tarik hook sebelum video dirender. Berhak menolak.",
+    "Mengawasi keempat tim, membandingkan hasil antar channel, dan menulis resume harian untuk pemilik.",
+];
+
 /// Menambah karyawan inti dan keahlian yang belum ada pada data versi lama, tanpa mengubah yang sudah disunting pemilik.
 pub fn complete(staff: &mut Vec<Employee>, now: i64) {
     for new in initial(now) {
         match staff.iter_mut().find(|e| e.id == new.id) {
             None => staff.push(new),
-            Some(old) => if old.skill.is_empty() { old.skill = new.skill },
+            Some(old) => {
+                if old.skill.is_empty() { old.skill = new.skill }
+                // Jabatan dan job desk bawaan mengikuti versi terbaru; yang ditulis ulang pemilik dibiarkan.
+                old.title = new.title;
+                if BEFORE.contains(&old.job_desk.as_str()) { old.job_desk = new.job_desk }
+            }
         }
     }
 }
 
+const POOL: [&str; 40] = ["Rara", "Gilang", "Maya", "Rendra", "Salsa", "Bima", "Kinan", "Oka", "Tari", "Yudha", "Nisa", "Ezra", "Wira", "Alya", "Danu", "Mega", "Rizal", "Ghea", "Tama", "Laila", "Hanif", "Dara", "Bagus", "Intan",
+    "Satria", "Kemala", "Pandu", "Anggun", "Rafi", "Safira", "Guntur", "Vania", "Elang", "Naura", "Teguh", "Zahra", "Arya", "Kania", "Bram", "Sari"];
+fn free_name(staff: &[Employee], than: &str) -> String { POOL.iter().find(|n| **n != than && !staff.iter().any(|e| e.name == **n)).map(|n| n.to_string()).unwrap_or_else(|| format!("Staf {}", staff.len() + 1)) }
+
+/// Orang baru di kursi yang sama, dengan job desk dan keahlian resmi jabatannya.
+pub fn replace(staff: &[Employee], old: &Employee, now: i64) -> Employee {
+    let seat = initial(now).into_iter().find(|e| e.id == old.id).unwrap_or_else(|| old.clone());
+    Employee { name: free_name(staff, &old.name), hired_because: format!("Menggantikan {} yang diberhentikan pemilik", old.name), done: 0, faults: 0, character: String::new(), ..seat }
+}
+
 /// Merekrut dari The Agency. Nama panggilan diambil dari daftar yang belum dipakai tim itu.
 pub fn recruit(staff: &[Employee], t: &Talent, platform: Option<Platform>, why: &str, now: i64) -> Employee {
-    const POOL: [&str; 24] = ["Rara", "Gilang", "Maya", "Rendra", "Salsa", "Bima", "Kinan", "Oka", "Tari", "Yudha", "Nisa", "Ezra", "Wira", "Alya", "Danu", "Mega", "Rizal", "Ghea", "Tama", "Laila", "Hanif", "Dara", "Bagus", "Intan"];
-    let free = POOL.iter().find(|n| !staff.iter().any(|e| e.name == **n)).map(|n| n.to_string()).unwrap_or_else(|| format!("Staf {}", staff.len() + 1));
-    Employee { id: format!("agen-{}", random_hex(6)), platform, role: Role::SPECIALIST, name: free, title: t.name.clone(), job_desk: t.about.clone(), hired_at: now, hired_because: why.into(), skill: t.id.clone() }
+    Employee { id: format!("agen-{}", random_hex(6)), platform, role: Role::SPECIALIST, name: free_name(staff, ""), title: t.name.clone(), job_desk: t.about.clone(), hired_at: now, hired_because: why.into(), skill: t.id.clone(), ..Default::default() }
 }

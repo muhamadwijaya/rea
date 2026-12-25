@@ -77,6 +77,9 @@ import id.studio3d.app.core.args
 import id.studio3d.app.media.Browser
 import id.studio3d.app.media.Office3D
 import id.studio3d.app.media.Screens
+import id.studio3d.app.media.Sheet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import id.studio3d.app.work.CompanyWorker
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.jsonPrimitive
@@ -154,7 +157,7 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
     DisposableEffect(room) { onDispose { room.floor.leave(); room.scene?.close(); room.browser?.close() } }
     LaunchedEffect(room, staff, working) {
         room.floor.seats = seat(room.seats, staff, working, count)
-        room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent) }
+        room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent); room.scene?.character(i, e.character) }
     }
     LaunchedEffect(room, state.talks) { room.floor.hear(state.talks) }
     val owner = LocalLifecycleOwner.current
@@ -235,7 +238,8 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
         Panel(Modifier.padding(top = 10.dp)) {
             Text("${e.name}, ${e.title}", style = MaterialTheme.typography.titleMedium)
             working[e.id]?.let { Body("Sekarang: ${it.task}") }
-            Body(e.jobDesk, color = Muted)
+            val desk = state.desks[e.id]
+            if (desk == null) Body(e.jobDesk, color = Muted) else { Note("Hasil kerja terakhir, ${desk.at.at("d MMM HH.mm")}: ${desk.task}"); Body(desk.text.take(700)) }
         }
     } ?: if (room.scene != null) Note("Geser ke samping untuk memutar, cubit untuk mendekat. Ketuk karyawan untuk melihat layar kerjanya.", Modifier.padding(top = 8.dp)) else Unit
 }
@@ -248,7 +252,8 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
     val jobs by rememberUpdatedState(working)
     val data by rememberUpdatedState(state)
     val words by rememberUpdatedState(note)
-    val screens = remember(room) { Screens { (context.applicationContext as? StudioApp)?.phone?.progress?.value ?: 0 } }
+    val app = context.applicationContext as? StudioApp
+    val screens = remember(room) { Screens { app?.phone?.progress?.value ?: 0 } }
     LaunchedEffect(room.picked, room.seats) { scene.focus = when (room.picked) { null -> null; BOARD -> Office3D.BOARD; SCREEN -> Office3D.TV; else -> room.seats.indexOfFirst { it.id == room.picked }.takeIf { it >= 0 } } }
     // Halaman web dibuka satu per satu; yang sedang dilihat pemilik didahulukan.
     val browser = room.browser
@@ -257,9 +262,16 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
         LaunchedEffect(room) {
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 delay(1_500)
+                var read = 0L
                 while (true) {
                     val staff = room.seats.sortedByDescending { it.id == room.picked }.mapNotNull { screens.address(it, data) }
-                    runCatching { browser.visit((if (room.picked == null || room.picked == SCREEN) listOf(screens.tvAddress(room.platform, data)) + staff else staff + screens.tvAddress(room.platform, data)).distinct()) }
+                    val tv = screens.tvAddress(room.platform, data)
+                    runCatching { browser.visit((if (room.picked == null || room.picked == SCREEN) listOf(tv) + staff else staff + tv).distinct()) }
+                    // Yang tampil di TV juga dibaca Periset Tren saat mencari ide.
+                    browser.page(tv)?.takeIf { it.text.length > 200 && it.at != read }?.let { p ->
+                        read = p.at
+                        (room.platform ?: data.channels.firstOrNull { it.settings.enabled }?.platform)?.let { app?.core?.send("seen", args("platform" to it, "text" to p.text)) }
+                    }
                     delay(3_000)
                 }
             }
@@ -269,33 +281,38 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
     LaunchedEffect(room) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var turn = 0
+            val sheets = arrayOfNulls<Sheet>(room.seats.size + 2)
             while (true) {
-                val tick = System.nanoTime() / 1_000_000_000f % 100_000f; val web = { url: String -> browser?.page(url) }
+                val web = { url: String -> browser?.page(url) }
                 val n = room.seats.size + 2; val near = scene.focus?.let { if (it < 0) -it - 1 else it + 2 }
                 val i = if (near != null && turn % 2 == 0) near else (if (near == null) turn else turn / 2) % n
-                val picture = when (i) {
-                    0 -> screens.board(room.platform, if (room.key == "clipper") "Papan Clipper" else "Papan Produksi ${room.platform?.label ?: "Kantor"}", words, data)
-                    1 -> screens.tv(room.platform, data, web, tick)
-                    else -> room.seats.getOrNull(i - 2)?.let { screens.monitor(it, jobs[it.id], data, scene.atDesk(i - 2), web, tick + i * 7) }
-                }
-                if (picture != null) scene.picture(i, picture)
+                val old = sheets[i]; val here = i < 2 || scene.atDesk(i - 2)
+                // Digambar di latar belakang dan dikirim sekali saja; setelah itu GPU yang menggulirnya.
+                val sheet = withContext(Dispatchers.Default) { when (i) {
+                    0 -> screens.board(room.platform, if (room.key == "clipper") "Papan Clipper" else "Papan Produksi ${room.platform?.label ?: "Kantor"}", words, data, old)
+                    1 -> screens.tv(room.platform, data, web, old)
+                    else -> room.seats.getOrNull(i - 2)?.let { screens.monitor(it, jobs[it.id], data, here, web, old) }
+                } }
+                if (sheet != null && sheet !== old && scene.picture(i, sheet)) sheets[i] = sheet
                 turn++
-                delay(110)
+                delay(60)
             }
         }
     }
     LaunchedEffect(scene) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var last = 0L; var met = 0L
+            var last = 0L; var met = 0L; var cost = 0f
             while (true) withFrameNanos { now ->
-                // 30 gambar per detik cukup halus dan hemat baterai.
-                if (now - last < 31_000_000) return@withFrameNanos
+                // Layar 120 Hz cukup digambar tiap dua kali, jadi tetap 60 gambar per detik tanpa memanaskan ponsel.
+                // Bila satu gambar memakan waktu terlalu lama, turun ke 30 supaya sentuhan tetap lancar.
+                if (now - last < if (cost > 9_000_000f) 31_000_000 else 10_000_000) return@withFrameNanos
+                val began = System.nanoTime()
                 val dt = if (last == 0L) 0.033f else ((now - last) / 1e9f).coerceAtMost(0.1f)
                 last = now
-                if (now - met > 700_000_000) { met = now; room.floor.start() }
+                if (now - met > 250_000_000) { met = now; room.floor.start(); feel(room, scene) }
                 scene.step(dt, busy)
-                feel(room, scene)
                 scene.render(now)
+                cost += (System.nanoTime() - began - cost) * 0.05f
                 room.frame = now
             }
         }
@@ -391,6 +408,8 @@ private fun DrawScope.labels(scene: Office3D, texts: List<TextLayoutResult>, roo
         val text = texts.getOrNull(i) ?: continue
         val busy = seats[i].id in working
         if (scene.says(i) != 0) continue
+        // Papan nama orang di luar pandangan dulu menumpuk di tepi dan menutupi ruangan.
+        if (at[i][2] <= 0f || at[i][0] !in 0.02f..0.98f || at[i][1] !in 0f..1f) continue
         // Di ruangan ramai, nama yang luang baru muncul setelah didekati supaya orangnya tetap kelihatan.
         if (!busy && seats.size > 12 && scene.zoom > 0.8f) continue
         val w = text.size.width + padX * 2; val h = text.size.height + padY * 2

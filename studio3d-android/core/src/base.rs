@@ -132,10 +132,10 @@ macro_rules! shape {
 /// Enum yang namanya di JSON sama dengan nama variannya, dengan label untuk manusia.
 #[macro_export]
 macro_rules! names {
-    ($($(#[$m:meta])* $name:ident { $($v:ident $(= $label:expr)?),* $(,)? })*) => { $(
+    ($($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $v:ident $(= $label:expr)?),* $(,)? })*) => { $(
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)] $(#[$m])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
-        pub enum $name { $($v),* }
+        pub enum $name { $($(#[$vm])* $v),* }
         impl $name {
             pub const ALL: &'static [$name] = &[$($name::$v),*];
             pub fn name(self) -> &'static str { match self { $($name::$v => stringify!($v)),* } }

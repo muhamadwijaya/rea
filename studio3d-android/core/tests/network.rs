@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use studio::base::*;
-use studio::brain::{decide, free_models, Brain, FreeBrain};
+use studio::brain::{decide, free_models, Brain, Claude, FreeBrain};
 use studio::company::Brief;
 use studio::gemini::{Gemini, SpokenWord};
 use studio::model::Script;
@@ -15,7 +15,7 @@ use studio::store::Store;
 
 fn post(d: &Dir, privacy: &str, ad: bool) -> Post {
     let video = d.file("v.mp4"); std::fs::write(&video, vec![0; 1000]).unwrap();
-    Post { video, script: Script { title: "Judul".into(), caption: "Halo".into(), hashtags: vec!["fakta".into(), "#3d".into()], lines: vec!["a".into()] }, privacy: privacy.into(), ad, ai: true }
+    Post { video, script: Script { title: "Judul".into(), caption: "Halo".into(), hashtags: vec!["fakta".into(), "#3d".into()], lines: vec!["a".into()], shows: vec![] }, privacy: privacy.into(), ad, ai: true }
 }
 
 #[test]
@@ -126,9 +126,17 @@ fn catalog() -> Value {
     ]})
 }
 fn answer(t: &str) -> Reply { ok(json!({"choices": [{"message": {"content": t}, "finish_reason": "stop"}]}).to_string()) }
+/// Claude tiruan: jawaban kosong berarti belum masuk.
+struct Boss(Vec<&'static str>, std::sync::Mutex<usize>);
+impl Claude for Boss {
+    fn ready(&self) -> bool { !self.0.is_empty() }
+    fn research(&self, _: &str, _: &str) -> Option<String> { None }
+    fn answer(&self, _: &str, _: &str) -> Option<(String, i64)> { let mut n = self.1.lock().unwrap(); *n += 1; self.0.get(*n - 1).map(|t| (t.to_string(), 900)) }
+}
+fn boss(a: &[&'static str]) -> Arc<Boss> { Arc::new(Boss(a.to_vec(), Default::default())) }
 fn brain(s: &Server, d: &Dir) -> FreeBrain {
     let store = Arc::new(Store::open(d.file("s.json"), Arc::new(now), Box::new(|| ())));
-    FreeBrain::new(keys(&[("openrouter.key", "sk-or")]).0.get, store, &s.url, Box::new(|_, _| None))
+    FreeBrain::new(keys(&[("openrouter.key", "sk-or")]).0.get, store, &s.url, boss(&[]), None)
 }
 fn asked(s: &Server) -> Vec<String> { s.all().iter().filter(|q| q.path.contains("chat")).map(|q| q.json()["model"].as_str().unwrap().to_string()).collect() }
 fn brief(b: &FreeBrain) -> Res<Brief> { decide(b, "sys", "halo", |b: &Brief| ensure(b.idea_number > 0, "nol")) }
@@ -148,7 +156,7 @@ fn model_yang_gagal_diganti_berikutnya_sampai_berhasil() {
         _ => answer("<think>{x}</think>Ini:\n```json\n{\"ideaNumber\":2,\"brief\":\"b\"}\n```"),
     } });
     let d = Dir::new(); let b = brain(&s, &d);
-    assert_eq!(brief(&b).unwrap(), Brief { idea_number: 2, brief: "b".into(), message: String::new() });
+    assert_eq!(brief(&b).unwrap(), Brief { idea_number: 2, brief: "b".into(), topic: String::new(), message: String::new() });
     assert_eq!(asked(&s), ["c/skema:free", "b/baru:free", "a/lama:free", "openrouter/free"]);
     let first = &s.all()[1];
     assert_eq!(first.json()["response_format"]["type"], "json_schema"); assert_eq!(first.headers["authorization"], "Bearer sk-or");
@@ -171,6 +179,24 @@ fn jatah_harian_habis_ditunda_tanpa_mencoba_model_lain() {
     let d = Dir::new(); let b = brain(&s, &d);
     assert_eq!(brief(&b).unwrap_err().kind, Kind::Paused);
     assert_eq!(asked(&s).len(), 1); assert_eq!(b.store.get().ai.blocked_until, reset); assert!(!b.available());
+}
+
+#[test]
+fn claude_mengambil_alih_saat_jatah_habis_lalu_gemini_gratis() {
+    let s = Server::new(|_, q| if q.path.contains("models") { ok(catalog().to_string()) }
+        else if q.path.contains("interactions") { ok(r#"{"steps":[{"type":"model_output","content":[{"type":"text","text":"{\"ideaNumber\":7,\"brief\":\"g\"}"}]}]}"#) }
+        else { ok(r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}"#).code(429) });
+    let d = Dir::new(); let mut b = brain(&s, &d); assert!(!b.thrifty());
+    // Jawaban pertama ditolak pemeriksa, lalu dibetulkan Claude sendiri.
+    b.claude = boss(&[r#"{"ideaNumber":0,"brief":"b"}"#, r#"{"ideaNumber":4,"brief":"b"}"#, r#"{"ideaNumber":5,"brief":"b"}"#]);
+    assert_eq!(brief(&b).unwrap().idea_number, 4); assert!(b.available() && b.thrifty());
+    assert_eq!(brief(&b).unwrap().idea_number, 5); assert_eq!(asked(&s).len(), 1, "OpenRouter tidak diganggu lagi sampai jatahnya kembali");
+    let ai = b.store.get().ai.clone(); assert_eq!((ai.claude_calls, ai.claude_tokens, ai.last_model.as_str()), (3, 2700, "Claude"));
+    // Pemilik mematikan Claude cadangan: Gemini gratis maju.
+    b.store.update(|s| s.company.claude_backup = false); assert!(!b.available());
+    b.spare = Some(Arc::new(Gemini::new(keys(&[("gemini.key", "g")]).0.get, &s.url)));
+    assert!(b.available()); assert_eq!(brief(&b).unwrap().idea_number, 7);
+    assert_eq!(s.all().last().unwrap().json()["response_format"]["mime_type"], "application/json");
 }
 
 #[test]

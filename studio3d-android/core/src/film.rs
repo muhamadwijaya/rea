@@ -4,7 +4,7 @@ use crate::base::*;
 use crate::company::Crew;
 use crate::gemini::{Gemini, SpokenWord};
 use crate::model::*;
-use crate::net::Net;
+use crate::net::{query, Net, Req};
 use crate::social::{trends, YouTube};
 use crate::store::Store;
 use crate::transcript::{captions, time_words};
@@ -22,7 +22,7 @@ const FPS: usize = 30;
 
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
-    pub files: PathBuf, pub net: Net, pub trends_url: String,
+    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String,
 }
 
 pub fn accent(p: Platform) -> u32 { match p { Platform::YOUTUBE => 0xEC4647, Platform::TIKTOK => 0x00B894, Platform::INSTAGRAM => 0x8A2F9E, Platform::FACEBOOK => 0x257DE0 } }
@@ -78,7 +78,84 @@ impl Studio {
     }
 }
 
+/// Teks yang terbaca dari halaman web: judul, deskripsi, lalu isi paragrafnya.
+pub fn readable_page(html: &str) -> (String, String) {
+    let unescape = |t: &str| t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+    let low = html.to_ascii_lowercase();
+    let between = |a: &str, b: &str| { let i = low.find(a)?; let i = i + low[i..].find('>')? + 1; Some(html[i..i + low[i..].find(b)?].to_string()) };
+    let meta = |name: &str| {
+        let i = [format!("property=\"{name}\""), format!("name=\"{name}\"")].iter().find_map(|k| low.find(k.as_str()))?;
+        let from = low[..i].rfind('<')?; let to = i + low[i..].find('>')?; let tag = &html[from..to];
+        let c = tag.to_ascii_lowercase().find("content=\"")? + 9; Some(unescape(&tag[c..c + tag[c..].find('"')?]))
+    };
+    let title = meta("og:title").or_else(|| between("<title", "</title>").map(|t| unescape(t.trim()))).unwrap_or_default();
+    let mut body = String::new();
+    // Skrip, gaya, dan navigasi bukan isi artikel.
+    let mut i = 0;
+    while let Some(k) = low[i..].find("<p") {
+        let a = i + k; let Some(open) = low[a..].find('>') else { break };
+        let Some(end) = low[a..].find("</p>") else { break };
+        i = a + end + 4;
+        if !matches!(low.as_bytes().get(a + 2), Some(b'>' | b' ' | b'\n')) || open > end { i = a + 2; continue }
+        let mut inside = false;
+        let t: String = html[a + open + 1..a + end].chars().filter(|c| match c { '<' => { inside = true; false } '>' => { let was = inside; inside = false; !was } _ => !inside }).collect();
+        let t = unescape(t.split_whitespace().collect::<Vec<_>>().join(" ").as_str());
+        if t.chars().count() > 40 { body.push_str(&t); body.push('\n') }
+        if body.len() > 14_000 { break }
+    }
+    (title, format!("{}\n{body}", meta("og:description").or_else(|| meta("description")).unwrap_or_default()).trim().into())
+}
+
+impl Studio {
+    fn page(&self, url: &str) -> Res<(String, String)> {
+        // Banyak situs hanya melayani peramban biasa; isinya dibaca sekali atas permintaan pemilik.
+        let r = self.net.raw(Req::get(url).header("Accept", "text/html").header("Accept-Language", "id,en;q=0.8"))?;
+        if !(200..300).contains(&r.code) { return Err(refused(format!("{} menjawab HTTP {}", crate::net::host(url), r.code))) }
+        Ok(readable_page(&r.body))
+    }
+}
+
 impl Crew for Studio {
+    fn facts(&self, topic: &str, language: &str) -> Option<(String, String)> {
+        let home = if language.contains("Indonesia") { "id" } else { "en" };
+        for lang in [home, "en"] {
+            let q = query(&[("action", "query"), ("generator", "search"), ("gsrsearch", topic), ("gsrlimit", "1"), ("prop", "extracts|info"), ("inprop", "url"), ("explaintext", "1"), ("exlimit", "1"), ("format", "json")]);
+            let Ok(r) = self.net.send(Req::get(format!("{}/w/api.php?{q}", self.wiki.replace("{}", lang)))) else { continue };
+            let Some(p) = r.json["query"]["pages"].as_object().and_then(|m| m.values().next()) else { continue };
+            let text = p["extract"].text().unwrap_or_default();
+            if text.chars().count() > 200 { return Some((format!("{}: {}", p["title"].text().unwrap_or_default(), take(&text, 4000)), p["fullurl"].text().unwrap_or_default())) }
+        }
+        None
+    }
+
+    fn read(&self, url: &str) -> Res<(String, String)> {
+        let host = crate::net::host(url).trim_start_matches("www.").trim_start_matches("m.").to_string();
+        let embed = match host.as_str() { "youtube.com" | "youtu.be" => "https://www.youtube.com/oembed", "tiktok.com" | "vt.tiktok.com" | "vm.tiktok.com" => "https://www.tiktok.com/oembed", _ => "" };
+        if embed.is_empty() {
+            let (title, text) = self.page(url)?;
+            return if text.chars().count() < 60 { Err(fail("Isi halaman ini tidak bisa dibaca. Coba tautan lain, atau tulis keinginanmu di kolom pesan")) } else { Ok((title, text)) };
+        }
+        let known = self.net.send(Req::get(format!("{embed}?{}", query(&[("url", url), ("format", "json")])))).ok().map(|r| r.json).unwrap_or_default();
+        let title = known["title"].text().unwrap_or_default();
+        let by = known["author_name"].text().unwrap_or_default();
+        if embed.contains("youtube") && self.gemini.ready() {
+            match self.gemini.watch(url, "Tonton video ini lalu tulis dalam bahasa Indonesia: topiknya, isi penjelasannya urut dari awal sampai akhir, benda yang ditampilkan, gaya visual dan temponya, serta apa yang membuatnya menarik. Tulis hanya yang benar-benar ada di video.") {
+                Ok(seen) => return Ok((title, format!("Kreator: {by}\nHasil menonton videonya:\n{seen}"))),
+                Err(e) => self.store.log(format!("Video dari pemilik tidak bisa ditonton AI, dipakai judul dan deskripsinya: {e}"), None, None, true),
+            }
+        }
+        let (name, about) = self.page(url).unwrap_or_default();
+        let title = if title.is_empty() { name } else { title };
+        if title.is_empty() && about.is_empty() { return Err(fail("Video ini tidak bisa dibaca. Pastikan videonya publik")) }
+        Ok((title, format!("Kreator: {by}\nHanya judul dan deskripsinya yang terbaca, videonya sendiri tidak ditonton.\n{about}")))
+    }
+
+    fn keep(&self, job: &Job, n: i64, glb: &[u8]) -> Res<String> {
+        let dir = self.workshop.models_of(&job.id); std::fs::create_dir_all(&dir)?;
+        let f = dir.join(format!("model{}.glb", n + 1)); std::fs::write(&f, glb)?;
+        Ok(f.display().to_string())
+    }
+
     fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
     fn model(&self, job: &Job) -> BTreeMap<i64, String> { self.workshop.build(job) }
 

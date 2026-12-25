@@ -18,7 +18,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
 struct World {
-    dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, built: Mutex<BTreeMap<i64, String>>,
+    dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
 }
 impl World {
@@ -39,15 +39,19 @@ impl Brain for Mind {
         self.0.prompts.lock().unwrap().push(format!("{system}\n{prompt}"));
         let idea = |t: &str, p: i64| json!({"title": t, "angle": "", "hook": "", "whyNow": "", "source": "", "potential": p});
         let moment = |a: i64, b: i64, t: &str, s: i64| json!({"fromLine": a, "toLine": b, "title": t, "caption": "c", "hashtags": ["a"], "reason": "", "score": s});
-        let shot = json!({"narration": "diubah", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "ORBIT", "props": [], "hero": *self.0.hero.lock().unwrap()});
+        let shot = json!({"narration": "diubah", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "ORBIT", "props": [], "hero": *self.0.hero.lock().unwrap(), "subject": if self.0.hero.lock().unwrap().is_empty() { "PLANET" } else { "KHUSUS" }, "action": "BERPUTAR", "effect": "TIDAK_ADA", "robot": "UTAMA"});
         let has = |k: &str| schema["properties"].get(k).is_some();
         let v = if has("ideas") { json!({"ideas": [idea("A", 50), idea("B", 90)]}) }
             else if has("hours") { json!({"hours": (1..8).map(|d| json!({"day": d, "hour": 10, "score": 90})).collect::<Vec<_>>(), "note": "uji"}) }
-            else if has("ideaNumber") { json!({"ideaNumber": 1, "brief": "brief", "message": "Buka dengan planetnya, ya"}) }
+            else if has("ideaNumber") { json!({"ideaNumber": 1, "brief": "brief", "topic": "Venus", "message": "Buka dengan planetnya, ya"}) }
+            else if has("approved") { let (a, n) = self.0.verdicts.lock().unwrap().pop_front().unwrap_or((true, "")); let f = if a { None } else { self.0.fixes.lock().unwrap().pop_front() }.unwrap_or_default(); json!({"approved": a, "note": n, "lines": f, "shows": f}) }
             else if has("lines") { json!({"title": "Judul", "caption": "Caption", "hashtags": ["fakta"], "lines": ["Satu", "Dua"]}) }
             else if has("shots") { json!({"music": "CERIA", "shots": [shot, shot]}) }
-            else if has("approved") { let (a, n) = self.0.verdicts.lock().unwrap().pop_front().unwrap_or((true, "")); json!({"approved": a, "note": n}) }
             else if has("rules") { json!({"rules": ["hook tanya"], "avoid": [], "summary": "belajar", "hire": [{"talent": "marketing-tiktok-strategist", "reason": "tren meme"}], "dismiss": []}) }
+            else if has("orders") { let o = |p: &str| json!({"platform": p, "goal": 30, "focus": "Fakta luar angkasa", "steps": ["a"], "ideas": [idea("Ide strategi", 95)]}); json!({"summary": "s", "reality": "berat", "needs": ["daftar monetisasi"], "orders": [o("YOUTUBE"), o("TIKTOK")]}) }
+            else if has("understood") { json!({"title": "Laut asin", "angle": "", "hook": "", "understood": "Penjelasan kenapa laut asin", "brief": "Jelaskan garamnya", "topic": "air laut"}) }
+            else if has("lessons") { json!({"lessons": [{"role": "WRITER", "platform": "YOUTUBE", "text": "Pakai kalimat pendek"}, {"role": "", "platform": "", "text": "Cek angka dua kali"}]}) }
+            else if has("items") { let part = |y: i64| json!({"form": "BOLA", "color": "FF0000", "x": 0, "y": y, "z": 0, "w": 50, "h": 50, "d": 50, "tilt": 0, "turn": 0, "glow": false}); json!({"items": [{"number": 1, "parts": [part(10), part(30), part(50), part(70)]}]}) }
             else if has("suggestions") { json!({"suggestions": ["pakai meme"]}) }
             else if has("clips") { json!({"clips": [moment(1, 3, "Lemah", 40), moment(5, 7, "Kuat", 90), moment(6, 8, "Tumpang tindih", 80)]}) }
             else { json!({"headline": "Baik", "points": ["a"], "nextFocus": "b"}) };
@@ -64,6 +68,9 @@ impl Crew for Hands {
     // 120 kata, satu kata per detik, kalimat tiap 10 kata.
     fn transcribe(&self, _: &ClipSource) -> Res<Vec<SpokenWord>> { Ok((0..120).map(|i| SpokenWord { text: if i % 10 == 9 { format!("titik{i}.") } else { format!("kata{i}") }, start: i as f64, end: i as f64 + 0.8 }).collect()) }
     fn forget(&self, _: &str) {}
+    fn facts(&self, topic: &str, _: &str) -> Option<(String, String)> { Some((format!("{topic}: sehari lebih lama dari setahun"), "https://id.wikipedia.org/wiki/Venus".into())) }
+    fn read(&self, url: &str) -> Res<(String, String)> { if url.contains("rusak") { Err(fail("tidak terbaca")) } else { Ok(("Kenapa laut asin".into(), "Garam dari batuan terbawa hujan".into())) } }
+    fn keep(&self, j: &Job, n: i64, glb: &[u8]) -> Res<String> { assert_eq!(&glb[..4], b"glTF"); Ok(format!("/x/{}-{n}.glb", j.id)) }
     fn model(&self, _: &Job) -> BTreeMap<i64, String> { self.0.built.lock().unwrap().clone() }
 }
 
@@ -86,7 +93,7 @@ impl Play {
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
         let w = Arc::new(World {
-            dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), built: Default::default(),
+            dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
         let store = Arc::new(Store::open(dir.file("s.json"), Arc::new(move || clock.load(Ordering::SeqCst)), Box::new(|| ())));
@@ -125,7 +132,76 @@ fn editor_meminta_revisi_lalu_menyetujui() {
 #[test]
 fn ditolak_terus_berakhir_gagal_tanpa_tayang() {
     let p = Play::new(); p.w.verdicts.lock().unwrap().extend([(false, "salah"); 5]); p.order();
-    assert_eq!(p.job().stage, Stage::FAILED); assert_eq!(p.w.publishes(), 0);
+    let j = p.job(); assert_eq!((j.stage, j.pushes), (Stage::LIVE, 1)); assert!(p.s().log.iter().any(|l| l.text.contains("diganti ide lain")), "topik buntu langsung diganti pada putaran yang sama");
+    p.w.verdicts.lock().unwrap().extend([(false, "salah"); 99]); p.order();
+    assert_eq!(p.s().jobs[1].stage, Stage::FAILED); assert_eq!(p.w.publishes(), 1);
+}
+
+#[test]
+fn editor_membetulkan_sendiri_tanpa_bolak_balik() {
+    let p = Play::new();
+    p.w.verdicts.lock().unwrap().extend([(false, "kalimatnya rumit"), (false, "angkanya keliru")]);
+    p.w.fixes.lock().unwrap().extend([vec!["Hari di Venus lama", "Karena putarannya pelan"], vec!["Hari di Venus sangat lama", "Putarannya pelan sekali"]]);
+    p.order();
+    let j = p.job(); assert_eq!((j.stage, j.revisions), (Stage::LIVE, 2));
+    assert_eq!(j.script.unwrap().lines, ["Hari di Venus sangat lama", "Putarannya pelan sekali"]); assert_eq!(j.storyboard.unwrap().shots[1].narration, "Putarannya pelan sekali");
+    let drafts = p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("Tulis naskah yang diucapkan")).count(); assert_eq!(drafts, 1, "penulis tidak perlu mengulang");
+    p.order(); assert!(p.w.asked(&["Tulis naskah yang diucapkan", "Jangan ulangi kesalahan ini: angkanya keliru"]), "teguran jadi pelajaran untuk naskah berikutnya");
+    assert!(p.s().staff.iter().find(|e| e.id == "YOUTUBE-WRITER").unwrap().faults == 2);
+}
+
+#[test]
+fn adegan_menampilkan_bendanya_dan_faktanya_dibaca() {
+    let p = Play::new(); p.order();
+    let j = p.job(); assert!(p.w.asked(&["Tulis naskah", "sehari lebih lama dari setahun"])); assert_eq!(j.fact_url, "https://id.wikipedia.org/wiki/Venus");
+    let b = j.storyboard.unwrap(); assert_eq!(b.shots.iter().filter(|s| s.robot == Presenter::UTAMA).count(), 1);
+    assert!(b.shots.iter().all(|s| s.effect != Effect::TIDAK_ADA)); assert_ne!(b.shots[0].camera, b.shots[1].camera); assert_ne!(b.shots[0].action, b.shots[1].action);
+    let desk = p.s().desks["YOUTUBE-WRITER"].clone(); assert_eq!(desk.task, "Naskah"); assert!(desk.text.contains("Satu"));
+}
+
+#[test]
+fn target_pemilik_dibagi_dan_dipimpin() {
+    let p = Play::new(); p.c.store.update(|s| { for x in [YT, Platform::TIKTOK] { s.channel_mut(x).settings.enabled = true } s.company.god_amount = 100_000_001 });
+    p.c.tick();
+    let s = p.s(); let x = s.strategy.clone().unwrap(); assert_eq!(x.orders.iter().map(|o| o.goal).sum::<i64>(), 100_000_001); assert_eq!(x.orders.len(), 2);
+    assert!(s.jobs.iter().any(|j| j.idea.as_ref().unwrap().title == "Ide strategi")); assert!(p.w.asked(&["Target pemilik (GOD): Rp100.000.001 per bulan", "Fakta luar angkasa"]));
+    let asked = || p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("orders: tepat satu")).count();
+    p.c.tick(); assert_eq!(asked(), 1); p.c.store.update(|s| s.company.god_period = Period::TAHUN); p.c.tick(); assert_eq!(asked(), 2, "target baru langsung dipikirkan");
+    let now = p.w.now(); p.c.store.update(|s| s.incomes.extend([Income { at: now, platform: Some(YT), amount: 5, ..Default::default() }, Income { at: now - 400 * DAY, amount: 9, ..Default::default() }]));
+    assert_eq!((p.s().earned(now, None), p.s().earned(now, Some(Platform::TIKTOK))), (5, 0));
+}
+
+#[test]
+fn tautan_pemilik_dipahami_lalu_langsung_dikerjakan() {
+    let p = Play::new(); for bad in ["file:///x", "https://localhost/a", "https://192.168.1.1/", "http://[::1]/", "https://a.b@localhost/"] { assert!(p.c.wish(bad, "", vec![YT]).is_err(), "{bad}") }
+    p.c.wish("https://youtu.be/abc", "yang seperti ini", vec![YT, Platform::TIKTOK]).unwrap(); p.c.tick();
+    let s = p.s(); assert_eq!(s.wishes[0].stage, WishStage::DONE); assert_eq!(s.wishes[0].understood, "Penjelasan kenapa laut asin");
+    assert_eq!(s.jobs.len(), 2); assert!(s.jobs.iter().all(|j| j.stage == Stage::READY && j.script.is_some()));
+    assert!(p.w.asked(&["yang seperti ini", "Garam dari batuan"])); assert!(p.w.asked(&["Tulis naskah", "Isi rujukan dari pemilik"]));
+    p.c.wish("https://x.com/rusak", "", vec![YT]).unwrap(); for _ in 0..4 { p.c.tick(); }
+    let w = p.s().wishes[0].clone(); assert_eq!((w.stage, w.attempts), (WishStage::FAILED, 3)); assert_eq!(w.error.as_deref(), Some("tidak terbaca"));
+}
+
+#[test]
+fn aktivitas_diarsipkan_dan_melatih_tim() {
+    let p = Play::new(); p.enable(); p.w.verdicts.lock().unwrap().push_back((false, "hook lemah")); p.c.tick();
+    let kinds: std::collections::HashSet<_> = p.c.store.records(0).iter().map(|v| v["kind"].as_str().unwrap().to_string()).collect();
+    for k in ["hasil", "kerja", "ditolak", "obrolan"] { assert!(kinds.contains(k), "{k}") }
+    assert!(p.w.asked(&["paling banyak 24 pelajaran", "[ditolak] YOUTUBE WRITER"])); assert_eq!(p.s().lessons.len(), 2);
+    p.order(); assert!(p.w.asked(&["Tulis naskah", "Pakai kalimat pendek", "Cek angka dua kali"]));
+    assert!(!p.w.prompts.lock().unwrap().iter().any(|t| t.contains("Buat tepat") && t.contains("Pakai kalimat pendek")), "pelajaran hanya untuk jabatannya");
+}
+
+#[test]
+fn karyawan_dinamai_dan_dipecat_pemilik() {
+    let p = Play::new(); p.c.rename("ceo", "  Bu   Siti ").unwrap(); assert!(p.c.rename("ceo", " ").is_err());
+    let who = |id: &str| p.s().staff.iter().find(|e| e.id == id).unwrap().clone();
+    assert_eq!(who("ceo").name, "Bu Siti");
+    let old = who("YOUTUBE-WRITER"); p.c.dismiss(&old.id); let new = who("YOUTUBE-WRITER");
+    assert_ne!(old.name, new.name); assert_eq!((new.role, new.done, new.skill), (Role::WRITER, 0, old.skill)); assert_eq!(p.s().staff.len(), 43);
+    let f = p.w.dir.join("k.glb"); std::fs::write(&f, "bukan model, hanya teks yang cukup panjang supaya melewati batas ukuran berkas seratus bita, ya kan betul").unwrap();
+    assert!(p.c.character("ceo", f.to_str().unwrap()).is_err()); assert!(!f.exists());
+    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); p.c.character("ceo", f.to_str().unwrap()).unwrap(); assert!(!who("ceo").character.is_empty());
 }
 
 #[test]
@@ -180,7 +256,7 @@ fn rekrutan_pemilik_bergiliran_dan_tidak_bisa_ganda() {
     let advised = p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("maksimal 3 saran")).count();
     assert_eq!(advised, 6, "tiga masukan per video"); assert!(all[..5].iter().all(|t| p.w.asked(&["maksimal 3 saran", &t.name])), "semua kebagian giliran");
     let names: std::collections::HashSet<_> = p.s().staff.iter().map(|e| e.name.clone()).collect(); assert_eq!(names.len(), p.s().staff.len());
-    let id = p.s().staff.last().unwrap().id.clone(); p.c.dismiss(&id); p.c.dismiss("ceo"); assert_eq!(p.s().staff.len(), 47);
+    let id = p.s().staff.last().unwrap().id.clone(); p.c.dismiss(&id); assert_eq!(p.s().staff.len(), 47);
 }
 
 #[test]
@@ -193,7 +269,7 @@ fn jatah_ai_habis_menunda_bukan_menggagalkan() {
 fn benda_utama_dimodelkan_dan_video_tetap_jadi_tanpa_bengkel() {
     let p = Play::new(); *p.w.hero.lock().unwrap() = "roket merah".into(); *p.w.built.lock().unwrap() = [(0, "/x/model1.glb".to_string())].into();
     p.order();
-    assert_eq!(p.job().models.len(), 1); assert!(p.s().log.iter().any(|l| l.employee_id.as_deref() == Some("YOUTUBE-MODELER") && l.text.contains("roket merah")));
+    assert_eq!(p.job().models.len(), 2, "benda yang sama cukup dimodelkan sekali untuk semua adegannya"); assert!(p.s().log.iter().any(|l| l.employee_id.as_deref() == Some("YOUTUBE-MODELER") && l.text.contains("roket merah")));
     p.w.built.lock().unwrap().clear(); p.order();
     assert!(p.s().jobs.iter().all(|j| j.stage == Stage::LIVE));
 }
@@ -239,10 +315,10 @@ fn target_langsung_dikerjakan_walau_riset_jam_belum_ada() {
 
 #[test]
 fn video_gagal_disuruh_ulang_dengan_batas() {
-    let p = Play::new(); p.enable(); p.w.verdicts.lock().unwrap().extend([(false, "klaim salah"); 3]);
+    let p = Play::new(); p.enable(); p.w.verdicts.lock().unwrap().extend([(false, "klaim salah"); 6]);
     p.c.tick(); assert_eq!(p.job().stage, Stage::FAILED);
     p.at(p.w.now() + 15 * MINUTE); p.c.tick();
-    let j = p.job(); assert_eq!((j.stage, j.pushes), (Stage::READY, 1));
+    let j = p.job(); assert_eq!((j.stage, j.pushes), (Stage::READY, 2));
     assert!(p.s().talks.iter().any(|t| t.scold && t.from == "YOUTUBE-CHANNEL_HEAD" && t.text.contains("klaim salah")));
     p.w.verdicts.lock().unwrap().extend([(false, "salah"); 99]); p.order();
     for _ in 0..6 { p.at(p.w.now() + 15 * MINUTE); p.c.tick(); }

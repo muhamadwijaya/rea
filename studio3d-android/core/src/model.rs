@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 names! {
     Platform { YOUTUBE = "YouTube", TIKTOK = "TikTok", INSTAGRAM = "Instagram", FACEBOOK = "Facebook" }
     Role {
-        DIRECTOR_GENERAL = "Direktur Utama", CHANNEL_HEAD = "Kepala Channel", TREND = "Periset Tren", TIMING = "Analis Jam FYP",
+        DIRECTOR_GENERAL = "Direktur Utama", CHANNEL_HEAD = "Direktur Channel", TREND = "Periset Tren", TIMING = "Analis Jam FYP",
         WRITER = "Penulis Naskah", DIRECTOR = "Sutradara 3D", QC = "Editor & Kontrol Mutu", RENDER = "Teknisi Render",
         PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Model 3D",
         CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi"
@@ -17,8 +17,24 @@ names! {
     CameraMove { ORBIT, MENDEKAT, MENJAUH, RENDAH, TURUN_DARI_ATAS, CLOSE_UP, GESER_SAMPING }
     Prop {
         POHON, GEDUNG, RUMAH, KOIN, ROKET, PONSEL, HATI, BINTANG, KADO, BUKU, PIALA, PLANET, AWAN, GRAFIK_NAIK,
-        LAMPU_IDE, PETIR, MOBIL, BURGER, GUNUNG, TANDA_TANYA
+        LAMPU_IDE, PETIR, MOBIL, BURGER, GUNUNG, TANDA_TANYA,
+        MATAHARI, BULAN, BUMI, METEOR, LUBANG_HITAM, SATELIT, API, AIR, OMBAK, ES, GUNUNG_API, PELANGI, BUNGA, DAUN, KRISTAL,
+        KUCING, ANJING, IKAN, BURUNG, LEBAH, GAJAH, DINOSAURUS, ORANG, OTAK, MATA, GIGI, TULANG, VIRUS, DNA, ATOM,
+        JAM, JAM_PASIR, KOMPUTER, KAMERA, TELEVISI, SPEAKER, MIKROFON, GITAR, KUNCI, GEMBOK, UANG, BOLA, BALON, KEMBANG_API, LAMPION, PAYUNG, PINTU, CERMIN, TEKO, BOTOL,
+        PESAWAT, KAPAL, KERETA, SEPEDA, PIZZA, KOPI, APEL, TELUR, NASI, ES_KRIM,
+        MAGNET, LABU_KIMIA, TELESKOP, TERMOMETER, TIMBANGAN, PANAH, CENTANG, SILANG,
+        /// Benda di luar daftar ini; bentuknya dijelaskan di hero lalu dibangun Desainer Model.
+        KHUSUS
     }
+    /// Yang dilakukan benda utama selama adegan.
+    Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
+    Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN }
+    /// Peran robot di satu adegan.
+    Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
+    /// Bentuk dasar yang disusun Desainer Model.
+    Form { KOTAK, BOLA, TABUNG, KERUCUT, CINCIN }
+    Period { MINGGU = "minggu", BULAN = "bulan", TAHUN = "tahun" }
+    WishStage { READ, DONE, FAILED }
     MusicMood { CERIA, TEGANG, SANTAI, EPIK }
     Stage { IDEA, SCRIPT, STORYBOARD, QC, MODEL, RENDER, APPROVAL, READY, UPLOADING, LIVE, SHARE, FAILED }
     JobKind { SHORT, CLIP, AFFILIATE }
@@ -35,15 +51,28 @@ shape! {
         narration: String, headline: String, setting: Setting3D, r#move: Move, mood: Mood, camera: CameraMove, props: Vec<Prop>,
         /// Benda utama yang dimodelkan khusus di bengkel, kosong bila cukup dengan properti bawaan.
         #[serde(default)] hero: String,
+        /// Benda yang sedang dijelaskan; tampil besar di tengah selama robot bukan pemeran utama.
+        #[serde(default)] subject: Prop,
+        #[serde(default)] action: Action,
+        #[serde(default)] effect: Effect,
+        #[serde(default)] robot: Presenter,
     }
     Storyboard { music: MusicMood, shots: Vec<Shot> }
     /// potential: perkiraan 0-100 menurut agen riset, bukan data terukur.
     Idea { title: String, angle: String, hook: String, why_now: String, source: String, potential: i64 }
-    Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String> }
+    /// shows: benda yang harus terlihat pada tiap baris, menurut penulisnya.
+    Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] shows: Vec<String> }
+    /// Ukuran dalam perseratus: 100 = setinggi benda utuh. tilt dan turn dalam derajat.
+    Part { form: Form, color: String, x: i64, y: i64, z: i64, w: i64, h: i64, d: i64, tilt: i64, turn: i64, glow: bool }
+    /// Bagian satu channel dari target uang pemilik.
+    Order { platform: Platform, goal: i64, focus: String, steps: Vec<String>, ideas: Vec<Idea> }
     /// day 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel.
     HourScore { day: i64, hour: i64, score: i64 }
 }
 
+macro_rules! first { ($($t:ident = $v:ident),*) => { $(impl Default for $t { fn default() -> Self { $t::$v } })* }; }
+// Robot sebagai pemeran utama adalah satu-satunya bentuk adegan sebelum versi 3.2.
+first! { Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ }
 impl Default for Platform { fn default() -> Self { Platform::YOUTUBE } }
 
 /// Nilai enum tak dikenal (misalnya dari versi lebih baru) kembali ke bawaan, bukan menggagalkan seluruh data.
@@ -66,7 +95,29 @@ data! {
         title: String = String::new(), job_desk: String = String::new(), hired_at: i64 = 0, hired_because: String = String::new(),
         /// Keahlian dari The Agency yang dipelajari karyawan ini, kosong bila tidak ada.
         skill: String = String::new(),
+        /// Berkas GLB karakter pilihan pemilik, kosong bila memakai robot bawaan.
+        character: String = String::new(),
+        /// Tugas yang selesai, dan yang dikembalikan atau gagal; dasar pemilik menilai kinerjanya.
+        done: i64 = 0, faults: i64 = 0,
     }
+    /// Hasil kerja nyata terakhir seorang karyawan: jawaban AI-nya, atau halaman yang ia baca.
+    Desk { at: i64 = 0, task: String = String::new(), text: String = String::new(), url: String = String::new() }
+    /// Uang masuk yang dicatat pemilik; API platform yang dipakai aplikasi ini tidak memberi angka pendapatan.
+    Income { id: String = String::new(), at: i64 = 0, platform: Option<Platform> = None, amount: i64 = 0, note: String = String::new() }
+    /// Rencana direktur utama untuk mengejar target pemilik.
+    Strategy {
+        at: i64 = 0, amount: i64 = 0, #[serde(deserialize_with = "lenient")] period: Period = Period::default(), channels: Vec<Platform> = vec![],
+        /// Disusun Claude lewat langganan pemilik, bukan model gratis.
+        by_claude: bool = false, summary: String = String::new(), reality: String = String::new(), needs: Vec<String> = vec![], orders: Vec<Order> = vec![],
+    }
+    /// Permintaan pemilik lewat tautan video atau artikel.
+    Wish {
+        id: String = String::new(), at: i64 = 0, url: String = String::new(), note: String = String::new(), platforms: Vec<Platform> = vec![],
+        #[serde(deserialize_with = "lenient")] stage: WishStage = WishStage::READ, attempts: i64 = 0, error: Option<String> = None,
+        title: String = String::new(), understood: String = String::new(),
+    }
+    /// Pelajaran perusahaan yang ikut dibaca karyawan sebelum bekerja. role atau platform kosong berarti untuk semua.
+    Lesson { at: i64 = 0, platform: Option<Platform> = None, role: Option<Role> = None, text: String = String::new() }
     Metrics { views: i64 = 0, likes: i64 = 0, comments: i64 = 0, shares: i64 = 0, at: i64 = 0 }
     /// Potongan dari ClipSource, dalam detik.
     ClipCut { source_id: String = String::new(), start: f64 = 0.0, end: f64 = 0.0 }
@@ -90,6 +141,10 @@ data! {
         models: BTreeMap<i64, String> = BTreeMap::new(),
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
+        /// Bahan fakta yang dibaca tim sebelum menulis, beserta alamatnya.
+        facts: String = String::new(), fact_url: String = String::new(),
+        /// Kata kunci untuk mencari fakta.
+        topic: String = String::new(),
     }
     Snapshot { day: String = String::new(), views: i64 = 0, likes: i64 = 0, followers: i64 = 0 }
     Playbook { rules: Vec<String> = vec![], avoid: Vec<String> = vec![], version: i64 = 0, updated_at: i64 = 0, history: Vec<String> = vec![] }
@@ -104,28 +159,39 @@ data! {
         platform: Platform = Platform::YOUTUBE, settings: ChannelSettings = ChannelSettings::default(), ideas: Vec<Idea> = vec![], researched_at: i64 = 0,
         hours: Vec<HourScore> = vec![], hours_note: String = String::new(), hours_at: i64 = 0, playbook: Playbook = Playbook::default(),
         snapshots: Vec<Snapshot> = vec![], metrics_at: i64 = 0, account_name: String = String::new(),
+        /// Isi halaman tren yang terakhir tampil di layar kantor; ikut dibaca Periset Tren.
+        seen: String = String::new(), seen_at: i64 = 0,
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
     /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
     Talk { at: i64 = 0, from: String = String::new(), to: String = String::new(), text: String = String::new(), reply: String = String::new(), scold: bool = false }
     DailyReport { at: i64 = 0, headline: String = String::new(), points: Vec<String> = vec![], next_focus: String = String::new() }
     CompanySettings {
-        claude_research: bool = true, claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
+        claude_research: bool = true,
+        /// Claude mengambil alih seluruh tim saat jatah model gratis habis.
+        claude_backup: bool = true,
+        claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
         #[serde(deserialize_with = "lenient")] tool: Tool = Tool::default(),
         board: String = String::new(),
         /// Layar di kantor 3D memuat halaman web sungguhan.
         live_screens: bool = true,
+        /// Target uang dari pemilik ("GOD"), 0 bila belum diisi.
+        god_amount: i64 = 0, #[serde(deserialize_with = "lenient")] god_period: Period = Period::default(),
     }
     /// Keadaan model gratis OpenRouter. blocked_until diisi saat jatah harian habis atau semua model sibuk.
     FreeAi {
         day: String = String::new(), calls: i64 = 0, switches: i64 = 0, last_model: String = String::new(), models: Vec<String> = vec![],
         refreshed_at: i64 = 0, blocked_until: i64 = 0, note: String = String::new(),
+        /// Pekerjaan yang hari ini diambil alih Claude lewat akun pemilik, dan token yang dipakainya.
+        claude_calls: i64 = 0, claude_tokens: i64 = 0,
     }
     AppState {
         company: CompanySettings = CompanySettings::default(),
         channels: Vec<Channel> = Platform::ALL.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
         staff: Vec<Employee> = vec![], jobs: Vec<Job> = vec![], log: Vec<LogEntry> = vec![], report: Option<DailyReport> = None,
         ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
+        desks: BTreeMap<String, Desk> = BTreeMap::new(), incomes: Vec<Income> = vec![], strategy: Option<Strategy> = None, wishes: Vec<Wish> = vec![],
+        lessons: Vec<Lesson> = vec![], trained_at: i64 = 0,
     }
     /// Pekerjaan yang sedang berlangsung; tidak disimpan karena hilang saat proses mati.
     Working { task: String = String::new(), since: i64 = 0 }
@@ -160,6 +226,24 @@ impl Stage {
     /// Masih bisa dikerjakan tim tanpa pemilik.
     pub fn open(self) -> bool { !matches!(self, Stage::LIVE | Stage::FAILED | Stage::APPROVAL | Stage::SHARE) }
     pub fn thinking(self) -> bool { matches!(self, Stage::IDEA | Stage::SCRIPT | Stage::STORYBOARD | Stage::QC) }
+}
+impl CompanySettings {
+    /// Awal minggu, bulan, atau tahun berjalan menurut zona ponsel.
+    pub fn god_since(&self, now: i64) -> i64 {
+        let t = crate::base::Local::of(now);
+        match self.god_period {
+            Period::MINGGU => t.at(1 - t.weekday, 0),
+            Period::BULAN => t.at(1 - t.day, 0),
+            Period::TAHUN => crate::base::Local { month: 1, day: 1, ..t }.at(0, 0),
+        }
+    }
+}
+impl AppState {
+    /// Uang masuk pada periode target berjalan, untuk satu channel atau seluruhnya.
+    pub fn earned(&self, now: i64, p: Option<Platform>) -> i64 {
+        let since = self.company.god_since(now);
+        self.incomes.iter().filter(|i| i.at >= since && (p.is_none() || i.platform == p)).map(|i| i.amount).sum()
+    }
 }
 impl Shot { pub fn has_hero(&self) -> bool { !self.hero.trim().is_empty() } }
 impl Platform { pub fn video_name(self) -> &'static str { match self { Platform::YOUTUBE => "Shorts", Platform::TIKTOK => "Video", Platform::INSTAGRAM => "Reels", Platform::FACEBOOK => "Reels" } } }
