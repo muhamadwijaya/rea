@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Studio 3D</string>
+    <color name="ink">#1B2130</color>
+    <color name="paper">#EDF0F5</color>
+    <style name="Theme.Studio3D" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

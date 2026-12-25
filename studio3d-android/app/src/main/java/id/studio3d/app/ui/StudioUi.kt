@@ -1,0 +1,71 @@
+package id.studio3d.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Facebook
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.studio3d.app.StudioApp
+import id.studio3d.app.core.Platform
+
+private val Platform.icon: ImageVector get() = when (this) {
+    Platform.YOUTUBE -> Icons.Filled.PlayCircle
+    Platform.TIKTOK -> Icons.Filled.MusicNote
+    Platform.INSTAGRAM -> Icons.Filled.PhotoCamera
+    Platform.FACEBOOK -> Icons.Filled.Facebook
+}
+
+@Composable
+fun StudioUi(app: StudioApp) = StudioTheme {
+    val state by app.store.state.collectAsStateWithLifecycle()
+    val working by app.store.working.collectAsStateWithLifecycle()
+    val secrets by app.secrets.values.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf("kantor") }
+    BackHandler(page != "kantor") { page = "kantor" }
+    Scaffold(
+        containerColor = Paper,
+        bottomBar = {
+            NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                @Composable fun item(key: String, label: String, icon: ImageVector, tint: Color) = NavigationBarItem(
+                    selected = page == key || (key == "kantor" && page == "pengaturan"), onClick = { page = key },
+                    icon = { Icon(icon, null) }, label = { Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color.White, indicatorColor = tint, selectedTextColor = Ink, unselectedIconColor = Muted, unselectedTextColor = Muted,
+                    ),
+                )
+                item("kantor", "Kantor", Icons.Filled.Apartment, Ink)
+                for (p in Platform.entries) item(p.name, p.label, p.icon, p.color)
+            }
+        },
+    ) { inner ->
+        Box(Modifier.padding(inner)) {
+            when (page) {
+                "kantor" -> Office(state, working, secrets, onOpen = { page = it })
+                "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" })
+                else -> ChannelPage(app, Platform.valueOf(page), state, working, secrets)
+            }
+        }
+    }
+}
