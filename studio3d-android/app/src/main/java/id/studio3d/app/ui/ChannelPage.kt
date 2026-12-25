@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -40,16 +39,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import id.studio3d.app.StudioApp
+import id.studio3d.app.core.Figure
 import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Channel
 import id.studio3d.app.core.ChannelSettings
@@ -126,11 +121,17 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                 3 -> {
                     item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") } }
                     item { Recruit(app, state, p) }
-                    items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id]) }
+                    items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
                     item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
                 }
-                else -> { item { Account(app, p, secrets) }; item { Settings(p, ch.settings, ::edit) } }
+                else -> { item { Account(app, p, secrets) }; item { Settings(p, ch.settings, ::edit) }; item {
+                    Section("Karakter di dalam video") { Panel {
+                        val own = state.mascots[p.name].orEmpty()
+                        Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
+                        ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p))
+                    } }
+                } }
             }
         }
     }
@@ -227,7 +228,7 @@ fun openVideo(context: Context, file: File) {
 }
 
 @Composable
-fun EmployeeCard(app: StudioApp, e: Employee, work: Working?) {
+fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
     var editing by remember(e.id) { mutableStateOf(false) }
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -245,7 +246,7 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?) {
             Field("Job desk", e.jobDesk, lines = 3) { v ->
                 app.core.send("jobDesk", args("id" to e.id, "text" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(jobDesk = v) else it }) }
             }
-            CharacterPicker(app, e)
+            ModelPicker(app, "karakter", e.id, e.character, figure, "character", args("id" to e.id))
             var sure by remember(e.id) { mutableStateOf(false) }
             if (!sure) TextButton({ sure = true }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Pecat ${e.name}") }
             else {
@@ -260,31 +261,6 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?) {
         if (e.role == Role.SPECIALIST || e.hiredBecause.startsWith("Menggantikan")) Note("Bergabung ${e.hiredAt.at("d MMM")}: ${e.hiredBecause}")
         else if (e.skill.isNotEmpty()) Note("Memakai panduan kerja The Agency")
     }
-}
-
-/** Karakter 3D sendiri: berkas .glb disalin ke dalam aplikasi, lalu diperiksa inti sebelum dipakai. */
-@Composable
-private fun CharacterPicker(app: StudioApp, e: Employee) {
-    val scope = rememberCoroutineScope()
-    var message by remember(e.id) { mutableStateOf<String?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null) scope.launch {
-            message = "Memeriksa model"
-            message = try {
-                val file = withContext(Dispatchers.IO) {
-                    File(app.filesDir, "karakter").apply { mkdirs() }.resolve("${e.id}-${System.currentTimeMillis()}.glb").also { f ->
-                        checkNotNull(app.contentResolver.openInputStream(u)) { "Berkas tidak bisa dibuka" }.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
-                    }
-                }
-                app.core.call("character", args("id" to e.id, "file" to file.path)); "Karakter dipakai. Lihat ${e.name} di tab Kantor."
-            } catch (x: kotlinx.coroutines.CancellationException) { throw x } catch (x: Exception) { x.message }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text(if (e.character.isEmpty()) "Unggah karakter 3D" else "Ganti karakter 3D") }
-        if (e.character.isNotEmpty()) TextButton({ app.core.send("character", args("id" to e.id, "file" to "")) }) { Text("Pakai robot") }
-    }
-    Note(message ?: "Berkas .glb sampai 25 MB. Bila punya gerakan bernama Idle, Walk, atau Sit, gerakan itu dipakai.")
 }
 
 @Composable

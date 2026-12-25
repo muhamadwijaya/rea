@@ -125,6 +125,12 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Menentukan sumber tren, jam tayang, bahasa naskah, dan suara narator.")
             }
         }
+        Section("Karakter di dalam video") {
+            Panel {
+                Body("Mengganti robot pemandu di video semua channel. Tiap channel bisa punya karakter sendiri di tab Atur.")
+                ModelPicker(app, "pemandu", "", state.mascots[""].orEmpty(), state.figures[state.mascots[""]], "mascot", args("platform" to null))
+            }
+        }
         Section("Mesin 3D") {
             Panel {
                 Toggle("Layar kantor memuat web asli", "TV dan monitor membuka YouTube, Google Trends, dan Wikipedia selama kantor dilihat. Memakai kuota internet", c.liveScreens) { v -> edit { it.copy(liveScreens = v) } }
@@ -162,11 +168,11 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
             }
         }
         Section("Kantor pusat") { Note("Direktur utama memimpin keempat direktur channel.") }
-        for (e in state.staff) if (e.platform == null && e.role != Role.SPECIALIST) EmployeeCard(app, e, null)
+        for (e in state.staff) if (e.platform == null && e.role != Role.SPECIALIST) EmployeeCard(app, e, null, state.figures[e.character])
         Section("Spesialis untuk semua channel") {
             Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.")
         }
-        for (e in state.staff) if (e.platform == null && e.role == Role.SPECIALIST) EmployeeCard(app, e, null)
+        for (e in state.staff) if (e.platform == null && e.role == Role.SPECIALIST) EmployeeCard(app, e, null, state.figures[e.character])
         Recruit(app, state, null)
         Section("Kerja di latar belakang") {
             Panel {

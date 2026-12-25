@@ -3,6 +3,22 @@ package id.studio3d.app.core
 import kotlinx.serialization.Serializable
 
 /** maxSeconds: Facebook menolak Reels di atas 90 detik lewat API, dan Instagram hanya menaruh yang sampai 90 detik di tab Reels; sisanya cadangan karena panjang narasi tidak persis. */
+/** Pembawaan karakter unggahan menurut AI. */
+@Serializable
+data class Persona(val name: String = "", val known: Boolean = false, val gait: String = "BIASA", val flight: String = "TIDAK_BISA", val power: String = "TIDAK_ADA", val note: String = "") {
+    val can get() = listOfNotNull(GAITS[gait], if (flight != "TIDAK_BISA") "bisa terbang" else null, POWERS[power]?.let { "$it saat marah" }).joinToString(", ")
+    private companion object {
+        val GAITS = mapOf("BIASA" to "jalan biasa", "GAGAH" to "jalan gagah", "BERAT" to "jalan berat", "LINCAH" to "jalan lincah", "MENGENDAP" to "jalan mengendap", "KAKU" to "jalan kaku seperti robot", "ANGGUN" to "jalan anggun")
+        val POWERS = mapOf(
+            "SINAR_TANGAN" to "menembak sinar dari telapak tangan", "SINAR_MATA" to "menembak sinar dari mata", "SINAR_DADA" to "menembak sinar dari dada", "API" to "menyembur api", "PETIR" to "mengeluarkan petir",
+            "JARING" to "menembak jaring", "BOLA_ENERGI" to "melempar bola energi", "HANTAMAN" to "menghantam lantai", "TINJU" to "meninju",
+        )
+    }
+}
+/** [limbs] sendi yang bekerja, kosong bila modelnya digerakkan sebagai satu badan. */
+@Serializable
+data class Figure(val persona: Persona = Persona(), val limbs: String = "", val title: String = "")
+
 @Serializable
 enum class Platform(val label: String, val videoName: String, val maxSeconds: Int) {
     YOUTUBE("YouTube", "Shorts", 120),
@@ -355,6 +371,10 @@ data class AppState(
     val strategy: Strategy? = null,
     val wishes: List<Wish> = emptyList(),
     val lessons: List<Lesson> = emptyList(),
+    /** Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel. */
+    val mascots: Map<String, String> = emptyMap(),
+    /** Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya. */
+    val figures: Map<String, Figure> = emptyMap(),
     val trainedAt: Long = 0,
     /** Uang masuk pada periode target berjalan, dihitung inti Rust. */
     val earned: Map<Platform, Long> = emptyMap(),

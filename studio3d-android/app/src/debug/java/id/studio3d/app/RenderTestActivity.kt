@@ -25,6 +25,7 @@ import id.studio3d.app.media.Clipper
 import id.studio3d.app.media.Cut
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.encodeToJsonElement
@@ -55,6 +56,7 @@ class RenderTestActivity : Activity() {
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
                     "gudang" -> shelf()
+                    "tokoh" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { figures() } }
                     "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }
                     "contoh" -> app.core.call("sample", args("out" to File(dir, "uji.mp4").path))
                     else -> shoot(scenes())
@@ -75,7 +77,39 @@ class RenderTestActivity : Activity() {
         for (n in 1..200) { r.forEach { it!!.animator.updateBoneMatrices() }; Log.i("UJI", "putaran $n") }
     }
 
-    /** Kantor yang belum punya layar tidak boleh menumpuk perintah gambar. */
+    /** Karakter bersendi dari folder tokoh: di adegan video, lalu di kantor saat bekerja, terbang, dan menegur. */
+    private suspend fun figures() {
+        val files = File(dir, "tokoh").listFiles()!!.sorted(); val board = scenes().shots
+        val moves = listOf(Move.LARI to Mood.NETRAL, Move.DIAM to Mood.MARAH, Move.JALAN to Mood.NETRAL, Move.MELAMBAI to Mood.NETRAL)
+        for ((n, f) in files.withIndex()) if (intent.getStringExtra("ke")?.contains("$n") != false) {
+            val shots = moves.mapIndexed { i, (m, d) -> id.studio3d.app.media.FilmShot(board[i].copy(move = m, mood = d, camera = CameraMove.RENDAH, robot = if (i == 3) Presenter.DI_SAMPING else Presenter.UTAMA), 0f, 4f, emptyList()) }
+            val to = File(dir, "hasil-$n").apply { mkdirs() }
+            id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots, 0xEC4647, f.path, dir = to.path)) { false }
+            id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots.takeLast(1).map { id.studio3d.app.media.FilmShot(it.shot.copy(move = Move.DIAM, robot = Presenter.UTAMA), 0f, 4f, emptyList()) }, 0xEC4647, f.path, dir = File(to, "potret").apply { mkdirs() }.path, alone = true)) { false }
+            Log.i("UJI", "adegan ${f.name}")
+        }
+        val w = 540; val h = 420; val n = 12; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
+        val sim = id.studio3d.app.core.Native.officeOpen(n, 3); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647, false)
+        o.surface(reader.surface); o.resize(w, h)
+        for ((i, f) in files.withIndex()) Log.i("UJI", "kantor ${f.name} ${o.character(i, f.path)}")
+        o.mood(0, true, false); o.mood(11, false, true); o.focus = 0
+        val sheet = Bitmap.createBitmap(w * 3, h * 3, Bitmap.Config.ARGB_8888); var k = 0
+        suspend fun snap() {
+            o.render(System.nanoTime()); delay(900)
+            reader.acquireLatestImage()?.use { img -> val p = img.planes[0]; val b = Bitmap.createBitmap(p.rowStride / 4, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }; Canvas(sheet).drawBitmap(b, (k % 3) * w * 1f, (k / 3) * h * 1f, null) }; k++
+        }
+        val busy = BooleanArray(n) { true }; val engine = o.javaClass.getDeclaredField("engine").apply { isAccessible = true }.get(o) as com.google.android.filament.Engine
+        // Di aplikasi tiap langkah diikuti satu gambar yang mengosongkan antrean; di sini antreannya dikosongkan sendiri.
+        fun run(s: Float) { var t = 0f; var n = 0; while (t < s) { o.step(0.05f, busy); t += 0.05f; if (++n % 5 == 0 || s < 0.1f) engine.flushAndWait() } }
+        run(6f); snap(); o.focus = 1; run(2f); snap()
+        busy[0] = false; o.focus = 0; id.studio3d.app.core.Native.officeTalk(sim, 0, 11, 9f, 2f, true)
+        val at = o.javaClass.getDeclaredField("at").apply { isAccessible = true }; fun of(x: Int) = (at.get(o) as FloatArray)[2 + x]
+        var guard = 0; while (of(8) < 0.95f && guard++ < 400) run(0.05f); run(0.4f); snap(); o.focus = null; snap(); o.focus = 0
+        guard = 0; while (of(7) <= 0f && guard++ < 900) run(0.05f); run(1.0f); snap(); run(0.4f); snap(); run(1.6f); snap(); o.focus = null; run(1f); snap(); o.focus = 2; run(1f); snap()
+        File(dir, "kantor.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        o.close(); Log.i("UJI", "kantor selesai $k gambar")
+    }
+
     /** Kantor dari dekat dan jauh, dengan satu karakter unggahan. */
     private suspend fun room() {
         val w = 540; val h = 420; val n = 14; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
@@ -103,6 +137,7 @@ class RenderTestActivity : Activity() {
         o.close()
     }
 
+    /** Kantor yang belum punya layar tidak boleh menumpuk perintah gambar. */
     private fun hiddenOffice() {
         val sim = id.studio3d.app.core.Native.officeOpen(16, 1); val o = id.studio3d.app.media.Office3D(this, sim, 16, 0xEC4647, false)
         repeat(600) { o.step(0.033f, BooleanArray(16)); o.render(System.nanoTime()) }
@@ -164,7 +199,7 @@ class RenderTestActivity : Activity() {
         val files = File(dir, "gudang").listFiles()!!.filter { it.extension == "glb" }.sorted()
         val board = scenes().shots
         val shots = files.mapIndexed { i, f -> id.studio3d.app.media.FilmShot(board[i % board.size].copy(subject = Prop.KHUSUS, effect = Effect.KILAU, robot = Presenter.entries[i % 2], action = if (i == 0) Action.BERBARIS else Action.MUNCUL), 0f, 4f, emptyList(), f.path) }
-        val made = id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots, 0xEC4647, null, dir.path)) { false }
+        val made = id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots, 0xEC4647, dir = dir.path)) { false }
         Log.i("UJI", "gambar $made untuk ${files.map { it.name }}")
     }
 

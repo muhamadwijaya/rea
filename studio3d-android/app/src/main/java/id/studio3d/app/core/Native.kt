@@ -15,5 +15,7 @@ object Native {
     @JvmStatic external fun officeScreens(id: Long): FloatArray
     /** Nomor percakapan, atau 0 bila salah satunya masih bicara dengan orang lain. */
     @JvmStatic external fun officeTalk(id: Long, from: Int, to: Int, say: Float, reply: Float, scold: Boolean): Int
+    /** Karyawan yang bisa terbang menempuh jalan jauh di udara. */
+    @JvmStatic external fun officeWings(id: Long, who: Int, on: Boolean)
     @JvmStatic external fun officeClose(id: Long)
 }

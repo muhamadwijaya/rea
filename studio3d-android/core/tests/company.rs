@@ -78,6 +78,7 @@ impl Crew for Hands {
     fn picture(&self, _: &Find) -> Option<Vec<u8>> { Some(b"\x89PNG".to_vec()) }
     fn fetch(&self, _: &Job, f: &Find) -> Res<String> { Ok(format!("/gudang/{}.glb", f.id)) }
     fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], _: &Value) -> Option<Value> { self.0.prompts.lock().unwrap().push(format!("{ask}|{}", pictures.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("|"))); self.0.looks.lock().unwrap().pop_front() }
+    fn portrait(&self, _: &str) -> Option<Vec<u8>> { Some(vec![1]) }
     fn preview(&self, j: &Job, _: &Channel) -> Vec<Vec<u8>> { j.storyboard.as_ref().unwrap().shots.iter().map(|_| vec![1]).collect() }
 }
 
@@ -207,8 +208,72 @@ fn karyawan_dinamai_dan_dipecat_pemilik() {
     let old = who("YOUTUBE-WRITER"); p.c.dismiss(&old.id); let new = who("YOUTUBE-WRITER");
     assert_ne!(old.name, new.name); assert_eq!((new.role, new.done, new.skill), (Role::WRITER, 0, old.skill)); assert_eq!(p.s().staff.len(), 43);
     let f = p.w.dir.join("k.glb"); std::fs::write(&f, "bukan model, hanya teks yang cukup panjang supaya melewati batas ukuran berkas seratus bita, ya kan betul").unwrap();
-    assert!(p.c.character("ceo", f.to_str().unwrap()).is_err()); assert!(!f.exists());
-    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); p.c.character("ceo", f.to_str().unwrap()).unwrap(); assert!(!who("ceo").character.is_empty());
+    assert!(p.c.character("ceo", f.to_str().unwrap(), "k.glb").is_err()); assert!(!f.exists());
+    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); p.c.character("ceo", f.to_str().unwrap(), "k.glb").unwrap(); assert!(!who("ceo").character.is_empty());
+}
+
+/// Kerangka orang sederhana: batang untuk badan, kepala, lengan, dan kaki, masing-masing terikat ke tulangnya.
+fn person() -> Vec<u8> {
+    let bones: [(&str, i64, [f32; 3]); 16] = [
+        ("Hips", -1, [0.0, 0.95, 0.0]), ("Spine", 0, [0.0, 0.25, 0.0]), ("Neck", 1, [0.0, 0.3, 0.0]), ("Head", 2, [0.0, 0.08, 0.0]),
+        ("LeftArm", 1, [0.18, 0.22, 0.0]), ("LeftForeArm", 4, [0.27, 0.0, 0.0]), ("LeftHand", 5, [0.25, 0.0, 0.0]), ("RightArm", 1, [-0.18, 0.22, 0.0]), ("RightForeArm", 7, [-0.27, 0.0, 0.0]), ("RightHand", 8, [-0.25, 0.0, 0.0]),
+        ("LeftUpLeg", 0, [0.1, -0.05, 0.0]), ("LeftLeg", 10, [0.0, -0.42, 0.0]), ("LeftFoot", 11, [0.0, -0.4, 0.0]), ("RightUpLeg", 0, [-0.1, -0.05, 0.0]), ("RightLeg", 13, [0.0, -0.42, 0.0]), ("RightFoot", 14, [0.0, -0.4, 0.0]),
+    ];
+    let mut at = [[0f32; 3]; 16]; for (i, b) in bones.iter().enumerate() { let up = if b.1 < 0 { [0.0; 3] } else { at[b.1 as usize] }; for k in 0..3 { at[i][k] = up[k] + b.2[k] } }
+    let (mut p, mut j, mut w, mut inv) = (vec![], vec![], vec![], vec![]);
+    for (i, a) in at.iter().enumerate() {
+        inv.extend([1f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -a[0], -a[1], -a[2], 1.]);
+        let r = if i == 3 { 0.1 } else { 0.05 }; let low = if bones[i].0.ends_with("Foot") { a[1] } else { r };
+        for (x, y, z) in [(-r, -low, -r), (r, -low, r), (0.0, r, 0.0), (r, -low, -r), (-r, -low, r), (0.0, r, 0.0)] { p.extend([a[0] + x, a[1] + y, a[2] + z]); j.extend([i as u16, 0, 0, 0]); w.extend([1f32, 0., 0., 0.]) }
+    }
+    let mut bin: Vec<u8> = vec![]; let mut views = vec![]; let n = p.len() / 3;
+    for part in [p.iter().flat_map(|x: &f32| x.to_le_bytes()).collect::<Vec<u8>>(), w.iter().flat_map(|x: &f32| x.to_le_bytes()).collect(), inv.iter().flat_map(|x: &f32| x.to_le_bytes()).collect(), j.iter().flat_map(|x: &u16| x.to_le_bytes()).collect()] { views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": part.len()})); bin.extend(part) }
+    let mut nodes: Vec<Value> = bones.iter().enumerate().map(|(i, b)| { let kids: Vec<usize> = (0..16).filter(|k| bones[*k].1 == i as i64).collect(); if kids.is_empty() { json!({"name": b.0, "translation": b.2}) } else { json!({"name": b.0, "translation": b.2, "children": kids}) } }).collect();
+    nodes.push(json!({"name": "badan", "mesh": 0, "skin": 0}));
+    studio::mesh::pack(&json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 16]}], "nodes": nodes, "skins": [{"joints": (0..16).collect::<Vec<_>>(), "inverseBindMatrices": 2}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "WEIGHTS_0": 1, "JOINTS_0": 3}}]}], "buffers": [{"byteLength": bin.len()}], "bufferViews": views,
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3", "min": [-1, 0, -1], "max": [1, 2, 1]}, {"bufferView": 1, "componentType": 5126, "count": n, "type": "VEC4"}, {"bufferView": 2, "componentType": 5126, "count": 16, "type": "MAT4"}, {"bufferView": 3, "componentType": 5123, "count": n, "type": "VEC4"}]}).to_string(), &bin)
+}
+fn inside(file: &str) -> Value { let b = std::fs::read(file).unwrap(); let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; serde_json::from_slice(&b[20..20 + n]).unwrap() }
+
+#[test]
+fn karakter_unggahan_bergerak_seperti_tokohnya() {
+    let p = Play::new(); let clips = |f: &str| -> Vec<String> { inside(f)["animations"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().into()).collect() };
+    let f = p.w.dir.join("a.unggahan"); std::fs::write(&f, person()).unwrap();
+    let got = p.c.mascot(None, f.to_str().unwrap(), "zirah.glb").unwrap(); assert_eq!(got["limbs"], "kaki, tangan"); assert!(!f.exists());
+    let first = got["file"].as_str().unwrap().to_string(); let all = clips(&first); for c in ["Walking", "Talking", "Working", "Idle"] { assert!(all.iter().any(|a| a == c), "{c}") } assert!(!all.iter().any(|a| a == "Flying" || a == "Power"));
+    p.w.looks.lock().unwrap().push_back(json!({"name": "Ksatria Zirah", "known": true, "gait": "GAGAH", "flight": "ROKET", "power": "SINAR_TANGAN", "color": "#66CCFF", "note": "Percaya diri"}));
+    p.c.store.update(|s| s.staff[0].character = first.clone());
+    let text = p.c.recognize(&first, "terbang dan menembak plasma").unwrap(); assert!(text.contains("Ksatria Zirah") && text.contains("terbang")); assert!(p.w.asked(&["zirah.glb", "terbang dan menembak plasma"]));
+    let s = p.s(); let new = s.mascots[""].clone(); assert_ne!(new, first); assert_eq!(s.staff[0].character, new, "karyawan yang memakai berkas sama ikut berganti");
+    let all = clips(&new); assert!(all.iter().any(|a| a == "Flying") && all.iter().any(|a| a == "Power"));
+    let names: Vec<String> = inside(&new)["nodes"].as_array().unwrap().iter().filter_map(|n| n["name"].as_str().map(String::from)).collect();
+    assert!(names.iter().any(|n| n == "studio asal SINAR_TANGAN 66CCFF") && names.iter().filter(|n| n.starts_with("studio jet")).count() == 2);
+    // Dilepas dari video, berkasnya tetap ada karena masih dipakai karyawan.
+    p.c.mascot(None, "", "").unwrap(); assert!(std::path::Path::new(&new).exists());
+    p.c.character(&s.staff[0].id, "", "").unwrap(); assert!(!std::path::Path::new(&new).exists()); assert!(p.s().figures.is_empty());
+    // Bukan bertubuh orang: tetap dipakai, sebagai satu badan.
+    std::fs::write(&f, studio::mesh::prop(Prop::MOBIL)).unwrap(); let got = p.c.mascot(None, f.to_str().unwrap(), "").unwrap(); assert_eq!(got["limbs"], ""); assert!(p.c.recognize(got["file"].as_str().unwrap(), "").is_err());
+}
+
+/// Selama satu kaki menapak, telapaknya mundur secepat badan maju, jadi tidak terlihat meluncur.
+#[test]
+fn langkahnya_tidak_meluncur() {
+    let (glb, body) = studio::rig::alive(&person(), &Persona::default()).unwrap(); assert!(body.legs && body.arms && !body.grown);
+    let f = std::env::temp_dir().join(format!("langkah-{}.glb", std::process::id())); std::fs::write(&f, &glb).unwrap(); let j = inside(f.to_str().unwrap()); let _ = std::fs::remove_file(&f);
+    let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize; let bin = &glb[28 + n..];
+    let read = |a: &Value| -> Vec<f64> { let a = &j["accessors"][a.as_u64().unwrap() as usize]; let v = &j["bufferViews"][a["bufferView"].as_u64().unwrap() as usize]; let each = match a["type"].as_str().unwrap() { "SCALAR" => 1, "VEC3" => 3, _ => 4 }; let o = (v["byteOffset"].as_u64().unwrap_or(0) + a["byteOffset"].as_u64().unwrap_or(0)) as usize; (0..a["count"].as_u64().unwrap() as usize * each).map(|i| f32::from_le_bytes(bin[o + i * 4..o + i * 4 + 4].try_into().unwrap()) as f64).collect() };
+    let nodes = j["nodes"].as_array().unwrap(); let id = |s: &str| nodes.iter().position(|n| n["name"] == s).unwrap(); let up = |k: usize| nodes.iter().position(|n| n["children"].as_array().is_some_and(|c| c.iter().any(|x| x == k)));
+    let walk = j["animations"].as_array().unwrap().iter().find(|a| a["name"] == "Walking").unwrap(); let time = walk["samplers"].as_array().unwrap().iter().map(|s| read(&s["input"])).max_by_key(|t| t.len()).unwrap();
+    let place = |k: usize, i: usize, mut p: [f64; 3]| { let mut k = Some(k); while let Some(n) = k {
+        let get = |path: &str, rest: Vec<f64>| walk["channels"].as_array().unwrap().iter().find(|c| c["target"]["node"] == n && c["target"]["path"] == path).map(|c| { let v = read(&walk["samplers"][c["sampler"].as_u64().unwrap() as usize]["output"]); let e = rest.len(); let at = i.min(v.len() / e - 1); v[at * e..at * e + e].to_vec() }).unwrap_or_else(|| nodes[n][path].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect()).unwrap_or(rest));
+        let (t, q, s) = (get("translation", vec![0.0; 3]), get("rotation", vec![0.0, 0.0, 0.0, 1.0]), get("scale", vec![1.0; 3])); for x in 0..3 { p[x] *= s[x] }
+        let c = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; let u = [q[0], q[1], q[2]]; let a = c(u, p); let a = [a[0] + q[3] * p[0], a[1] + q[3] * p[1], a[2] + q[3] * p[2]]; let a = c(u, a); for x in 0..3 { p[x] += 2.0 * a[x] + t[x] } k = up(n) } p };
+    let ankle = id("LeftFoot"); let at: Vec<[f64; 3]> = (0..time.len()).map(|i| place(ankle, i, [0.0; 3])).collect(); let low = at.iter().map(|p| p[1]).fold(f64::MAX, f64::min);
+    let mut slow = vec![]; for i in 1..at.len() { if at[i][1] < low + 0.012 && at[i - 1][1] < low + 0.012 { slow.push((at[i][2] - at[i - 1][2]) / (time[i] - time[i - 1])) } }
+    assert!(slow.len() > 5, "{at:?}"); let mean = slow.iter().sum::<f64>() / slow.len() as f64;
+    // Badan setinggi 1,4 m di kantor berjalan 1,15 m/dtk; modelnya sendiri sekitar 1,68 m.
+    assert!(mean < -1.0 && mean > -1.8, "{mean}"); assert!(slow.iter().all(|v| (v - mean).abs() < 0.35), "{slow:?}");
 }
 
 #[test]

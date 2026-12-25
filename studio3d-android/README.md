@@ -79,8 +79,24 @@ ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu
   Isi tautan diperlakukan sebagai data, dan videonya dibuat orisinal.
 - **Pelatihan**: seluruh aktivitas disimpan di `aktivitas.jsonl` pada ponsel, lalu diringkas sekali sehari menjadi paling
   banyak 24 pelajaran yang dibaca karyawan sebelum bekerja. Ini ingatan perusahaan, bukan melatih ulang model AI.
-- **Karyawan** bisa diganti nama, job desk, dan karakter 3D-nya (`.glb` sampai 25 MB), atau dipecat. Jabatan inti langsung
-  diisi orang baru.
+- **Karyawan** bisa diganti nama, job desk, dan karakter 3D-nya, atau dipecat. Jabatan inti langsung diisi orang baru.
+
+## Karakter sendiri
+
+Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) bisa diganti dengan berkas `.usdz` atau
+`.glb` sampai 50 MB.
+
+- USDZ diubah menjadi GLB di ponsel. Bentuk, tekstur, tulang, dan animasi tulang ikut; perubahan bentuk wajah (BlendShape)
+  dari USDZ belum ikut.
+- Model bertubuh orang diberi gerak: berjalan, berlari, duduk, mengetik, menerangkan, melambai, dan lain-lain. Tulang yang
+  sudah ada dikenali dari nama atau letaknya. Model tanpa tulang dibuatkan tulangnya dari bentuk badannya; hasilnya paling
+  baik bila kedua kaki terpisah dan lengannya tidak menempel di badan.
+- Mulut memakai morph atau tulang rahang bila ada. Bila tidak ada, dagunya yang digerakkan.
+- AI mengenali tokohnya dari gambar (butuh kunci Google AI Studio) atau dari nama berkas dan keterangan pemilik, lalu memilih
+  cara berjalan, cara terbang, dan jurusnya. Di kantor ia terbang untuk jarak jauh dan mengeluarkan jurus saat menegur; di
+  video, gerak LARI dan LOMPAT menjadi terbang dan suasana MARAH menjadi jurusnya.
+- Hewan, kendaraan, dan benda digerakkan sebagai satu badan.
+- Pemilik bertanggung jawab atas hak pakai karakternya.
 
 ## Batasan
 
@@ -118,7 +134,7 @@ gradle :app:assembleRelease
 ```
 
 - `core/` inti Rust (`libstudio.so`): state, jadwal, tahap produksi, klien API, audio, transkrip, bengkel, gerak
-  karyawan di kantor. Hasil tiap tahap disimpan sehingga bisa dilanjutkan setelah terputus.
+  karyawan di kantor, pengubah USDZ (`usdz.rs`), tulang (`grow.rs`), dan gerak karakter (`rig.rs`). Hasil tiap tahap disimpan sehingga bisa dilanjutkan setelah terputus.
 - `app/` Kotlin untuk tampilan dan untuk bagian yang hanya tersedia sebagai API Android: Keystore, WorkManager,
   gambar Filament, MediaCodec/Media3, dan Text-to-Speech. `core/Core.kt` satu-satunya jembatan ke Rust.
 - `core/data/agency.json` dibuat dari repositori The Agency oleh `core/tools/agency.py`.
@@ -135,6 +151,7 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | Filament dan gltfio | github.com/google/filament | Apache 2.0 |
 | The Agency | github.com/msitarzewski/agency-agents | MIT, salinan di `core/data/agency-LICENSE` |
 | Panduan pemodelan 3D, disusun ulang dari lima repositori skill Claude | daftar di `core/data/panduan3d-LICENSE` | MIT |
+| openusd, pembaca USDZ | github.com/mxpv/openusd | MIT; `core_schemas.rs`-nya Tomorrow Open Source Technology License 1.0; salinan di `core/data/openusd-LICENSE` |
 | Model 3dassets.dev | 3dassets.dev | CC0 |
 | Model asset-gate (Google Poly, Kenney, dan lain-lain) | assets.codepawl.com | CC0 atau CC BY; pembuatnya disebut di caption |
 | PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |

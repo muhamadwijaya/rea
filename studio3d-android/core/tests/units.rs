@@ -141,7 +141,7 @@ fn halaman_web_dibaca_isinya_saja() {
 
 #[test]
 fn semua_model_bawaan_berupa_glb_sah() {
-    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true), studio::office::Office::new(10, 1).room(0xEC4647, false)]);
+    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain(Power::ALL.iter().map(|p| mesh::ray(p.name(), 0x66CCFF))).chain([mesh::ray("JET", 1)]).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true), studio::office::Office::new(10, 1).room(0xEC4647, false)]);
     for b in all {
         let at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
         assert_eq!(at(0), 0x46546C67); assert_eq!(at(8), b.len());
@@ -209,4 +209,24 @@ fn batas_posisi_yang_dipadatkan_dikembalikan_ke_ukuran_asli() {
     assert_eq!((j["accessors"][0]["min"][0].as_f64(), j["accessors"][0]["max"][0].as_f64(), j["accessors"][2]["max"][0].as_f64()), (Some(-1.0), Some(1.0), Some(9.0)));
     assert!(j["accessors"][1].get("max").is_none(), "null membuat berkasnya ditolak");
     assert!(studio::mesh::true_bounds(&glb(r#"{"accessors":[{"componentType":5126,"max":[9]}]}"#)).is_none()); assert!(studio::mesh::true_bounds(b"pendek").is_none());
+}
+
+/// Kubus Z ke atas dalam sentimeter, bahannya ditulis dengan warna polos.
+const USDA: &str = "#usda 1.0\n(\n    defaultPrim = \"A\"\n    metersPerUnit = 0.01\n    upAxis = \"Z\"\n)\ndef Xform \"A\"\n{\n    def Mesh \"M\" (\n        prepend apiSchemas = [\"MaterialBindingAPI\"]\n    )\n    {\n        int[] faceVertexCounts = [4]\n        int[] faceVertexIndices = [0, 1, 2, 3]\n        point3f[] points = [(0, 0, 0), (100, 0, 0), (100, 0, 200), (0, 0, 200)]\n        uniform token subdivisionScheme = \"none\"\n        rel material:binding = </A/Cat>\n    }\n    def Material \"Cat\"\n    {\n        token outputs:surface.connect = </A/Cat/S.outputs:surface>\n        def Shader \"S\"\n        {\n            uniform token info:id = \"UsdPreviewSurface\"\n            color3f inputs:diffuseColor = (1, 0, 0)\n            token outputs:surface\n        }\n    }\n}\n";
+
+#[test]
+fn usdz_menjadi_glb() {
+    use std::io::Write;
+    let d = Dir::new(); let f = d.file("a.usdz"); let mut z = zip::ZipWriter::new(std::fs::File::create(&f).unwrap()); z.start_file("a.usda", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap(); z.write_all(USDA.as_bytes()).unwrap(); z.finish().unwrap();
+    let b = studio::usdz::glb(&f).unwrap(); let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; let j: serde_json::Value = serde_json::from_slice(&b[20..20 + n]).unwrap();
+    assert_eq!(j["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][1], 0.0); assert_eq!(j["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][0], 1.0); assert!(mesh::sound(&b));
+    std::fs::write(&f, b"PK\x03\x04 rusak").unwrap(); assert!(studio::usdz::glb(&f).is_err());
+}
+
+#[test]
+fn yang_bisa_terbang_terbang_di_jalan_jauh() {
+    let mut o = studio::office::Office::new(12, 5); o.wings(0, true); o.talk(0, 11, 2.0, 1.0, true);
+    let (mut high, mut other) = (0f32, 0f32);
+    for _ in 0..600 { o.step(0.05, &[false; 12]); let v = o.frame(); assert_eq!(v.len(), 12 * 9); high = high.max(v[8]); other = other.max(v[17]); }
+    assert!(high > 0.95 && other == 0.0, "{high} {other}");
 }

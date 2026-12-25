@@ -80,6 +80,7 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _:
         "ground" => mesh::ground(a as u32),
         "stage" => mesh::stage(a as u32, b as u32),
         "quad" => mesh::textured(a != 0),
+        n if n.starts_with("ray:") => mesh::ray(&n[4..], a as u32 & 0xFF_FFFF),
         n if n.starts_with("bit:") => mesh::bit(*Effect::ALL.iter().find(|e| e.name() == &n[4..]).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?),
         n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
     }));
@@ -95,7 +96,7 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeRoom(mut env: JNIE
     bytes(&mut env, r)
 }
 
-/// Dua angka pertama adalah setengah lebar dan setengah panjang ruangan, lalu delapan angka per karyawan.
+/// Dua angka pertama adalah setengah lebar dan setengah panjang ruangan, lalu sembilan angka per karyawan.
 #[no_mangle]
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeStep(mut env: JNIEnv, _: JClass, id: jlong, dt: jfloat, busy: jbooleanArray) -> jfloatArray {
     // SAFETY: Kotlin selalu mengirim BooleanArray yang tidak null dan tetap hidup selama panggilan ini.
@@ -128,3 +129,9 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeTalk(_: JNIEnv, _:
 
 #[no_mangle]
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeClose(_: JNIEnv, _: JClass, id: jlong) { OFFICES.remove(id) }
+
+/// Karyawan ke-[who] bisa terbang, jadi perjalanan jauhnya ditempuh di udara.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeWings(_: JNIEnv, _: JClass, id: jlong, who: jint, on: jni::sys::jboolean) {
+    if let Some(o) = OFFICES.get(id) { o.lock().unwrap().wings(who as usize, on != 0) }
+}

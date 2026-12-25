@@ -42,6 +42,12 @@ names! {
     AffiliateStore {
         SHOPEE = "Shopee", TIKTOK_SHOP = "TikTok Shop", TOKOPEDIA = "Tokopedia", LAZADA = "Lazada", YOUTUBE = "YouTube Shopping", LAIN = "Lainnya"
     }
+    /// Cara berjalan dan berdiri karakter unggahan.
+    Gait { BIASA = "biasa", GAGAH = "gagah", BERAT = "berat", LINCAH = "lincah", MENGENDAP = "mengendap", KAKU = "kaku seperti robot", ANGGUN = "anggun" }
+    /// Cara terbangnya: roket di kaki dengan tangan di samping, atau satu tangan terulur ke depan.
+    Flight { TIDAK_BISA = "tidak terbang", ROKET = "terbang dengan roket", TERULUR = "terbang dengan tangan terulur" }
+    /// Jurus saat marah.
+    Power { TIDAK_ADA = "tanpa jurus", SINAR_TANGAN = "sinar dari telapak tangan", SINAR_MATA = "sinar dari mata", SINAR_DADA = "sinar dari dada", API = "semburan api", PETIR = "petir", JARING = "jaring dari pergelangan", BOLA_ENERGI = "bola energi", HANTAMAN = "hantaman ke lantai", TINJU = "tinju" }
     /// Alat pembuat model di bengkel.
     Tool { BLENDER = "Blender", SOLIDCRAFT = "SolidCraft" }
 }
@@ -66,6 +72,8 @@ shape! {
     Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] shows: Vec<String> }
     /// Ukuran dalam perseratus: 100 = setinggi benda utuh. tilt dan turn dalam derajat.
     Part { form: Form, color: String, x: i64, y: i64, z: i64, w: i64, h: i64, d: i64, tilt: i64, turn: i64, glow: bool }
+    /// Siapa karakter unggahan dan bagaimana ia bergerak, menurut AI atau pemilik. color: warna jurusnya, "#RRGGBB".
+    Persona { name: String, known: bool, gait: Gait, flight: Flight, power: Power, #[serde(default)] color: String, #[serde(default)] note: String }
     /// Bagian satu channel dari target uang pemilik.
     Order { platform: Platform, goal: i64, focus: String, steps: Vec<String>, ideas: Vec<Idea> }
     /// day 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel.
@@ -74,7 +82,16 @@ shape! {
 
 macro_rules! first { ($($t:ident = $v:ident),*) => { $(impl Default for $t { fn default() -> Self { $t::$v } })* }; }
 // Robot sebagai pemeran utama adalah satu-satunya bentuk adegan sebelum versi 3.2.
-first! { Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ }
+first! { Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ, Gait = BIASA, Flight = TIDAK_BISA, Power = TIDAK_ADA }
+impl Persona {
+    /// Yang bisa ia lakukan, dalam satu kalimat; kosong bila belum dikenali.
+    pub fn can(&self) -> String {
+        if self.name.is_empty() { return String::new() }
+        let mut v = vec![format!("berjalan {}", self.gait.label())]; if self.flight != Flight::TIDAK_BISA { v.push(self.flight.label().into()) } if self.power != Power::TIDAK_ADA { v.push(format!("{} saat marah", self.power.label())) }
+        v.join(", ")
+    }
+}
+impl Default for Persona { fn default() -> Self { Persona { name: String::new(), known: false, gait: Gait::BIASA, flight: Flight::TIDAK_BISA, power: Power::TIDAK_ADA, color: String::new(), note: String::new() } } }
 impl Default for Platform { fn default() -> Self { Platform::YOUTUBE } }
 
 /// Nilai enum tak dikenal (misalnya dari versi lebih baru) kembali ke bawaan, bukan menggagalkan seluruh data.
@@ -102,6 +119,9 @@ data! {
         /// Tugas yang selesai, dan yang dikembalikan atau gagal; dasar pemilik menilai kinerjanya.
         done: i64 = 0, faults: i64 = 0,
     }
+    /// Berkas karakter unggahan. base: berkas sebelum diberi gerak, title: nama berkas aslinya, limbs: sendi yang bekerja (kosong
+    /// bila modelnya bukan bertubuh orang), asked: berapa kali AI ditanya.
+    Figure { persona: Persona = Persona::default(), limbs: String = String::new(), base: String = String::new(), title: String = String::new(), asked: i64 = 0 }
     /// Hasil kerja nyata terakhir seorang karyawan: jawaban AI-nya, atau halaman yang ia baca.
     Desk { at: i64 = 0, task: String = String::new(), text: String = String::new(), url: String = String::new() }
     /// Uang masuk yang dicatat pemilik; API platform yang dipakai aplikasi ini tidak memberi angka pendapatan.
@@ -202,6 +222,12 @@ data! {
         ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
         desks: BTreeMap<String, Desk> = BTreeMap::new(), incomes: Vec<Income> = vec![], strategy: Option<Strategy> = None, wishes: Vec<Wish> = vec![],
         lessons: Vec<Lesson> = vec![], trained_at: i64 = 0,
+        /// Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
+        mascots: BTreeMap<String, String> = BTreeMap::new(),
+        /// Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya.
+        figures: BTreeMap<String, Figure> = BTreeMap::new(),
+        /// Berkas karakter lama yang menunggu dibuang.
+        stale: Vec<String> = vec![],
     }
     /// Pekerjaan yang sedang berlangsung; tidak disimpan karena hilang saat proses mati.
     Working { task: String = String::new(), since: i64 = 0 }
@@ -236,6 +262,9 @@ impl Stage {
     /// Masih bisa dikerjakan tim tanpa pemilik.
     pub fn open(self) -> bool { !matches!(self, Stage::LIVE | Stage::FAILED | Stage::APPROVAL | Stage::SHARE) }
     pub fn thinking(self) -> bool { matches!(self, Stage::IDEA | Stage::SCRIPT | Stage::STORYBOARD | Stage::QC) }
+}
+impl AppState {
+    pub fn mascot(&self, p: Platform) -> Option<&String> { self.mascots.get(&format!("{p:?}")).or_else(|| self.mascots.get("")).filter(|f| std::path::Path::new(f).exists()) }
 }
 impl CompanySettings {
     /// Awal minggu, bulan, atau tahun berjalan menurut zona ponsel.

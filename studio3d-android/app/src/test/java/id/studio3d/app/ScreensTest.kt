@@ -178,7 +178,7 @@ class ScreensTest {
 
     @Test fun `karyawan diganti nama lalu dipecat`() {
         val id = "YOUTUBE-WRITER"; val old = app.core.state.value.staff.first { it.id == id }
-        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { EmployeeCard(app, s.staff.first { it.id == id }, null) } }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { EmployeeCard(app, s.staff.first { it.id == id }, null, null) } }
         rule.onNodeWithText("Ubah").performClick(); shot("karyawan")
         rule.onNodeWithText("Pecat ${old.name}").performScrollTo().performClick(); rule.onNodeWithText("Ya, pecat").performScrollTo().performClick()
         rule.waitUntil(10_000) { app.core.state.value.staff.first { it.id == id }.name != old.name }

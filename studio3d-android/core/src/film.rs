@@ -70,7 +70,7 @@ impl Studio {
         std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(board.music, voice.len(), seed))))?;
         let (w, h, bitrate) = self.size();
         let began = std::time::Instant::now();
-        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "photo": photo, "out": out}));
+        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": self.store.get().mascot(p), "photo": photo, "out": out}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
         self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
@@ -175,13 +175,20 @@ impl Crew for Studio {
         if !self.gemini.ready() { return None }
         match self.gemini.look(ask, pictures, schema) { Ok(v) => Some(v), Err(e) => { self.store.log(format!("Gambar tidak bisa diperiksa AI: {e}"), None, None, true); None } }
     }
+    fn portrait(&self, file: &str) -> Option<Vec<u8>> {
+        if !self.gemini.ready() { return None }
+        let dir = self.dir("potret").ok()?;
+        let shot = json!({"narration": "", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "MENDEKAT", "props": [], "robot": "UTAMA", "effect": "TIDAK_ADA", "subject": "BINTANG", "action": "MUNCUL", "hero": "", "find": ""});
+        let done = self.host.on("stills", json!({"shots": [{"shot": shot, "start": 0, "seconds": 4, "words": [], "model": null}], "accent": 0x5B6CFF, "mascot": file, "photo": null, "dir": dir, "alone": true}));
+        let got = done.ok().and_then(|v| std::fs::read(v.items().first()?.text()?).ok()); let _ = std::fs::remove_dir_all(dir); got
+    }
     fn preview(&self, job: &Job, _: &Channel) -> Vec<Vec<u8>> {
         let Some(b) = &job.storyboard else { return vec![] };
         let s = self.store.get();
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
         let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists())})).collect();
         let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };
-        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "photo": photo, "dir": dir}));
+        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "mascot": self.store.get().mascot(job.platform), "photo": photo, "dir": dir}));
         let all = match done { Ok(v) => v.items().iter().filter_map(|f| std::fs::read(f.text()?).ok()).collect(), Err(e) => { self.store.log(format!("Pratinjau adegan gagal: {e}"), None, Some(job.platform), true); vec![] } };
         let _ = std::fs::remove_dir_all(dir);
         all

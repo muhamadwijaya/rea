@@ -105,7 +105,7 @@ pub fn linear(color: u32) -> [f32; 3] {
     [16, 8, 0].map(|s| { let c = ((color >> s) & 0xFF) as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } })
 }
 
-fn pack(json: &str, bin: &[u8]) -> Vec<u8> {
+pub fn pack(json: &str, bin: &[u8]) -> Vec<u8> {
     let mut j = json.as_bytes().to_vec(); while j.len() % 4 != 0 { j.push(b' ') }
     let mut b = bin.to_vec(); while b.len() % 4 != 0 { b.push(0) }
     let mut out = vec![];
@@ -118,9 +118,11 @@ fn pack(json: &str, bin: &[u8]) -> Vec<u8> {
 
 /// GLB 2.0 dengan minimal satu mesh dan ukuran yang wajar untuk ponsel.
 pub fn usable(file: &std::path::Path) -> bool {
-    let Ok(m) = std::fs::metadata(file) else { return false };
-    if !(100..=25_000_000).contains(&m.len()) { return false }
-    let Ok(b) = std::fs::read(file) else { return false };
+    if !std::fs::metadata(file).is_ok_and(|m| m.len() <= 52_428_800) { return false }
+    std::fs::read(file).is_ok_and(|b| sound(&b))
+}
+pub fn sound(b: &[u8]) -> bool {
+    if b.len() < 100 { return false }
     let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
     b[..8] == *b"glTF\x02\0\0\0" && b.get(20..20 + n).and_then(|j| serde_json::from_slice::<serde_json::Value>(j).ok()).is_some_and(|j| j["meshes"].as_array().is_some_and(|a| !a.is_empty()))
 }
@@ -387,4 +389,39 @@ pub fn assembled(parts: &[Part]) -> Option<Vec<u8>> {
 
 fn star(points: usize, outer: f32, inner: f32) -> Vec<(f32, f32)> {
     (0..points * 2).map(|i| { let a = PI * i as f32 / points as f32 + PI / 2.0; let r = if i % 2 == 0 { outer } else { inner }; (r * a.cos(), r * a.sin()) }).collect()
+}
+
+/// Wujud jurus karakter unggahan: berpangkal di titik nol, memanjang ke atas setinggi satu satuan.
+pub fn ray(kind: &str, color: u32) -> Vec<u8> {
+    let mut mesh = Mesh::new(); let hot = glow(0xFFFFFF); let tint = glow(color); let m = mesh.at(0.0, 0.5, 0.0);
+    // Inti putih di dalam selubung berwarna yang tembus pandang.
+    let beam = |m: &mut Mesh, x: f32, r: f32| {
+        m.at(x, 0.5, 0.0).cylinder(hot, r * 0.42, 1.0).at(x, 0.0, 0.0).ball(hot, r * 0.9, 8).at(x, 1.0, 0.0).ball(hot, r * 0.9, 8);
+        m.at(x, 0.5, 0.0).cone(tint, r * 0.8, 1.0, r, 18).at(x, 0.0, 0.0).ball(tint, r * 1.9, 10).at(x, 1.0, 0.0).ball(tint, r * 2.4, 10); for k in 0..3 { m.at(x, 0.1 + k as f32 * 0.16, 0.0).ring(tint, r * (2.2 - 0.4 * k as f32), r * 0.16); }
+    };
+    match kind {
+        "SINAR_MATA" => for x in [-0.021, 0.021] { beam(m, x, 0.012) },
+        "SINAR_DADA" => beam(m, 0.0, 0.055),
+        "API" => for k in 0..34 { let t = k as f32 / 34.0; let a = k as f32 * 2.4; let r = 0.02 + 0.13 * t; m.at(r * a.cos() * 0.7, t, r * a.sin() * 0.7).ball(glow([0xFFF1B0, 0xFFC23D, 0xFF8A1F, 0xF2451C][(t * 3.9) as usize]), 0.025 + 0.06 * t, 6); },
+        "PETIR" => for (n, w) in [(0, 0.016), (1, 0.009), (2, 0.009)] {
+            let at = |k: usize| { let q = (k * 7 + n * 13) as f32; let r = if k == 0 { 0.0 } else { 0.035 + 0.03 * n as f32 }; (r * (q * 1.7).sin(), k as f32 / 9.0) };
+            for k in 0..9 { let (a, b) = (at(k), at(k + 1)); let (dx, dy) = (b.0 - a.0, b.1 - a.1); m.at((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, 0.02 * (n as f32 - 1.0)).tilt(-dx.atan2(dy) * 180.0 / PI).cylinder(if n == 0 { hot } else { tint }, w, dx.hypot(dy) * 1.12); }
+        },
+        "JARING" => {
+            m.at(0.0, 0.45, 0.0).cylinder(0xF4F6FA, 0.008, 0.9); for k in 1..4 { m.at(0.0, 0.88 + 0.012 * k as f32, 0.0).ring(0xF4F6FA, 0.05 * k as f32, 0.006); }
+            for k in 0..4 { m.at(0.0, 0.93, 0.0).turn(k as f32 * 45.0).tilt(90.0).cylinder(0xF4F6FA, 0.006, 0.32); }
+        }
+        "BOLA_ENERGI" => { m.at(0.0, 0.0, 0.0).ball(hot, 0.05, 9); for k in 0..4 { m.at(0.0, 0.0, 0.0).tilt(k as f32 * 45.0).ring(tint, 0.078, 0.011); } for k in 1..5 { m.at(0.0, -0.05 * k as f32 - 0.03, 0.0).ball(tint, 0.04 - 0.007 * k as f32, 6); } }
+        "HANTAMAN" => { for (r, w) in [(0.34, 0.02), (0.24, 0.014)] { m.at(0.0, 0.02, 0.0).ring(tint, r, w); } for k in 0..12 { let a = k as f32 * PI / 6.0; let r = 0.36 + 0.05 * (k % 3) as f32; m.at(r * a.cos(), 0.05 + 0.04 * (k % 2) as f32, r * a.sin()).tilt(k as f32 * 37.0).boxy(0x8A8F99, 0.05, 0.04, 0.05); } }
+        "JET" => { m.at(0.0, 0.13, 0.0).cone(tint, 0.036, 0.26, 0.0, 14).at(0.0, 0.08, 0.0).cone(glow(0xFFE9B0), 0.024, 0.16, 0.0, 12).at(0.0, 0.03, 0.0).ball(hot, 0.02, 7); }
+        _ => beam(m, 0.0, 0.032),
+    }
+    let glb = mesh.glb(); if kind == "JARING" { return glb }
+    let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize; let mut j: serde_json::Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+    for (i, (c, _)) in mesh.parts.iter().enumerate() {
+        let k = linear(*c); let (dim, clear) = if *c == tint { (0.4, 0.72) } else { (1.0, 1.0) };
+        if *c & 0xFF00_0000 == GLOW { j["materials"][i]["emissiveFactor"] = serde_json::json!(k); j["materials"][i]["pbrMetallicRoughness"]["baseColorFactor"] = serde_json::json!([k[0] * dim, k[1] * dim, k[2] * dim, clear]); }
+        if clear < 1.0 { j["materials"][i]["alphaMode"] = serde_json::json!("BLEND") }
+    }
+    pack(&j.to_string(), &glb[28 + n..])
 }

@@ -167,26 +167,46 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     /** Memakai karakter 3D pilihan pemilik di kursi [i], atau kembali ke robot bila [file] kosong. false bila modelnya tidak bisa dibuka. */
     fun character(i: Int, file: String): Boolean {
         if (closed || (characters[i]?.file ?: "") == file) return true
-        characters[i]?.let { scene.removeEntities(it.asset.entities); loader.destroyAsset(it.asset) }
+        characters[i]?.let { it.puppet?.destroy(); scene.removeEntities(it.asset.entities); loader.destroyAsset(it.asset) }
         characters[i] = null
         val asset = if (file.isEmpty()) null else runCatching { loader.createAsset(direct(plain(java.io.File(file).readBytes()))) }.getOrNull()
         if (asset != null) { resources.loadResources(asset); asset.releaseSourceData(); scene.addEntities(asset.entities); characters[i] = Character(file, asset) }
+        Native.officeWings(sim, i, characters[i]?.puppet?.flies == true)
         return file.isEmpty() || asset != null
     }
 
     /** Karakter unggahan. Gerak bawaannya dipakai bila namanya dikenali; selain itu badannya digerakkan langsung. */
     private inner class Character(val file: String, val asset: FilamentAsset) {
-        private val animator = asset.instance.animator
-        private val names = (0 until animator.animationCount).associateBy { animator.getAnimationName(it).lowercase() }
-        private fun find(vararg words: String) = words.firstNotNullOfOrNull { w -> names.entries.firstOrNull { w in it.key }?.value }
-        private val idle = find("idle", "stand", "breath"); private val still = idle ?: names.values.firstOrNull()
-        private val own = listOf(idle, find("walk", "jalan", "run"), find("sit", "duduk"), find("wave", "hello"), find("thumb", "cheer"), find("yes", "nod"), find("no_", "shake"))
-        private val box = asset.boundingBox.let { b -> b.center.copyOf() to b.halfExtent.copyOf() }
-        private val size = HEIGHT / maxOf(box.second[1] * 2, maxOf(box.second[0], box.second[2]) * 1.4f, 1e-4f)
+        val puppet = Puppet.of(engine, loader, resources, scene, asset)
+        private val motions = Motions(asset)
+        private val own = motions.run { listOf(idle, walk, sit, wave, cheer, nod, shake) }
+        private val size = HEIGHT / motions.tall
 
-        fun live(o: Int, clip: Int, t: Float, talking: Boolean) {
-            val c = own[clip] ?: still
-            if (c != null) { animator.applyAnimation(c, t % animator.getAnimationDuration(c).coerceAtLeast(0.01f)); animator.updateBoneMatrices() }
+        /** Gerak dipilih menurut keadaannya: mengetik saat bertugas, terbang di jalan jauh, dan mengeluarkan jurus saat menegur. */
+        private fun live(who: Puppet, i: Int, o: Int, clip: Int, t: Float, busy: Boolean) {
+            val says = at[o + 7]; val air = at[o + 8]; val angry = bodies[i].angry > 0f && says > 0f; val time = clock + i * 1.7f
+            val rage = angry && clip == 6 && who.strikes && t < who.lasts("Power")
+            val name = when {
+                rage -> "Power"
+                clip == 1 -> if (air > 0.25f) "Flying" else "Walking"
+                clip == 2 -> if (busy && says == 0f) "Working" else "Seated"
+                clip == 3 -> "Wave"; clip == 4 -> "ThumbsUp"
+                says > 0f || angry -> "Talking"
+                clip == 5 -> "Yes"; clip == 6 -> "No"; else -> "Idle"
+            }
+            val loops = name in setOf("Talking", "Idle", "Working", "Seated", "Flying")
+            val mouth = if (says == 0f || rage) 0f else (0.5f + 0.5f * sin(time * 17f)) * (0.55f + 0.45f * sin(time * 5.3f)).coerceAtLeast(0.1f)
+            val k = HEIGHT / who.tall
+            Matrix.setIdentityM(m, 0)
+            Matrix.translateM(m, 0, at[o], LIFT * air + 0.03f * air * sin(time * 2.4f), at[o + 1])
+            Matrix.rotateM(m, 0, Math.toDegrees(at[o + 2].toDouble()).toFloat(), 0f, 1f, 0f)
+            Matrix.scaleM(m, 0, k, k, k)
+            who.show(m, name, if (loops) time else t, time, mouth, if (rage) 0f else at[o + 6], air)
+        }
+
+        fun live(i: Int, o: Int, clip: Int, t: Float, talking: Boolean, busy: Boolean) {
+            if (puppet != null) { live(puppet, i, o, clip, t, busy); return }
+            motions.play(own[clip], t)
             val walking = clip == 1 && own[1] == null
             val hop = if (walking) kotlin.math.abs(sin(t * 8f)) * 0.05f else 0f
             val lean = if (walking) sin(t * 8f) * 5f else if (talking) sin(t * 5f) * 3f else sin(clock * 1.6f + o) * 0.8f
@@ -195,7 +215,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
             Matrix.rotateM(m, 0, Math.toDegrees(at[o + 2].toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.rotateM(m, 0, lean, 0f, 0f, 1f)
             Matrix.scaleM(m, 0, size, size, size)
-            Matrix.translateM(m, 0, -box.first[0], box.second[1] - box.first[1], -box.first[2])
+            motions.run { Matrix.translateM(m, 0, -center[0], half[1] - center[1], -center[2]) }
             engine.transformManager.run { setTransform(getInstance(asset.root), m) }
         }
     }
@@ -237,7 +257,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         if (clip != shown[i]) { before[i] = shown[i]; beforeAt[i] = lastAt[i]; shown[i] = clip }
         lastAt[i] = t
         characters[i]?.let { c ->
-            c.live(o, clip, t, at[o + 7] != 0f)
+            c.live(i, o, clip, t, at[o + 7] != 0f, busy)
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, -50f, 0f); engine.transformManager.run { setTransform(getInstance(robots[i]!!.root), m) }
             return
         }
@@ -365,7 +385,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     /** Titik di atas kepala karyawan [i]: x dan y dalam 0..1 layar, lalu jaraknya dari kamera. */
     fun head(i: Int, out: FloatArray) {
         val o = 2 + i * STRIDE
-        point(at[o], HEIGHT + 0.12f + (SEAT - HEIGHT * 0.08f) * at[o + 5], at[o + 1], out)
+        point(at[o], HEIGHT + 0.12f + (SEAT - HEIGHT * 0.08f) * at[o + 5] + LIFT * at[o + 8], at[o + 1], out)
     }
 
     /** Pusat papan tulis atau TV di layar. */
@@ -387,7 +407,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         if (closed) return
         surface(null); closed = true
         loader.destroyAsset(room); loader.destroyAsset(team); loader.destroyAsset(glass); loader.destroyAsset(film)
-        characters.filterNotNull().forEach { loader.destroyAsset(it.asset) }
+        characters.filterNotNull().forEach { it.puppet?.destroy(); loader.destroyAsset(it.asset) }
         pictures.filterNotNull().forEach(engine::destroyTexture)
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
         engine.destroyIndirectLight(light); engine.destroyColorGrading(grading); engine.destroyEntity(sun)
@@ -402,7 +422,9 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
 
         const val BOARD = -1
         const val TV = -2
-        private const val STRIDE = 8
+        private const val STRIDE = 9
+        /** Ketinggian terbang di atas lantai. */
+        private const val LIFT = 0.75f
         private const val NEAR_FOV = 46.0
         const val FOV = 30.0
         const val HEIGHT = 1.4f
@@ -427,7 +449,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
                 "nodes" to g.each("nodes") { it.but("weights") },
                 "animations" to g.each("animations") { a ->
                     a.but(change = mapOf("channels" to JsonArray(a.getValue("channels").jsonArray.filter { it.jsonObject.getValue("target").jsonObject.getValue("path").jsonPrimitive.content != "weights" })))
-                },
+                }.let { all -> JsonArray(all.filter { it.jsonObject.getValue("channels").jsonArray.isNotEmpty() }) },
             ).filterKeys(g::containsKey)).toString().toByteArray()
             val json = out + ByteArray((4 - out.size % 4) % 4) { ' '.code.toByte() }; val rest = glb.size - 20 - length
             return ByteBuffer.allocate(20 + json.size + rest).order(ByteOrder.LITTLE_ENDIAN).put(glb, 0, 8).putInt(20 + json.size + rest)

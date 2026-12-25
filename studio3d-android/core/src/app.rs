@@ -108,7 +108,9 @@ impl App {
             "recruit" => c.recruit(&id(), get(a, "platform")?)?,
             "dismiss" => c.dismiss(&id()),
             "rename" => c.rename(&id(), &get::<String>(a, "name")?)?,
-            "character" => c.character(&id(), &get::<String>(a, "file")?)?,
+            "mascot" => return Ok(json!(c.mascot(get::<Option<Platform>>(a, "platform")?, &get::<String>(a, "file")?, a["title"].as_str().unwrap_or(""))?)),
+            "character" => return Ok(json!(c.character(&id(), &get::<String>(a, "file")?, a["title"].as_str().unwrap_or(""))?)),
+            "recognize" => return Ok(json!(c.recognize(&get::<String>(a, "file")?, a["hint"].as_str().unwrap_or(""))?)),
             "train" => c.train(true)?,
             "agency" => return Ok(json!(roster::agency())),
 

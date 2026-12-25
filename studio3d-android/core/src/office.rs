@@ -18,6 +18,8 @@ const MONITOR: f32 = 0.4;
 /// Kecepatan jalan yang pas dengan langkah pada animasinya.
 const PACE: f32 = 1.15;
 /// Waktu yang disusulkan saat ruangan dibuka lagi, supaya semua orang sudah berpindah sewajarnya.
+/// Perjalanan lebih jauh dari ini, dalam meter, ditempuh sambil terbang oleh yang bisa.
+const FAR: f32 = 4.5;
 const CATCH_UP: f32 = 180.0;
 
 type P = (f32, f32);
@@ -26,6 +28,8 @@ enum Plan { Desk, Spot(usize), Guest(usize, Option<usize>) }
 struct Agent {
     at: P, yaw: f32, path: Vec<P>, plan: Plan, seated: bool, sit: f32, wait: f32, clip: usize, since: f32, lane: f32,
     pace: f32, speed: f32, look: f32, glance: f32, blink: f32, shove: P,
+    /// wings: bisa terbang. soar: perjalanan ini cukup jauh. air: ketinggian 0..1.
+    wings: bool, soar: bool, air: f32,
 }
 /// Percakapan: mendatangi (0), bicara (1), dijawab (2).
 struct Talk { id: i32, from: usize, to: usize, say: f32, reply: f32, scold: bool, phase: u8, t: f32, beat: f32 }
@@ -75,7 +79,7 @@ impl Office {
         let mut dice = Dice(seed);
         let agents = desks.iter().enumerate().map(|(i, d)| Agent {
             at: *d, yaw: if dir(i) > 0.0 { 0.0 } else { PI }, path: vec![], plan: Plan::Desk, seated: true, sit: 1.0, wait: 2.0 + dice.unit() as f32 * 14.0, clip: 2, since: 9.0,
-            lane: dice.unit() as f32 * 0.4 - 0.2, pace: 0.9 + dice.unit() as f32 * 0.35, speed: 0.0, look: 0.0, glance: 0.0, blink: 0.0, shove: (0.0, 0.0),
+            lane: dice.unit() as f32 * 0.4 - 0.2, pace: 0.9 + dice.unit() as f32 * 0.35, speed: 0.0, look: 0.0, glance: 0.0, blink: 0.0, shove: (0.0, 0.0), wings: false, soar: false, air: 0.0,
         }).collect();
         Office { desks, spots, agents, talks: vec![], last: 0, dice, half, front }
     }
@@ -117,8 +121,11 @@ impl Office {
         if !self.agents[i].path.is_empty() || self.agents[i].plan == to { return }
         let path = self.route(i, to);
         let a = &mut self.agents[i];
+        a.soar = a.wings && gap(a.at, path[0]) + path.windows(2).map(|w| gap(w[0], w[1])).sum::<f32>() > FAR;
         a.path = path; a.plan = to; a.seated = false;
     }
+
+    pub fn wings(&mut self, i: usize, on: bool) { if let Some(a) = self.agents.get_mut(i) { a.wings = on; a.soar &= on } }
 
     fn engaged(&self, i: usize) -> bool { self.talks.iter().any(|t| t.from == i || t.to == i) }
 
@@ -249,11 +256,13 @@ impl Office {
         }
         let a = &mut self.agents[i]; let k = 1.0 - (-5.0 * dt).exp();
         a.shove = (a.shove.0 + (push.0 - a.shove.0) * k, a.shove.1 + (push.1 - a.shove.1) * k);
-        if a.path.is_empty() { a.speed = 0.0; return false }
+        // Lepas landas setelah berdiri, dan mendarat sebelum sampai.
+        let up = a.soar && a.sit <= 0.0 && left > 1.3; a.air = (a.air + if up { dt / 0.7 } else { -dt / 0.6 }).clamp(0.0, 1.0);
+        if a.path.is_empty() { a.speed = 0.0; a.soar = false; return false }
         // Bangun dulu, baru melangkah.
         if a.sit > 0.0 { if a.clip == 2 { set(a, 0) } a.sit = (a.sit - dt / 0.5).max(0.0); if a.sit > 0.2 { return true } }
         if a.clip != 1 { set(a, 1) }
-        let want = a.pace.min(0.35 + left * 1.4);
+        let want = (a.pace * (1.0 + 1.1 * a.air)).min(0.35 + left * 1.4);
         a.speed += (want - a.speed).clamp(-3.0 * dt, 1.8 * dt);
         let mut step = a.speed * dt;
         while let Some(&to) = a.path.first() {
@@ -265,13 +274,13 @@ impl Office {
         true
     }
 
-    /// Delapan angka per karyawan: x, z, arah (radian), nomor gerak, detik gerak itu, duduk 0..1, arah kepala, dan
-    /// nomor percakapan yang sedang ia ucapkan (negatif bila sedang menjawab, 0 bila diam).
+    /// Sembilan angka per karyawan: x, z, arah (radian), nomor gerak, detik gerak itu, duduk 0..1, arah kepala, 
+    /// nomor percakapan yang sedang ia ucapkan (negatif bila sedang menjawab, 0 bila diam), dan ketinggian terbangnya 0..1.
     pub fn frame(&self) -> Vec<f32> {
         self.agents.iter().enumerate().flat_map(|(i, a)| {
             let says = self.talks.iter().find_map(|t| match t.phase { 1 if t.from == i => Some(t.id), 2 if t.to == i => Some(-t.id), _ => None }).unwrap_or(0);
             let s = a.sit * a.sit * (3.0 - 2.0 * a.sit);
-            [a.at.0 + a.shove.0, a.at.1 + a.shove.1, a.yaw, a.clip as f32, a.since, s, a.look, says as f32]
+            [a.at.0 + a.shove.0, a.at.1 + a.shove.1, a.yaw, a.clip as f32, a.since, s, a.look, says as f32, a.air * a.air * (3.0 - 2.0 * a.air)]
         }).collect()
     }
 
@@ -385,7 +394,7 @@ mod tests {
 
     /// Badan karyawan (jari-jari 0,25) tidak boleh menembus meja milik siapa pun.
     fn hits(o: &Office, at: P) -> bool { o.desks.iter().enumerate().any(|(i, (x, z))| (at.0 - x).abs() < 0.8 + 0.2 && (at.1 - (z + 0.62 * dir(i))).abs() < 0.36 + 0.15) }
-    fn seen(o: &Office, i: usize) -> P { let f = o.frame(); (f[i * 8], f[i * 8 + 1]) }
+    fn seen(o: &Office, i: usize) -> P { let f = o.frame(); (f[i * 9], f[i * 9 + 1]) }
 
     #[test]
     fn karyawan_berjalan_mulus_tanpa_menembus_meja_dan_kembali_saat_bekerja() {
@@ -395,12 +404,12 @@ mod tests {
             for n in 0..30 * 300 {
                 if n % 400 == 0 { o.talk(n / 400 % people, (n / 400 * 3 + 1) % people, 3.0, 2.0, n % 800 == 0); }
                 let old = o.frame(); o.step(DT, &[]);
-                for (i, f) in o.frame().chunks(8).enumerate() {
+                for (i, f) in o.frame().chunks(9).enumerate() {
                     left[i] |= o.agents[i].plan != Plan::Desk;
                     assert!(!hits(&o, (f[0], f[1])), "{people} orang, karyawan {i} di {:?}", o.agents[i].at);
                     assert!(f[0].abs() < o.half.0 && f[1].abs() < o.half.1);
-                    assert!(gap((f[0], f[1]), (old[i * 8], old[i * 8 + 1])) < 0.08, "tidak melompat");
-                    assert!(turn(old[i * 8 + 2], f[2]).abs() < 0.4, "tidak berbalik mendadak");
+                    assert!(gap((f[0], f[1]), (old[i * 9], old[i * 9 + 1])) < 0.08, "tidak melompat");
+                    assert!(turn(old[i * 9 + 2], f[2]).abs() < 0.4, "tidak berbalik mendadak");
                 }
                 let out: Vec<_> = o.agents.iter().filter_map(|a| if let Plan::Spot(s) = a.plan { Some(s) } else { None }).collect();
                 let mut one = out.clone(); one.sort(); one.dedup();
@@ -423,8 +432,8 @@ mod tests {
             let (mut said, mut replied) = (0.0, 0.0);
             for _ in 0..30 * 90 {
                 o.step(DT, &busy); let f = o.frame();
-                if f[from * 8 + 7] == id { said += DT; if from != to { let g = gap(seen(&o, from), seen(&o, to)); assert!((0.5..1.6).contains(&g), "berdiri dekat, jarak {g}") } }
-                if f[to * 8 + 7] == -id { replied += DT }
+                if f[from * 9 + 7] == id { said += DT; if from != to { let g = gap(seen(&o, from), seen(&o, to)); assert!((0.5..1.6).contains(&g), "berdiri dekat, jarak {g}") } }
+                if f[to * 9 + 7] == -id { replied += DT }
             }
             assert!((said - 3.0f32).abs() < 0.2, "bicara {said} detik"); assert!((replied - if from == to { 0.0 } else { 2.0f32 }).abs() < 0.2);
             assert!(!o.engaged(from));

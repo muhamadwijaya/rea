@@ -29,10 +29,14 @@ private const val SAMPLE_RATE = 48_000
 @Serializable
 class Film(
     val shots: List<FilmShot>, val talk: List<Float>, val sound: String, val fps: Int, val width: Int, val height: Int, val bitrate: Int,
-    val accent: Int, val photo: String? = null, val out: String,
+    val accent: Int, val mascot: String? = null, val photo: String? = null, val out: String,
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
-@Serializable class Stills(val shots: List<FilmShot>, val accent: Int, val photo: String? = null, val dir: String)
+@Serializable class Stills(
+    val shots: List<FilmShot>, val accent: Int, val mascot: String? = null, val photo: String? = null, val dir: String,
+    /** Hanya pemandunya yang tampil, menghadap kamera; untuk mengenali siapa dia. */
+    val alone: Boolean = false,
+)
 @Serializable class FilmShot(val shot: Shot, val start: Float, val seconds: Float, val words: List<WordTime>, val model: String? = null)
 
 /** Mengubah lini masa menjadi MP4 vertikal: Filament → MediaCodec H.264, suara → AAC. Konteks OpenGL-nya terikat pada thread pemanggil. */
@@ -58,12 +62,13 @@ class Filmer(private val context: Context) {
         val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
         val files = mutableListOf<JsonPrimitive>()
         try {
-            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo))
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read))
             try {
                 stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
                 for ((i, s) in plan.shots.withIndex()) {
                     if (stopped()) throw IOException("Pratinjau dihentikan")
                     stage.begin(s.shot, i, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes())
+                    if (plan.alone) stage.alone()
                     while (true) reader.acquireLatestImage()?.close() ?: break
                     stage.frame(1.6f, 0.4f, 0f, (i + 1) * 1_000_000_000L)
                     val image = next(reader) ?: return JsonArray(emptyList())
@@ -86,6 +91,8 @@ class Filmer(private val context: Context) {
         return null
     }
 
+    private fun read(path: String) = File(path).takeIf { it.exists() }?.readBytes()
+
     private fun photo(path: String): Bitmap? {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(path, it) }
         return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = (maxOf(size.outWidth, size.outHeight) / 1024).coerceAtLeast(1) })
@@ -106,7 +113,7 @@ class Filmer(private val context: Context) {
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
-            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo))
+            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read))
             try {
                 val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24))
                 var index = -1

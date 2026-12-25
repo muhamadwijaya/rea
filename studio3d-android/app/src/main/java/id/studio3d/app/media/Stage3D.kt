@@ -46,7 +46,7 @@ import kotlin.math.sin
 private class Look(val top: Int, val bottom: Int, val ground: Int, val sun: Int, val lux: Float, val scenery: List<Prop>)
 
 /** Panggung 3D di atas Filament (mesin render PBR Google). Semua fungsi harus dipanggil dari satu thread yang sama. */
-class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null) {
+class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null, mascot: ByteArray? = null) {
     /** Benda yang sedang dijelaskan. [size] menyamakan ukuran semua benda, [rank] nomor kembarannya dalam barisan. */
     private class Star(val asset: FilamentAsset, val size: Float, val center: FloatArray, val half: Float, val floats: Boolean, val rank: Int, val stretch: Float = 1f)
     private class Grains(val asset: FilamentAsset, val each: Array<FilamentInstance?>, val effect: Effect, val size: Float)
@@ -78,7 +78,11 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     private var ambient: IndirectLight? = null
     private val textures = mutableListOf<Texture>()
 
-    private val robot = load(robotGlb)
+    /** Pemandu pilihan pemilik; bila berkasnya tidak bisa dibuka, robot bawaan yang tampil. */
+    private val guest = mascot?.let { runCatching { load(it) }.getOrNull() }
+    private val puppet = guest?.let { Puppet.of(engine, loader, resources, scene, it) }
+    private val motions = guest?.let(::Motions)
+    private val robot = guest ?: load(robotGlb)
     private val animator = robot.instance.animator
     private val clips = (0 until animator.animationCount).associateBy(animator::getAnimationName)
     private val robotScale: Float
@@ -113,12 +117,12 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         overlayCamera.lookAt(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 
         val box = robot.boundingBox
-        robotScale = ROBOT_HEIGHT / (box.halfExtent[1] * 2)
+        robotScale = ROBOT_HEIGHT / (puppet?.tall ?: motions?.tall ?: (box.halfExtent[1] * 2))
         scene.addEntities(robot.entities)
         scene.addEntities(backdrop.entities)
         overlayScene.addEntities(overlay.entities)
         val rgb = linear(accent)
-        robot.instance.materialInstances.filter { it.name == "Main" }.forEach { it.setParameter("baseColorFactor", rgb[0], rgb[1], rgb[2], 1f) }
+        if (guest == null) robot.instance.materialInstances.filter { it.name == "Main" }.forEach { it.setParameter("baseColorFactor", rgb[0], rgb[1], rgb[2], 1f) }
         bind(overlay, overlayTexture)
         bind(backdrop, skyTexture)
         for (e in backdrop.renderableEntities + overlay.renderableEntities) engine.renderableManager.run {
@@ -148,9 +152,12 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
 
     /** [file] GLB khusus untuk shot ini. Mengembalikan false bila berkasnya tidak bisa dimuat. */
     fun begin(next: Shot, index: Int, file: ByteArray?): Boolean {
-        shot = next
+        shot = next; puppet?.reset()
         return build(next, index, file)
     }
+
+    /** Menyingkirkan benda lain dan mendudukkan kamera di depan pemandunya. */
+    fun alone() { for (x in stars) scene.removeEntities(x.asset.entities); lead = 0f }
 
     private fun build(s: Shot, index: Int, file: ByteArray?): Boolean {
         val look = looks.getValue(s.setting)
@@ -282,6 +289,8 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     }
 
     private fun pose(s: Shot, t: Float, talk: Float) {
+        if (puppet != null) { perform(puppet, s, t, talk); return }
+        if (motions != null) { invite(motions, s, t, talk); return }
         val clip = clips.getValue(s.move.clip)
         val length = animator.getAnimationDuration(clip)
         if (s.move in ONCE && t >= length) {
@@ -309,6 +318,64 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             Presenter.DI_SAMPING -> transform(robot.root, 0.62f * lead, 0.02f, 0.9f, robotScale * 0.38f * pop, -35f * lead)
             Presenter.TIDAK_ADA -> transform(robot.root, 0f, -30f, 0f, robotScale, 0f)
         }
+    }
+
+    /** Pemandu bersendi: geraknya mengikuti naskah, terbang bila bisa, dan mengeluarkan jurusnya di adegan marah. */
+    private fun perform(who: Puppet, s: Shot, t: Float, talk: Float) {
+        val lasts = who.lasts("Power"); val cycle = lasts + 1.1f
+        var air = 0f; var lift = 0f; var twist = 0f; var at = t
+        val rest = if (talk > 0.04f || s.robot != Presenter.TIDAK_ADA) "Talking" else "Idle"
+        fun once(name: String): String { val end = who.lasts(name); return if (t < end) name else { at = t - end; rest } }
+        val name = if ((s.mood == Mood.MARAH || s.move == Move.MEMUKUL) && who.strikes) { at = t % cycle; if (at < lasts) { twist = 38f * lead; "Power" } else { at = t; rest } }
+        else when (s.move) {
+            Move.DIAM -> rest
+            Move.JALAN -> "Walking"
+            Move.LARI -> if (who.flies) { air = 1f; twist = 52f * lead; "Flying" } else "Running"
+            Move.LOMPAT -> if (who.flies) { air = 1f; "Hovering" } else once("Jump")
+            Move.JOGET -> "Dance"; Move.DUDUK -> "Sitting"; Move.JATUH -> "Death"; Move.MEMUKUL -> once("Punch")
+            Move.MELAMBAI -> once("Wave"); Move.MENGANGGUK -> once("Yes"); Move.MENGGELENG -> once("No"); Move.JEMPOL -> once("ThumbsUp")
+        }
+        if (air > 0f) { val u = (t / 0.8f).coerceIn(0f, 1f); lift = u * u * (3 - 2 * u) * 0.42f + 0.05f * sin(t * 2.2f) * u }
+        val (x, z, size) = when (s.robot) {
+            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, 0.88f)
+            Presenter.DI_SAMPING -> { twist -= 35f * lead; Triple(0.62f * lead, 0.9f, 0.38f) }
+            Presenter.TIDAK_ADA -> Triple(0f, 0f, 0f)
+        }
+        val k = (robotScale * size * popIn((t + 0.3f) / 0.45f)).coerceAtLeast(1e-5f)
+        Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, x, if (size == 0f) -30f else 0.02f + lift * size, z)
+        Matrix.rotateM(m, 0, twist, 0f, 1f, 0f); Matrix.scaleM(m, 0, k, k, k)
+        who.show(m.copyOf(), name, at, t, talk * 1.2f + if (s.mood == Mood.KAGET) 0.5f else 0f, 0f, if (size == 0f) 0f else air)
+    }
+
+    /** Pemandu unggahan jarang punya semua gerak robot, jadi yang tidak ada diwakili gerak badannya. */
+    private fun invite(who: Motions, s: Shot, t: Float, talk: Float) {
+        val own = when (s.move) {
+            Move.DIAM -> who.idle; Move.JALAN -> who.walk; Move.LARI -> who.find("run") ?: who.walk; Move.DUDUK -> who.sit; Move.MELAMBAI -> who.wave
+            Move.MENGANGGUK -> who.nod; Move.MENGGELENG -> who.shake; Move.JEMPOL -> who.cheer; Move.JOGET -> who.find("dance"); Move.LOMPAT -> who.find("jump")
+            Move.MEMUKUL -> who.find("punch", "attack"); Move.JATUH -> who.find("death", "fall")
+        }
+        who.play(own, t)
+        var hop = 0f; var lean = 1.5f * sin(t * 2f) + 5f * talk * sin(t * 9f); var twist = 6f * sin(t * 1.1f)
+        if (own == null) when (s.move) {
+            Move.JALAN, Move.LARI -> { hop = 0.07f * kotlin.math.abs(sin(t * 8f)); lean = 5f * sin(t * 8f) }
+            Move.JOGET -> { hop = 0.08f * kotlin.math.abs(sin(t * 6f)); lean = 9f * sin(t * 6f); twist = 25f * sin(t * 3f) }
+            Move.LOMPAT -> hop = 0.4f * maxOf(0f, sin(t * 4.2f))
+            Move.MENGGELENG -> twist = 18f * sin(t * 6f)
+            else -> Unit
+        }
+        val pop = popIn((t + 0.3f) / 0.45f).coerceAtLeast(0.001f)
+        val (x, z, size) = when (s.robot) {
+            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, 0.88f)
+            Presenter.DI_SAMPING -> { twist -= 35f * lead; Triple(0.62f * lead, 0.9f, 0.38f) }
+            Presenter.TIDAK_ADA -> Triple(0f, 0f, 0f)
+        }
+        val k = robotScale * size * pop
+        Matrix.setIdentityM(m, 0)
+        Matrix.translateM(m, 0, x, if (size == 0f) -30f else 0.02f + hop * size, z)
+        Matrix.rotateM(m, 0, twist, 0f, 1f, 0f); Matrix.rotateM(m, 0, lean, 0f, 0f, 1f)
+        Matrix.scaleM(m, 0, k.coerceAtLeast(1e-5f), k.coerceAtLeast(1e-5f) * (1 + 0.05f * talk), k.coerceAtLeast(1e-5f))
+        Matrix.translateM(m, 0, -who.center[0], who.half[1] - who.center[1], -who.center[2])
+        engine.transformManager.run { setTransform(getInstance(robot.root), m) }
     }
 
     /** Animasi model yang dimainkan. */
@@ -435,6 +502,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     }
 
     fun close() {
+        puppet?.destroy()
         engine.flushAndWait()
         for (a in world.map { it.asset } + stars.map { it.asset } + grains.map { it.asset } + robot + backdrop + overlay) loader.destroyAsset(a)
         ambient?.let(engine::destroyIndirectLight)
