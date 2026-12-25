@@ -11,5 +11,9 @@ object Native {
     @JvmStatic external fun officeOpen(people: Int, seed: Long): Long
     @JvmStatic external fun officeRoom(id: Long, accent: Int, night: Int): ByteArray
     @JvmStatic external fun officeStep(id: Long, dt: Float, busy: BooleanArray): FloatArray
+    /** Enam angka tiap bidang: x, y, z, arah (derajat), lebar, tinggi. Urutannya papan tulis, TV, lalu monitor tiap meja. */
+    @JvmStatic external fun officeScreens(id: Long): FloatArray
+    /** Nomor percakapan, atau 0 bila salah satunya masih bicara dengan orang lain. */
+    @JvmStatic external fun officeTalk(id: Long, from: Int, to: Int, say: Float, reply: Float, scold: Boolean): Int
     @JvmStatic external fun officeClose(id: Long)
 }

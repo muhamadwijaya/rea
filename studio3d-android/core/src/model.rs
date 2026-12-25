@@ -88,6 +88,8 @@ data! {
         kind: JobKind = JobKind::SHORT, clip: Option<ClipCut> = None, product_id: Option<String> = None, share_to: Option<String> = None,
         /// Nomor shot ke berkas GLB buatan bengkel.
         models: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
+        pushes: i64 = 0,
     }
     Snapshot { day: String = String::new(), views: i64 = 0, likes: i64 = 0, followers: i64 = 0 }
     Playbook { rules: Vec<String> = vec![], avoid: Vec<String> = vec![], version: i64 = 0, updated_at: i64 = 0, history: Vec<String> = vec![] }
@@ -95,6 +97,8 @@ data! {
         enabled: bool = false, niche: String = "Fakta unik dan sains sehari-hari yang bikin penasaran".into(), audience: String = "Anak muda Indonesia 16-30 tahun".into(),
         tone: String = "Santai, cepat, lucu, bahasa sehari-hari".into(), posts_per_day: i64 = 1, seconds: i64 = 30, auto_publish: bool = true,
         privacy: String = "public".into(), voice: String = "Puck".into(), voice_pitch: f32 = 1.15,
+        /// Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja.
+        board: String = String::new(),
     }
     Channel {
         platform: Platform = Platform::YOUTUBE, settings: ChannelSettings = ChannelSettings::default(), ideas: Vec<Idea> = vec![], researched_at: i64 = 0,
@@ -102,10 +106,15 @@ data! {
         snapshots: Vec<Snapshot> = vec![], metrics_at: i64 = 0, account_name: String = String::new(),
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
+    /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
+    Talk { at: i64 = 0, from: String = String::new(), to: String = String::new(), text: String = String::new(), reply: String = String::new(), scold: bool = false }
     DailyReport { at: i64 = 0, headline: String = String::new(), points: Vec<String> = vec![], next_focus: String = String::new() }
     CompanySettings {
         claude_research: bool = true, claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
         #[serde(deserialize_with = "lenient")] tool: Tool = Tool::default(),
+        board: String = String::new(),
+        /// Layar di kantor 3D memuat halaman web sungguhan.
+        live_screens: bool = true,
     }
     /// Keadaan model gratis OpenRouter. blocked_until diisi saat jatah harian habis atau semua model sibuk.
     FreeAi {
@@ -116,7 +125,7 @@ data! {
         company: CompanySettings = CompanySettings::default(),
         channels: Vec<Channel> = Platform::ALL.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
         staff: Vec<Employee> = vec![], jobs: Vec<Job> = vec![], log: Vec<LogEntry> = vec![], report: Option<DailyReport> = None,
-        ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![],
+        ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
     }
     /// Pekerjaan yang sedang berlangsung; tidak disimpan karena hilang saat proses mati.
     Working { task: String = String::new(), since: i64 = 0 }
@@ -134,6 +143,20 @@ impl AppState {
     pub fn product(&self, id: &Option<String>) -> Option<&Product> { id.as_ref().and_then(|i| self.products.iter().find(|p| &p.id == i)) }
 }
 impl Stage {
+    /// Siapa yang mengerjakan tahap ini, dan urutannya di jalur produksi.
+    pub fn owner(self) -> (Role, usize) {
+        match self {
+            Stage::IDEA => (Role::TREND, 0), Stage::SCRIPT => (Role::WRITER, 1), Stage::STORYBOARD => (Role::DIRECTOR, 2), Stage::QC => (Role::QC, 3),
+            Stage::MODEL => (Role::MODELER, 4), Stage::RENDER => (Role::RENDER, 5), _ => (Role::PUBLISHER, 6),
+        }
+    }
+    /// Nama tahap dalam kalimat.
+    pub fn step(self) -> &'static str {
+        match self {
+            Stage::IDEA => "ide", Stage::SCRIPT => "naskah", Stage::STORYBOARD => "storyboard", Stage::QC => "kontrol mutu", Stage::MODEL => "model 3D", Stage::RENDER => "render",
+            Stage::APPROVAL => "izin pemilik", Stage::READY => "siap tayang", Stage::UPLOADING => "unggah", Stage::LIVE => "tayang", Stage::SHARE => "siap dibagikan", Stage::FAILED => "gagal",
+        }
+    }
     /// Masih bisa dikerjakan tim tanpa pemilik.
     pub fn open(self) -> bool { !matches!(self, Stage::LIVE | Stage::FAILED | Stage::APPROVAL | Stage::SHARE) }
     pub fn thinking(self) -> bool { matches!(self, Stage::IDEA | Stage::SCRIPT | Stage::STORYBOARD | Stage::QC) }

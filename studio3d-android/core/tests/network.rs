@@ -148,7 +148,7 @@ fn model_yang_gagal_diganti_berikutnya_sampai_berhasil() {
         _ => answer("<think>{x}</think>Ini:\n```json\n{\"ideaNumber\":2,\"brief\":\"b\"}\n```"),
     } });
     let d = Dir::new(); let b = brain(&s, &d);
-    assert_eq!(brief(&b).unwrap(), Brief { idea_number: 2, brief: "b".into() });
+    assert_eq!(brief(&b).unwrap(), Brief { idea_number: 2, brief: "b".into(), message: String::new() });
     assert_eq!(asked(&s), ["c/skema:free", "b/baru:free", "a/lama:free", "openrouter/free"]);
     let first = &s.all()[1];
     assert_eq!(first.json()["response_format"]["type"], "json_schema"); assert_eq!(first.headers["authorization"], "Bearer sk-or");

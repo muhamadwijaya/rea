@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex};
 shape! {
     IdeaList { ideas: Vec<Idea> }
     HourPlan { hours: Vec<HourScore>, note: String }
-    Brief { idea_number: i64, brief: String }
+    /// message: ucapan singkat kepada rekan yang meneruskan pekerjaan.
+    Brief { idea_number: i64, brief: String, #[serde(default)] message: String }
+    Draft { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] message: String }
     Verdict { approved: bool, note: String }
     /// talent: id dari katalog The Agency.
     Hire { talent: String, reason: String }
@@ -50,13 +52,18 @@ pub struct Company {
 const AUTO_SPECIALISTS: usize = 3;
 /// Tiap video meminta masukan sebanyak ini supaya jatah gratis tidak habis untuk rapat.
 const ADVISORS: usize = 3;
-const LEAD: i64 = 4 * HOUR;
+/// Video yang gagal disuruh ulang sebanyak ini sebelum menunggu pemilik.
+const PUSHES: i64 = 3;
+/// Karyawan yang sama tidak ditegur lagi dalam selang ini.
+const PATIENCE: i64 = 15 * MINUTE;
 const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. Cek akunmu dulu: bila videonya sudah ada, hapus pekerjaan ini; bila belum, tekan Coba lagi.";
 /// Bidang yang masuk akal untuk studio video saat analis merekrut sendiri.
 const HIRING: [&str; 6] = ["Marketing", "Design", "Paid Media", "Product", "Academic", "Support"];
 
 fn bullets(v: &[String]) -> String { v.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n") }
 fn joined<T>(v: impl IntoIterator<Item = T>, sep: &str, f: impl Fn(T) -> String) -> String { v.into_iter().map(f).collect::<Vec<_>>().join(sep) }
+/// Ditambahkan ke tugas AI supaya percakapan di kantor adalah ucapan agennya sendiri.
+fn hand_over(to: &Employee) -> String { format!(" message: satu kalimat lisan yang santai, maksimal 18 kata, dari kamu kepada {} ({}) saat menyerahkan hasil ini; sebutkan hal spesifik dari isinya.", to.name, to.title) }
 fn or(s: String, none: &str) -> String { if s.is_empty() { none.into() } else { s } }
 
 /// Video panjang mendapat lebih banyak adegan supaya gambarnya tidak diam terlalu lama.
@@ -95,6 +102,7 @@ impl Company {
         std::thread::scope(|t| for p in Platform::ALL {
             if self.s().jobs.iter().any(|j| j.platform == *p && j.stage == Stage::RENDER && j.kind == JobKind::CLIP) { t.spawn(move || self.guarded(Some(*p), || { self.run_jobs(*p); Ok(()) })); }
         });
+        for ch in self.s().channels.iter().filter(|c| c.settings.enabled) { self.supervise(Some(ch.platform)); }
         if self.s().channels.iter().any(|c| c.settings.enabled) { self.guarded(None, || self.daily_report()) }
         true
     }
@@ -277,11 +285,10 @@ impl Company {
         }
         self.guarded(Some(p), || self.refresh_metrics(p, false));
         let on = self.s().channel(p).settings.enabled;
-        if self.thinks() {
-            if self.now() - self.s().channel(p).hours_at > 7 * DAY { self.guarded(Some(p), || self.research_hours(p)) }
-            if on { self.plan_next_slot(p) }
-        }
+        if on { self.push_failed(p); if self.brain.ready() { self.plan_target(p) } }
+        // Video didahulukan. Riset jam menyusul, karena slot bawaan sudah cukup untuk mulai bekerja.
         self.run_jobs(p);
+        if self.thinks() && self.now() - self.s().channel(p).hours_at > 7 * DAY { self.guarded(Some(p), || self.research_hours(p)) }
         if self.thinks() && on && self.now() - self.s().channel(p).playbook.updated_at > DAY { self.guarded(Some(p), || self.learn(p)) }
         Ok(())
     }
@@ -290,23 +297,137 @@ impl Company {
         let s = self.s();
         let mut mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.stage.open()).collect();
         mine.sort_by_key(|j| j.slot_at);
+        // Tumpukan yang terlambat, misalnya karena akun baru dihubungkan, tayang satu per putaran.
+        let mut late = false;
         for j in mine {
+            if j.stage == Stage::READY && j.slot_at < self.now() - HOUR { if std::mem::replace(&mut late, true) { continue } }
             // Jatah AI habis: tunda tahap yang butuh berpikir, tetapi render dan penayangan tetap jalan.
             if j.stage.thinking() && !self.brain.available() { continue }
             self.guarded(Some(p), || self.advance(&j.id))
         }
     }
 
-    fn plan_next_slot(&self, p: Platform) {
-        // Klip dan afiliasi memakai slot yang sama supaya channel tidak dibanjiri.
-        let slot = self.slot(p, 1);
-        // Mulai produksi beberapa jam sebelum tayang supaya tren masih segar.
-        if slot - self.now() <= LEAD { let j = self.job_at(p, slot); self.store.update(|s| s.jobs.push(j)) }
+    /// Semua target 24 jam ke depan langsung dikerjakan, tanpa menunggu jam tayangnya dekat.
+    fn plan_target(&self, p: Platform) {
+        let per_day = self.s().channel(p).settings.posts_per_day.max(1);
+        for _ in 0..per_day {
+            // Klip dan afiliasi memakai slot yang sama supaya channel tidak dibanjiri.
+            let slot = self.slot(p, 1);
+            // Tanpa akun atau izin, stok berhenti di tiga hari supaya ponsel tidak penuh.
+            let stock = self.s().jobs.iter().filter(|j| j.platform == p && j.share_to.is_none() && (j.stage.open() || j.stage == Stage::APPROVAL)).count() as i64;
+            if slot - self.now() > DAY || stock >= per_day * 3 { return }
+            let j = self.job_at(p, slot); self.store.update(|s| s.jobs.push(j));
+        }
+    }
+
+    /// Target tetap dikejar: video yang gagal sebelum diunggah disuruh ulang oleh kepala channel.
+    fn push_failed(&self, p: Platform) {
+        let s = self.s();
+        for j in s.jobs.iter().filter(|j| j.platform == p && j.stage == Stage::FAILED && j.kind != JobKind::CLIP && j.pushes < PUSHES) {
+            let Some(from) = j.failed_stage.filter(|f| *f != Stage::READY) else { continue };
+            self.store.update(|s| if let Some(x) = s.job_mut(&j.id) { x.stage = from; x.failed_stage = None; x.attempts = 0; x.pushes += 1 });
+            self.say(&self.who(p, Role::CHANNEL_HEAD), &self.who(p, from.owner().0), format!("{} gagal: {} Ulangi dari tahap {}, target harus jadi.", name(j), full_stop(j.error.as_deref().unwrap_or("tanpa keterangan")), from.step()), "Siap, saya ulangi sekarang.", true);
+        }
+    }
+
+    /// Jam baru dari riset langsung dipakai oleh video yang belum tayang.
+    fn move_slots(&self, p: Platform) {
+        let now = self.now(); let s = self.s();
+        let mut mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && !matches!(j.stage, Stage::UPLOADING | Stage::LIVE | Stage::SHARE) && j.slot_at > now).collect();
+        mine.sort_by_key(|j| j.slot_at);
+        self.store.update(|s| for j in &mine { if let Some(x) = s.job_mut(&j.id) { x.slot_at = 0 } });
+        for j in &mine { let at = self.slot(p, if j.kind == JobKind::SHORT { 1 } else { 3 }); self.store.update(|s| if let Some(x) = s.job_mut(&j.id) { x.slot_at = at }) }
+    }
+
+    // ------------------------------------------------------------ Percakapan dan pengawasan
+
+    /// Jam dalam kalimat, dengan harinya bila bukan hari ini.
+    fn when(&self, at: i64) -> String {
+        let (t, now) = (Local::of(at), Local::of(self.now()));
+        let day = if t.date() == now.date() { "pukul" } else if t.date() == Local::of(self.now() + DAY).date() { "besok pukul" } else { &format!("{} pukul", t.date()) };
+        format!("{day} {:02}.{:02}", t.hour, t.minute)
+    }
+
+    fn say(&self, from: &Employee, to: &Employee, text: impl AsRef<str>, reply: &str, scold: bool) {
+        let short = |t: &str| { let t = t.split_whitespace().collect::<Vec<_>>().join(" "); if t.chars().count() > 200 { format!("{}…", take(&t, 199).trim_end()) } else { t } };
+        let talk = Talk { at: self.now(), from: from.id.clone(), to: to.id.clone(), text: short(text.as_ref()), reply: short(reply), scold };
+        if talk.text.is_empty() || from.id == to.id { return }
+        self.store.update(|s| { s.talks.insert(0, talk); s.talks.truncate(80) })
+    }
+
+    /// Apa yang membuat tim tidak bisa bekerja, menurut keadaan sebenarnya.
+    fn blocker(&self, p: Option<Platform>) -> Option<String> {
+        let s = self.s();
+        if p.is_some_and(|p| !s.channel(p).settings.enabled) { return Some("Channel ini masih dimatikan pemilik, jadi belum ada target.".into()) }
+        if !self.brain.ready() { return Some("Kunci OpenRouter belum diisi pemilik, jadi saya belum bisa mulai.".into()) }
+        if !self.brain.available() { return Some(format!("Jatah AI gratis sedang habis. Saya lanjut {}.", self.when(s.ai.blocked_until))) }
+        None
+    }
+
+    /// Atasan menegur satu karyawan yang mejanya menganggur; tegurannya memakai pekerjaan yang benar-benar tertunda.
+    /// [p] kosong berarti direktur menegur para kepala tim. Mengembalikan true bila ada pekerjaan yang bisa langsung dilanjutkan.
+    pub fn supervise(&self, p: Option<Platform>) -> bool {
+        let (s, now, working) = (self.s(), self.now(), self.store.working());
+        let boss = p.map_or_else(|| self.head(Role::DIRECTOR_GENERAL), |p| self.who(p, Role::CHANNEL_HEAD));
+        if working.contains_key(&boss.id) { return false }
+        let last = |e: &Employee| s.talks.iter().find(|t| t.scold && t.to == e.id).map_or(0, |t| t.at);
+        let mut idle: Vec<&Employee> = s.staff.iter().filter(|e| match p {
+            Some(p) => e.platform == Some(p) && e.role != Role::CHANNEL_HEAD,
+            None => matches!(e.role, Role::CHANNEL_HEAD | Role::CLIPPER | Role::AFFILIATE),
+        } && !working.contains_key(&e.id) && now - last(e) > PATIENCE).collect();
+        let next = p.and_then(|p| s.jobs.iter().filter(|j| j.platform == p && j.share_to.is_none() && (j.stage.open() || j.stage == Stage::APPROVAL)).min_by_key(|j| (j.stage.owner().1 == 6, j.slot_at)));
+        idle.sort_by_key(|e| (next.is_none_or(|j| j.stage.owner().0 != e.role), last(e)));
+        let Some(e) = idle.first() else { return false };
+        let stop = self.blocker(p.or(e.platform));
+        let (text, reply, go) = match (p, next) {
+            (None, _) => self.report_to_boss(e, stop),
+            (Some(p), None) => (format!("{}, mejamu kosong. Target kita {} video per hari.", e.name, s.channel(p).settings.posts_per_day), stop.clone().unwrap_or("Siap, saya mulai sekarang.".into()), stop.is_none()),
+            (Some(p), Some(j)) => {
+                let (owner, step) = j.stage.owner(); let what = name(j);
+                let mine = (0..=6).zip([Role::TREND, Role::WRITER, Role::DIRECTOR, Role::QC, Role::MODELER, Role::RENDER, Role::PUBLISHER]).find(|x| x.1 == e.role).map(|x| x.0);
+                if step == 6 && owner == e.role {
+                    (format!("{}, bagaimana {what}? Jadwalnya {}.", e.name, self.when(j.slot_at)), if j.stage == Stage::APPROVAL { "Videonya sudah jadi dan menunggu izin pemilik di tab Konten.".into() }
+                        else if !self.socials[&p].connected() { format!("Videonya sudah jadi, tapi akun {} belum dihubungkan pemilik.", p.label()) } else { format!("Videonya sudah jadi. Saya unggah {}.", self.when(j.slot_at)) }, false)
+                } else if owner == e.role {
+                    (format!("{}, {what} berhenti di tahap {}. Jadwalnya {}, kerjakan sekarang.", e.name, j.stage.step(), self.when(j.slot_at)), stop.clone().filter(|_| j.stage.thinking()).unwrap_or("Siap, saya kerjakan sekarang.".into()), stop.is_none() || !j.stage.thinking())
+                } else {
+                    let holder = self.who(p, owner);
+                    match (mine, e.role) {
+                        (Some(m), _) if m > step => (format!("{}, jangan jauh dari meja. {what} masih di tahap {} dan segera sampai ke kamu.", e.name, j.stage.step()), format!("Siap, saya tunggu kiriman dari {}.", holder.name), false),
+                        (Some(_), _) => (format!("{}, bagianmu di {what} sudah selesai. Jangan santai dulu, target kita {} video per hari.", e.name, s.channel(p).settings.posts_per_day), stop.clone().unwrap_or(format!("Siap. Sekarang giliran {} di tahap {}.", holder.name, j.stage.step())), false),
+                        (None, Role::TIMING) => (format!("{}, jam tayangnya sudah pasti?", e.name), if s.channel(p).hours_at == 0 { "Risetnya belum selesai, jadi sementara kita pakai jam umum.".into() } else { format!("Sudah, terakhir saya perbarui {}.", Local::of(s.channel(p).hours_at).date()) }, false),
+                        (None, Role::ANALYST) => { let n = s.jobs.iter().filter(|j| j.platform == p && j.stage == Stage::LIVE).count(); (format!("{}, apa kata angka kita?", e.name), if n == 0 { "Belum ada video yang tayang, jadi belum ada yang bisa saya ukur.".into() } else { format!("{n} video sudah tayang, total {} tayangan.", s.channel(p).snapshots.last().map_or(0, |x| x.views)) }, false) }
+                        _ => (format!("{}, siapkan masukanmu untuk naskah berikutnya.", e.name), format!("Siap. {what} sekarang di tahap {}.", j.stage.step()), false),
+                    }
+                }
+            }
+        };
+        self.say(&boss, e, text, &reply, true);
+        go
+    }
+
+    fn report_to_boss(&self, e: &Employee, stop: Option<String>) -> (String, String, bool) {
+        let s = self.s();
+        if let Some(p) = e.platform {
+            let mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.share_to.is_none()).collect();
+            let ready = mine.iter().filter(|j| matches!(j.stage, Stage::READY | Stage::APPROVAL)).count();
+            let doing = mine.iter().filter(|j| j.stage.open() && j.stage != Stage::READY).min_by_key(|j| j.slot_at);
+            let reply = stop.clone().unwrap_or_else(|| match doing { Some(j) => format!("{} sedang di tahap {}, saya kejar.", name(j), j.stage.step()), None if ready > 0 => "Target sudah aman, tinggal tayang sesuai jam.".into(), None => "Saya mulai sekarang.".into() });
+            return (format!("{}, tim {} punya {ready} video siap dari target {} per hari.", e.name, p.label(), s.channel(p).settings.posts_per_day), reply, stop.is_none() && ready == 0);
+        }
+        if e.role == Role::CLIPPER {
+            let open = s.sources.iter().find(|x| !matches!(x.stage, SourceStage::DONE | SourceStage::FAILED));
+            return (format!("{}, ada klip baru hari ini?", e.name), match open { Some(x) => stop.clone().unwrap_or(format!("\"{}\" masih saya kerjakan.", x.title)), None => "Belum ada video sumber dari pemilik di tab Klip.".into() }, open.is_some() && stop.is_none());
+        }
+        let n = s.jobs.iter().filter(|j| j.kind == JobKind::AFFILIATE).count();
+        (format!("{}, bagaimana video afiliasi kita?", e.name), if s.products.is_empty() { "Belum ada produk dari pemilik di tab Afiliasi.".into() } else { format!("Ada {} produk dan {n} video afiliasi.", s.products.len()) }, false)
     }
 
     fn advance(&self, id: &str) -> Res<()> {
         while self.alive() {
             let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
+            // Video jadi menunggu sampai akunnya terhubung, bukan dianggap gagal.
+            if job.stage == Stage::READY && !self.socials[&job.platform].connected() { return Ok(()) }
             let done = match job.stage {
                 Stage::IDEA => self.pick_idea(&job),
                 Stage::SCRIPT => self.write_script(&job),
@@ -349,6 +470,7 @@ impl Company {
             "Channel: {} {}. Niche: {}. Penonton: {}. Gaya: {}.\nBahasa konten: {}. Negara: {}. Sekarang: {}.\nDurasi target: {} detik.\n",
             p.label(), p.video_name(), c.settings.niche, c.settings.audience, c.settings.tone, s.company.language, s.company.country, Local::of(self.now()).full(), c.settings.seconds,
         );
+        for note in [&s.company.board, &c.settings.board] { if !note.trim().is_empty() { t += &format!("Catatan pemilik di papan tulis kantor, ikuti: {}\n", take(note, 600)) } }
         if !c.playbook.rules.is_empty() { t += &format!("Yang terbukti berhasil di channel ini:\n{}\n", bullets(&c.playbook.rules)) }
         if !c.playbook.avoid.is_empty() { t += &format!("Yang dihindari:\n{}\n", bullets(&c.playbook.avoid)) }
         if !top.is_empty() { t += &format!("Video terbaik sejauh ini:\n{}\n", joined(top.iter().take(5), "\n", |j| format!("- {}: {} tayangan", title(j), j.metrics.views))) }
@@ -374,9 +496,11 @@ impl Company {
             ), |l: &IdeaList| ensure(!l.ideas.is_empty(), "Tidak ada ide"))?.ideas;
             ideas.sort_by_key(|i| -i.potential);
             let text = format!("Menemukan {} ide, terkuat: {}", ideas.len(), ideas[0].title);
+            let tell = format!("Saya dapat {} ide. Paling kuat \"{}\". {}", ideas.len(), ideas[0].title, ideas[0].why_now);
             let now = self.now();
             self.store.update(|s| { let c = s.channel_mut(p); c.ideas = ideas; c.researched_at = now });
             self.store.log(text, Some(&e), None, false);
+            self.say(&e, &self.who(p, Role::CHANNEL_HEAD), tell, "", false);
             Ok(())
         })
     }
@@ -397,6 +521,8 @@ impl Company {
             let now = self.now();
             self.store.update(|s| { let c = s.channel_mut(p); c.hours = hours; c.hours_note = plan.note.clone(); c.hours_at = now });
             self.store.log(format!("Jadwal jam FYP diperbarui: {}", plan.note), Some(&e), None, false);
+            self.say(&e, &self.who(p, Role::CHANNEL_HEAD), &plan.note, "", false);
+            self.move_slots(p);
             Ok(())
         })
     }
@@ -404,16 +530,18 @@ impl Company {
     fn pick_idea(&self, job: &Job) -> Res<()> {
         let p = job.platform;
         if self.s().channel(p).ideas.is_empty() || self.now() - self.s().channel(p).researched_at > DAY / 2 { self.research_ideas(p)? }
-        let e = self.who(p, Role::CHANNEL_HEAD);
+        let (e, writer) = (self.who(p, Role::CHANNEL_HEAD), self.who(p, Role::WRITER));
         self.store.busy(&e, "Memilih ide dan menulis brief", || {
             let ideas = self.s().channel(p).ideas.clone();
             let list = joined(ideas.iter().enumerate(), "\n", |(i, x)| format!("{}. {} | {} | hook: {} | alasan: {} | potensi {}", i + 1, x.title, x.angle, x.hook, x.why_now, x.potential));
             let pick = decide(&*self.brain, &persona(&e), &format!(
-                "{}\nPilih satu ide dan tulis brief produksi 3-5 kalimat: janji video, alur, dan akhir yang bikin orang menonton ulang.\n{list}", self.context(p),
+                "{}\nPilih satu ide dan tulis brief produksi 3-5 kalimat: janji video, alur, dan akhir yang bikin orang menonton ulang.{}\n{list}", self.context(p), hand_over(&writer),
             ), |b: &Brief| ensure(!b.brief.trim().is_empty(), "Brief kosong"))?;
             let idea = ideas[(pick.idea_number - 1).clamp(0, ideas.len() as i64 - 1) as usize].clone();
             self.store.update(|s| s.channel_mut(p).ideas.retain(|i| *i != idea));
+            let tell = or(pick.message, &format!("Kita buat \"{}\". Tolong naskahnya.", idea.title));
             self.save(&job.id, |j| { j.idea = Some(idea); j.brief = pick.brief; j.stage = Stage::SCRIPT });
+            self.say(&e, &writer, tell, "", false);
             Ok(())
         })
     }
@@ -433,11 +561,12 @@ impl Company {
             for e in self.advisors(job) {
                 advice += &self.store.busy(&e, "Memberi masukan naskah", || {
                     let a: Advice = decide(&*self.brain, &persona(&e), &format!("{}\nBrief: {}\nBeri maksimal 3 saran konkret dari keahlianmu untuk naskah dan visualnya.", self.context(p), job.brief), |_| Ok(()))?;
+                    if let Some(x) = a.suggestions.first() { self.say(&e, &self.who(p, Role::WRITER), x, "", false) }
                     Ok(format!("Masukan {}: {}\n", e.title, a.suggestions.join("; ")))
                 })?;
             }
         }
-        let e = self.who(p, Role::WRITER);
+        let (e, director) = (self.who(p, Role::WRITER), self.who(p, Role::DIRECTOR));
         let s = self.s();
         let product = s.product(&job.product_id);
         let selling = product.map(|x| format!(
@@ -448,15 +577,18 @@ impl Company {
         self.store.busy(&e, if job.revisions > 0 { "Merevisi naskah" } else { "Menulis naskah" }, || {
             let lines = job.script.as_ref().map(|s| s.lines.join(" ")).unwrap_or_default();
             let notes = if job.qc_note.trim().is_empty() { String::new() } else { format!("Catatan revisi dari editor: {}\nNaskah sebelumnya: {lines}\n", job.qc_note) };
-            let mut script: Script = decide(&*self.brain, &persona(&e), &format!(
+            let d: Draft = decide(&*self.brain, &persona(&e), &format!(
                 "{}\nIde: {}\nBrief: {}\n{selling}{advice}{notes}\nTulis naskah yang diucapkan maskot, total sekitar {} kata, dibagi {} baris; satu baris satu adegan. \
                  Baris pertama adalah hook yang langsung ke inti. Tulis angka sebagai kata supaya enak dibacakan. Tanpa emoji di lines. \
-                 title maksimal 80 karakter, caption 1-2 kalimat dengan ajakan berkomentar, 4-6 hashtag yang relevan.",
-                self.context(p), job.idea.as_ref().map_or("", |i| &i.title), job.brief, s.channel(p).settings.seconds * 5 / 2, line_range(s.channel(p).settings.seconds),
-            ), |s: &Script| ensure(!s.title.trim().is_empty() && s.lines.iter().any(|l| !l.trim().is_empty()), "Naskah kosong"))?;
+                 title maksimal 80 karakter, caption 1-2 kalimat dengan ajakan berkomentar, 4-6 hashtag yang relevan.{}",
+                self.context(p), job.idea.as_ref().map_or("", |i| &i.title), job.brief, s.channel(p).settings.seconds * 5 / 2, line_range(s.channel(p).settings.seconds), hand_over(&director),
+            ), |s: &Draft| ensure(!s.title.trim().is_empty() && s.lines.iter().any(|l| !l.trim().is_empty()), "Naskah kosong"))?;
+            let mut script = Script { title: d.title, caption: d.caption, hashtags: d.hashtags, lines: d.lines };
             script.lines.retain(|l| !l.trim().is_empty());
             if let Some(x) = product { script.caption += &format!("\n\n{}", offer(x)) }
+            let tell = or(d.message, &format!("Naskah \"{}\" selesai. Pembukanya: {}", script.title, script.lines[0]));
             self.save(&job.id, |j| { j.script = Some(script); j.stage = Stage::STORYBOARD });
+            self.say(&e, &director, tell, "", false);
             Ok(())
         })
     }
@@ -475,7 +607,9 @@ impl Company {
             ), |b: &Storyboard| ensure(b.shots.len() == lines.len(), "Jumlah shot tidak sama"))?;
             // Naskah tetap sumber kebenaran untuk narasi.
             for (shot, line) in board.shots.iter_mut().zip(lines) { shot.narration = line.clone(); shot.props.truncate(4) }
+            let n = board.shots.len();
             self.save(&job.id, |j| { j.storyboard = Some(board); j.stage = Stage::QC });
+            self.say(&e, &self.who(job.platform, Role::QC), format!("Storyboard {} siap, {n} adegan. Tolong diperiksa.", name(job)), "", false);
             Ok(())
         })
     }
@@ -490,7 +624,8 @@ impl Company {
             ), |_| Ok(()))?;
             if v.approved {
                 let next = if board.shots.iter().any(Shot::has_hero) { Stage::MODEL } else { Stage::RENDER };
-                self.save(&job.id, |j| { j.stage = next; j.qc_note.clear() })
+                self.save(&job.id, |j| { j.stage = next; j.qc_note.clear() });
+                self.say(&e, &self.who(job.platform, next.owner().0), format!("{} lolos. {}", name(job), v.note), "", false)
             } else if job.revisions >= 2 {
                 self.store.update(|s| if let Some(j) = s.job_mut(&job.id) {
                     j.stage = Stage::FAILED; j.failed_stage = Some(if j.kind == JobKind::SHORT { Stage::IDEA } else { Stage::SCRIPT });
@@ -499,7 +634,8 @@ impl Company {
                 self.store.log(format!("Video ditolak setelah dua revisi: {}", v.note), Some(&e), None, true)
             } else {
                 self.save(&job.id, |j| { j.stage = Stage::SCRIPT; j.qc_note = v.note.clone(); j.revisions += 1 });
-                self.store.log(format!("Minta revisi: {}", v.note), Some(&e), None, false)
+                self.store.log(format!("Minta revisi: {}", v.note), Some(&e), None, false);
+                self.say(&e, &self.who(job.platform, Role::WRITER), &v.note, "Siap, saya revisi.", false)
             }
             Ok(())
         })
@@ -514,6 +650,7 @@ impl Company {
             let n = made.len();
             self.save(&job.id, |j| { j.models = made; j.stage = Stage::RENDER });
             if n > 0 { self.store.log(format!("{n} model 3D selesai dari bengkel"), Some(&e), None, false) }
+            self.say(&e, &self.who(job.platform, Role::RENDER), if n > 0 { format!("Model {hero} selesai. Silakan dirender.") } else { format!("Bengkel belum siap, jadi {} dirender dengan properti bawaan.", name(job)) }, "", false);
             Ok(())
         })
     }
@@ -530,13 +667,13 @@ impl Company {
             self.save(&job.id, |j| { j.video_path = Some(file.display().to_string()); j.stage = if j.share_to.is_some() { Stage::SHARE } else if auto { Stage::READY } else { Stage::APPROVAL } });
             let text = match &job.share_to { Some(t) => format!("Video siap dibagikan ke {t}"), None if auto => "Video selesai dirender".into(), None => "Video selesai, menunggu izin pemilik".into() };
             self.store.log(text, Some(&e), None, false);
+            self.say(&e, &self.who(job.platform, Role::PUBLISHER), format!("{} sudah jadi.{}", name(job), if job.share_to.is_none() { format!(" Jadwalnya {}.", self.when(job.slot_at)) } else { String::new() }), "", false);
             Ok(())
         })
     }
 
     fn publish(&self, job: &Job) -> Res<()> {
         let api = &self.socials[&job.platform];
-        if !api.connected() { return Err(refused(format!("Akun {} belum terhubung", job.platform.label()))) }
         let video = PathBuf::from(job.video_path.as_ref().ok_or_else(|| refused("Berkas video tidak ditemukan"))?);
         if !video.exists() { return Err(refused("Berkas video sudah terhapus")) }
         let e = self.who(job.platform, Role::PUBLISHER);
@@ -547,6 +684,7 @@ impl Company {
             let now = self.now();
             self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now });
             self.store.log(format!("Tayang: {}", post.script.title), Some(&e), None, false);
+            self.say(&e, &self.who(job.platform, Role::CHANNEL_HEAD), format!("\"{}\" sudah tayang!", post.script.title), "", false);
             if let Some(n) = done.note { self.store.log(n, Some(&e), None, false) }
             Ok(())
         })
@@ -647,6 +785,9 @@ impl Company {
 /// Tautan dan pengungkapan afiliasi selalu ditulis aplikasi, tidak diserahkan ke AI.
 fn offer(p: &Product) -> String { format!("Tautan {}: {}\nIklan: tautan afiliasi, kami mendapat komisi dari pembelian.", p.store.label(), p.link) }
 fn title(j: &Job) -> &str { j.script.as_ref().map_or("", |s| &s.title) }
+/// Sebutan pekerjaan dalam percakapan.
+fn name(j: &Job) -> String { match j.script.as_ref().map(|s| &s.title).or(j.idea.as_ref().map(|i| &i.title)).filter(|t| !t.is_empty()) { Some(t) => format!("\"{}\"", take(t, 60)), None => "video baru".into() } }
+fn full_stop(t: &str) -> String { if t.ends_with(['.', '!', '?']) { t.into() } else { format!("{t}.") } }
 fn script(j: &Job) -> Res<&Script> { j.script.as_ref().ok_or_else(|| fail("Naskah belum ada")) }
 fn board(j: &Job) -> Res<&Storyboard> { j.storyboard.as_ref().ok_or_else(|| fail("Storyboard belum ada")) }
 fn good_hour(h: &HourScore) -> bool { (1..=7).contains(&h.day) && (0..24).contains(&h.hour) }

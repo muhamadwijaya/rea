@@ -75,8 +75,8 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = ClipperColor) }) {
             listOf("Klip", "Afiliasi", "Hasil", "Kantor").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
         }
-        val crew = state.staff.filter { it.id == "clipper" || it.id == "affiliate" } + state.staff.filter { it.role == Role.PUBLISHER }
-        val room = if (tab == 3) rememberRoom(crew, working, 0x6A4BD8) else null
+        val crew = state.staff.filter { it.id == "ceo" || it.id == "clipper" || it.id == "affiliate" } + state.staff.filter { it.role == Role.PUBLISHER }
+        val room = if (tab == 3) rememberRoom("clipper", null, crew, working, 0x6A4BD8, state) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
                 0 -> {
@@ -94,7 +94,7 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
                 2 -> item { Results(state) }
                 else -> {
                     val ids = setOf("clipper", "affiliate")
-                    office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state)
+                    office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state, state.company.board) { t -> app.core.company { it.copy(board = t) } }
                 }
             }
         }

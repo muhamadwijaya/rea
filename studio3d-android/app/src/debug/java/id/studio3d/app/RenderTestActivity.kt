@@ -40,6 +40,9 @@ class RenderTestActivity : Activity() {
             val start = System.currentTimeMillis()
             try {
                 when (intent.getStringExtra("uji")) {
+                    "antrean" -> runOnUiThread { bare() }
+                    "kantor" -> runOnUiThread { hiddenOffice() }
+                    "layar" -> kotlinx.coroutines.withContext(Dispatchers.Main) { screens() }
                     "bengkel" -> workshop(intent.getStringExtra("url")!!)
                     "klip" -> Clipper(app).cut(
                         Cut(File(dir, "sumber.mp4").toURI().toString(), 2.0, 8.0, "Ini teks uji untuk potongan klip".split(" ").mapIndexed { i, w -> WordTime(w, i * 1f, i + 1f) }, true, 360, 640, 1_500_000, 0x6A4BD8, File(dir, "klip.mp4").path),
@@ -54,6 +57,34 @@ class RenderTestActivity : Activity() {
                 Log.e("UJI", "GAGAL", e)
             }
         }
+    }
+
+    private fun bare() {
+        com.google.android.filament.gltfio.Gltfio.init()
+        val e = com.google.android.filament.Engine.create(); val b = assets.open("robot.glb").use { it.readBytes() }
+        val l = com.google.android.filament.gltfio.AssetLoader(e, com.google.android.filament.gltfio.UbershaderProvider(e), com.google.android.filament.EntityManager.get())
+        val r = arrayOfNulls<com.google.android.filament.gltfio.FilamentInstance>(16)
+        val a = l.createInstancedAsset(java.nio.ByteBuffer.allocateDirect(b.size).put(b).apply { flip() }, r)!!; com.google.android.filament.gltfio.ResourceLoader(e, true).loadResources(a); e.flushAndWait()
+        for (n in 1..200) { r.forEach { it!!.animator.updateBoneMatrices() }; Log.i("UJI", "putaran $n") }
+    }
+
+    /** Kantor yang belum punya layar tidak boleh menumpuk perintah gambar. */
+    private fun hiddenOffice() {
+        val sim = id.studio3d.app.core.Native.officeOpen(16, 1); val o = id.studio3d.app.media.Office3D(this, sim, 16, 0xEC4647, false)
+        repeat(600) { o.step(0.033f, BooleanArray(16)); o.render(System.nanoTime()) }
+        o.close(); o.step(0.033f, BooleanArray(16)); Log.i("UJI", "KANTOR 600 langkah tanpa layar aman")
+    }
+
+    /** Halaman sungguhan yang tampil di TV dan monitor kantor. */
+    private suspend fun screens() {
+        val b = id.studio3d.app.media.Browser(this); val d = resources.displayMetrics.density
+        setContentView(android.widget.FrameLayout(this).apply { addView(b.view, (412 * d).toInt(), (1100 * d).toInt()) }); delay(3_000)
+        val s = id.studio3d.app.media.Screens { 0 }; val state = app.core.state.value; val yt = id.studio3d.app.core.Platform.YOUTUBE
+        fun save(name: String, x: Bitmap) = File(dir, "$name.png").outputStream().use { x.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        for ((name, url) in listOf("youtube" to s.tvAddress(yt, state)) + state.staff.filter { it.platform == yt }.mapNotNull { e -> s.address(e, state)?.let { e.role.name to it } }.distinctBy { it.second }) {
+            b.visit(listOf(url)); val page = b.page(url); Log.i("UJI", "$name ${if (page == null) "kosong" else "terisi"} $url"); page?.let { save(name, it.image) }
+        }
+        save("tv", s.tv(yt, state, b::page, 0f)); b.close()
     }
 
     private suspend fun shoot(board: Storyboard, models: Map<String, String> = emptyMap(), photo: String? = null) =

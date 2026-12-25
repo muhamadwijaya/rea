@@ -19,7 +19,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
 struct World {
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, built: Mutex<BTreeMap<i64, String>>,
-    posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool,
+    posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
 }
 impl World {
     fn now(&self) -> i64 { self.clock.load(Ordering::SeqCst) }
@@ -43,7 +43,7 @@ impl Brain for Mind {
         let has = |k: &str| schema["properties"].get(k).is_some();
         let v = if has("ideas") { json!({"ideas": [idea("A", 50), idea("B", 90)]}) }
             else if has("hours") { json!({"hours": (1..8).map(|d| json!({"day": d, "hour": 10, "score": 90})).collect::<Vec<_>>(), "note": "uji"}) }
-            else if has("ideaNumber") { json!({"ideaNumber": 1, "brief": "brief"}) }
+            else if has("ideaNumber") { json!({"ideaNumber": 1, "brief": "brief", "message": "Buka dengan planetnya, ya"}) }
             else if has("lines") { json!({"title": "Judul", "caption": "Caption", "hashtags": ["fakta"], "lines": ["Satu", "Dua"]}) }
             else if has("shots") { json!({"music": "CERIA", "shots": [shot, shot]}) }
             else if has("approved") { let (a, n) = self.0.verdicts.lock().unwrap().pop_front().unwrap_or((true, "")); json!({"approved": a, "note": n}) }
@@ -69,7 +69,7 @@ impl Crew for Hands {
 
 struct Net(Arc<World>);
 impl Social for Net {
-    fn connected(&self) -> bool { true }
+    fn connected(&self) -> bool { !self.0.offline.load(Ordering::SeqCst) }
     fn publish(&self, p: &Post, commit: &dyn Fn()) -> Res<Published> {
         let n = { let mut l = self.0.posts.lock().unwrap(); l.push((p.ad, p.ai, p.script.caption.clone())); l.len() };
         (self.0.publish.lock().unwrap())(commit)?;
@@ -87,7 +87,7 @@ impl Play {
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
         let w = Arc::new(World {
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), built: Default::default(),
-            posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false),
+            posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
         let store = Arc::new(Store::open(dir.file("s.json"), Arc::new(move || clock.load(Ordering::SeqCst)), Box::new(|| ())));
         let social: Arc<dyn Social> = Arc::new(Net(w.clone()));
@@ -225,4 +225,54 @@ fn video_afiliasi_memuat_tautan_dan_label_iklan() {
     assert!(p.w.asked(&["baterai 2000 mAh", "Jangan mengaku pernah memakai"])); assert_eq!(p.w.publishes(), 0);
     p.at(mine[0].slot_at); p.c.tick();
     assert!(p.w.posts.lock().unwrap().iter().any(|x| x.0 && x.2.contains("shope")));
+}
+
+#[test]
+fn target_langsung_dikerjakan_walau_riset_jam_belum_ada() {
+    let p = Play::new(); p.c.store.update(|s| { let c = &mut s.channel_mut(YT).settings; c.enabled = true; c.posts_per_day = 3 });
+    p.c.tick();
+    let s = p.s(); assert_eq!(s.jobs.len(), 3); assert!(s.jobs.iter().all(|j| j.stage == Stage::READY), "semua video jadi pada putaran pertama");
+    let mut at: Vec<_> = s.jobs.iter().map(|j| j.slot_at).collect(); at.sort(); at.dedup(); assert_eq!(at.len(), 3);
+    assert!(s.jobs.iter().any(|j| Local::of(j.slot_at).hour == 10), "jam hasil riset langsung dipakai");
+    p.c.tick(); assert_eq!(p.s().jobs.len(), 3, "tidak menumpuk di putaran berikutnya");
+}
+
+#[test]
+fn video_gagal_disuruh_ulang_dengan_batas() {
+    let p = Play::new(); p.enable(); p.w.verdicts.lock().unwrap().extend([(false, "klaim salah"); 3]);
+    p.c.tick(); assert_eq!(p.job().stage, Stage::FAILED);
+    p.at(p.w.now() + 15 * MINUTE); p.c.tick();
+    let j = p.job(); assert_eq!((j.stage, j.pushes), (Stage::READY, 1));
+    assert!(p.s().talks.iter().any(|t| t.scold && t.from == "YOUTUBE-CHANNEL_HEAD" && t.text.contains("klaim salah")));
+    p.w.verdicts.lock().unwrap().extend([(false, "salah"); 99]); p.order();
+    for _ in 0..6 { p.at(p.w.now() + 15 * MINUTE); p.c.tick(); }
+    assert!(p.s().jobs.iter().any(|j| j.stage == Stage::FAILED && j.pushes == 3), "berhenti setelah tiga kali");
+}
+
+#[test]
+fn akun_belum_terhubung_menahan_video_jadi_lalu_tayang_bergiliran() {
+    let p = Play::new(); p.enable(); p.w.offline.store(true, Ordering::SeqCst);
+    for _ in 0..24 * 6 { p.at(p.w.now() + HOUR); p.c.tick(); }
+    let s = p.s(); assert_eq!(s.jobs.len(), 3, "stok dibatasi tiga hari"); assert!(s.jobs.iter().all(|j| j.stage == Stage::READY));
+    p.w.offline.store(false, Ordering::SeqCst);
+    p.c.tick(); assert_eq!(p.w.publishes(), 1); p.c.tick(); assert_eq!(p.w.publishes(), 2);
+}
+
+#[test]
+fn percakapan_berasal_dari_pesan_ai_dan_keadaan_pekerjaan() {
+    let p = Play::new(); p.enable(); p.c.store.update(|s| s.channel_mut(YT).settings.board = "Bahas planet minggu ini".into());
+    p.c.tick(); assert!(p.w.asked(&["papan tulis", "Bahas planet minggu ini"]));
+    let s = p.s(); let said = |from: &str, to: &str| s.talks.iter().find(|t| !t.scold && t.from == format!("YOUTUBE-{from}") && t.to == format!("YOUTUBE-{to}")).map(|t| t.text.clone()).unwrap_or_default();
+    assert_eq!(said("CHANNEL_HEAD", "WRITER"), "Buka dengan planetnya, ya");
+    assert!(said("WRITER", "DIRECTOR").contains("Judul")); assert!(said("RENDER", "PUBLISHER").contains("sudah jadi. Jadwalnya"));
+    // Setiap yang menganggur ditegur sekali, lalu diberi jeda.
+    p.at(p.w.now() + HOUR); p.c.store.update(|s| s.talks.clear());
+    let team = s.staff.iter().filter(|e| e.platform == Some(YT)).count() - 1;
+    for _ in 0..team + 3 { p.c.supervise(Some(YT)); }
+    let s = p.s(); assert_eq!(s.talks.len(), team); assert!(s.talks.iter().all(|t| t.scold && !t.reply.is_empty()));
+    assert!(s.talks.iter().any(|t| t.to == "YOUTUBE-PUBLISHER" && t.reply.contains("Saya unggah")));
+    // Channel mati: alasannya jujur, dan tidak ada yang dijalankan.
+    assert!(!p.c.supervise(Some(Platform::TIKTOK))); assert!(p.s().talks[0].reply.contains("dimatikan pemilik"));
+    for _ in 0..6 { p.c.supervise(None); }
+    assert!(p.s().talks.iter().any(|t| t.from == "ceo" && t.to == "YOUTUBE-CHANNEL_HEAD"));
 }

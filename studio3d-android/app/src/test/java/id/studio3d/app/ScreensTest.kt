@@ -76,14 +76,14 @@ class ScreensTest {
     @Test fun `kantor menampilkan siapa yang sedang bekerja`() {
         val s = sample()
         val live = mapOf("YOUTUBE-RENDER" to Working("Merender \"Kenapa sehari di Venus lebih lama dari setahun?\"", now - 75_000), "TIKTOK-WRITER" to Working("Menulis naskah", now - 12_000))
-        show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}) }
+        show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}, {}) }
         rule.onNodeWithText("2 orang sedang bekerja").assertIsDisplayed()
         shot("kantor")
     }
 
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
-        show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false) { opened = it } }
+        show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}) { opened = it } }
         rule.onNodeWithText("Isi kunci OpenRouter").performClick()
         assertEquals("pengaturan", opened)
         shot("kantor-kosong")

@@ -55,8 +55,8 @@ fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
 )
 
 @Composable
-fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
-    val room = rememberRoom(state.staff, working, 0x3B4A6B)
+fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit) {
+    val room = rememberRoom("kantor", null, state.staff, working, 0x3B4A6B, state)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
@@ -68,7 +68,8 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
                 IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
             }
         }
-        item { OfficeView(room, working) }
+        item { OfficeView(room, working, state, state.company.board) }
+        item { Panel(Modifier.padding(horizontal = 16.dp)) { Field("Catatan di papan tulis", state.company.board, "Tampil di papan kantor, dan semua tim mengikutinya", lines = 2, onChange = onNote) } }
         item { Desks(state, working) }
         item { Setup(state, secrets, workshopReady, onOpen) }
         state.report?.let { r ->

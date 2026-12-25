@@ -94,7 +94,7 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeRoom(mut env: JNIE
     bytes(&mut env, r)
 }
 
-/// Dua angka pertama adalah setengah lebar dan setengah panjang ruangan, lalu enam angka per karyawan.
+/// Dua angka pertama adalah setengah lebar dan setengah panjang ruangan, lalu delapan angka per karyawan.
 #[no_mangle]
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeStep(mut env: JNIEnv, _: JClass, id: jlong, dt: jfloat, busy: jbooleanArray) -> jfloatArray {
     // SAFETY: Kotlin selalu mengirim BooleanArray yang tidak null dan tetap hidup selama panggilan ini.
@@ -103,11 +103,26 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeStep(mut env: JNIE
     let _ = env.get_boolean_array_region(&busy, 0, &mut on);
     let on: Vec<bool> = on.iter().map(|b| *b != 0).collect();
     let r = safe(|| { let o = OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?; let mut o = o.lock().unwrap(); o.step(dt, &on); let mut v = vec![o.half.0, o.half.1]; v.extend(o.frame()); Ok(v) });
-    let v = throw(&mut env, r, vec![]);
+    floats(&mut env, r)
+}
+
+fn floats(env: &mut JNIEnv, r: Res<Vec<f32>>) -> jfloatArray {
+    let v = throw(env, r, vec![]);
     if env.exception_check().unwrap_or(true) { return std::ptr::null_mut() }
     let Ok(out) = env.new_float_array(v.len() as i32) else { return std::ptr::null_mut() };
     let _ = env.set_float_array_region(&out, 0, &v);
     out.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeScreens(mut env: JNIEnv, _: JClass, id: jlong) -> jfloatArray {
+    let r = safe(|| Ok(OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?.lock().unwrap().screens()));
+    floats(&mut env, r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeTalk(_: JNIEnv, _: JClass, id: jlong, from: jint, to: jint, say: jfloat, reply: jfloat, scold: jni::sys::jboolean) -> jint {
+    OFFICES.get(id).filter(|_| from >= 0 && to >= 0).map_or(0, |o| o.lock().unwrap().talk(from as usize, to as usize, say, reply, scold != 0))
 }
 
 #[no_mangle]

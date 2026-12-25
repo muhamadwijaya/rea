@@ -92,6 +92,7 @@ impl App {
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(|j| j.script.as_ref()).map(|x| full_caption(x, 2200)))),
             "tick" => return Ok(json!(c.tick())),
+            "supervise" => return Ok(json!(c.supervise(get(a, "platform")?))),
             "halt" => { c.halt(); self.host.on("halt", Value::Null)?; }
 
             "company" => { let v: CompanySettings = serde_json::from_value(a.clone())?; self.store.update(|s| s.company = v) }

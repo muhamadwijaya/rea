@@ -96,14 +96,14 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = p.color) }) {
             listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, selectedContentColor = Ink, unselectedContentColor = Muted) { Text(t, Modifier.padding(vertical = 14.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) } }
         }
-        val room = if (tab == 0) rememberRoom(state.staffOf(p), working, p.accent) else null
+        val room = if (tab == 0) rememberRoom(p.name, p, state.staffOf(p), working, p.accent, state) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
-                0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state)
+                0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board) { t -> edit { it.copy(board = t) } }
                 1 -> {
                     item {
                         Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }) { Text("Buat video sekarang") } }) {
-                            if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Tim membuatnya otomatis empat jam sebelum tiap jam tayang.", color = Muted) }
+                            if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
                         }
                     }
                     items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it) }

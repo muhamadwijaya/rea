@@ -70,7 +70,7 @@ fun StudioUi(app: StudioApp) = StudioTheme {
     ) { inner ->
         Box(Modifier.padding(inner)) {
             when (page) {
-                "kantor" -> Office(state, working, secrets, shop.loggedIn == true || !shop.supported, onOpen = { page = it })
+                "kantor" -> Office(state, working, secrets, shop.loggedIn == true || !shop.supported, onNote = { t -> app.core.company { it.copy(board = t) } }, onOpen = { page = it })
                 "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" }, onWorkshop = { page = "bengkel" })
                 "bengkel" -> WorkshopPage(app, state, onBack = { page = "pengaturan" }, onOpenModel = { page = "bengkel:$it" })
                 "clipper" -> ClipperPage(app, state, working)

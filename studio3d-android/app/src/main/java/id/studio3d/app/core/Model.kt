@@ -185,6 +185,7 @@ data class Job(
     val shareTo: String? = null,
     /** Nomor shot ke berkas GLB buatan bengkel. */
     val models: Map<Int, String> = emptyMap(),
+    val pushes: Int = 0,
 )
 
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
@@ -215,6 +216,8 @@ data class ChannelSettings(
     val voice: String = "Puck",
     /** Nada suara bawaan ponsel, dipakai hanya bila Gemini tidak tersedia. 1.0 = asli. */
     val voicePitch: Float = 1.15f,
+    /** Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja. */
+    val board: String = "",
 )
 
 @Serializable
@@ -234,6 +237,9 @@ data class Channel(
 
 @Serializable data class LogEntry(val at: Long, val employeeId: String?, val platform: Platform?, val text: String, val isError: Boolean = false)
 
+/** Ucapan antar karyawan: pesan AI saat menyerahkan pekerjaan, atau teguran atasan dengan fakta pekerjaan. */
+@Serializable data class Talk(val at: Long, val from: String, val to: String, val text: String, val reply: String = "", val scold: Boolean = false)
+
 @Serializable data class DailyReport(val at: Long, val headline: String, val points: List<String>, val nextFocus: String)
 
 @Serializable enum class Tool(val label: String) { BLENDER("Blender"), SOLIDCRAFT("SolidCraft") }
@@ -248,6 +254,9 @@ data class CompanySettings(
     val language: String = "Bahasa Indonesia",
     val fullHd: Boolean = true,
     val tool: Tool = Tool.BLENDER,
+    val board: String = "",
+    /** Layar di kantor 3D memuat halaman web sungguhan. */
+    val liveScreens: Boolean = true,
 )
 
 /** Keadaan model gratis OpenRouter. [blockedUntil] diisi saat jatah harian habis atau semua model sibuk. */
@@ -269,6 +278,8 @@ data class AppState(
     val ai: FreeAi = FreeAi(),
     val sources: List<ClipSource> = emptyList(),
     val products: List<Product> = emptyList(),
+    /** Terbaru lebih dulu. */
+    val talks: List<Talk> = emptyList(),
     /** Skor jam yang dipakai jadwal: perkiraan analis digabung dengan performa nyata, dihitung inti Rust. */
     val fyp: Map<Platform, List<HourScore>> = emptyMap(),
 ) {

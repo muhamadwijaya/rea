@@ -31,13 +31,23 @@ merendernya.
 
 Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sendiri di foldernya.
 
+## Kantor 3D
+
+- Posisi karyawan bertahan selama aplikasi hidup; saat tab dibuka lagi, waktu yang terlewat disusulkan.
+- Balon ucapan berisi pesan yang ditulis agen saat menyerahkan pekerjaan, atau teguran atasan yang disusun dari
+  keadaan pekerjaan sebenarnya. Tidak ada percakapan acak.
+- Papan tulis menampilkan target, antrean, jam FYP, dan catatan pemilik. Catatan itu ikut masuk ke tugas setiap agen.
+- TV dan monitor menampilkan foto halaman web sungguhan (YouTube, Google Trends, Wikipedia) yang diperbarui berkala.
+  Bisa dimatikan di Pengaturan untuk menghemat kuota.
+
 ## Batasan
 
 - OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
 - Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video.
 - Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
-- Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit. Produksi
-  dimulai empat jam sebelum slot.
+- Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
+- Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok
+  berhenti di target tiga hari. Video yang gagal diulang otomatis sampai tiga kali.
 - Clipper memerlukan berkas video yang boleh kamu potong, bukan halaman YouTube atau TikTok.
 - Shopee tidak punya API unggah video; video afiliasinya dibagikan lewat tombol Bagikan.
 - Android 12 ke atas bisa menghentikan proses bengkel yang berat. Tahap yang terhenti diulang pada detak berikutnya.

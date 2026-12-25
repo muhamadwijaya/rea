@@ -106,6 +106,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Mesin 3D") {
             Panel {
+                Toggle("Layar kantor memuat web asli", "TV dan monitor membuka YouTube, Google Trends, dan Wikipedia selama kantor dilihat. Memakai kuota internet", c.liveScreens) { v -> edit { it.copy(liveScreens = v) } }
                 Toggle("Render Full HD", "1080x1920. Matikan bila ponsel cepat panas (jadi 720x1280)", c.fullHd) { v -> edit { it.copy(fullHd = v) } }
                 val percent by app.phone.progress.collectAsStateWithLifecycle()
                 var busy by remember { mutableStateOf(false) }
