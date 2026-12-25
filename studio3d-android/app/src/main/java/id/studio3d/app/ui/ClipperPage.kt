@@ -44,7 +44,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.AffiliateStore
+import id.studio3d.app.core.AppJson
 import id.studio3d.app.core.AppState
+import id.studio3d.app.core.args
+import kotlinx.serialization.json.encodeToJsonElement
 import id.studio3d.app.core.ClipSource
 import id.studio3d.app.core.JobKind
 import id.studio3d.app.core.Platform
@@ -72,6 +75,8 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = ClipperColor) }) {
             listOf("Klip", "Afiliasi", "Hasil", "Kantor").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
         }
+        val crew = state.staff.filter { it.id == "clipper" || it.id == "affiliate" } + state.staff.filter { it.role == Role.PUBLISHER }
+        val room = if (tab == 3) rememberRoom(crew, working, 0x6A4BD8) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
                 0 -> {
@@ -88,9 +93,8 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
                 }
                 2 -> item { Results(state) }
                 else -> {
-                    val crew = state.staff.filter { it.id == "clipper" || it.id == "affiliate" } + state.staff.filter { it.role == Role.PUBLISHER }
                     val ids = setOf("clipper", "affiliate")
-                    office("Clipper", ClipperColor, crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state)
+                    office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state)
                 }
             }
         }
@@ -158,10 +162,10 @@ private fun NewSource(app: StudioApp, state: AppState) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(allowed, { allowed = it }); Body("Video ini milikku, atau aku punya izin memotong dan mengunggahnya") }
                 Button({
-                    app.company.addSource(ClipSource(
+                    app.core.send("addSource", AppJson.encodeToJsonElement(ClipSource(
                         UUID.randomUUID().toString(), if (link) Uri.parse(uri).lastPathSegment ?: "Video" else title, uri, System.currentTimeMillis(), platforms.toList(), count, seconds, crop,
                         credit.trim(), rules.trim(), rate.toLongOrNull() ?: 0, product, if (link) SourceStage.DOWNLOAD else SourceStage.LISTEN,
-                    ))
+                    )))
                     CompanyWorker.runNow(context); round++
                 }, enabled = allowed && uri.isNotEmpty() && platforms.isNotEmpty()) { Text("Buat klip") }
             }
@@ -177,8 +181,8 @@ private fun SourceCard(app: StudioApp, state: AppState, s: ClipSource) = Panel(M
     Note(if (s.stage == SourceStage.DONE) "${made.distinctBy { it.clip }.size} klip untuk ${s.platforms.joinToString { it.label }}" else s.stage.label)
     s.error?.let { Body(it, color = Danger) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (s.stage == SourceStage.FAILED) Button({ app.company.retrySource(s.id); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
-        TextButton({ app.company.removeSource(s.id) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+        if (s.stage == SourceStage.FAILED) Button({ app.core.send("retrySource", args("id" to s.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
+        TextButton({ app.core.send("removeSource", args("id" to s.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
     }
 }
 
@@ -214,7 +218,7 @@ private fun NewProduct(app: StudioApp) {
                 Body("Tayangkan di")
                 Platforms(platforms) { platforms = it }
                 Button({
-                    app.store.update { it.copy(products = it.products + Product(id, name.trim(), store, link, facts.trim(), price.trim(), photo, platforms.toList())) }
+                    app.core.send("addProduct", AppJson.encodeToJsonElement(Product(id, name.trim(), store, link, facts.trim(), price.trim(), photo, platforms.toList())))
                     round++
                 }, enabled = name.isNotBlank() && link.startsWith("http") && facts.isNotBlank()) { Text("Simpan produk") }
                 Note("Setiap video otomatis diberi keterangan iklan dan tautan afiliasi di caption.")
@@ -230,13 +234,13 @@ private fun ProductCard(app: StudioApp, state: AppState, p: Product) = Panel(Mod
     Text(p.name, style = MaterialTheme.typography.titleMedium)
     Note("${p.store.label}, ${state.jobs.count { it.productId == p.id }} video, ${state.jobs.filter { it.productId == p.id }.sumOf { it.metrics.views }.compact()} tayangan")
     Toggle("Satu video per hari", "Untuk ${p.platforms.joinToString { it.label }.ifEmpty { "belum ada platform" }}", p.daily) { v ->
-        app.store.update { s -> s.copy(products = s.products.map { if (it.id == p.id) it.copy(daily = v) else it }) }
+        app.core.send("daily", args("id" to p.id, "on" to v)) { s -> s.copy(products = s.products.map { if (it.id == p.id) it.copy(daily = v) else it }) }
         if (v) CompanyWorker.runNow(context)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (p.platforms.isNotEmpty()) Button({ app.company.orderAffiliate(p.id); CompanyWorker.runNow(context) }) { Text("Buat video") }
-        OutlinedButton({ app.company.orderAffiliate(p.id, "Shopee Video"); CompanyWorker.runNow(context) }) { Text("Untuk Shopee Video") }
-        TextButton({ app.store.update { s -> s.copy(products = s.products.filterNot { it.id == p.id }) }; p.photoPath?.let { File(it).delete() } }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+        if (p.platforms.isNotEmpty()) Button({ app.core.send("affiliate", args("id" to p.id)); CompanyWorker.runNow(context) }) { Text("Buat video") }
+        OutlinedButton({ app.core.send("affiliate", args("id" to p.id, "shareTo" to "Shopee Video")); CompanyWorker.runNow(context) }) { Text("Untuk Shopee Video") }
+        TextButton({ app.core.send("removeProduct", args("id" to p.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
     }
 }
 

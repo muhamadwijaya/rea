@@ -2,12 +2,15 @@ package id.studio3d.app.core
 
 import kotlinx.serialization.Serializable
 
+/** maxSeconds: Facebook menolak Reels di atas 90 detik lewat API, dan Instagram hanya menaruh yang sampai 90 detik di tab Reels; sisanya cadangan karena panjang narasi tidak persis. */
 @Serializable
 enum class Platform(val label: String, val videoName: String, val maxSeconds: Int) {
-    YOUTUBE("YouTube", "Shorts", 60),
-    TIKTOK("TikTok", "Video", 60),
-    INSTAGRAM("Instagram", "Reels", 60),
-    FACEBOOK("Facebook", "Reels", 60),
+    YOUTUBE("YouTube", "Shorts", 120),
+    TIKTOK("TikTok", "Video", 120),
+    INSTAGRAM("Instagram", "Reels", 85),
+    FACEBOOK("Facebook", "Reels", 80);
+
+    val accent get() = when (this) { YOUTUBE -> 0xEC4647; TIKTOK -> 0x00B894; INSTAGRAM -> 0x8A2F9E; FACEBOOK -> 0x257DE0 }
 }
 
 @Serializable
@@ -39,6 +42,8 @@ data class Employee(
     val jobDesk: String,
     val hiredAt: Long = 0,
     val hiredBecause: String = "",
+    /** Nama keahlian dari The Agency yang dipelajari karyawan ini, kosong bila tidak ada. */
+    val skill: String = "",
 )
 
 @Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG }
@@ -70,7 +75,7 @@ data class Shot(
     val mood: Mood,
     val camera: CameraMove,
     val props: List<Prop>,
-    /** Benda utama yang dimodelkan khusus di SolidCraft, kosong bila cukup dengan properti bawaan. */
+    /** Benda utama yang dimodelkan khusus di bengkel, kosong bila cukup dengan properti bawaan. */
     val hero: String = "",
 )
 
@@ -178,7 +183,7 @@ data class Job(
     val productId: String? = null,
     /** Tujuan tanpa API unggah (Shopee Video): video dibagikan sendiri oleh pemilik. */
     val shareTo: String? = null,
-    /** Nomor shot ke berkas GLB buatan SolidCraft. */
+    /** Nomor shot ke berkas GLB buatan bengkel. */
     val models: Map<Int, String> = emptyMap(),
 )
 
@@ -231,6 +236,8 @@ data class Channel(
 
 @Serializable data class DailyReport(val at: Long, val headline: String, val points: List<String>, val nextFocus: String)
 
+@Serializable enum class Tool(val label: String) { BLENDER("Blender"), SOLIDCRAFT("SolidCraft") }
+
 @Serializable
 data class CompanySettings(
     /** Riset web memakai Claude Code (kuota langganan) bila sudah login. */
@@ -240,6 +247,7 @@ data class CompanySettings(
     val country: String = "ID",
     val language: String = "Bahasa Indonesia",
     val fullHd: Boolean = true,
+    val tool: Tool = Tool.BLENDER,
 )
 
 /** Keadaan model gratis OpenRouter. [blockedUntil] diisi saat jatah harian habis atau semua model sibuk. */
@@ -261,12 +269,37 @@ data class AppState(
     val ai: FreeAi = FreeAi(),
     val sources: List<ClipSource> = emptyList(),
     val products: List<Product> = emptyList(),
+    /** Skor jam yang dipakai jadwal: perkiraan analis digabung dengan performa nyata, dihitung inti Rust. */
+    val fyp: Map<Platform, List<HourScore>> = emptyMap(),
 ) {
     fun channel(p: Platform) = channels.first { it.platform == p }
     fun staffOf(p: Platform) = staff.filter { it.platform == p }
-    fun employee(p: Platform?, role: Role) = staff.first { it.platform == p && it.role == role }
+    fun employee(p: Platform?, role: Role) = staff.firstOrNull { it.platform == p && it.role == role }
     fun withChannel(p: Platform, f: (Channel) -> Channel) = copy(channels = channels.map { if (it.platform == p) f(it) else it })
-    fun withSource(id: String, f: (ClipSource) -> ClipSource) = copy(sources = sources.map { if (it.id == id) f(it) else it })
-    fun product(id: String?) = products.firstOrNull { it.id == id }
-    fun withJob(id: String, f: (Job) -> Job) = copy(jobs = jobs.map { if (it.id == id) f(it) else it })
 }
+
+/** Pekerjaan agen yang sedang berlangsung; tidak disimpan karena hilang saat proses mati. */
+@Serializable data class Working(val task: String, val since: Long)
+
+/** Keadaan Bengkel 3D (Linux mini berisi Blender, SolidCraft, dan Claude Code). */
+@Serializable
+data class Shop(
+    val supported: Boolean = false, val installed: Boolean = false, val blender: Boolean = false, val web: Boolean = false,
+    /** null: belum diperiksa. */
+    val loggedIn: Boolean? = null,
+    val version: String = "", val doing: String? = null, val percent: Int = 0, val error: String? = null,
+    /** Halaman masuk Claude yang harus dibuka di peramban. */
+    val loginPage: String? = null,
+)
+
+enum class Need { INSTALL, LOGIN, WEB, UPDATE }
+
+/** Satu spesialis di katalog The Agency. */
+@Serializable data class Talent(val id: String, val name: String, val division: String, val about: String)
+
+@Serializable data class DeviceCode(val userCode: String, val url: String, val deviceCode: String, val interval: Long, val expiresAt: Long)
+
+@Serializable data class MetaPage(val id: String, val name: String, val token: String, val igId: String? = null, val igName: String? = null)
+
+/** Teks yang menyala mengikuti suara, dalam detik. */
+@Serializable data class WordTime(val word: String, val start: Float, val end: Float)

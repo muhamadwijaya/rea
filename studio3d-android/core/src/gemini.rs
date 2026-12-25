@@ -1,0 +1,77 @@
+use crate::base::*;
+use crate::brain::Secret;
+use crate::net::{Net, Req};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpokenWord { pub text: String, pub start: f64, pub end: f64 }
+
+/// Google AI Studio: suara narator dan transkrip. Keduanya punya tingkat gratis.
+pub struct Gemini { pub net: Net, pub secret: Secret, pub base: String }
+const VOICE_MODELS: [&str; 2] = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
+
+impl Gemini {
+    pub fn new(secret: Secret, base: &str) -> Gemini { Gemini { net: Net::new(15), secret, base: base.into() } }
+    pub fn ready(&self) -> bool { (self.secret)("gemini.key").is_some() }
+    fn key(&self) -> Res<String> { (self.secret)("gemini.key").ok_or_else(|| fail("Kunci Google AI Studio belum diisi di Pengaturan")) }
+
+    /// WAV 24 kHz. Model berikutnya dicoba bila jatah gratis model pertama habis atau sedang bermasalah.
+    pub fn speak(&self, text: &str, voice: &str, style: &str) -> Res<Vec<u8>> {
+        let mut last = String::new();
+        for model in VOICE_MODELS {
+            let asked = self.interact(&json!({
+                "model": model,
+                "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": style}]}]}],
+                "response_format": {"type": "audio"},
+                "generation_config": {"speech_config": [{"voice": voice}]},
+            }));
+            match asked {
+                Ok(r) => match output(&r).iter().rev().find(|c| c["type"] == "audio").and_then(|c| c["data"].text()) {
+                    Some(d) => return base64::engine::general_purpose::STANDARD.decode(d).map_err(|_| fail("Suara Gemini tidak terbaca")),
+                    None => last = "Gemini tidak mengirim suara".into(),
+                },
+                Err(e) => {
+                    if matches!(&e.kind, Kind::Refused(c) if c == "401" || c == "403") { return Err(fail(format!("Kunci Google AI Studio ditolak: {e}"))) }
+                    last = e.text
+                }
+            }
+        }
+        Err(fail(format!("Suara Gemini tidak tersedia: {last}")))
+    }
+
+    /// Transkrip dengan waktu tiap kata, dalam detik sejak awal [audio]. Bahasa dideteksi sendiri.
+    pub fn transcribe(&self, audio: &Path, mime: &str) -> Res<Vec<SpokenWord>> {
+        let size = std::fs::metadata(audio)?.len();
+        let start = self.net.send(
+            Req::json(format!("{}/upload/v1beta/files", self.base), &json!({"file": {"display_name": "audio"}})).header("x-goog-api-key", self.key()?)
+                .header("X-Goog-Upload-Protocol", "resumable").header("X-Goog-Upload-Command", "start")
+                .header("X-Goog-Upload-Header-Content-Length", size.to_string()).header("X-Goog-Upload-Header-Content-Type", mime),
+        )?;
+        let session = start.header("X-Goog-Upload-URL").ok_or_else(|| refused("Google tidak memberi alamat unggah"))?;
+        let file = self.net.send(Req::file("POST", session, audio, mime).header("X-Goog-Upload-Offset", "0").header("X-Goog-Upload-Command", "upload, finalize"))?.json["file"].clone();
+        let heard = self.interact(&json!({
+            "model": "gemini-transcribe-1",
+            "input": [{"type": "audio", "uri": file["uri"], "mime_type": mime}],
+            "generation_config": {"transcription_config": {"language_codes": [], "mode": {"type": "verbatim", "timestamp_granularities": ["word"]}}},
+        }));
+        // Berkas dihapus dari Google segera setelah dipakai; bila gagal, Google menghapusnya sendiri setelah 48 jam.
+        if let (Some(name), Ok(key)) = (file["name"].text(), self.key()) { let _ = self.net.raw(Req::delete(format!("{}/v1beta/{name}", self.base)).header("x-goog-api-key", key)); }
+        let seconds = |v: &Value| v.text().and_then(|t| t.trim_end_matches('s').parse::<f64>().ok());
+        Ok(output(&heard?).iter().flat_map(|c| c["annotations"].items()).filter(|a| a["type"] == "word_info").filter_map(|w| {
+            let text = w["text"].text()?.trim().to_string();
+            if text.is_empty() { return None }
+            Some(SpokenWord { text, start: seconds(&w["start_offset"])?, end: seconds(&w["end_offset"])? })
+        }).collect())
+    }
+
+    fn interact(&self, body: &Value) -> Res<Value> {
+        Ok(self.net.send(Req::json(format!("{}/v1beta/interactions", self.base), body).header("x-goog-api-key", self.key()?).header("Api-Revision", "2026-05-20"))?.json)
+    }
+}
+
+fn output(r: &Value) -> Vec<Value> {
+    r["steps"].items().iter().filter(|s| s["type"] == "model_output").flat_map(|s| s["content"].items().to_vec()).collect()
+}

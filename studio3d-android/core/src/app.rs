@@ -1,0 +1,166 @@
+//! Perakitan dan daftar perintah yang bisa dipanggil layar.
+use crate::base::*;
+use crate::brain::{FreeBrain, Secret};
+use crate::company::{Company, Socials};
+use crate::film::{Host, Studio};
+use crate::gemini::Gemini;
+use crate::model::*;
+use crate::net::Net;
+use crate::roster;
+use crate::schedule;
+use crate::sandbox::Sandbox;
+use crate::social::*;
+use crate::store::Store;
+use crate::workshop::{Need, Workshop};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Deserialize)]
+#[serde(default)]
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, pub poll: i64 }
+impl Default for Links {
+    fn default() -> Links {
+        Links {
+            openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
+            google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
+            trends: "https://trends.google.com/trending/rss".into(), poll: 5000,
+        }
+    }
+}
+#[derive(Deserialize)]
+pub struct Setup { pub files: PathBuf, #[serde(default)] pub natives: PathBuf, #[serde(default)] pub arm: bool, #[serde(default)] pub ca: Option<String>, #[serde(default)] pub links: Links }
+
+pub struct App {
+    pub store: Arc<Store>, pub company: Company, pub workshop: Arc<Workshop>, studio: Arc<Studio>, brain: Arc<FreeBrain>,
+    youtube: Arc<YouTube>, tiktok: Arc<TikTok>, meta: Arc<Meta>, host: Arc<dyn Host>, stop_login: AtomicBool,
+}
+
+/// Mengambil satu isian argumen sesuai jenisnya.
+fn get<T: DeserializeOwned>(a: &Value, k: &str) -> Res<T> { serde_json::from_value(a[k].clone()).map_err(|e| fail(format!("Argumen {k}: {e}"))) }
+fn done() -> Res<Value> { Ok(Value::Null) }
+
+impl App {
+    pub fn open(setup: Setup, host: Arc<dyn Host>) -> App {
+        if let Some(ca) = &setup.ca { crate::net::trust(ca) }
+        let l = &setup.links;
+        let changed = |h: &Arc<dyn Host>| -> Box<dyn Fn() + Send + Sync> { let h = h.clone(); Box::new(move || { let _ = h.on("changed", Value::Null); }) };
+        let store = Arc::new(Store::open(setup.files.join("perusahaan.json"), Arc::new(now), changed(&host)));
+        let h = host.clone();
+        let secret: Secret = Arc::new(move |k| h.on("secret", json!(k)).ok()?.text().filter(|t| !t.trim().is_empty()));
+        let h = host.clone();
+        let put: PutSecret = Arc::new(move |pairs| { let m: BTreeMap<_, _> = pairs.iter().cloned().collect(); let _ = h.on("secrets", json!(m)); });
+        let keys = Keys { get: secret.clone(), put };
+        let youtube = Arc::new(YouTube::new(keys.clone(), &l.youtube, &l.google));
+        let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll));
+        let meta = Arc::new(Meta::new(keys, &l.graph, l.poll));
+        let h = host.clone();
+        let dns = Box::new(move || h.on("dns", Value::Null).map(|v| v.items().iter().filter_map(|x| x.text()).collect()).unwrap_or_default());
+        let workshop = Arc::new(Workshop::new(Sandbox::new(&setup.files, setup.natives.clone(), setup.arm, dns), store.clone(), changed(&host)));
+        let gemini = Arc::new(Gemini::new(secret.clone(), &l.gemini));
+        let w = workshop.clone();
+        let brain = Arc::new(FreeBrain::new(secret, store.clone(), &l.openrouter, Box::new(move |s, p| w.research(s, p))));
+        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone() });
+        let socials: Socials = [
+            (Platform::YOUTUBE, youtube.clone() as Arc<dyn Social>), (Platform::TIKTOK, tiktok.clone()),
+            (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
+        ].into();
+        App { company: Company::new(store.clone(), brain.clone(), studio.clone(), socials), store, workshop, studio, brain, youtube, tiktok, meta, host, stop_login: AtomicBool::new(false) }
+    }
+
+    /// Setelah masuk, namanya dibaca supaya pemilik tahu akun mana yang terhubung.
+    fn verify(&self, p: Platform) -> Res<Value> {
+        let name = self.company.socials[&p].account()?.name;
+        self.store.update(|s| s.channel_mut(p).account_name = name.clone());
+        Ok(json!(name))
+    }
+
+    pub fn call(&self, cmd: &str, a: &Value) -> Res<Value> {
+        let c = &self.company;
+        let id = || a["id"].text().unwrap_or_default();
+        let stop = || self.stop_login.load(Ordering::Relaxed);
+        match cmd {
+            "state" => {
+                let s = self.store.get(); let mut v = json!({"state": &*s, "working": self.store.working(), "shop": self.workshop.state()});
+                // Skor jam yang benar-benar dipakai jadwal, sudah digabung dengan performa nyata.
+                v["state"]["fyp"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::blend(&c.hours, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>())))).collect::<serde_json::Map<_, _>>().into();
+                return Ok(v);
+            }
+            "caption" => return Ok(json!(self.store.get().job(&id()).and_then(|j| j.script.as_ref()).map(|x| full_caption(x, 2200)))),
+            "tick" => return Ok(json!(c.tick())),
+            "halt" => { c.halt(); self.host.on("halt", Value::Null)?; }
+
+            "company" => { let v: CompanySettings = serde_json::from_value(a.clone())?; self.store.update(|s| s.company = v) }
+            "channel" => { let (p, v): (Platform, ChannelSettings) = (get(a, "platform")?, get(a, "settings")?); self.store.update(|s| s.channel_mut(p).settings = v) }
+            "jobDesk" => { let text: String = get(a, "text")?; self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id()) { e.job_desk = text }) }
+            "recruit" => c.recruit(&id(), get(a, "platform")?)?,
+            "dismiss" => c.dismiss(&id()),
+            "agency" => return Ok(json!(roster::agency())),
+
+            "order" => c.order_now(get(a, "platform")?),
+            "approve" => c.approve(&id()),
+            "retry" => c.retry(&id()),
+            "discard" => c.discard(&id()),
+            "addSource" => c.add_source(serde_json::from_value(a.clone())?),
+            "retrySource" => c.retry_source(&id()),
+            "removeSource" => c.remove_source(&id()),
+            "addProduct" => { let p: Product = serde_json::from_value(a.clone())?; self.store.update(|s| s.products.push(p)) }
+            "daily" => { let on: bool = get(a, "on")?; self.store.update(|s| if let Some(p) = s.products.iter_mut().find(|p| p.id == id()) { p.daily = on }) }
+            "removeProduct" => {
+                if let Some(f) = self.store.get().product(&Some(id())).and_then(|p| p.photo_path.as_ref()) { let _ = std::fs::remove_file(f); }
+                self.store.update(|s| s.products.retain(|p| p.id != id()))
+            }
+            "affiliate" => c.order_affiliate(&id(), a["shareTo"].text().as_deref()),
+            "sample" => { let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &BTreeMap::new(), None, out.as_ref())? }
+            // Hanya dipakai layar uji debug.
+            "shoot" => self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), a["out"].text().unwrap_or_default().as_ref())?,
+
+            "models" => return Ok(json!(self.brain.refresh()?.len())),
+            "stopLogin" => self.stop_login.store(true, Ordering::Relaxed),
+            "youtubeStart" => { self.stop_login.store(false, Ordering::Relaxed); return Ok(json!(self.youtube.start_login()?)) }
+            "youtubeWait" => { self.youtube.await_login(&serde_json::from_value(a.clone())?, &stop)?; return self.verify(Platform::YOUTUBE) }
+            "tiktokLogin" => {
+                self.stop_login.store(false, Ordering::Relaxed);
+                self.tiktok.login(&|url| { let _ = self.host.on("open", json!(url)); }, &stop)?;
+                return self.verify(Platform::TIKTOK);
+            }
+            "metaPages" => return Ok(json!(self.meta.pages(&get::<String>(a, "token")?)?)),
+            "metaUse" => { self.meta.choose(&get(a, "page")?); return self.verify(get(a, "platform")?) }
+            "disconnect" => {
+                let p: Platform = get(a, "platform")?;
+                let gone: &[&str] = match p { Platform::YOUTUBE => &["yt.refresh"], Platform::TIKTOK => &["tt.refresh"], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
+                self.host.on("secrets", json!(gone.iter().map(|k| (*k, Value::Null)).collect::<BTreeMap<_, _>>()))?;
+                self.store.update(|s| for x in &mut s.channels { if x.platform == p || (gone.len() > 1 && matches!(x.platform, Platform::INSTAGRAM | Platform::FACEBOOK)) { x.account_name.clear() } });
+            }
+
+            "setUp" => self.workshop.set_up(get::<Need>(a, "need")?),
+            "cancelSetUp" => self.workshop.cancel(),
+            "pasteCode" => self.workshop.paste_code(&get::<String>(a, "code")?),
+            "logOut" => self.workshop.log_out(),
+            "removeWorkshop" => self.workshop.remove(),
+            "refreshLogin" => return Ok(json!(self.workshop.refresh_login())),
+            "tryWorkshop" => {
+                *self.workshop.extra.lock().unwrap() = get::<BTreeMap<String, String>>(a, "env")?.into_iter().collect();
+                return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() })));
+            }
+            _ => return Err(fail(format!("Perintah {cmd} tidak dikenal"))),
+        }
+        done()
+    }
+}
+
+/// Video contoh yang bisa dibuat tanpa akun apa pun.
+pub fn sample() -> Storyboard {
+    use {CameraMove as C, Mood as M, Move as G, Prop as P, Setting3D as S};
+    let shot = |narration: &str, headline: &str, setting, r#move, mood, camera, props: &[P]| Shot { narration: narration.into(), headline: headline.into(), setting, r#move, mood, camera, props: props.to_vec(), hero: String::new() };
+    Storyboard { music: MusicMood::CERIA, shots: vec![
+        shot("Satu hari di planet Venus lebih lama dari satu tahunnya!", "SERIUS?", S::LUAR_ANGKASA, G::MELAMBAI, M::KAGET, C::MENDEKAT, &[P::PLANET, P::TANDA_TANYA]),
+        shot("Venus berputar sangat lambat, sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "243 HARI", S::LUAR_ANGKASA, G::JALAN, M::NETRAL, C::ORBIT, &[P::PLANET, P::ROKET]),
+        shot("Padahal mengelilingi matahari cuma dua ratus dua puluh lima hari.", "225 HARI", S::PASIR, G::MENGANGGUK, M::NETRAL, C::RENDAH, &[P::GRAFIK_NAIK, P::LAMPU_IDE]),
+        shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, G::JOGET, M::KAGET, C::MENJAUH, &[P::KADO, P::BINTANG, P::HATI]),
+    ] }
+}

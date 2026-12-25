@@ -1,0 +1,51 @@
+package id.studio3d.app.media
+
+import android.content.Context
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+@Serializable class Speech(val lines: List<String>, val language: String, val pitch: Float, val dir: String)
+
+/** Suara bawaan ponsel, cadangan ketika suara AI Gemini tidak tersedia. */
+class Narrator(private val context: Context) {
+    /** Berkas WAV per baris, null bila barisnya gagal disuarakan. */
+    fun speak(s: Speech): List<String?> = runBlocking {
+        val ready = CompletableDeferred<Boolean>()
+        val tts = TextToSpeech(context) { ready.complete(it == TextToSpeech.SUCCESS) }
+        try {
+            val ok = withTimeoutOrNull(20_000) { ready.await() } == true &&
+                tts.setLanguage(localeOf(s.language)) >= TextToSpeech.LANG_AVAILABLE
+            if (!ok) return@runBlocking s.lines.map { null }
+            tts.setPitch(s.pitch)
+            tts.setSpeechRate(1.12f)
+            val waits = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String) = Unit
+                override fun onDone(id: String) { waits[id]?.complete(true) }
+                @Suppress("OVERRIDE_DEPRECATION") override fun onError(id: String) { waits[id]?.complete(false) }
+                override fun onError(id: String, code: Int) { waits[id]?.complete(false) }
+            })
+            s.lines.mapIndexed { i, line ->
+                val file = File(s.dir, "$i.wav")
+                val done = CompletableDeferred<Boolean>().also { waits["$i"] = it }
+                val started = tts.synthesizeToFile(line, null, file, "$i") == TextToSpeech.SUCCESS
+                if (started && withTimeoutOrNull(60_000) { done.await() } == true) file.path else null
+            }
+        } finally {
+            tts.shutdown()
+        }
+    }
+
+    private fun localeOf(language: String): Locale = when {
+        language.contains("Inggris") -> Locale.US
+        language.contains("Melayu") -> Locale("ms", "MY")
+        else -> Locale("id", "ID")
+    }
+}

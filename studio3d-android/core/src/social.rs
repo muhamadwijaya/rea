@@ -1,0 +1,435 @@
+use crate::base::*;
+use crate::brain::Secret;
+use crate::model::*;
+use crate::net::{encode, query, Net, Req};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pub type PutSecret = Arc<dyn Fn(&[(&str, Option<String>)]) + Send + Sync>;
+#[derive(Clone)]
+pub struct Keys { pub get: Secret, pub put: PutSecret }
+
+pub struct Published { pub id: String, pub url: String, pub note: Option<String> }
+#[derive(Serialize)]
+pub struct Account { pub name: String, pub followers: i64 }
+/// ad: konten afiliasi berbayar. ai: gambar dan suaranya buatan AI.
+pub struct Post { pub video: PathBuf, pub script: Script, pub privacy: String, pub ad: bool, pub ai: bool }
+
+pub trait Social: Send + Sync {
+    fn connected(&self) -> bool;
+    /// [commit] dipanggil tepat sebelum langkah yang bisa membuat video terbit, supaya unggahan ganda bisa dicegah.
+    fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published>;
+    fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>>;
+    fn account(&self) -> Res<Account>;
+}
+
+pub fn full_caption(s: &Script, limit: usize) -> String {
+    let tags: Vec<String> = s.hashtags.iter().map(|h| format!("#{}", h.trim().trim_start_matches('#').replace(' ', ""))).collect();
+    take(format!("{}\n\n{}", s.caption.trim(), tags.join(" ")).trim(), limit)
+}
+fn plain(s: &str) -> String { s.replace(['<', '>'], "") }
+
+#[derive(Default)]
+struct Token(Mutex<Option<(String, i64)>>);
+impl Token {
+    fn fresh(&self) -> Option<String> { self.0.lock().unwrap().as_ref().filter(|t| now() < t.1).map(|t| format!("Bearer {}", t.0)) }
+    fn set(&self, t: String, seconds: i64) -> String { let b = format!("Bearer {t}"); *self.0.lock().unwrap() = Some((t, now() + (seconds - 60) * 1000)); b }
+    fn clear(&self) { *self.0.lock().unwrap() = None }
+}
+
+// ---------------------------------------------------------------- YouTube
+
+#[derive(Serialize, Deserialize, Clone)] #[serde(rename_all = "camelCase")]
+pub struct DeviceCode { pub user_code: String, pub url: String, pub device_code: String, pub interval: i64, pub expires_at: i64 }
+
+pub struct YouTube { net: Net, keys: Keys, api: String, auth: String, token: Token }
+
+impl YouTube {
+    pub fn new(keys: Keys, api: &str, auth: &str) -> YouTube { YouTube { net: Net::new(3), keys, api: api.into(), auth: auth.into(), token: Token::default() } }
+    fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client ID dan secret YouTube belum diisi")) }
+
+    /// OAuth untuk perangkat: pemilik memasukkan kode di google.com/device, tanpa server perantara.
+    pub fn start_login(&self) -> Res<DeviceCode> {
+        let id = self.need("yt.client_id")?;
+        let r = self.net.send(Req::form(format!("{}/device/code", self.auth), &[("client_id", &id), ("scope", "https://www.googleapis.com/auth/youtube")]))?.json;
+        let must = |k: &str| r[k].text().ok_or_else(|| refused("Google tidak mengirim kode login"));
+        Ok(DeviceCode {
+            user_code: must("user_code")?, url: r["verification_url"].text().unwrap_or("https://www.google.com/device".into()), device_code: must("device_code")?,
+            interval: r["interval"].long().max(5), expires_at: now() + r["expires_in"].long() * 1000,
+        })
+    }
+
+    pub fn await_login(&self, code: &DeviceCode, stop: &dyn Fn() -> bool) -> Res<()> {
+        let mut wait = code.interval;
+        while now() < code.expires_at {
+            for _ in 0..wait * 4 { sleep(250); if stop() { return Err(fail("Dibatalkan")) } }
+            let (id, secret) = (self.need("yt.client_id")?, self.need("yt.client_secret")?);
+            let r = self.net.raw(Req::form(format!("{}/token", self.auth), &[
+                ("client_id", &id), ("client_secret", &secret), ("device_code", &code.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ]))?.json;
+            match r["error"].text().as_deref() {
+                None => {
+                    let t = r["refresh_token"].text().ok_or_else(|| refused("Google tidak mengirim refresh token"))?;
+                    (self.keys.put)(&[("yt.refresh", Some(t))]);
+                    self.token.clear();
+                    return Ok(());
+                }
+                Some("authorization_pending") => {}
+                Some("slow_down") => wait += 5,
+                Some(e) => return Err(refused(format!("Login YouTube gagal: {}", r["error_description"].text().unwrap_or(e.into())))),
+            }
+        }
+        Err(refused("Kode login YouTube sudah kedaluwarsa"))
+    }
+
+    fn bearer(&self) -> Res<String> {
+        if let Some(t) = self.token.fresh() { return Ok(t) }
+        let refresh = (self.keys.get)("yt.refresh").ok_or_else(|| refused("Akun YouTube belum terhubung"))?;
+        let (id, secret) = (self.need("yt.client_id")?, self.need("yt.client_secret")?);
+        let r = self.net.send(Req::form(format!("{}/token", self.auth), &[("client_id", &id), ("client_secret", &secret), ("grant_type", "refresh_token"), ("refresh_token", &refresh)]))?.json;
+        Ok(self.token.set(r["access_token"].text().ok_or_else(|| refused("Token YouTube tidak diterima"))?, r["expires_in"].long()))
+    }
+
+    fn get(&self, path: &str, q: &[(&str, &str)]) -> Res<Value> {
+        Ok(self.net.send(Req::get(format!("{}/youtube/v3/{path}?{}", self.api, query(q))).header("Authorization", self.bearer()?))?.json)
+    }
+
+    /// Judul video terpopuler di negara penonton, bahan mentah untuk periset tren.
+    pub fn popular(&self, country: &str) -> Res<Vec<String>> {
+        let r = self.get("videos", &[("part", "snippet"), ("chart", "mostPopular"), ("regionCode", country), ("maxResults", "25")])?;
+        Ok(r["items"].items().iter().filter_map(|v| v["snippet"]["title"].text()).collect())
+    }
+}
+
+impl Social for YouTube {
+    fn connected(&self) -> bool { (self.keys.get)("yt.refresh").is_some() }
+
+    fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let s = &post.script;
+        let tags: Vec<String> = s.hashtags.iter().take(12).map(|h| take(h.trim_start_matches('#'), 30)).collect();
+        let mut body = json!({
+            "snippet": {"title": plain(&take(&s.title, 100)), "description": plain(&full_caption(s, 4900)), "categoryId": "24", "tags": tags},
+            "status": {"privacyStatus": post.privacy, "selfDeclaredMadeForKids": false},
+        });
+        if post.ad { body["paidProductPlacementDetails"] = json!({"hasPaidProductPlacement": true}) }
+        let part = if post.ad { "snippet,status,paidProductPlacementDetails" } else { "snippet,status" };
+        let size = std::fs::metadata(&post.video)?.len();
+        let start = self.net.send(
+            Req::json(format!("{}/upload/youtube/v3/videos?uploadType=resumable&part={part}", self.api), &body)
+                .header("Authorization", self.bearer()?).header("X-Upload-Content-Type", "video/mp4").header("X-Upload-Content-Length", size.to_string()),
+        )?;
+        let session = start.header("Location").ok_or_else(|| refused("YouTube tidak memberi alamat unggah"))?;
+        let bearer = self.bearer()?;
+        commit();
+        let done = self.net.send(Req::file("PUT", session, &post.video, "video/mp4").header("Authorization", bearer))?.json;
+        let id = done["id"].text().ok_or_else(|| unknown("YouTube tidak mengembalikan ID video"))?;
+        let note = done["status"]["privacyStatus"].text().filter(|a| *a != post.privacy)
+            .map(|a| format!("YouTube menyetel video ini \"{a}\", bukan \"{}\". Proyek API mungkin belum lolos audit.", post.privacy));
+        Ok(Published { url: format!("https://www.youtube.com/shorts/{id}"), id, note })
+    }
+
+    fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
+        let ids: Vec<&str> = jobs.iter().filter_map(|j| j.remote_id.as_deref()).collect();
+        let mut out = HashMap::new();
+        for part in ids.chunks(50) {
+            for v in self.get("videos", &[("part", "statistics"), ("id", &part.join(","))])?["items"].items() {
+                let s = &v["statistics"];
+                if let Some(id) = v["id"].text() { out.insert(id, Metrics { views: s["viewCount"].long(), likes: s["likeCount"].long(), comments: s["commentCount"].long(), shares: 0, at: now() }); }
+            }
+        }
+        Ok(out)
+    }
+
+    fn account(&self) -> Res<Account> {
+        let r = self.get("channels", &[("part", "snippet,statistics"), ("mine", "true")])?;
+        let c = &r["items"][0];
+        if c.is_null() { return Err(refused("Akun Google ini belum punya channel YouTube")) }
+        Ok(Account { name: c["snippet"]["title"].text().unwrap_or("YouTube".into()), followers: c["statistics"]["subscriberCount"].long() })
+    }
+}
+
+// ---------------------------------------------------------------- TikTok
+
+pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token }
+pub const TIKTOK_REDIRECT: &str = "http://127.0.0.1:3455/callback/";
+const TIKTOK_SCOPES: &str = "user.info.basic,user.info.stats,video.list,video.publish";
+/// TikTok memakai hex, bukan base64url seperti RFC 7636.
+pub fn hex_sha256(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
+
+impl TikTok {
+    pub fn new(keys: Keys, api: &str, poll: i64) -> TikTok { TikTok { net: Net::new(3), keys, api: api.into(), poll, token: Token::default() } }
+    fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client key dan secret TikTok belum diisi")) }
+
+    /// Login Kit untuk desktop: browser kembali ke server kecil di 127.0.0.1 ponsel ini.
+    pub fn login(&self, open: &dyn Fn(&str), stop: &dyn Fn() -> bool) -> Res<()> {
+        let (verifier, state) = (random_hex(48), random_hex(16));
+        let (key, secret) = (self.need("tt.client_key")?, self.need("tt.client_secret")?);
+        let server = std::net::TcpListener::bind("127.0.0.1:3455").map_err(|_| fail("Login TikTok lain masih berjalan, coba lagi sebentar"))?;
+        server.set_nonblocking(true)?;
+        open(&format!("https://www.tiktok.com/v2/auth/authorize/?{}", query(&[
+            ("client_key", &key), ("response_type", "code"), ("scope", TIKTOK_SCOPES), ("redirect_uri", TIKTOK_REDIRECT), ("state", &state),
+            ("code_challenge", &hex_sha256(&verifier)), ("code_challenge_method", "S256"),
+        ])));
+        let code = await_code(&server, &state, stop)?;
+        self.save(&[("client_key", &key), ("client_secret", &secret), ("code", &code), ("grant_type", "authorization_code"), ("redirect_uri", TIKTOK_REDIRECT), ("code_verifier", &verifier)])?;
+        Ok(())
+    }
+
+    fn save(&self, form: &[(&str, &str)]) -> Res<String> {
+        let r = self.net.send(Req::form(format!("{}/v2/oauth/token/", self.api), form))?.json;
+        let access = r["access_token"].text().ok_or_else(|| refused("TikTok tidak mengirim token"))?;
+        // TikTok merotasi refresh token, jadi yang baru harus selalu disimpan.
+        if let Some(t) = r["refresh_token"].text() { (self.keys.put)(&[("tt.refresh", Some(t))]) }
+        Ok(self.token.set(access, r["expires_in"].long()))
+    }
+
+    fn bearer(&self) -> Res<String> {
+        if let Some(t) = self.token.fresh() { return Ok(t) }
+        let refresh = (self.keys.get)("tt.refresh").ok_or_else(|| refused("Akun TikTok belum terhubung"))?;
+        self.save(&[("client_key", &self.need("tt.client_key")?), ("client_secret", &self.need("tt.client_secret")?), ("grant_type", "refresh_token"), ("refresh_token", &refresh)])
+    }
+
+    fn post(&self, path: &str, body: Value) -> Res<Value> {
+        Ok(self.net.send(Req::json(format!("{}{path}", self.api), &body).header("Authorization", self.bearer()?))?.json["data"].clone())
+    }
+}
+
+
+fn await_code(server: &std::net::TcpListener, state: &str, stop: &dyn Fn() -> bool) -> Res<String> {
+    let deadline = now() + 5 * MINUTE;
+    loop {
+        if stop() { return Err(fail("Dibatalkan")) }
+        if now() > deadline { return Err(refused("Login TikTok tidak diselesaikan dalam 5 menit")) }
+        let Ok((mut socket, _)) = server.accept() else { sleep(150); continue };
+        let _ = socket.set_nonblocking(false);
+        let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        // Browser bisa membuka koneksi kosong atau meminta favicon; abaikan.
+        let mut line = String::new();
+        let _ = BufReader::new(&socket).read_line(&mut line);
+        let path = line.split(' ').nth(1).unwrap_or("");
+        let args: HashMap<&str, String> = path.strip_prefix("/callback/?").unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k, crate::net::decode(v))).collect();
+        let ours = args.get("state").is_some_and(|s| s == state);
+        let page = if ours { "Selesai. Kembali ke aplikasi Studio 3D." } else { "Halaman tidak dikenal." };
+        let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<h2>{page}</h2>");
+        if ours {
+            return args.get("code").cloned().ok_or_else(|| refused(format!("TikTok menolak login: {}", args.get("error_description").or(args.get("error")).cloned().unwrap_or_default())));
+        }
+    }
+}
+
+const CHUNK: u64 = 32_000_000;
+
+impl Social for TikTok {
+    fn connected(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
+
+    fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let creator = self.post("/v2/post/publish/creator_info/query/", json!({}))?;
+        let level = if post.privacy == "public" { "PUBLIC_TO_EVERYONE" } else { "SELF_ONLY" };
+        if !creator["privacy_level_options"].items().iter().any(|v| v == level) { return Err(refused(format!("Akun TikTok ini tidak mengizinkan privasi {level}"))) }
+        let size = std::fs::metadata(&post.video)?.len();
+        // Satu potongan utuh berlaku sampai 64 MB. Di atas itu, potongan terakhir ikut memuat sisanya.
+        let (chunk, parts) = if size <= CHUNK * 2 { (size, 1) } else { (CHUNK, size / CHUNK) };
+        let init = self.post("/v2/post/publish/video/init/", json!({
+            "post_info": {
+                "title": full_caption(&post.script, 2200), "privacy_level": level, "disable_duet": false, "disable_comment": false, "disable_stitch": false,
+                // TikTok menolak label kerja sama berbayar pada video pribadi.
+                "brand_content_toggle": post.ad && level != "SELF_ONLY", "brand_organic_toggle": false, "is_aigc": post.ai,
+            },
+            "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": parts},
+        })).map_err(|e| match &e.kind {
+            Kind::Refused(c) if c == "unaudited_client_can_only_post_to_private_accounts" =>
+                refused("Aplikasi TikTok-mu belum lolos audit. Ubah privasi channel ke \"Pribadi\" atau ajukan audit di developers.tiktok.com"),
+            _ => e,
+        })?;
+        let publish_id = init["publish_id"].text().ok_or_else(|| refused("TikTok tidak memberi publish_id"))?;
+        let url = init["upload_url"].text().ok_or_else(|| refused("TikTok tidak memberi alamat unggah"))?;
+        commit();
+        for i in 0..parts {
+            let from = i * chunk; let to = if i + 1 == parts { size } else { from + chunk };
+            self.net.send(Req::part("PUT", url.clone(), &post.video, from, to - from, "video/mp4").header("Content-Range", format!("bytes {from}-{}/{size}", to.saturating_sub(1))))?;
+        }
+        for _ in 0..60 {
+            sleep(self.poll);
+            let s = self.post("/v2/post/publish/status/fetch/", json!({"publish_id": publish_id}))?;
+            match s["status"].text().as_deref() {
+                Some("PUBLISH_COMPLETE") => {
+                    // Ejaan "publicaly" memang dari TikTok; hanya terisi untuk video publik.
+                    let id = s["publicaly_available_post_id"][0].text();
+                    let url = match (&id, creator["creator_username"].text()) { (Some(i), Some(u)) => format!("https://www.tiktok.com/@{u}/video/{i}"), _ => String::new() };
+                    return Ok(Published { id: id.unwrap_or(publish_id), url, note: None });
+                }
+                Some("FAILED") => return Err(refused(format!("TikTok gagal memproses video: {}", s["fail_reason"].text().unwrap_or_default()))),
+                _ => {}
+            }
+        }
+        Err(unknown("TikTok belum selesai memproses video"))
+    }
+
+    fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
+        let data = self.post("/v2/video/list/?fields=id,title,view_count,like_count,comment_count,share_count", json!({"max_count": 20}))?;
+        let videos = data["videos"].items();
+        Ok(jobs.iter().filter_map(|j| {
+            let remote = j.remote_id.clone()?;
+            let start = take(j.script.as_ref().map_or("", |s| s.caption.trim()), 60);
+            let v = videos.iter().find(|v| v["id"].text().as_ref() == Some(&remote))
+                .or_else(|| videos.iter().find(|v| !start.is_empty() && v["title"].text().unwrap_or_default().starts_with(&start)))?;
+            Some((remote, Metrics { views: v["view_count"].long(), likes: v["like_count"].long(), comments: v["comment_count"].long(), shares: v["share_count"].long(), at: now() }))
+        }).collect())
+    }
+
+    fn account(&self) -> Res<Account> {
+        let r = self.net.send(Req::get(format!("{}/v2/user/info/?fields=open_id,display_name,follower_count", self.api)).header("Authorization", self.bearer()?))?.json;
+        let u = &r["data"]["user"];
+        Ok(Account { name: u["display_name"].text().unwrap_or("TikTok".into()), followers: u["follower_count"].long() })
+    }
+}
+
+// ---------------------------------------------------------------- Meta
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)] #[serde(rename_all = "camelCase")]
+pub struct MetaPage { pub id: String, pub name: String, pub token: String, pub ig_id: Option<String>, pub ig_name: Option<String> }
+
+pub const META_VERSION: &str = "v27.0";
+/// Koneksi Graph API yang dipakai bersama oleh Instagram dan Facebook.
+pub struct Meta { net: Net, keys: Keys, graph: String, poll: i64 }
+
+impl Meta {
+    pub fn new(keys: Keys, graph: &str, poll: i64) -> Meta { Meta { net: Net::new(3), keys, graph: graph.into(), poll } }
+    fn page_token(&self) -> Res<String> { (self.keys.get)("meta.page_token").ok_or_else(|| refused("Akun Meta belum terhubung")) }
+
+    /// Menukar token pengguna jadi token jangka panjang (bila App ID diisi) lalu membaca daftar Halaman.
+    pub fn pages(&self, user: &str) -> Res<Vec<MetaPage>> {
+        let mut token = user.to_string();
+        if let (Some(app), Some(secret)) = ((self.keys.get)("meta.app_id"), (self.keys.get)("meta.app_secret")) {
+            let r = self.get("oauth/access_token", None, &[("grant_type", "fb_exchange_token"), ("client_id", &app), ("client_secret", &secret), ("fb_exchange_token", user)])?;
+            if let Some(t) = r["access_token"].text() { token = t }
+        }
+        let r = self.get("me/accounts", Some(&token), &[("fields", "id,name,access_token,instagram_business_account{id,username}"), ("limit", "100")])?;
+        Ok(r["data"].items().iter().filter_map(|p| {
+            let ig = &p["instagram_business_account"];
+            Some(MetaPage { id: p["id"].text()?, name: p["name"].text().unwrap_or_default(), token: p["access_token"].text()?, ig_id: ig["id"].text(), ig_name: ig["username"].text() })
+        }).collect())
+    }
+    pub fn choose(&self, p: &MetaPage) {
+        (self.keys.put)(&[
+            ("meta.page_id", Some(p.id.clone())), ("meta.page_name", Some(p.name.clone())), ("meta.page_token", Some(p.token.clone())),
+            ("meta.ig_id", p.ig_id.clone()), ("meta.ig_name", p.ig_name.clone()),
+        ])
+    }
+
+    fn get(&self, path: &str, token: Option<&str>, q: &[(&str, &str)]) -> Res<Value> {
+        let mut r = Req::get(format!("{}/{path}?{}", self.graph, query(q)));
+        if let Some(t) = token { r = r.header("Authorization", format!("Bearer {t}")) }
+        Ok(self.net.send(r)?.json)
+    }
+    fn read(&self, path: &str, q: &[(&str, &str)]) -> Res<Value> { self.get(path, Some(&self.page_token()?), q) }
+    fn post(&self, path: &str, form: &[(&str, &str)]) -> Res<Value> {
+        Ok(self.net.send(Req::form(format!("{}/{path}", self.graph), form).header("Authorization", format!("Bearer {}", self.page_token()?)))?.json)
+    }
+    fn upload(&self, url: &str, video: &std::path::Path) -> Res<()> {
+        let size = std::fs::metadata(video)?.len();
+        let r = self.net.send(Req::file("POST", url, video, "application/octet-stream").header("Authorization", format!("OAuth {}", self.page_token()?)).header("offset", "0").header("file_size", size.to_string()))?.json;
+        if r["success"].text().as_deref() == Some("true") { Ok(()) } else { Err(refused(format!("Unggahan ke Meta gagal: {}", r["message"].text().unwrap_or_default()))) }
+    }
+}
+
+pub struct Instagram(pub Arc<Meta>);
+impl Instagram {
+    fn id(&self) -> Res<String> { (self.0.keys.get)("meta.ig_id").ok_or_else(|| refused("Halaman Facebook ini belum ditautkan ke akun Instagram profesional")) }
+}
+impl Social for Instagram {
+    fn connected(&self) -> bool { (self.0.keys.get)("meta.ig_id").is_some() }
+    fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let ig = self.id()?;
+        let c = self.0.post(&format!("{ig}/media"), &[("media_type", "REELS"), ("upload_type", "resumable"), ("caption", &full_caption(&post.script, 2200)), ("share_to_feed", "true")])?;
+        let id = c["id"].text().ok_or_else(|| refused("Instagram tidak memberi ID kontainer"))?;
+        self.0.upload(&c["uri"].text().unwrap_or(format!("https://rupload.facebook.com/ig-api-upload/{META_VERSION}/{id}")), &post.video)?;
+        for tries in 0.. {
+            let s = self.0.read(&id, &[("fields", "status_code,status")])?;
+            match s["status_code"].text().as_deref() {
+                Some("FINISHED") => break,
+                Some("ERROR" | "EXPIRED") => return Err(refused(format!("Instagram gagal memproses video: {}", s["status"].text().unwrap_or_default()))),
+                _ if tries >= 60 => return Err(refused("Instagram belum selesai memproses video")),
+                _ => sleep(self.0.poll),
+            }
+        }
+        commit();
+        let media = self.0.post(&format!("{ig}/media_publish"), &[("creation_id", &id)])?["id"].text().ok_or_else(|| unknown("Instagram tidak mengembalikan ID media"))?;
+        let url = self.0.read(&media, &[("fields", "permalink")]).ok().and_then(|r| r["permalink"].text()).unwrap_or_default();
+        Ok(Published { id: media, url, note: None })
+    }
+    fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
+        jobs.iter().filter_map(|j| j.remote_id.clone()).map(|id| {
+            let r = self.0.read(&format!("{id}/insights"), &[("metric", "views,likes,comments,shares")])?;
+            let of = |k: &str| r["data"].items().iter().find(|m| m["name"] == k).map_or(0, |m| m["values"][0]["value"].long());
+            Ok((id, Metrics { views: of("views"), likes: of("likes"), comments: of("comments"), shares: of("shares"), at: now() }))
+        }).collect()
+    }
+    fn account(&self) -> Res<Account> {
+        let r = self.0.read(&self.id()?, &[("fields", "username,followers_count")])?;
+        Ok(Account { name: format!("@{}", r["username"].text().unwrap_or_default()), followers: r["followers_count"].long() })
+    }
+}
+
+pub struct Facebook(pub Arc<Meta>);
+impl Facebook { fn page(&self) -> Res<String> { (self.0.keys.get)("meta.page_id").ok_or_else(|| refused("Halaman Facebook belum dipilih")) } }
+impl Social for Facebook {
+    fn connected(&self) -> bool { (self.0.keys.get)("meta.page_id").is_some() }
+    fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let path = format!("{}/video_reels", self.page()?);
+        let start = self.0.post(&path, &[("upload_phase", "start")])?;
+        let id = start["video_id"].text().ok_or_else(|| refused("Facebook tidak memberi video_id"))?;
+        self.0.upload(&start["upload_url"].text().ok_or_else(|| refused("Facebook tidak memberi alamat unggah"))?, &post.video)?;
+        commit();
+        self.0.post(&path, &[
+            ("upload_phase", "finish"), ("video_id", &id), ("video_state", if post.privacy == "public" { "PUBLISHED" } else { "DRAFT" }),
+            ("title", &take(&post.script.title, 255)), ("description", &full_caption(&post.script, 5000)),
+        ])?;
+        let url = format!("https://www.facebook.com/reel/{id}");
+        for _ in 0..60 {
+            let r = self.0.read(&id, &[("fields", "status")])?;
+            let s = &r["status"];
+            if s["video_status"] == "error" {
+                let why = s["processing_phase"]["error"]["message"].text().or(s["publishing_phase"]["error"]["message"].text()).unwrap_or_default();
+                return Err(refused(format!("Facebook gagal memproses video: {why}")));
+            }
+            if s["publishing_phase"]["status"] == "complete" { return Ok(Published { id, url, note: None }) }
+            sleep(self.0.poll);
+        }
+        Ok(Published { id, url, note: Some("Facebook masih memproses video ini.".into()) })
+    }
+    fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
+        jobs.iter().filter_map(|j| j.remote_id.clone()).map(|id| {
+            let r = self.0.read(&id, &[("fields", "views,likes.summary(true).limit(0),comments.summary(true).limit(0)")])?;
+            let of = |k: &str| r[k]["summary"]["total_count"].long();
+            Ok((id, Metrics { views: r["views"].long(), likes: of("likes"), comments: of("comments"), shares: 0, at: now() }))
+        }).collect()
+    }
+    fn account(&self) -> Res<Account> {
+        let r = self.0.read(&self.page()?, &[("fields", "name,followers_count")])?;
+        Ok(Account { name: r["name"].text().unwrap_or("Facebook".into()), followers: r["followers_count"].long() })
+    }
+}
+
+// ---------------------------------------------------------------- Tren
+
+/// Sinyal tren terukur yang diberikan ke periset. Sumber yang gagal dilaporkan apa adanya supaya agen tidak mengira tidak ada tren.
+pub fn trends(net: &Net, yt: &YouTube, base: &str, country: &str) -> String {
+    let list = |r: Res<Vec<String>>| match r { Ok(v) => v.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"), Err(e) => format!("(tidak tersedia: {e})") };
+    let google = list(net.send(Req::get(format!("{base}?geo={}", encode(country)))).map(|r| parse_trends(&r.body)));
+    let popular = if yt.connected() { list(yt.popular(country)) } else { "(tidak tersedia: YouTube belum terhubung)".into() };
+    format!("PENCARIAN GOOGLE YANG SEDANG NAIK ({country}):\n{google}\n\nVIDEO YOUTUBE TERPOPULER ({country}):\n{popular}")
+}
+
+pub fn parse_trends(rss: &str) -> Vec<String> {
+    fn tag<'a>(s: &'a str, t: &str) -> Option<&'a str> { let a = s.find(&format!("<{t}>"))? + t.len() + 2; Some(&s[a..a + s[a..].find(&format!("</{t}>"))?]) }
+    rss.split("<item>").skip(1).filter_map(|i| {
+        let name = tag(i, "title")?.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&");
+        Some(match tag(i, "ht:approx_traffic") { Some(n) => format!("{name} ({n} pencarian)"), None => name })
+    }).take(25).collect()
+}

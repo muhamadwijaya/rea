@@ -56,6 +56,7 @@ fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
 
 @Composable
 fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
+    val room = rememberRoom(state.staff, working, 0x3B4A6B)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
@@ -67,6 +68,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
                 IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
             }
         }
+        item { OfficeView(room, working) }
         item { Desks(state, working) }
         item { Setup(state, secrets, workshopReady, onOpen) }
         state.report?.let { r ->
@@ -76,7 +78,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
                         Text(r.headline, color = Color.White, style = MaterialTheme.typography.titleLarge)
                         for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
                         Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
-                        Note("${state.employee(null, id.studio3d.app.core.Role.DIRECTOR_GENERAL).name}, ${r.at.at("d MMM HH.mm")}", color = Color(0xFFA9B2C3))
+                        Note("${state.employee(null, id.studio3d.app.core.Role.DIRECTOR_GENERAL)?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}", color = Color(0xFFA9B2C3))
                     }
                 }
             }
@@ -135,7 +137,7 @@ private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: 
     val steps = buildList {
         if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Isi kunci OpenRouter", "Otak semua karyawan, memakai model gratis", "pengaturan"))
         if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator dan transkrip klip", "pengaturan"))
-        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude membuat model di SolidCraft dengan akun langgananmu", "bengkel"))
+        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude membuat model di Blender dengan akun langgananmu", "bengkel"))
         for (p in Platform.entries) if (!connected(p, secrets)) add(Triple("Hubungkan ${p.label}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }

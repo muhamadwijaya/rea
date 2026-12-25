@@ -1,0 +1,114 @@
+//! Pintu ke Kotlin. Semua data lewat sebagai JSON; panik di Rust menjadi pesan galat, bukan menjatuhkan aplikasi.
+use crate::app::{App, Setup};
+use crate::base::*;
+use crate::film::Host;
+use crate::mesh;
+use crate::model::Prop;
+use crate::office::Office;
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
+use jni::{JNIEnv, JavaVM};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+
+struct Bridge { vm: JavaVM, host: GlobalRef }
+impl Host for Bridge {
+    fn on(&self, cmd: &str, arg: Value) -> Res<Value> {
+        let mut env = self.vm.attach_current_thread().map_err(|e| fail(e.to_string()))?;
+        let said = env.with_local_frame(8, |env| -> jni::errors::Result<String> {
+            let (c, a) = (env.new_string(cmd)?, env.new_string(arg.to_string())?);
+            let r = env.call_method(&self.host, "on", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&c), JValue::Object(&a)])?.l()?;
+            let text: String = env.get_string(&JString::from(r))?.into();
+            Ok(text)
+        });
+        // Kotlin menangkap galatnya sendiri; pengecualian yang tetap lolos dibersihkan supaya panggilan berikutnya tidak rusak.
+        let said = said.map_err(|e| { let _ = env.exception_clear(); fail(format!("Android: {e}")) })?;
+        let v: Value = serde_json::from_str(&said)?;
+        match v["error"].text() { Some(e) => Err(fail(e)), None => Ok(v["ok"].clone()) }
+    }
+}
+
+/// Isi di balik nomor yang dipegang Kotlin; nomor yang sudah ditutup hanya menghasilkan galat.
+struct Shelf<T>(RwLock<HashMap<i64, Arc<T>>>, AtomicI64);
+impl<T> Shelf<T> {
+    fn new() -> Self { Shelf(RwLock::new(HashMap::new()), AtomicI64::new(1)) }
+    fn put(&self, v: T) -> i64 { let id = self.1.fetch_add(1, Ordering::Relaxed); self.0.write().unwrap().insert(id, Arc::new(v)); id }
+    fn get(&self, id: i64) -> Option<Arc<T>> { self.0.read().unwrap().get(&id).cloned() }
+    fn remove(&self, id: i64) { self.0.write().unwrap().remove(&id); }
+}
+static APPS: LazyLock<Shelf<App>> = LazyLock::new(Shelf::new);
+static OFFICES: LazyLock<Shelf<Mutex<Office>>> = LazyLock::new(Shelf::new);
+
+fn text(env: &mut JNIEnv, s: &JString) -> String { env.get_string(s).map(Into::into).unwrap_or_default() }
+fn safe<T>(f: impl FnOnce() -> Res<T>) -> Res<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| Err(fail(format!("Galat di inti: {}", p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))))
+}
+fn throw<T>(env: &mut JNIEnv, r: Res<T>, none: T) -> T { r.unwrap_or_else(|e| { let _ = env.throw_new("java/lang/IllegalStateException", e.text); none }) }
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_open(mut env: JNIEnv, _: JClass, setup: JString, host: JObject) -> jlong {
+    let setup = text(&mut env, &setup);
+    let r = safe(|| {
+        let bad = |e: jni::errors::Error| fail(e.to_string());
+        let bridge = Bridge { vm: env.get_java_vm().map_err(bad)?, host: env.new_global_ref(host).map_err(bad)? };
+        Ok(APPS.put(App::open(serde_json::from_str::<Setup>(&setup)?, Arc::new(bridge))))
+    });
+    throw(&mut env, r, 0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_call(mut env: JNIEnv, _: JClass, app: jlong, cmd: JString, arg: JString) -> jstring {
+    let (cmd, arg) = (text(&mut env, &cmd), text(&mut env, &arg));
+    let r = safe(|| APPS.get(app).ok_or_else(|| fail("Inti belum dibuka"))?.call(&cmd, &serde_json::from_str(&arg)?));
+    let out = match r { Ok(v) => json!({"ok": v}), Err(e) => json!({"error": e.text}) };
+    env.new_string(out.to_string()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn bytes(env: &mut JNIEnv, r: Res<Vec<u8>>) -> jbyteArray {
+    let b = throw(env, r, vec![]);
+    if env.exception_check().unwrap_or(true) { return std::ptr::null_mut() }
+    env.byte_array_from_slice(&b).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _: JClass, name: JString, a: jint, b: jint) -> jbyteArray {
+    let name = text(&mut env, &name);
+    let r = safe(|| Ok(match name.as_str() {
+        "ground" => mesh::ground(a as u32),
+        "stage" => mesh::stage(a as u32, b as u32),
+        "quad" => mesh::textured(a != 0),
+        n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
+    }));
+    bytes(&mut env, r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeOpen(_: JNIEnv, _: JClass, people: jint, seed: jlong) -> jlong { OFFICES.put(Mutex::new(Office::new(people.max(0) as usize, seed as u64))) }
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeRoom(mut env: JNIEnv, _: JClass, id: jlong, accent: jint, night: jint) -> jbyteArray {
+    let r = safe(|| Ok(OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?.lock().unwrap().room(accent as u32 & 0xFF_FFFF, night != 0)));
+    bytes(&mut env, r)
+}
+
+/// Dua angka pertama adalah setengah lebar dan setengah panjang ruangan, lalu enam angka per karyawan.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeStep(mut env: JNIEnv, _: JClass, id: jlong, dt: jfloat, busy: jbooleanArray) -> jfloatArray {
+    // SAFETY: Kotlin selalu mengirim BooleanArray yang tidak null dan tetap hidup selama panggilan ini.
+    let busy = unsafe { jni::objects::JBooleanArray::from_raw(busy) };
+    let mut on = vec![0u8; env.get_array_length(&busy).unwrap_or(0) as usize];
+    let _ = env.get_boolean_array_region(&busy, 0, &mut on);
+    let on: Vec<bool> = on.iter().map(|b| *b != 0).collect();
+    let r = safe(|| { let o = OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?; let mut o = o.lock().unwrap(); o.step(dt, &on); let mut v = vec![o.half.0, o.half.1]; v.extend(o.frame()); Ok(v) });
+    let v = throw(&mut env, r, vec![]);
+    if env.exception_check().unwrap_or(true) { return std::ptr::null_mut() }
+    let Ok(out) = env.new_float_array(v.len() as i32) else { return std::ptr::null_mut() };
+    let _ = env.set_float_array_region(&out, 0, &v);
+    out.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeClose(_: JNIEnv, _: JClass, id: jlong) { OFFICES.remove(id) }

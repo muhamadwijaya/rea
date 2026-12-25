@@ -1,34 +1,46 @@
 # Studio 3D
 
-Aplikasi Android yang menjalankan "perusahaan" agen Claude: meriset tren, memilih jam tayang, menulis naskah,
+Aplikasi Android yang menjalankan "perusahaan" karyawan AI: meriset tren, memilih jam tayang, menulis naskah,
 menyutradarai adegan 3D, merender video vertikal di ponsel, lalu menayangkannya ke YouTube Shorts, TikTok,
-Instagram Reels, dan Facebook Reels. Tidak ada server perantara; semua berjalan di ponsel.
+Instagram Reels, dan Facebook Reels. Ada juga tab Clipper untuk memotong video panjang dan membuat video afiliasi.
+Tidak ada server perantara; semua berjalan di ponsel.
 
-## Alur satu video
+## Siapa mengerjakan apa
 
-| Tahap | Karyawan | Yang mengerjakan |
-|---|---|---|
-| Riset tren | Periset Tren | Google Trends RSS, YouTube terpopuler, pencarian web Claude |
-| Jam FYP | Analis Jam FYP | Pencarian web Claude, digabung dengan performa nyata channel |
-| Brief | Kepala Channel | Claude |
-| Naskah | Penulis Naskah, Spesialis Tren | Claude |
-| Adegan 3D | Sutradara 3D | Claude (memilih latar, gerak, ekspresi, kamera, properti) |
-| Kontrol mutu | Editor & Kontrol Mutu | Claude, maksimal dua kali revisi |
-| Render | Teknisi Render | Filament + MediaCodec di ponsel, narasi dari Text-to-Speech Android |
-| Tayang | Staf Penayangan | API resmi tiap platform |
-| Evaluasi | Analis Data | Angka dari API platform, lalu Claude memperbarui playbook dan tim |
-| Resume harian | Direktur Utama | Claude |
+| Pekerjaan | Yang mengerjakan |
+|---|---|
+| Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Model gratis OpenRouter. Daftarnya selalu diperbarui; bila satu gagal, model gratis berikutnya dicoba |
+| Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio; suara bawaan ponsel sebagai cadangan |
+| Membuat benda 3D | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
+| Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
 
-Produksi dimulai empat jam sebelum slot. Penayangan berjalan pada detak 15 menit WorkManager, jadi bisa
-meleset beberapa menit dari jam slot.
+Karyawan inti dan spesialis yang bisa direkrut memakai panduan kerja dari katalog The Agency (284 agen).
+
+Blender tidak merender videonya: Cycles tanpa GPU butuh sekitar 2 detik per frame 540x960 di komputer uji 4 inti
+(16 sampel), jadi video 2 menit memakan berjam-jam. Blender membuat model beserta gerakannya sekali, lalu Filament
+merendernya.
 
 ## Memasang
 
 1. Pasang APK, buka **Pengaturan > Buat video contoh** untuk menguji mesin 3D tanpa kunci apa pun.
-2. Isi kunci API Claude dari platform.claude.com.
+2. Isi kunci OpenRouter dan Google AI Studio di Pengaturan. Keduanya gratis.
 3. Tekan **Izinkan kerja tanpa henti** supaya Android tidak menunda tim.
-4. Pasang suara Bahasa Indonesia di Setelan Android > Text-to-speech bila video contoh tidak bersuara.
+4. Opsional: buka **Bengkel 3D**, tekan **Pasang bengkel**, lalu **Masuk ke Claude**. Tanpa bengkel, video memakai
+   properti bawaan. Bengkel butuh ponsel 64-bit, RAM sekitar 4 GB, dan ruang kosong 2,5 GB.
 5. Hubungkan akun di tab **Atur** tiap channel, lalu nyalakan sakelarnya.
+
+Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sendiri di foldernya.
+
+## Batasan
+
+- OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
+- Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video.
+- Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
+- Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit. Produksi
+  dimulai empat jam sebelum slot.
+- Clipper memerlukan berkas video yang boleh kamu potong, bukan halaman YouTube atau TikTok.
+- Shopee tidak punya API unggah video; video afiliasinya dibagikan lewat tombol Bagikan.
+- Android 12 ke atas bisa menghentikan proses bengkel yang berat. Tahap yang terhenti diulang pada detak berikutnya.
 
 ## Kredensial tiap platform
 
@@ -41,18 +53,21 @@ meleset beberapa menit dari jam slot.
 
 ## Mengembangkan
 
-Butuh JDK 17+, Gradle 8.14, Android SDK 36.
+Butuh JDK 17+, Gradle 8.14, Android SDK 36, NDK 28.2.13676358, dan Rust dengan target `aarch64-linux-android`
+dan `x86_64-linux-android`. Gradle memanggil cargo sendiri.
 
 ```
+(cd core && cargo test)
 gradle :app:testDebugUnitTest
 gradle :app:assembleRelease
 ```
 
-- `core/` state, jadwal, karyawan. `Store` satu-satunya pemilik state.
-- `agents/` klien Claude dan `Orchestrator`, yang menyimpan hasil tiap tahap sehingga bisa dilanjutkan setelah terputus.
-- `social/` klien API platform. `beforeCommit` menandai titik yang tidak boleh diulang otomatis agar video tidak ganda.
-- `render/` model low-poly, panggung Filament, suara, musik, dan encoder.
-- Build debug punya `RenderTestActivity` yang merender semua latar dan properti:
+- `core/` inti Rust (`libstudio.so`): state, jadwal, tahap produksi, klien API, audio, transkrip, bengkel, gerak
+  karyawan di kantor. Hasil tiap tahap disimpan sehingga bisa dilanjutkan setelah terputus.
+- `app/` Kotlin untuk tampilan dan untuk bagian yang hanya tersedia sebagai API Android: Keystore, WorkManager,
+  gambar Filament, MediaCodec/Media3, dan Text-to-Speech. `core/Core.kt` satu-satunya jembatan ke Rust.
+- `core/data/agency.json` dibuat dari repositori The Agency oleh `core/tools/agency.py`.
+- Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
 
 APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore sendiri.
@@ -63,7 +78,10 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 |---|---|---|
 | Maskot RobotExpressive oleh Tomás Laulhé, modifikasi Don McCurdy | github.com/mrdoob/three.js | CC0 1.0 |
 | Filament dan gltfio | github.com/google/filament | Apache 2.0 |
-| Claude SDK | github.com/anthropics/anthropic-sdk-java | MIT |
-| OkHttp | github.com/square/okhttp | Apache 2.0 |
+| The Agency | github.com/msitarzewski/agency-agents | MIT, salinan di `core/data/agency-LICENSE` |
+| PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |
 
-Maskot diunduh saat build dari commit yang dipatok dan diperiksa SHA-256-nya.
+Diunduh ke ponsel hanya bila bengkel dipasang: Ubuntu Base dan Blender (GPL) dari arsip Ubuntu, SolidCraft, dan
+Claude Code dari sumber resminya masing-masing, dengan ketentuan masing-masing.
+
+Maskot dan PRoot diunduh saat build dari versi yang dipatok dan diperiksa SHA-256-nya.

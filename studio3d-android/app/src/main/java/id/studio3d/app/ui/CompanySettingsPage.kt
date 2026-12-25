@@ -37,12 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.AppState
+import id.studio3d.app.core.args
+import kotlinx.serialization.json.jsonPrimitive
 import id.studio3d.app.core.CompanySettings
-import id.studio3d.app.core.Platform
+import id.studio3d.app.core.Role
 import id.studio3d.app.core.SecretKeys
-import id.studio3d.app.render.RenderSpec
-import id.studio3d.app.render.Samples
-import id.studio3d.app.render.accent
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -51,7 +50,7 @@ import java.io.File
 @Composable
 fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onBack: () -> Unit, onWorkshop: () -> Unit) {
     val c = state.company
-    fun edit(f: (CompanySettings) -> CompanySettings) = app.store.update { it.copy(company = f(it.company)) }
+    fun edit(f: (CompanySettings) -> CompanySettings) = app.core.company(f)
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -72,7 +71,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 OutlinedButton({
                     scope.launch {
                         refreshing = "Memperbarui"
-                        refreshing = try { "${app.brain.refresh().size} model gratis ditemukan" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message }
+                        refreshing = try { "${app.core.call("models").jsonPrimitive.content} model gratis ditemukan" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message }
                     }
                 }, enabled = refreshing != "Memperbarui") { Text("Perbarui daftar model") }
                 refreshing?.let { Note(it) }
@@ -87,14 +86,14 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Bengkel 3D") {
             Panel {
-                val shop by app.workshop.state.collectAsStateWithLifecycle()
+                val shop by app.core.shop.collectAsStateWithLifecycle()
                 Body(when {
-                    !app.workshop.supported -> "Ponsel 32-bit ini tidak bisa menjalankan bengkel. Video memakai properti bawaan."
-                    !shop.installed -> "Claude Code dan SolidCraft belum dipasang."
+                    !shop.supported -> "Ponsel 32-bit ini tidak bisa menjalankan bengkel. Video memakai properti bawaan."
+                    !shop.installed -> "Claude Code, Blender, dan SolidCraft belum dipasang."
                     shop.loggedIn == true -> "Claude Code masuk ke akunmu dan siap membuat model."
                     else -> "Terpasang, tinggal masuk ke akun Claude."
                 })
-                if (app.workshop.supported) Button(onWorkshop) { Text("Buka bengkel") }
+                if (shop.supported) Button(onWorkshop) { Text("Buka bengkel") }
             }
         }
         Section("Pasar dan bahasa") {
@@ -108,24 +107,29 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         Section("Mesin 3D") {
             Panel {
                 Toggle("Render Full HD", "1080x1920. Matikan bila ponsel cepat panas (jadi 720x1280)", c.fullHd) { v -> edit { it.copy(fullHd = v) } }
-                var percent by remember { mutableStateOf<Int?>(null) }
+                val percent by app.phone.progress.collectAsStateWithLifecycle()
+                var busy by remember { mutableStateOf(false) }
                 var result by remember { mutableStateOf<String?>(null) }
                 val file = File(app.filesDir, "video/contoh.mp4")
                 Button({
                     scope.launch {
-                        percent = 0; result = null
-                        try {
+                        busy = true; result = null
+                        result = try {
                             file.parentFile?.mkdirs()
-                            app.video.render(Samples.demo, Platform.YOUTUBE.accent(), state.channel(Platform.YOUTUBE).settings, if (c.fullHd) RenderSpec.FULL_HD else RenderSpec.HD, file) { percent = it }
-                            result = "Contoh selesai"
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { result = "Render gagal: ${e.message}" } finally { percent = null }
+                            app.core.call("sample", args("out" to file.path)); "Contoh selesai"
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Render gagal: ${e.message}" } finally { busy = false }
                     }
-                }, enabled = percent == null) { Text(percent?.let { "Merender $it%" } ?: "Buat video contoh") }
-                percent?.let { p -> LinearProgressIndicator({ p / 100f }) }
+                }, enabled = !busy) { Text(if (busy) "Merender $percent%" else "Buat video contoh") }
+                if (busy) LinearProgressIndicator({ percent / 100f })
                 result?.let { Body(it); if (file.exists()) OutlinedButton({ openVideo(context, file) }) { Text("Putar contoh") } }
                 Note("Bisa dicoba sebelum mengisi kunci apa pun; dengan kunci Google AI Studio, contohnya langsung bersuara AI.")
             }
         }
+        Section("Spesialis untuk semua channel") {
+            Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.")
+        }
+        for (e in state.staff) if (e.platform == null && e.role == Role.SPECIALIST) EmployeeCard(app, e, null)
+        Recruit(app, state, null)
         Section("Kerja di latar belakang") {
             Panel {
                 val exempt = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)

@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.studio3d.app.core.Platform
-import id.studio3d.app.render.accent
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -53,7 +52,7 @@ val Paper = Color(0xFFEDF0F5)
 val Line = Color(0xFFD9DEE7)
 val Danger = Color(0xFFB42B2C)
 val Sun = Color(0xFFFFC928)
-val Platform.color get() = Color(accent() or (0xFF shl 24))
+val Platform.color get() = Color(accent or (0xFF shl 24))
 
 private val indonesian = Locale("id", "ID")
 fun Long.compact(): String = when {

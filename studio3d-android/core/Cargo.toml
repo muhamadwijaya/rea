@@ -1,0 +1,31 @@
+[package]
+name = "studio"
+version = "3.0.0"
+edition = "2021"
+publish = false
+description = "Inti Studio 3D: alur perusahaan, AI, media sosial, audio, mesh, bengkel, dan simulasi kantor."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+jni = "0.21"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"

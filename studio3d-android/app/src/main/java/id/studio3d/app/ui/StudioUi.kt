@@ -2,6 +2,8 @@ package id.studio3d.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
@@ -41,15 +43,16 @@ private val Platform.icon: ImageVector get() = when (this) {
 
 @Composable
 fun StudioUi(app: StudioApp) = StudioTheme {
-    val state by app.store.state.collectAsStateWithLifecycle()
-    val working by app.store.working.collectAsStateWithLifecycle()
+    val state by app.core.state.collectAsStateWithLifecycle()
+    val working by app.core.working.collectAsStateWithLifecycle()
     val secrets by app.secrets.values.collectAsStateWithLifecycle()
-    val shop by app.workshop.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { app.workshop.refreshLogin() }
+    val shop by app.core.shop.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { runCatching { app.core.call("refreshLogin") } }
     var page by rememberSaveable { mutableStateOf("kantor") }
     BackHandler(page != "kantor") { page = if (page.startsWith("bengkel:")) "bengkel" else if (page == "bengkel") "pengaturan" else "kantor" }
     Scaffold(
         containerColor = Paper,
+        contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
                 @Composable fun item(key: String, label: String, icon: ImageVector, tint: Color) = NavigationBarItem(
@@ -67,7 +70,7 @@ fun StudioUi(app: StudioApp) = StudioTheme {
     ) { inner ->
         Box(Modifier.padding(inner)) {
             when (page) {
-                "kantor" -> Office(state, working, secrets, shop.loggedIn == true || !app.workshop.supported, onOpen = { page = it })
+                "kantor" -> Office(state, working, secrets, shop.loggedIn == true || !shop.supported, onOpen = { page = it })
                 "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" }, onWorkshop = { page = "bengkel" })
                 "bengkel" -> WorkshopPage(app, state, onBack = { page = "pengaturan" }, onOpenModel = { page = "bengkel:$it" })
                 "clipper" -> ClipperPage(app, state, working)

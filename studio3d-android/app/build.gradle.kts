@@ -93,32 +93,86 @@ val fetchProot by tasks.registering(FetchProot::class) {
         ),
     )
 }
+
+// Inti Rust (folder core/) dikompilasi dengan clang dari NDK. arm64 untuk ponsel, x86_64 untuk emulator, "host" untuk uji unit.
+abstract class BuildCore @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val crate: DirectoryProperty
+    @get:Internal abstract val ndk: DirectoryProperty
+    @get:Input abstract val abis: ListProperty<String>
+    @get:OutputDirectory abstract val target: DirectoryProperty
+
+    @TaskAction fun run() {
+        val bin = ndk.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty().firstOrNull()?.resolve("bin")
+        for (abi in abis.get()) {
+            val arch = if (abi == "arm64-v8a") "aarch64" else "x86_64"
+            val triple = "$arch-linux-android"
+            exec.exec {
+                workingDir(crate)
+                commandLine(listOf("cargo", "build", "--locked") + if (abi == "host") emptyList() else listOf("--release", "--target", triple))
+                if (abi != "host") {
+                    checkNotNull(bin) { "NDK tidak ditemukan. Pasang lewat SDK Manager atau isi ndkPath di build.gradle.kts" }
+                    val clang = "$bin/${triple}26-clang"
+                    environment("CC_${arch}_linux_android", clang)
+                    environment("AR_${arch}_linux_android", "$bin/llvm-ar")
+                    environment("CARGO_TARGET_${arch.uppercase()}_LINUX_ANDROID_LINKER", clang)
+                }
+            }
+            val built = crate.get().asFile.resolve(if (abi == "host") "target/debug" else "target/$triple/release")
+            val name = System.mapLibraryName("studio").takeIf { abi == "host" } ?: "libstudio.so"
+            built.resolve(name).copyTo(target.get().asFile.resolve("$abi/$name"), overwrite = true)
+        }
+    }
+}
+
+val rust = layout.projectDirectory.dir("../core")
+fun coreTask(name: String, vararg list: String) = tasks.register<BuildCore>(name) {
+    sources.from(fileTree(rust) { exclude("target") })
+    crate.set(rust)
+    ndk.set(androidComponents.sdkComponents.ndkDirectory)
+    abis.set(list.toList())
+    target.set(layout.buildDirectory.dir("rust/$name"))
+}
+val coreForPhone = coreTask("coreForPhone", "arm64-v8a")
+val coreForEmulator = coreTask("coreForEmulator", "x86_64")
+val coreForTests = coreTask("coreForTests", "host")
+androidComponents.onVariants { v ->
+    v.sources.jniLibs?.addGeneratedSourceDirectory(coreForPhone) { it.target }
+    if (v.buildType == "debug") v.sources.jniLibs?.addGeneratedSourceDirectory(coreForEmulator) { it.target }
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(coreForTests)
+    systemProperty("java.library.path", layout.buildDirectory.dir("rust/coreForTests/host").get().asFile.path)
+}
 tasks.named("preBuild") { dependsOn(fetchRobot, fetchProot) }
 
 android {
     namespace = "id.studio3d.app"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"
     defaultConfig {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "3.0.0"
     }
     buildTypes {
         // Ditandatangani kunci debug supaya bisa langsung dipasang; ganti dengan keystore sendiri untuk Play Store.
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-    // x86_64 hanya untuk emulator (build debug), jadi APK rilis tetap kecil.
-    buildTypes.named("release") { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }
+    // Rilis hanya untuk ponsel 64-bit; emulator memakai build debug.
+    buildTypes.named("release") { ndk { abiFilters += "arm64-v8a" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     androidResources { noCompress += "glb" }
     packaging {
         // Diekstrak saat pemasangan supaya PRoot bisa dijalankan sebagai program.
@@ -140,7 +194,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-effect:1.8.0")
@@ -150,6 +203,4 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

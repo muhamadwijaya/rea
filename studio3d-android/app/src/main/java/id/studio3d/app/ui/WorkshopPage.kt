@@ -56,16 +56,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebViewAssetLoader
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.AppState
+import id.studio3d.app.core.Need
+import id.studio3d.app.core.Shop
+import id.studio3d.app.core.Tool
+import id.studio3d.app.core.args
 import id.studio3d.app.work.WorkshopWorker
-import id.studio3d.app.workshop.Need
-import id.studio3d.app.workshop.WorkshopState
 import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenModel: (String) -> Unit) {
-    val shop by app.workshop.state.collectAsStateWithLifecycle()
+    val shop by app.core.shop.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     fun ask(n: Need) = WorkshopWorker.run(app, n)
@@ -77,7 +79,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             Text("Bengkel 3D", style = MaterialTheme.typography.titleLarge)
         }
         Body(
-            "Claude Code mengoperasikan SolidCraft langsung di ponsel ini, dan tetap bekerja saat aplikasi ditutup. Kamu masuk dengan akun Claude langganan, tanpa kunci API.",
+            "Claude Code mengoperasikan Blender dan SolidCraft langsung di ponsel ini, dan tetap bekerja saat aplikasi ditutup. Kamu masuk dengan akun Claude langganan, tanpa kunci API.",
             Modifier.padding(horizontal = 16.dp), color = Muted,
         )
         shop.error?.let { Panel(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) { Body(it, color = Danger) } }
@@ -91,13 +93,13 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                         var code by remember { mutableStateOf("") }
                         Field("Kode dari peramban", "", "Hanya bila peramban menampilkan kode untuk disalin") { code = it }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton({ scope.launch { app.workshop.pasteCode(code) } }, enabled = code.isNotBlank()) { Text("Kirim kode") }
+                            OutlinedButton({ app.core.send("pasteCode", args("code" to code)) }, enabled = code.isNotBlank()) { Text("Kirim kode") }
                             TextButton({ WorkshopWorker.cancel(app) }) { Text("Batal") }
                         }
                     }
                     shop.loggedIn == true -> {
                         Body("Sudah masuk. Pemakaian mengurangi jatah langganan Claude-mu, sama seperti memakai Claude Code di komputer.")
-                        TextButton({ scope.launch { app.workshop.logOut() } }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
+                        TextButton({ app.core.send("logOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
                     }
                     else -> {
                         Body("Halaman masuk resmi Anthropic terbuka di peramban. Aplikasi ini tidak melihat atau menyimpan kata sandi maupun token akunmu; Claude Code menyimpannya sendiri.")
@@ -108,13 +110,18 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
         }
         Section("Cara Claude bekerja") {
             Panel {
-                Body("Model untuk membuat benda 3D")
+                Body("Alat membuat benda 3D")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (t in Tool.entries) FilterChip(state.company.tool == t, { app.core.company { it.copy(tool = t) } }, { Text(t.label) })
+                }
+                Note(if (state.company.tool == Tool.BLENDER) "Bentuk halus dan bisa bergerak. Dipakai SolidCraft bila Blender belum terpasang." else "Bentuk padat yang bisa diubah lagi di SolidCraft Web.")
+                Body("Kecerdasan yang dipakai")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((id, why) in listOf("haiku" to "hemat jatah", "sonnet" to "seimbang", "opus" to "paling teliti")) {
-                        FilterChip(state.company.claudeModel == id, { app.store.update { it.copy(company = it.company.copy(claudeModel = id)) } }, { Text("${id.replaceFirstChar(Char::uppercase)}, $why") })
+                        FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text("${id.replaceFirstChar(Char::uppercase)}, $why") })
                     }
                 }
-                Toggle("Riset web dengan Claude", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.store.update { it.copy(company = it.company.copy(claudeResearch = v)) } }
+                Toggle("Riset web dengan Claude", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
                 Note("Paling banyak dua model per video. Bila jatah langganan habis, video tetap dibuat dengan properti bawaan.")
             }
         }
@@ -135,17 +142,17 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                 val shot = job.models.entries.first { it.value == file.path }.key
                 Text(job.storyboard?.shots?.getOrNull(shot)?.hero.orEmpty(), style = MaterialTheme.typography.titleMedium)
                 Note("Untuk \"${job.script?.title}\"")
-                if (shop.web) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
+                if (shop.web && File(file.path.removeSuffix(".glb") + ".sc").exists()) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
             }
         }
-        if (shop.installed) TextButton({ scope.launch { app.workshop.remove() } }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
-        Note("Memakai Claude Code (Anthropic), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
+        if (shop.installed) TextButton({ app.core.send("removeWorkshop") }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
+        Note("Memakai Claude Code (Anthropic), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
         Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun Install(shop: WorkshopState, install: () -> Unit, update: () -> Unit, cancel: () -> Unit) {
+private fun Install(shop: Shop, install: () -> Unit, update: () -> Unit, cancel: () -> Unit) {
     val waiting = shop.doing?.startsWith("Menunggu") == true
     if (shop.doing != null && !waiting) {
         Body("${shop.doing}${if (shop.percent in 1..99) " ${shop.percent}%" else ""}")
@@ -153,10 +160,11 @@ private fun Install(shop: WorkshopState, install: () -> Unit, update: () -> Unit
         Note("Boleh pindah aplikasi. Unduhan yang terputus dilanjutkan, bukan diulang.")
         TextButton(cancel) { Text("Hentikan") }
     } else if (shop.installed) {
-        Body("Terpasang. Claude Code ${shop.version}, SolidCraft 0.72.0.")
+        Body("Terpasang. Claude Code ${shop.version}, SolidCraft 0.72.0${if (shop.blender) ", Blender 4.0" else ""}.")
+        if (!shop.blender) { Body("Blender belum ada di bengkel ini."); Button(install) { Text("Tambah Blender") } }
         OutlinedButton(update, enabled = shop.doing == null) { Text("Perbarui Claude Code") }
     } else {
-        Body("Mengunduh sekitar 350 MB dan memakai ruang sekitar 1,2 GB. Sebaiknya memakai Wi-Fi.")
+        Body("Mengunduh sekitar 500 MB dan memakai ruang sekitar 2 GB. Sebaiknya memakai Wi-Fi.")
         Button(install) { Text("Pasang bengkel") }
     }
 }
@@ -184,7 +192,7 @@ fun ModelEditor(app: StudioApp, model: String, onBack: () -> Unit) = Column(Modi
                 WebResourceResponse(type, if (type.startsWith("text/")) "utf-8" else null, 200, "OK", mapOf("Content-Length" to f.length().toString()), f.inputStream())
             }
         }
-        val loader = WebViewAssetLoader.Builder().setDomain(HOST).addPathHandler("/kerja/", files(app.workshop.modelsOf(""))).addPathHandler("/", files(app.workshop.webRoot)).build()
+        val loader = WebViewAssetLoader.Builder().setDomain(HOST).addPathHandler("/kerja/", files(app.models)).addPathHandler("/", files(File(app.filesDir, "bengkel/web"))).build()
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
             override fun shouldInterceptRequest(request: WebResourceRequest) = loader.shouldInterceptRequest(request.url)
         })
