@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.WebViewAssetLoader
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.AppState
+import id.studio3d.app.core.Mate
 import id.studio3d.app.core.Need
 import id.studio3d.app.core.Shop
 import id.studio3d.app.core.Tool
@@ -79,7 +80,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             Text("Bengkel 3D", style = MaterialTheme.typography.titleLarge)
         }
         Body(
-            "Claude Code mengoperasikan Blender dan SolidCraft langsung di ponsel ini, dan tetap bekerja saat aplikasi ditutup. Kamu masuk dengan akun Claude langganan, tanpa kunci API.",
+            "Tempat kerja Claude dan regu AI gratis di ponsel ini, tetap jalan saat aplikasi ditutup. Semuanya memakai login atau tanpa akun, bukan kunci API berbayar.",
             Modifier.padding(horizontal = 16.dp), color = Muted,
         )
         shop.error?.let { Panel(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) { Body(it, color = Danger) } }
@@ -87,16 +88,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
         Section("2. Masuk ke Claude") {
             Panel {
                 when {
-                    shop.loginPage != null || shop.doing?.startsWith("Menunggu") == true -> {
-                        Body("Setujui di peramban. Setelah itu halaman ini berubah sendiri.")
-                        shop.loginPage?.let { page -> Button({ openPage(context, page) }) { Text("Buka halaman masuk") } }
-                        var code by remember { mutableStateOf("") }
-                        Field("Kode dari peramban", "", "Hanya bila peramban menampilkan kode untuk disalin") { code = it }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton({ app.core.send("pasteCode", args("code" to code)) }, enabled = code.isNotBlank()) { Text("Kirim kode") }
-                            TextButton({ WorkshopWorker.cancel(app) }) { Text("Batal") }
-                        }
-                    }
+                    shop.waiting("Claude") -> Entering(app, shop, "Setujui di peramban. Setelah itu halaman ini berubah sendiri.", "Hanya bila peramban menampilkan kode untuk disalin")
                     shop.loggedIn == true -> {
                         Body("Sudah masuk. Pemakaian mengurangi jatah langganan Claude-mu, sama seperti memakai Claude Code di komputer.")
                         TextButton({ app.core.send("logOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
@@ -107,6 +99,29 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                     }
                 }
             }
+        }
+        Section("3. Regu AI gratis") {
+            Panel {
+                Text("DeepSeek", style = MaterialTheme.typography.titleMedium)
+                Body("DeepSeek V4.1 Flash lewat OpenCode, gratis tanpa akun dan tanpa kunci. Qwen ikut dipakai otomatis bila OpenCode menggratiskannya.")
+                if (shop.openCode) Body("Terpasang. ${state.ai.crew["OpenCode"].work()}")
+                else Button({ ask(Need.OPENCODE) }, enabled = shop.installed && shop.doing == null) { Text("Pasang DeepSeek (sekitar 220 MB)") }
+                Note("Jatahnya dihitung per jaringan internet dan bisa berubah sewaktu-waktu. Tugas pada model gratis selain DeepSeek boleh dipakai pembuatnya untuk melatih model.")
+            }
+            Panel {
+                Text("Google Antigravity", style = MaterialTheme.typography.titleMedium)
+                Body("Gemini lewat program resmi Google. Masuk dengan akun Google biasa; jatah gratisnya diperbarui tiap minggu.")
+                when {
+                    !shop.antigravity -> Button({ ask(Need.ANTIGRAVITY) }, enabled = shop.installed && shop.doing == null) { Text("Pasang Antigravity (sekitar 380 MB)") }
+                    shop.waiting("Google") -> Entering(app, shop, "Masuk di peramban, lalu salin kode yang ditampilkan Google dan tempel di sini.", "Tempel kode dari halaman Google")
+                    shop.googleIn == true -> {
+                        Body("Sudah masuk. ${state.ai.crew["Antigravity"].work()}")
+                        TextButton({ app.core.send("googleOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Google") }
+                    }
+                    else -> Button({ ask(Need.GOOGLE) }, enabled = shop.doing == null) { Text("Masuk dengan Google") }
+                }
+            }
+            if (!shop.installed) Note("Pasang bengkel di langkah 1 dulu.", Modifier.padding(horizontal = 16.dp))
         }
         Section("Cara Claude bekerja") {
             Panel {
@@ -122,7 +137,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                     }
                 }
                 Toggle("Riset web dengan Claude", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
-                Note("Paling banyak dua model per video. Bila jatah langganan habis, video tetap dibuat dengan properti bawaan.")
+                Note("Benda dicari dulu di gudang model gratis; Claude hanya membuat yang tidak ada di sana, paling banyak dua per video.")
             }
         }
         Section("SolidCraft Web") {
@@ -135,19 +150,40 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
         }
         val models = state.jobs.sortedByDescending { it.createdAt }.flatMap { j -> j.models.values.map { j to File(it) } }.filter { it.second.exists() }.take(12)
         Section("Model terbaru") {
-            if (models.isEmpty()) Panel { Body("Model yang dibuat Claude untuk videomu akan muncul di sini.", color = Muted) }
+            if (models.isEmpty()) Panel { Body("Benda 3D untuk videomu akan muncul di sini.", color = Muted) }
             for ((job, file) in models) Panel {
-                val picture = remember(file.path) { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + ".png")?.asImageBitmap() }
+                val picture = remember(file.path) { listOf(".png", ".webp").firstNotNullOfOrNull { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + it) }?.asImageBitmap() }
                 picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
                 val shot = job.models.entries.first { it.value == file.path }.key
                 Text(job.storyboard?.shots?.getOrNull(shot)?.hero.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                Note("Untuk \"${job.script?.title}\"")
+                Note("Untuk \"${job.script?.title}\"" + job.credits[shot]?.let { ". Model: $it" }.orEmpty())
                 if (shop.web && File(file.path.removeSuffix(".glb") + ".sc").exists()) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
             }
         }
         if (shop.installed) TextButton({ app.core.send("removeWorkshop") }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
-        Note("Memakai Claude Code (Anthropic), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
+        Note("Memakai Claude Code (Anthropic), OpenCode (MIT), Antigravity (Google), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+private fun Shop.waiting(whose: String) = doing?.let { it.startsWith("Menunggu") && whose in it } == true
+
+private fun Mate?.work() = when {
+    this == null -> "Belum ada tugas."
+    restUntil > System.currentTimeMillis() -> "Istirahat sampai ${restUntil.at("d MMM HH.mm")}: $note"
+    else -> "Hari ini $calls tugas" + if (model.isEmpty()) "." else ", terakhir dengan $model."
+}
+
+@Composable
+private fun Entering(app: StudioApp, shop: Shop, how: String, hint: String) {
+    val context = LocalContext.current
+    Body(how)
+    shop.loginPage?.let { page -> Button({ openPage(context, page) }) { Text("Buka halaman masuk") } }
+    var code by remember { mutableStateOf("") }
+    Field("Kode dari peramban", "", hint) { code = it }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ app.core.send("pasteCode", args("code" to code)) }, enabled = code.isNotBlank()) { Text("Kirim kode") }
+        TextButton({ WorkshopWorker.cancel(app) }) { Text("Batal") }
     }
 }
 

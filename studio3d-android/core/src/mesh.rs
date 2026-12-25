@@ -125,6 +125,32 @@ pub fn usable(file: &std::path::Path) -> bool {
     b[..8] == *b"glTF\x02\0\0\0" && b.get(20..20 + n).and_then(|j| serde_json::from_slice::<serde_json::Value>(j).ok()).is_some_and(|j| j["meshes"].as_array().is_some_and(|a| !a.is_empty()))
 }
 
+/// Daftar ekstensi glTF yang dipakai berkas ini.
+pub fn extensions(file: &std::path::Path) -> Option<serde_json::Value> {
+    let b = std::fs::read(file).ok()?;
+    let n = u32::from_le_bytes(b.get(12..16)?.try_into().ok()?) as usize;
+    let j: serde_json::Value = serde_json::from_slice(b.get(20..20usize.checked_add(n)?)?).ok()?;
+    Some(j["extensionsUsed"].clone())
+}
+
+/// Batas ukuran posisi yang dipadatkan ditulis ulang sebagai nilai sebenarnya. Filament membacanya mentah, sehingga
+/// kotak pembatasnya ribuan kali terlalu besar dan bendanya mengecil sampai hilang.
+pub fn true_bounds(b: &[u8]) -> Option<Vec<u8>> {
+    let n = u32::from_le_bytes(b.get(12..16)?.try_into().ok()?) as usize; let end = 20usize.checked_add(n)?;
+    let mut j: serde_json::Value = serde_json::from_slice(b.get(20..end)?).ok()?;
+    let mut changed = false;
+    for a in j["accessors"].as_array_mut()? {
+        if a["normalized"] != true { continue }
+        let full = match a["componentType"].as_i64() { Some(5120) => 127.0, Some(5121) => 255.0, Some(5122) => 32_767.0, Some(5123) => 65_535.0, _ => continue };
+        for k in ["min", "max"] { for x in a.get_mut(k).and_then(|v| v.as_array_mut()).into_iter().flatten() { *x = serde_json::json!((x.as_f64()? / full).max(-1.0)); changed = true } }
+    }
+    if !changed { return None }
+    let mut text = serde_json::to_vec(&j).ok()?; while text.len() % 4 != 0 { text.push(b' ') }
+    let mut out = b[..8].to_vec();
+    out.extend(((20 + text.len() + b.len() - end) as u32).to_le_bytes()); out.extend((text.len() as u32).to_le_bytes()); out.extend(&b[16..20]); out.extend(text); out.extend(&b[end..]);
+    Some(out)
+}
+
 /// Bidang bertekstur tanpa pencahayaan untuk teks, foto, dan latar gradasi; teksturnya diganti saat berjalan.
 pub fn textured(blend: bool) -> Vec<u8> {
     // PNG 1x1 transparan.

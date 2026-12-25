@@ -6,11 +6,12 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use studio::base::*;
-use studio::brain::{decide, free_models, Brain, Claude, FreeBrain};
+use studio::brain::{decide, free_models, Brain, Claude, FreeBrain, Mate, Tired};
 use studio::company::Brief;
 use studio::gemini::{Gemini, SpokenWord};
 use studio::model::Script;
 use studio::social::*;
+use studio::shelf::Shelf;
 use studio::store::Store;
 
 fn post(d: &Dir, privacy: &str, ad: bool) -> Post {
@@ -206,6 +207,107 @@ fn semua_model_gagal_ditunda_dan_kunci_salah_dijelaskan() {
         let e = brief(&brain(&s, &Dir::new())).unwrap_err();
         if code == 503 { assert_eq!(e.kind, Kind::Paused); assert_eq!(asked(&s).len(), 4) } else { assert!(e.text.contains("ditolak")); assert_eq!(asked(&s).len(), 1) }
     }
+}
+
+// ---------------------------------------------------------------- Regu AI gratis
+
+/// AI tambahan tiruan: lama kerjanya, jawabannya, dan jumlah panggilannya.
+struct Helper { name: &'static str, ms: i64, text: Result<&'static str, i64>, calls: AtomicU16 }
+impl Mate for Helper {
+    fn name(&self) -> &'static str { self.name }
+    fn ready(&self) -> bool { true }
+    fn answer(&self, _: &str, _: &str) -> Result<(String, String), Tired> { self.calls.fetch_add(1, Ordering::SeqCst); sleep(self.ms); self.text.map(|t| ("m".into(), t.into())).map_err(|rest| Tired { why: "jatah habis".into(), rest }) }
+}
+fn helper(name: &'static str, ms: i64, text: Result<&'static str, i64>) -> Arc<Helper> { Arc::new(Helper { name, ms, text, calls: AtomicU16::new(0) }) }
+const GOOD: &str = r#"{"ideaNumber":3,"brief":"b"}"#;
+
+#[test]
+fn semua_ai_gratis_bekerja_pada_saat_yang_sama() {
+    let s = Server::new(|_, q| if q.path.contains("models") { ok(catalog().to_string()) } else { sleep(300); answer(GOOD) });
+    let d = Dir::new(); let mut b = brain(&s, &d); let (x, y) = (helper("OpenCode", 300, Ok(GOOD)), helper("Antigravity", 300, Ok(GOOD)));
+    b.mates = vec![x.clone(), y.clone()];
+    let _ = b.refresh();
+    let began = std::time::Instant::now();
+    std::thread::scope(|t| for _ in 0..4 { t.spawn(|| assert_eq!(brief(&b).unwrap().idea_number, 3)); });
+    // Berurutan butuh 1.200 ms; bersamaan satu giliran saja.
+    assert!(began.elapsed().as_millis() < 900, "{:?}", began.elapsed());
+    assert_eq!((x.calls.load(Ordering::SeqCst), y.calls.load(Ordering::SeqCst), asked(&s).len()), (1, 1, 2));
+    let ai = b.store.get().ai.clone(); assert_eq!(ai.crew.values().map(|m| m.calls).sum::<i64>(), 4);
+}
+
+#[test]
+fn ai_yang_habis_jatah_istirahat_dan_diganti_yang_lain() {
+    let s = Server::new(|_, _| ok("{}").code(500));
+    let d = Dir::new(); let mut b = brain(&s, &d); b.secret = keys(&[]).0.get;
+    let (x, y) = (helper("OpenCode", 0, Err(HOUR)), helper("Antigravity", 0, Ok(GOOD)));
+    b.mates = vec![x.clone(), y.clone()];
+    for _ in 0..3 { assert_eq!(brief(&b).unwrap().idea_number, 3); }
+    assert_eq!((x.calls.load(Ordering::SeqCst), y.calls.load(Ordering::SeqCst)), (1, 3), "yang istirahat tidak ditanya lagi");
+    assert!(b.store.get().ai.crew["OpenCode"].rest_until > now() + 50 * MINUTE); assert!(!b.thrifty());
+    // Semua habis: pekerjaan ditunda, bukan digagalkan.
+    b.mates = vec![x.clone(), helper("Antigravity", 0, Err(HOUR))];
+    assert_eq!(brief(&b).unwrap_err().kind, Kind::Paused); assert!(!b.available());
+}
+
+#[test]
+fn claude_memimpin_setelah_openrouter_habis_dan_yang_gratis_tetap_membantu() {
+    let s = Server::new(|_, q| if q.path.contains("models") { ok(catalog().to_string()) } else { ok(r#"{"error":{"code":429,"message":"free-models-per-day"}}"#).code(429) });
+    let d = Dir::new(); let mut b = brain(&s, &d); b.claude = boss(&[GOOD]);
+    let x = helper("OpenCode", 0, Ok(GOOD)); b.mates = vec![x.clone()];
+    b.store.update(|s| s.ai.blocked_until = now() + HOUR);
+    brief(&b).unwrap(); assert_eq!((b.store.get().ai.claude_calls, x.calls.load(Ordering::SeqCst)), (1, 0));
+    // Claude tiruan hanya punya satu jawaban; berikutnya dikerjakan yang gratis.
+    brief(&b).unwrap(); assert_eq!(x.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn masuk_openrouter_menukar_kode_dengan_kunci() {
+    let s = Server::new(|_, _| ok(r#"{"key":"sk-or-baru"}"#)); let d = Dir::new(); let b = brain(&s, &d);
+    let page = std::sync::Mutex::new(String::new());
+    let key = b.sign_in(&|u| {
+        *page.lock().unwrap() = u.into();
+        std::thread::spawn(|| for path in ["/favicon.ico", "/callback?code=abc"] { use std::io::*; let mut c = std::net::TcpStream::connect("127.0.0.1:3456").unwrap(); write!(c, "GET {path} HTTP/1.1\r\n\r\n").unwrap(); let _ = c.read_to_string(&mut String::new()); });
+    }, &|| false).unwrap();
+    assert_eq!(key, "sk-or-baru"); let q = &s.all()[0]; let sent = q.json(); assert_eq!((q.path.as_str(), &sent["code"]), ("/auth/keys", &json!("abc")));
+    // Tantangan di alamat harus sidik dari rahasia yang dikirim saat menukar.
+    use base64::Engine; use sha2::Digest;
+    let want = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(sent["code_verifier"].as_str().unwrap()));
+    assert!(page.lock().unwrap().contains(&format!("code_challenge={want}&code_challenge_method=S256")));
+}
+
+// ---------------------------------------------------------------- Gudang benda 3D
+
+#[test]
+fn gudang_mencari_dua_sumber_dan_hanya_menerima_yang_cocok() {
+    let good = studio::mesh::prop(studio::model::Prop::ROKET);
+    let webp = { let mut j: Vec<u8> = br#"{"asset":{"version":"2.0"},"extensionsUsed":["EXT_texture_webp"],"meshes":[{}]}"#.to_vec(); while j.len() % 4 != 0 { j.push(b' ') } let mut b = b"glTF\x02\0\0\0".to_vec(); b.extend((20 + j.len() as u32).to_le_bytes()); b.extend((j.len() as u32).to_le_bytes()); b.extend(b"JSON"); b.extend(j); b };
+    assert!(String::from_utf8_lossy(&good).contains("meshes"));
+    let s = Server::new(move |url, q| match q.path.split('?').next().unwrap() {
+        "/api/search" => ok(json!({"results": [
+            {"id": "poly/a b", "title": "Rocket ship", "source": "google-poly-glb", "triangles": 900}, {"id": "abo/x", "title": "Rocket", "source": "abo-glb", "triangles": 900},
+            {"id": "poly/berat", "title": "Rocket", "source": "google-poly-glb", "triangles": 9_000_000}, {"id": "poly/lain", "title": "Banana", "source": "google-poly-glb", "triangles": 90}]}).to_string()),
+        "/api/asset/poly/a%20b" => ok(json!({"title": "Rocket ship", "credit": "\"Rocket ship\" by Budi, CC BY 3.0. Via asset-gate", "credit_needed": true, "needs": [], "glb_url": format!("{url}/r.glb"), "thumbnail": null}).to_string()),
+        "/api/v1/assets" => ok(json!({"data": [
+            {"id": "1", "title": "Rocket (Space Kit)", "summary": "s", "cdnUrl": format!("{url}/w.glb"), "thumbnailUrl": "", "category": {"slug": "props"}, "license": {"attributionRequired": false}, "stats": {"triangles": 50, "extensionsUsed": []}},
+            {"id": "2", "title": "Rocket Base", "cdnUrl": "x", "category": {"slug": "environments"}, "license": {}, "stats": {"triangles": 50}}]}).to_string()),
+        _ => ok("tidak ada").code(404),
+    });
+    let d = Dir::new(); let shelf = Shelf { net: studio::net::Net::new(1), gate: s.url.clone(), assets: s.url.clone(), dir: d.file("gudang") };
+    let got = shelf.search("rockets"); assert_eq!(got.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["Rocket", "Rocket ship"], "yang namanya persis lebih dulu");
+    assert_eq!(got[1].credit, "\"Rocket ship\" by Budi, CC BY 3.0"); assert!(got[0].credit.is_empty());
+    // Isi berkasnya tetap diperiksa walau keterangannya bersih.
+    std::fs::create_dir_all(d.file("gudang")).unwrap();
+    let put = |f: &studio::shelf::Find, b: &[u8]| std::fs::write(d.file("gudang").join(format!("{}.glb", &hex_sha256(&f.id)[..24])), b).unwrap();
+    put(&got[0], &webp); put(&got[1], &good); assert!(shelf.fetch(&got[0]).is_err()); assert!(shelf.fetch(&got[1]).is_ok());
+    assert!(shelf.search("the").is_empty());
+}
+
+#[test]
+fn gemini_melihat_gambar_beserta_keterangannya() {
+    let s = Server::new(|_, _| ok(r#"{"steps":[{"type":"model_output","content":[{"type":"text","text":"{\"picks\":[]}"}]}]}"#));
+    let g = Gemini::new(keys(&[("gemini.key", "g")]).0.get, &s.url);
+    let v = g.look("pilih", &[("Calon 1".into(), b"RIFF\0\0\0\0WEBPxx".to_vec()), ("rusak".into(), vec![1, 2])], &json!({"type": "object"})).unwrap(); assert!(v["picks"].is_array());
+    let i = s.all()[0].json()["input"].clone(); assert_eq!(i.as_array().unwrap().len(), 3); assert_eq!((&i[1]["text"], &i[2]["mime_type"]), (&json!("Calon 1"), &json!("image/webp")));
 }
 
 // ---------------------------------------------------------------- Gemini dan unduhan

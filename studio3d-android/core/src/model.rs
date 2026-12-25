@@ -51,6 +51,8 @@ shape! {
         narration: String, headline: String, setting: Setting3D, r#move: Move, mood: Mood, camera: CameraMove, props: Vec<Prop>,
         /// Benda utama yang dimodelkan khusus di bengkel, kosong bila cukup dengan properti bawaan.
         #[serde(default)] hero: String,
+        /// Nama benda utama dalam bahasa Inggris, untuk mencarinya di gudang benda 3D.
+        #[serde(default)] find: String,
         /// Benda yang sedang dijelaskan; tampil besar di tengah selama robot bukan pemeran utama.
         #[serde(default)] subject: Prop,
         #[serde(default)] action: Action,
@@ -139,6 +141,10 @@ data! {
         kind: JobKind = JobKind::SHORT, clip: Option<ClipCut> = None, product_id: Option<String> = None, share_to: Option<String> = None,
         /// Nomor shot ke berkas GLB buatan bengkel.
         models: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Nomor shot ke pembuat model 3D yang wajib disebut di caption.
+        credits: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
+        seen: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
         /// Bahan fakta yang dibaca tim sebelum menulis, beserta alamatnya.
@@ -184,7 +190,11 @@ data! {
         refreshed_at: i64 = 0, blocked_until: i64 = 0, note: String = String::new(),
         /// Pekerjaan yang hari ini diambil alih Claude lewat akun pemilik, dan token yang dipakainya.
         claude_calls: i64 = 0, claude_tokens: i64 = 0,
+        /// Kerja tiap AI gratis hari ini, menurut namanya.
+        crew: BTreeMap<String, Mate> = BTreeMap::new(),
     }
+    /// rest_until: sedang istirahat sampai saat itu karena alasan di note.
+    Mate { calls: i64 = 0, model: String = String::new(), rest_until: i64 = 0, note: String = String::new() }
     AppState {
         company: CompanySettings = CompanySettings::default(),
         channels: Vec<Channel> = Platform::ALL.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
@@ -245,5 +255,18 @@ impl AppState {
         self.incomes.iter().filter(|i| i.at >= since && (p.is_none() || i.platform == p)).map(|i| i.amount).sum()
     }
 }
-impl Shot { pub fn has_hero(&self) -> bool { !self.hero.trim().is_empty() } }
+impl Shot {
+    pub fn has_hero(&self) -> bool { !self.hero.trim().is_empty() }
+    /// Tidak ada benda bawaan yang mewakilinya, jadi harus dibuatkan.
+    pub fn needs_model(&self) -> bool { self.has_hero() && self.subject == Prop::KHUSUS }
+}
+impl Job {
+    /// Naskah dengan nama pembuat model di caption, sesuai syarat lisensinya.
+    pub fn post(&self) -> Option<Script> {
+        let mut s = self.script.clone()?;
+        let names: std::collections::BTreeSet<&String> = self.credits.values().collect();
+        if !names.is_empty() { s.caption = format!("{}\n\nModel 3D: {}", s.caption.trim(), names.into_iter().cloned().collect::<Vec<_>>().join("; ")) }
+        Some(s)
+    }
+}
 impl Platform { pub fn video_name(self) -> &'static str { match self { Platform::YOUTUBE => "Shorts", Platform::TIKTOK => "Video", Platform::INSTAGRAM => "Reels", Platform::FACEBOOK => "Reels" } } }

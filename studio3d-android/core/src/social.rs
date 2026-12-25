@@ -30,7 +30,10 @@ pub trait Social: Send + Sync {
 
 pub fn full_caption(s: &Script, limit: usize) -> String {
     let tags: Vec<String> = s.hashtags.iter().map(|h| format!("#{}", h.trim().trim_start_matches('#').replace(' ', ""))).collect();
-    take(format!("{}\n\n{}", s.caption.trim(), tags.join(" ")).trim(), limit)
+    // Caption yang kepanjangan dipotong di bagian penjelasannya; nama pembuat model dan hashtag wajib utuh.
+    let (text, credit) = s.caption.split_once("\n\nModel 3D: ").map_or((s.caption.trim(), String::new()), |(a, b)| (a.trim(), format!("\n\nModel 3D: {b}")));
+    let end = format!("{credit}\n\n{}", tags.join(" "));
+    take(format!("{}{end}", take(text, limit.saturating_sub(end.chars().count()))).trim(), limit)
 }
 fn plain(s: &str) -> String { s.replace(['<', '>'], "") }
 
@@ -175,7 +178,7 @@ impl TikTok {
             ("client_key", &key), ("response_type", "code"), ("scope", TIKTOK_SCOPES), ("redirect_uri", TIKTOK_REDIRECT), ("state", &state),
             ("code_challenge", &hex_sha256(&verifier)), ("code_challenge_method", "S256"),
         ])));
-        let code = await_code(&server, &state, stop)?;
+        let code = await_code(&server, "TikTok", Some(&state), stop)?;
         self.save(&[("client_key", &key), ("client_secret", &secret), ("code", &code), ("grant_type", "authorization_code"), ("redirect_uri", TIKTOK_REDIRECT), ("code_verifier", &verifier)])?;
         Ok(())
     }
@@ -200,11 +203,12 @@ impl TikTok {
 }
 
 
-fn await_code(server: &std::net::TcpListener, state: &str, stop: &dyn Fn() -> bool) -> Res<String> {
+/// Menunggu peramban kembali ke 127.0.0.1 membawa kode. [state] None: layanan itu tidak memantulkan penanda, kodenya terkunci oleh PKCE.
+pub fn await_code(server: &std::net::TcpListener, whose: &str, state: Option<&str>, stop: &dyn Fn() -> bool) -> Res<String> {
     let deadline = now() + 5 * MINUTE;
     loop {
         if stop() { return Err(fail("Dibatalkan")) }
-        if now() > deadline { return Err(refused("Login TikTok tidak diselesaikan dalam 5 menit")) }
+        if now() > deadline { return Err(refused(format!("Login {whose} tidak diselesaikan dalam 5 menit"))) }
         let Ok((mut socket, _)) = server.accept() else { sleep(150); continue };
         let _ = socket.set_nonblocking(false);
         let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(5)));
@@ -212,12 +216,12 @@ fn await_code(server: &std::net::TcpListener, state: &str, stop: &dyn Fn() -> bo
         let mut line = String::new();
         let _ = BufReader::new(&socket).read_line(&mut line);
         let path = line.split(' ').nth(1).unwrap_or("");
-        let args: HashMap<&str, String> = path.strip_prefix("/callback/?").unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k, crate::net::decode(v))).collect();
-        let ours = args.get("state").is_some_and(|s| s == state);
+        let args: HashMap<&str, String> = path.strip_prefix("/callback").and_then(|p| p.trim_start_matches('/').strip_prefix('?')).unwrap_or("").split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k, crate::net::decode(v))).collect();
+        let ours = match state { Some(x) => args.get("state").is_some_and(|s| s == x), None => args.contains_key("code") || args.contains_key("error") };
         let page = if ours { "Selesai. Kembali ke aplikasi Studio 3D." } else { "Halaman tidak dikenal." };
         let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<h2>{page}</h2>");
         if ours {
-            return args.get("code").cloned().ok_or_else(|| refused(format!("TikTok menolak login: {}", args.get("error_description").or(args.get("error")).cloned().unwrap_or_default())));
+            return args.get("code").cloned().ok_or_else(|| refused(format!("{whose} menolak login: {}", args.get("error_description").or(args.get("error")).cloned().unwrap_or_default())));
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::company::Crew;
 use crate::gemini::{Gemini, SpokenWord};
 use crate::model::*;
 use crate::net::{query, Net, Req};
+use crate::shelf::{Find, Shelf};
 use crate::social::{trends, YouTube};
 use crate::store::Store;
 use crate::transcript::{captions, time_words};
@@ -22,7 +23,7 @@ const FPS: usize = 30;
 
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
-    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String,
+    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf,
 }
 
 pub fn accent(p: Platform) -> u32 { match p { Platform::YOUTUBE => 0xEC4647, Platform::TIKTOK => 0x00B894, Platform::INSTAGRAM => 0x8A2F9E, Platform::FACEBOOK => 0x257DE0 } }
@@ -158,6 +159,33 @@ impl Crew for Studio {
 
     fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
     fn model(&self, job: &Job) -> BTreeMap<i64, String> { self.workshop.build(job) }
+
+    fn shelf(&self, want: &str) -> Vec<Find> { self.shelf.search(want) }
+    fn picture(&self, f: &Find) -> Option<Vec<u8>> { self.shelf.picture(f) }
+    /// Disalin ke folder pekerjaannya, supaya menghapus video tidak ikut menghapus gudangnya.
+    fn fetch(&self, job: &Job, f: &Find) -> Res<String> {
+        let from = self.shelf.fetch(f)?;
+        let dir = self.workshop.models_of(&job.id); std::fs::create_dir_all(&dir)?;
+        let to = dir.join(format!("benda-{}", from.file_name().unwrap_or_default().to_string_lossy()));
+        std::fs::copy(&from, &to)?;
+        let _ = std::fs::copy(from.with_extension("webp"), to.with_extension("webp"));
+        Ok(to.display().to_string())
+    }
+    fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], schema: &Value) -> Option<Value> {
+        if !self.gemini.ready() { return None }
+        match self.gemini.look(ask, pictures, schema) { Ok(v) => Some(v), Err(e) => { self.store.log(format!("Gambar tidak bisa diperiksa AI: {e}"), None, None, true); None } }
+    }
+    fn preview(&self, job: &Job, _: &Channel) -> Vec<Vec<u8>> {
+        let Some(b) = &job.storyboard else { return vec![] };
+        let s = self.store.get();
+        let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
+        let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists())})).collect();
+        let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };
+        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "photo": photo, "dir": dir}));
+        let all = match done { Ok(v) => v.items().iter().filter_map(|f| std::fs::read(f.text()?).ok()).collect(), Err(e) => { self.store.log(format!("Pratinjau adegan gagal: {e}"), None, Some(job.platform), true); vec![] } };
+        let _ = std::fs::remove_dir_all(dir);
+        all
+    }
 
     fn film(&self, job: &Job, ch: &Channel) -> Res<PathBuf> {
         let out = self.dir("video")?.join(format!("{}.mp4", job.id));

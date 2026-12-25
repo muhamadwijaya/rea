@@ -3,6 +3,9 @@ package id.studio3d.app.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.PixelFormat
+import android.media.Image
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -28,6 +31,8 @@ class Film(
     val shots: List<FilmShot>, val talk: List<Float>, val sound: String, val fps: Int, val width: Int, val height: Int, val bitrate: Int,
     val accent: Int, val photo: String? = null, val out: String,
 )
+/** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
+@Serializable class Stills(val shots: List<FilmShot>, val accent: Int, val photo: String? = null, val dir: String)
 @Serializable class FilmShot(val shot: Shot, val start: Float, val seconds: Float, val words: List<WordTime>, val model: String? = null)
 
 /** Mengubah lini masa menjadi MP4 vertikal: Filament → MediaCodec H.264, suara → AAC. Konteks OpenGL-nya terikat pada thread pemanggil. */
@@ -46,6 +51,39 @@ class Filmer(private val context: Context) {
         } finally {
             part.delete()
         }
+    }
+
+    /** Mengembalikan berkas gambarnya, urut adegan; kosong bila GPU tidak memberi gambar. */
+    fun stills(plan: Stills, stopped: () -> Boolean): JsonElement {
+        val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
+        val files = mutableListOf<JsonPrimitive>()
+        try {
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo))
+            try {
+                stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
+                for ((i, s) in plan.shots.withIndex()) {
+                    if (stopped()) throw IOException("Pratinjau dihentikan")
+                    stage.begin(s.shot, i, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes())
+                    while (true) reader.acquireLatestImage()?.close() ?: break
+                    stage.frame(1.6f, 0.4f, 0f, (i + 1) * 1_000_000_000L)
+                    val image = next(reader) ?: return JsonArray(emptyList())
+                    val picture = image.use {
+                        val p = it.planes[0]
+                        val wide = Bitmap.createBitmap(p.rowStride / 4, STILL_H, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }
+                        Bitmap.createBitmap(wide, 0, 0, STILL_W, STILL_H)
+                    }
+                    val file = File(plan.dir, "$i.jpg")
+                    file.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                    files += JsonPrimitive(file.path)
+                }
+            } finally { stage.close() }
+        } finally { reader.close() }
+        return JsonArray(files)
+    }
+
+    private fun next(reader: ImageReader): Image? {
+        repeat(100) { reader.acquireLatestImage()?.let { return it }; Thread.sleep(20) }
+        return null
     }
 
     private fun photo(path: String): Bitmap? {
@@ -102,7 +140,7 @@ class Filmer(private val context: Context) {
         return skipped
     }
 
-    private companion object { const val WAV_HEADER = 44 }
+    private companion object { const val WAV_HEADER = 44; const val STILL_W = 288; const val STILL_H = 512 }
 
     private class Sink(private val codec: MediaCodec, private val muxer: MediaMuxer, private val audio: EncodedAudio) {
         private val info = MediaCodec.BufferInfo()

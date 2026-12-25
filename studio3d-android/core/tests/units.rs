@@ -176,3 +176,37 @@ fn arsip_dibuka_lengkap_dengan_tautan_dan_izin() {
         assert!(archive::untar(std::fs::File::open(&gz).unwrap(), &d.file("z"), |_| Some("../jahat".into())).is_err());
     }
 }
+
+#[test]
+fn keluaran_program_ai_tambahan_dibaca() {
+    use studio::mates::{free_list, spoken, trouble, verdict};
+    assert_eq!(free_list("opencode/glm-5.3-flash-free\nopencode/gpt-6\nopencode/nemotron-3.5-lightning-free\nopencode/deepseek-v4.1-flash-free\nopencode/qwen4-free\nacak"), ["opencode/deepseek-v4.1-flash-free", "opencode/qwen4-free", "opencode/glm-5.3-flash-free"]);
+    assert_eq!(spoken("{\"type\":\"step_start\"}\n{\"type\":\"text\",\"part\":{\"text\":\"{\\\"a\\\":\"}}\n{\"type\":\"text\",\"part\":{\"text\":\"1}\"}}\n{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}").unwrap(), "{\"a\":1}");
+    assert_eq!(spoken("{\"type\":\"error\",\"error\":{\"name\":\"UnknownError\",\"data\":{\"message\":\"rusak\"}}}").unwrap_err(), "rusak"); assert!(spoken("").is_err());
+    assert_eq!(trouble("timestamp=x level=ERROR run=a message=\"stream error\" agent=staf error.error=\"AI_APICallError: Free usage limit reached.\"").unwrap(), "Free usage limit reached."); assert!(trouble("level=ERROR message=\"lain\"").is_none());
+    assert_eq!(verdict("{\"status\":\"ERROR\",\"error\":\"x\"}").unwrap()["error"], "x"); assert!(verdict("Fetching").is_none());
+}
+
+#[test]
+fn nama_benda_dicocokkan_per_kata() {
+    use studio::shelf::{fits, sure};
+    assert!(sure("Kidney", "kidneys")); assert!(sure("honey jar", "Honey Jar 3D")); assert!(!sure("sun", "Staring at the Sun Glasses")); assert!(fits("ant", "Plant").is_none()); assert!(fits("coffee cup", "Cup").is_some());
+    assert!(fits("rocket", "Rocket") > fits("rocket", "Rocket Launcher Base"));
+}
+
+#[test]
+fn pembuat_model_disebut_di_caption_dan_tidak_terpotong() {
+    use studio::model::{Job, Script};
+    let j = Job { script: Some(Script { title: "t".into(), caption: "panjang ".repeat(400), hashtags: vec!["fakta".into()], lines: vec![], shows: vec![] }), credits: [(0, "Ginjal by A".to_string()), (1, "Ginjal by A".into()), (2, "Otak by B".into())].into(), ..Default::default() };
+    let c = studio::social::full_caption(&j.post().unwrap(), 300); assert!(c.chars().count() <= 300); assert!(c.ends_with("Model 3D: Ginjal by A; Otak by B\n\n#fakta"), "{c}");
+}
+
+#[test]
+fn batas_posisi_yang_dipadatkan_dikembalikan_ke_ukuran_asli() {
+    let glb = |j: &str| { let mut j = j.as_bytes().to_vec(); while j.len() % 4 != 0 { j.push(b' ') } let mut b = b"glTF\x02\0\0\0".to_vec(); b.extend((20 + j.len() as u32 + 4).to_le_bytes()); b.extend((j.len() as u32).to_le_bytes()); b.extend(b"JSON"); b.extend(j); b.extend(b"SISA"); b };
+    let read = |b: &[u8]| { let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; assert_eq!(b.len(), u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize); assert_eq!(&b[20 + n..], b"SISA"); serde_json::from_slice::<serde_json::Value>(&b[20..20 + n]).unwrap() };
+    let out = studio::mesh::true_bounds(&glb(r#"{"accessors":[{"componentType":5122,"normalized":true,"min":[-32768],"max":[32767]},{"componentType":5122,"normalized":true},{"componentType":5126,"min":[-9],"max":[9]}]}"#)).unwrap(); let j = read(&out);
+    assert_eq!((j["accessors"][0]["min"][0].as_f64(), j["accessors"][0]["max"][0].as_f64(), j["accessors"][2]["max"][0].as_f64()), (Some(-1.0), Some(1.0), Some(9.0)));
+    assert!(j["accessors"][1].get("max").is_none(), "null membuat berkasnya ditolak");
+    assert!(studio::mesh::true_bounds(&glb(r#"{"accessors":[{"componentType":5126,"max":[9]}]}"#)).is_none()); assert!(studio::mesh::true_bounds(b"pendek").is_none());
+}

@@ -174,6 +174,12 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         val leads = s.robot == Presenter.UTAMA
         val model = file?.let { runCatching { load(it) }.getOrNull() }
         hero = model
+        // Hewan dari gudang membawa banyak gerak yang tidak boleh ditumpuk; model buatan sendiri memecah satu gerak ke beberapa animasi.
+        moves = model?.instance?.animator?.let { a ->
+            val names = List(a.animationCount) { a.getAnimationName(it).lowercase() }
+            val best = CALM.firstNotNullOfOrNull { k -> names.indexOfFirst { k in it }.takeIf { it >= 0 } }
+            if (best != null) listOf(best) else if (names.any { n -> HARSH.any { it in n } }) emptyList() else names.indices.toList()
+        }.orEmpty()
         val cast = mutableListOf<Star>()
         val subject = if (s.subject == Prop.KHUSUS) Prop.BINTANG else s.subject
         fun star(a: FilamentAsset, high: Float, wide: Float, rank: Int, floats: Boolean) {
@@ -188,6 +194,9 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             val board = load(Native.mesh("quad", 0, 0)); bind(board, photoTexture); scene.addEntities(board.entities)
             val ratio = photo!!.width.toFloat() / photo.height; val tall = minOf(high / 2, wide / 2 / ratio)
             cast += Star(board, tall, FloatArray(3), tall, true, 0, ratio)
+        } else if (model != null && s.action == Action.BERBARIS && file.size < 3_000_000 && model.instance.animator.animationCount == 0) {
+            star(model, high * 0.5f, wide * 0.42f, 0, false)
+            for (k in 1 until 5) star(load(file), high * 0.5f, wide * 0.42f, k, false)
         } else if (model != null) star(model, high, wide, 0, false)
         else if (s.action == Action.BERBARIS) for (k in 0 until 5) star(load(Native.mesh(subject.name, 0, 0)), high * 0.5f, wide * 0.42f, k, false)
         else star(load(Native.mesh(subject.name, 0, 0)), high, wide, 0, subject in FLOATING)
@@ -260,7 +269,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for (g in grains) fly(g, t)
         hero?.let { h ->
             val a = h.instance.animator
-            for (i in 0 until a.animationCount) a.applyAnimation(i, t % a.getAnimationDuration(i).coerceAtLeast(0.01f))
+            for (i in moves) a.applyAnimation(i, t % a.getAnimationDuration(i).coerceAtLeast(0.01f))
             if (a.animationCount > 0) a.updateBoneMatrices()
         }
         aim(s.camera, progress)
@@ -301,6 +310,9 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             Presenter.TIDAK_ADA -> transform(robot.root, 0f, -30f, 0f, robotScale, 0f)
         }
     }
+
+    /** Animasi model yang dimainkan. */
+    private var moves = emptyList<Int>()
 
     /** 1 atau -1: sisi tempat robot berdiri, berganti tiap adegan. */
     private var lead = 1f
@@ -439,6 +451,9 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     }
 
     private companion object {
+        /** Gerak yang pantas diulang terus, yang paling tenang lebih dulu. */
+        val CALM = listOf("idle", "swim", "fly", "walk", "run", "gallop")
+        val HARSH = listOf("death", "attack", "hit", "jump")
         val FLOATING = setOf(Prop.KOIN, Prop.HATI, Prop.BINTANG, Prop.PLANET, Prop.AWAN, Prop.LAMPU_IDE, Prop.PETIR, Prop.TANDA_TANYA, Prop.ROKET,
             Prop.MATAHARI, Prop.BULAN, Prop.BUMI, Prop.METEOR, Prop.LUBANG_HITAM, Prop.SATELIT, Prop.BALON, Prop.KEMBANG_API, Prop.PESAWAT, Prop.BURUNG, Prop.LEBAH, Prop.IKAN,
             Prop.VIRUS, Prop.DNA, Prop.ATOM, Prop.PANAH, Prop.CENTANG, Prop.SILANG, Prop.AIR, Prop.LAMPION)

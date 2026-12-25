@@ -100,8 +100,8 @@ class ScreensTest {
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
         show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}) { opened = it } }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Isi kunci OpenRouter"))
-        rule.onNodeWithText("Isi kunci OpenRouter").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Masuk ke OpenRouter"))
+        rule.onNodeWithText("Masuk ke OpenRouter").performClick()
         assertEquals("pengaturan", opened)
         shot("kantor-kosong")
     }
@@ -137,8 +137,15 @@ class ScreensTest {
 
     @Test fun `bengkel dan pengaturan`() {
         val page = androidx.compose.runtime.mutableStateOf(0)
-        show { if (page.value == 0) WorkshopPage(app, sample(), {}, {}) else CompanySettingsPage(app, sample(), emptyMap(), {}, {}) }
-        shot("bengkel"); page.value = 1; shot("pengaturan")
+        val state = sample().copy(ai = id.studio3d.app.core.FreeAi(crew = mapOf(
+            "OpenRouter" to id.studio3d.app.core.Mate(14, "contoh:free"), "OpenCode" to id.studio3d.app.core.Mate(6, "opencode/contoh-free", now + 3_000_000, "Jatah gratis habis"),
+        )))
+        show { if (page.value == 0) WorkshopPage(app, state, {}, {}) else CompanySettingsPage(app, state, emptyMap(), {}, {}) }
+        shot("bengkel")
+        rule.onNodeWithText("Pasang DeepSeek", substring = true).performScrollTo()
+        shot("bengkel-regu"); page.value = 1; shot("pengaturan")
+        rule.onNodeWithText("Masuk dengan OpenRouter").assertExists()
+        rule.onNodeWithText("OpenCode: 6 tugas hari ini", substring = true).assertExists()
     }
 
     @Test fun `bilah bawah memuat semua tab`() { rule.setContent { StudioUi(app) }; rule.onNodeWithText("Clipper").assertIsDisplayed(); shot("utama") }

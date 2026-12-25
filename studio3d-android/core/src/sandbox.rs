@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 pub struct Ran { pub code: i32, pub out: String, pub err: String }
 type Progress<'a> = &'a (dyn Fn(&str, i32) + Sync);
@@ -19,6 +20,8 @@ pub struct Sandbox {
     dns: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Diisi saat pemilik menekan Batal.
     pub stop: AtomicBool,
+    /// Beberapa AI bisa dijalankan pada saat yang sama, sedangkan berkas penghubungnya hanya satu.
+    links: Mutex<()>,
 }
 
 const CAD: &str = "0.72.0";
@@ -29,13 +32,18 @@ const CAD_MARK: &str = "terpasang-solidcraft";
 const CLAUDE_MARK: &str = "terpasang-claude";
 const WEB_MARK: &str = "terpasang-web";
 const BLENDER_MARK: &str = "terpasang-blender";
+const OPENCODE_MARK: &str = "terpasang-opencode";
+const GOOGLE_MARK: &str = "terpasang-antigravity";
 
+/// Folder kosong untuk AI yang hanya menjawab teks.
+pub const IDLE: &str = "/home/studio/kosong";
+pub const CERTS: &str = "/opt/certs.pem";
 const ROOT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 impl Sandbox {
     pub fn new(files: &Path, natives: PathBuf, arm: bool, dns: Box<dyn Fn() -> Vec<String> + Send + Sync>) -> Sandbox {
         let home = files.join("bengkel");
-        Sandbox { natives, linux: home.join("linux"), home, arm, net: Net::new(1), dns, stop: AtomicBool::new(false) }
+        Sandbox { natives, linux: home.join("linux"), home, arm, net: Net::new(1), dns, stop: AtomicBool::new(false), links: Mutex::new(()) }
     }
     pub fn work(&self) -> PathBuf { self.home.join("kerja") }
     pub fn web(&self) -> PathBuf { self.home.join("web") }
@@ -47,6 +55,8 @@ impl Sandbox {
     pub fn installed(&self) -> bool { [LINUX_MARK, CAD_MARK, CLAUDE_MARK].iter().all(|m| self.has(m)) }
     pub fn has_blender(&self) -> bool { self.installed() && self.has(BLENDER_MARK) }
     pub fn has_web(&self) -> bool { self.has(WEB_MARK) }
+    pub fn has_open_code(&self) -> bool { self.installed() && self.has(OPENCODE_MARK) }
+    pub fn has_antigravity(&self) -> bool { self.installed() && self.has(GOOGLE_MARK) }
     pub fn claude_version(&self) -> String { fs::read_to_string(self.home.join(CLAUDE_MARK)).unwrap_or_default() }
     fn alive(&self) -> Res<()> { if self.stop.load(Ordering::Relaxed) { Err(fail("Dibatalkan")) } else { Ok(()) } }
 
@@ -78,21 +88,54 @@ impl Sandbox {
         Ok(())
     }
 
-    /// Memasang rilis Claude Code terbaru dari npm, apa adanya; keasliannya dicek dengan sidik dari registri.
-    pub fn update_claude(&self, progress: Progress) -> Res<()> {
-        let r = self.net.send(Req::get(format!("https://registry.npmjs.org/@anthropic-ai/claude-code-linux-{}/latest", if self.arm { "arm64" } else { "x64" })))?.json;
-        let version = r["version"].text().ok_or_else(|| refused("Versi Claude Code tidak ditemukan"))?;
-        if version == self.claude_version() { return Ok(()) }
-        let sum = r["dist"]["integrity"].text().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.strip_prefix("sha512-")?).ok()).ok_or_else(|| refused("Sidik Claude Code tidak ditemukan"))?;
-        let url = r["dist"]["tarball"].text().ok_or_else(|| refused("Alamat Claude Code tidak ditemukan"))?;
-        self.fetch(&format!("claude-{version}.tgz"), &url, Sum::Sha512(sum), "Claude Code", progress, |f| {
-            let (fresh, place) = (self.linux.join("opt/claude-baru"), self.linux.join("opt/claude"));
+    pub fn update_claude(&self, progress: Progress) -> Res<()> { self.from_npm("@anthropic-ai/claude-code", "claude", "Claude Code", CLAUDE_MARK, progress) }
+
+    /// OpenCode: pintu gratis ke DeepSeek dan model lain, tanpa akun dan tanpa kunci.
+    pub fn install_open_code(&self, progress: Progress) -> Res<()> { self.room()?; self.extras()?; self.from_npm("opencode", "opencode", "OpenCode", OPENCODE_MARK, progress) }
+
+    /// Antigravity CLI resmi Google; dijalankan apa adanya dan mengurus loginnya sendiri.
+    pub fn install_antigravity(&self, progress: Progress) -> Res<()> {
+        self.room()?; self.extras()?;
+        let r = self.net.send(Req::get(format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_{}.json", if self.arm { "arm64" } else { "amd64" })))?.json;
+        let (Some(version), Some(url), Some(sum)) = (r["version"].text(), r["url"].text().filter(|u| u.starts_with("https://")), r["sha512"].text().and_then(|s| unhex(&s))) else { return Err(refused("Rilis Antigravity tidak ditemukan")) };
+        self.program("antigravity", &version, &url, sum, "Antigravity", GOOGLE_MARK, progress)
+    }
+
+    fn room(&self) -> Res<()> {
+        if !self.installed() { return Err(fail("Pasang bengkel dulu")) }
+        let free = free_space(&self.home);
+        if free < 1_200_000_000 { Err(fail(format!("Ruang kosong kurang: butuh sekitar 1,2 GB, tersedia {} MB", free / 1_000_000))) } else { Ok(()) }
+    }
+    /// Folder kosong tempat AI bekerja, dan sertifikat situs milik ponsel karena Linux mini ini tidak membawanya.
+    fn extras(&self) -> Res<()> {
+        fs::create_dir_all(self.linux.join(IDLE.trim_start_matches('/')))?;
+        let all = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"].iter().find_map(|d| {
+            let t: String = fs::read_dir(d).ok()?.flatten().filter_map(|f| fs::read_to_string(f.path()).ok()).filter_map(|t| Some(format!("{}\n", &t[t.find("-----BEGIN CERTIFICATE-----")?..t.find("-----END CERTIFICATE-----")? + 25]))).collect();
+            (!t.is_empty()).then_some(t)
+        });
+        if let Some(t) = all { fs::write(self.linux.join(CERTS.trim_start_matches('/')), t)? }
+        Ok(())
+    }
+
+    /// Memasang rilis terbaru dari npm, apa adanya; keasliannya dicek dengan sidik dari registri.
+    fn from_npm(&self, package: &str, place: &str, label: &str, mark: &str, progress: Progress) -> Res<()> {
+        let r = self.net.send(Req::get(format!("https://registry.npmjs.org/{package}-linux-{}/latest", if self.arm { "arm64" } else { "x64" })))?.json;
+        let lost = |what: &str| refused(format!("{what} {label} tidak ditemukan"));
+        let version = r["version"].text().ok_or_else(|| lost("Versi"))?;
+        let sum = r["dist"]["integrity"].text().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.strip_prefix("sha512-")?).ok()).ok_or_else(|| lost("Sidik"))?;
+        let url = r["dist"]["tarball"].text().ok_or_else(|| lost("Alamat"))?;
+        self.program(place, &version, &url, sum, label, mark, progress)
+    }
+    fn program(&self, place: &str, version: &str, url: &str, sum: Vec<u8>, label: &str, mark: &str, progress: Progress) -> Res<()> {
+        if fs::read_to_string(self.home.join(mark)).is_ok_and(|v| v == version) { return Ok(()) }
+        self.fetch(&format!("{place}-{version}.tgz"), url, Sum::Sha512(sum), label, progress, |f| {
+            let (fresh, place) = (self.linux.join(format!("opt/{place}-baru")), self.linux.join("opt").join(place));
             let _ = fs::remove_dir_all(&fresh);
             archive::untar(fs::File::open(f)?, &fresh, |p| Some(p.strip_prefix("package/").unwrap_or(p).into()))?;
             let _ = fs::remove_dir_all(&place);
             Ok(fs::rename(&fresh, &place)?)
         })?;
-        self.mark(CLAUDE_MARK, &version)
+        self.mark(mark, version)
     }
 
     pub fn install_web(&self, progress: Progress) -> Res<()> {
@@ -133,7 +176,7 @@ impl Sandbox {
 
     pub fn remove(&self) {
         // Tanda dihapus lebih dulu supaya pemasangan yang terpotong tidak dianggap utuh.
-        for m in [LINUX_MARK, CAD_MARK, CLAUDE_MARK, WEB_MARK, BLENDER_MARK] { let _ = fs::remove_file(self.home.join(m)); }
+        for m in [LINUX_MARK, CAD_MARK, CLAUDE_MARK, WEB_MARK, BLENDER_MARK, OPENCODE_MARK, GOOGLE_MARK] { let _ = fs::remove_file(self.home.join(m)); }
         let _ = fs::remove_dir_all(&self.home);
     }
 
@@ -165,12 +208,14 @@ impl Sandbox {
         let libs = self.home.join("lib"); let tmp = self.home.join("tmp");
         for d in [&libs, &tmp, &self.work()] { fs::create_dir_all(d)? }
         // Folder pustaka berpindah tiap aplikasi diperbarui, jadi tautannya dibuat ulang.
-        let link = libs.join("libtalloc.so.2");
-        let _ = fs::remove_file(&link);
-        std::os::unix::fs::symlink(self.natives.join("libtalloc.so"), &link)?;
-        let resolv = self.linux.join("etc/resolv.conf");
-        let _ = fs::remove_file(&resolv);
-        fs::write(&resolv, (self.dns)().iter().map(|d| format!("nameserver {d}\n")).collect::<String>())?;
+        let (link, lib) = (libs.join("libtalloc.so.2"), self.natives.join("libtalloc.so"));
+        let (resolv, dns) = (self.linux.join("etc/resolv.conf"), (self.dns)().iter().map(|d| format!("nameserver {d}\n")).collect::<String>());
+        {
+            // Hanya diganti bila berubah, dan sekaligus, supaya proses lain yang sedang mulai tidak kehilangan berkasnya.
+            let _one = self.links.lock().unwrap_or_else(|e| e.into_inner());
+            if fs::read_link(&link).ok().as_ref() != Some(&lib) { let new = libs.join("baru"); let _ = fs::remove_file(&new); std::os::unix::fs::symlink(&lib, &new)?; fs::rename(&new, &link)? }
+            if fs::symlink_metadata(&resolv).map_or(true, |m| m.is_symlink()) || fs::read_to_string(&resolv).ok().as_ref() != Some(&dns) { let new = resolv.with_extension("baru"); fs::write(&new, &dns)?; fs::rename(&new, &resolv)? }
+        }
 
         let mut c = Command::new(self.natives.join("libproot.so"));
         c.args(["--kill-on-exit", "--link2symlink", "-w", "/kerja", "-r"]).arg(&self.linux);
@@ -196,16 +241,24 @@ impl Sandbox {
 
     /// Menjalankan sampai selesai; prosesnya dihentikan bila lewat waktu atau dibatalkan.
     pub fn run_as(&self, args: &[&str], minutes: i64, extra: &[(&str, &str)], root: bool, line: &(dyn Fn(&str) + Sync)) -> Res<Ran> {
+        self.run_until(args, minutes, extra, root, &|l, _| { line(l); false }, true)
+    }
+
+    /// [enough] melihat tiap baris (true: dari saluran galat) dan mengakhiri prosesnya begitu hasilnya sudah jelas; kodenya lalu -1.
+    /// [heed] false: tidak ikut berhenti saat pemilik membatalkan pemasangan.
+    pub fn run_until(&self, args: &[&str], minutes: i64, extra: &[(&str, &str)], root: bool, enough: &(dyn Fn(&str, bool) -> bool + Sync), heed: bool) -> Res<Ran> {
+        let done = AtomicBool::new(false); let done = &done;
         let mut p = Guard(self.spawn(args, extra, root)?);
         drop(p.0.stdin.take());
         let (out, err) = (p.0.stdout.take().unwrap(), p.0.stderr.take().unwrap());
         std::thread::scope(|s| {
-            let out = s.spawn(move || { let mut all = String::new(); for l in BufReader::new(out).split(b'\n').map_while(Result::ok) { let l = String::from_utf8_lossy(&l); line(&l); if !is_status(&l) { all.push_str(&l); all.push('\n') } } all });
-            let err = s.spawn(move || { let mut b = vec![]; let _ = BufReader::new(err).read_to_end(&mut b); String::from_utf8_lossy(&b).into_owned() });
+            let out = s.spawn(move || { let mut all = String::new(); for l in BufReader::new(out).split(b'\n').map_while(Result::ok) { let l = String::from_utf8_lossy(&l); if !is_status(&l) { all.push_str(&l); all.push('\n') } if enough(&l, false) { done.store(true, Ordering::Relaxed) } } all });
+            let err = s.spawn(move || { let mut all = String::new(); for l in BufReader::new(err).split(b'\n').map_while(Result::ok) { let l = String::from_utf8_lossy(&l); all.push_str(&l); all.push('\n'); if enough(&l, true) { done.store(true, Ordering::Relaxed) } } all });
             let until = std::time::Instant::now() + std::time::Duration::from_secs(minutes as u64 * 60);
             let ended = loop {
                 if let Some(status) = p.0.try_wait()? { break Ok(status.code().unwrap_or(-1)) }
-                if let Err(e) = self.alive() { break Err(e) }
+                if done.load(Ordering::Relaxed) { break Ok(-1) }
+                if heed { if let Err(e) = self.alive() { break Err(e) } }
                 if std::time::Instant::now() > until { break Err(fail(format!("{} tidak selesai dalam {minutes} menit", args[0].rsplit('/').next().unwrap()))) }
                 sleep(100);
             };
@@ -243,6 +296,8 @@ impl Guard {
     }
 }
 impl Drop for Guard { fn drop(&mut self) { self.stop() } }
+
+fn unhex(s: &str) -> Option<Vec<u8>> { (s.len() % 2 == 0 && s.is_ascii()).then(|| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>())? }
 
 enum Sum { Sha256(&'static str), Sha512(Vec<u8>) }
 impl Sum {

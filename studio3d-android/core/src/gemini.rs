@@ -56,6 +56,24 @@ impl Gemini {
         Err(last)
     }
 
+    /// Menjawab pertanyaan tentang beberapa gambar sekaligus. Tiap gambar didahului keterangannya.
+    pub fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], schema: &Value) -> Res<Value> {
+        let mut input = vec![json!({"type": "text", "text": ask})];
+        for (label, b) in pictures {
+            let Some(mime) = picture_type(b) else { continue };
+            input.push(json!({"type": "text", "text": label}));
+            input.push(json!({"type": "image", "data": base64::engine::general_purpose::STANDARD.encode(b), "mime_type": mime}));
+        }
+        let mut last = fail("Gemini tidak menjawab");
+        for model in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"] {
+            match self.interact(&json!({"model": model, "input": input, "response_format": {"type": "text", "mime_type": "application/json", "schema": schema}})) {
+                Ok(r) => { let t: String = output(&r).iter().filter_map(|c| c["text"].text()).collect(); if let Some(v) = crate::brain::object_in(&t).ok().and_then(|j| serde_json::from_str(j).ok()) { return Ok(v) } }
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
     /// Menonton video YouTube publik lewat alamatnya, lalu menuliskan isinya.
     pub fn watch(&self, url: &str, ask: &str) -> Res<String> {
         let mut last = fail("Gemini tidak menjawab");
@@ -96,6 +114,11 @@ impl Gemini {
     fn interact(&self, body: &Value) -> Res<Value> {
         Ok(self.net.send(Req::json(format!("{}/v1beta/interactions", self.base), body).header("x-goog-api-key", self.key()?).header("Api-Revision", "2026-05-20"))?.json)
     }
+}
+
+/// Jenis gambar menurut isinya, bukan nama berkasnya.
+pub fn picture_type(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG") { Some("image/png") } else if b.starts_with(&[0xFF, 0xD8]) { Some("image/jpeg") } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" { Some("image/webp") } else { None }
 }
 
 fn output(r: &Value) -> Vec<Value> {

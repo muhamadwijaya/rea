@@ -9,10 +9,11 @@ Tidak ada server perantara; semua berjalan di ponsel.
 
 | Pekerjaan | Yang mengerjakan |
 |---|---|
-| Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Model gratis OpenRouter, berpindah otomatis bila satu gagal. Saat jatahnya habis, Claude Code mengambil alih lewat login langganan pemilik, lalu Gemini gratis |
+| Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Semua AI yang terhubung bekerja bersamaan: model gratis OpenRouter, DeepSeek lewat OpenCode, Antigravity, dan Gemini. Yang gagal langsung digantikan yang lain. Saat jatah OpenRouter habis, Claude Code memimpin lewat login langganan pemilik |
 | Strategi target pemilik, memahami tautan, melatih tim | Claude Code bila sudah masuk; selain itu model gratis |
 | Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio; suara bawaan ponsel sebagai cadangan |
-| Membuat benda 3D | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
+| Mencari benda 3D yang sesuai naskah | Gudang model gratis (3dassets.dev dan asset-gate); Gemini memilih dengan melihat gambarnya |
+| Membuat benda yang tidak ada di gudang | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
 
 Karyawan inti dan spesialis yang bisa direkrut memakai panduan kerja dari katalog The Agency (284 agen).
@@ -24,13 +25,26 @@ merendernya.
 ## Memasang
 
 1. Pasang APK, buka **Pengaturan > Buat video contoh** untuk menguji mesin 3D tanpa kunci apa pun.
-2. Isi kunci OpenRouter dan Google AI Studio di Pengaturan. Keduanya gratis.
+2. Di Pengaturan, tekan **Masuk dengan OpenRouter** dan isi kunci Google AI Studio. Keduanya gratis.
 3. Tekan **Izinkan kerja tanpa henti** supaya Android tidak menunda tim.
 4. Opsional: buka **Bengkel 3D**, tekan **Pasang bengkel**, lalu **Masuk ke Claude**. Tanpa bengkel, video memakai
    properti bawaan. Bengkel butuh ponsel 64-bit, RAM sekitar 4 GB, dan ruang kosong 2,5 GB.
-5. Hubungkan akun di tab **Atur** tiap channel, lalu nyalakan sakelarnya.
+5. Opsional: di Bengkel 3D, pasang **DeepSeek** (tanpa akun) dan **Antigravity** (masuk dengan akun Google).
+6. Hubungkan akun di tab **Atur** tiap channel, lalu nyalakan sakelarnya.
 
 Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sendiri di foldernya.
+
+## Regu AI gratis
+
+| AI | Cara masuk | Batas |
+|---|---|---|
+| OpenRouter | Masuk lewat peramban (OAuth PKCE); kuncinya tersimpan terenkripsi di ponsel | Lihat bagian Batasan |
+| DeepSeek V4.1 Flash lewat OpenCode | Tanpa akun dan tanpa kunci | Dihitung per alamat internet; masa gratisnya ditentukan OpenCode |
+| Gemini lewat Antigravity CLI | Akun Google | Jatah gratis mingguan dari Google |
+| Gemini lewat Google AI Studio | Kunci gratis | Jatah harian Google |
+
+Qwen tidak lagi punya login gratis. Aplikasi mendahulukan model DeepSeek dan Qwen dari daftar gratis OpenCode, jadi Qwen
+ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu dicoba lagi sendiri.
 
 ## Kantor 3D
 
@@ -49,8 +63,11 @@ Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sen
    kata ditolak otomatis.
 2. Tiap baris naskah punya satu benda utama yang tampil besar di adegannya, dengan gerak, partikel, dan benda pendukung.
    Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
-3. Benda di luar 80 lebih properti bawaan dibuat Claude di bengkel, atau disusun Desainer Model dari bentuk dasar.
-4. Editor yang menemukan kesalahan langsung menulis versi benarnya. Setelah perbaikan kedua video diteruskan; topik yang
+3. Setiap adegan menyebut nama bendanya. Benda itu dicari di gudang model gratis, dan AI memilih calon yang benar dengan
+   melihat gambarnya. Yang tidak ada dibuat Claude di bengkel memakai panduan pemodelan `core/src/panduan3d.md`, atau
+   disusun Desainer Model dari bentuk dasar. Pembuat model yang wajib disebut ditulis otomatis di caption.
+4. Sebelum dirender, satu gambar dari tiap adegan diperiksa terhadap kalimatnya. Benda yang tidak nyambung diganti, satu putaran.
+5. Editor yang menemukan kesalahan langsung menulis versi benarnya. Setelah perbaikan kedua video diteruskan; topik yang
    tidak layak diganti satu kali pada putaran yang sama.
 
 ## Target, tautan, dan pelatihan
@@ -68,6 +85,8 @@ Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sen
 ## Batasan
 
 - OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
+- Pemeriksaan gambar memakai Gemini, jadi butuh kunci Google AI Studio. Tanpa itu benda dipilih dari namanya saja.
+- Gudang model adalah layanan pihak lain dan bisa berhenti; bila tidak terjangkau, aplikasi memakai Claude dan properti bawaan.
 - Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
 - Isi tugas yang dikirim ke tingkat gratis Google AI Studio boleh dipakai Google untuk menyempurnakan produknya.
 - Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
@@ -115,9 +134,12 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | Maskot RobotExpressive oleh Tomás Laulhé, modifikasi Don McCurdy | github.com/mrdoob/three.js | CC0 1.0 |
 | Filament dan gltfio | github.com/google/filament | Apache 2.0 |
 | The Agency | github.com/msitarzewski/agency-agents | MIT, salinan di `core/data/agency-LICENSE` |
+| Panduan pemodelan 3D, disusun ulang dari lima repositori skill Claude | daftar di `core/data/panduan3d-LICENSE` | MIT |
+| Model 3dassets.dev | 3dassets.dev | CC0 |
+| Model asset-gate (Google Poly, Kenney, dan lain-lain) | assets.codepawl.com | CC0 atau CC BY; pembuatnya disebut di caption |
 | PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |
 
-Diunduh ke ponsel hanya bila bengkel dipasang: Ubuntu Base dan Blender (GPL) dari arsip Ubuntu, SolidCraft, dan
-Claude Code dari sumber resminya masing-masing, dengan ketentuan masing-masing.
+Diunduh ke ponsel hanya bila bengkel dipasang: Ubuntu Base dan Blender (GPL) dari arsip Ubuntu, SolidCraft,
+Claude Code, OpenCode (MIT), dan Antigravity dari sumber resminya masing-masing, dengan ketentuan masing-masing.
 
 Maskot dan PRoot diunduh saat build dari versi yang dipatok dan diperiksa SHA-256-nya.

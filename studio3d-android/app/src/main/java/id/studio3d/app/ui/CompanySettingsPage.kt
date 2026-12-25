@@ -60,7 +60,19 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Otak karyawan") {
             Panel {
-                Field("Kunci OpenRouter", secrets[SecretKeys.OPENROUTER].orEmpty(), "Gratis dari openrouter.ai/keys. Disimpan terenkripsi hanya di ponsel ini.", secret = true) { app.secrets.put(SecretKeys.OPENROUTER to it.trim().ifEmpty { null }) }
+                val linked = secrets[SecretKeys.OPENROUTER].orEmpty().isNotEmpty()
+                var entering by remember { mutableStateOf<String?>(null) }
+                val waiting = entering == "Menunggu persetujuan di peramban"
+                Body(if (linked) "OpenRouter sudah terhubung." else "Hubungkan OpenRouter cukup dengan masuk lewat peramban, tanpa menyalin kunci.")
+                Button({
+                    scope.launch {
+                        entering = "Menunggu persetujuan di peramban"
+                        entering = try { "Terhubung, ${app.core.call("openrouterLogin", stop = "stopLogin").jsonPrimitive.content} model gratis siap" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message }
+                    }
+                }, enabled = !waiting) { Text(if (linked) "Masuk ulang ke OpenRouter" else "Masuk dengan OpenRouter") }
+                if (waiting) OutlinedButton({ app.core.send("stopLogin") }) { Text("Batal") }
+                entering?.let { Note(it) }
+                Field("Kunci OpenRouter", secrets[SecretKeys.OPENROUTER].orEmpty(), "Terisi sendiri setelah masuk, atau tempel dari openrouter.ai/keys. Disimpan terenkripsi hanya di ponsel ini.", secret = true) { app.secrets.put(SecretKeys.OPENROUTER to it.trim().ifEmpty { null }) }
                 Body(
                     if (state.ai.models.isEmpty()) "Daftar model gratis diambil otomatis saat tim mulai bekerja."
                     else "${state.ai.models.size} model gratis tersedia, diperbarui ${state.ai.refreshedAt.at("d MMM HH.mm")}. Bila satu gagal, tim langsung pindah ke berikutnya.",
@@ -69,7 +81,13 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 if (state.ai.blockedUntil > System.currentTimeMillis()) Body("${state.ai.note} (${state.ai.blockedUntil.at("d MMM HH.mm")})", color = Danger)
                 Toggle("Claude mengambil alih saat jatah habis", "Memakai akun Claude yang masuk di Bengkel, bukan API. Jatah langgananmu ikut terpakai", c.claudeBackup) { v -> edit { it.copy(claudeBackup = v) } }
                 if (state.ai.claudeCalls > 0) Note("Hari ini Claude mengerjakan ${state.ai.claudeCalls} tugas, sekitar ${(state.ai.claudeTokens / 1000).coerceAtLeast(1)} ribu token.")
-                Note("Bila keduanya tidak tersedia, tim memakai Gemini gratis dari Google AI Studio. Isi tugas pada jatah gratis Google boleh dipakai Google untuk menyempurnakan produknya.")
+                for ((name, m) in state.ai.crew.toSortedMap()) {
+                    val resting = m.restUntil > System.currentTimeMillis()
+                    Body("$name: ${m.calls} tugas hari ini" + (if (m.model.isEmpty()) "" else ", ${m.model}") + if (resting) ". Istirahat sampai ${m.restUntil.at("HH.mm")}" else "", color = if (resting) Danger else Muted)
+                }
+                if (state.ai.crew.values.any { it.restUntil > System.currentTimeMillis() }) OutlinedButton({ app.core.send("wakeAi") }) { Text("Coba lagi yang sedang istirahat") }
+                Note("Semua AI yang terhubung bekerja bersamaan: OpenRouter, DeepSeek dan Antigravity dari Bengkel 3D, serta Gemini. Yang gagal langsung digantikan yang lain. Isi tugas pada jatah gratis Google boleh dipakai Google untuk menyempurnakan produknya.")
+                OutlinedButton(onWorkshop) { Text("Tambah AI di Bengkel") }
                 var refreshing by remember { mutableStateOf<String?>(null) }
                 OutlinedButton({
                     scope.launch {
@@ -83,7 +101,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Suara AI") {
             Panel {
-                Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator dan transkrip klip.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }
+                Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator, transkrip klip, serta memilih benda 3D dan mencocokkan gambar dengan naskah.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }
                 Note("Pilih suaranya per channel di tab Atur. Bila jatah gratis habis, video memakai suara bawaan ponsel.")
             }
         }

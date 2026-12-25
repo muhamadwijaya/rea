@@ -95,6 +95,8 @@ data class Shot(
     val props: List<Prop>,
     /** Benda utama yang dimodelkan khusus di bengkel, kosong bila cukup dengan properti bawaan. */
     val hero: String = "",
+    /** Nama bendanya dalam bahasa Inggris, untuk mencarinya di gudang benda 3D. */
+    val find: String = "",
     /** Benda yang sedang dijelaskan; tampil besar di tengah selama robot bukan pemeran utama. */
     val subject: Prop = Prop.BINTANG,
     val action: Action = Action.MUNCUL,
@@ -209,6 +211,8 @@ data class Job(
     val shareTo: String? = null,
     /** Nomor shot ke berkas GLB buatan bengkel. */
     val models: Map<Int, String> = emptyMap(),
+    /** Nomor shot ke pembuat model yang wajib disebut di caption. */
+    val credits: Map<Int, String> = emptyMap(),
     val pushes: Int = 0,
     /** Bahan fakta yang dibaca tim, dan alamatnya. */
     val facts: String = "",
@@ -326,7 +330,10 @@ data class FreeAi(
     val blockedUntil: Long = 0, val note: String = "",
     /** Yang hari ini diambil alih Claude lewat akun pemilik. */
     val claudeCalls: Int = 0, val claudeTokens: Long = 0,
+    /** Kerja tiap AI hari ini, menurut namanya. */
+    val crew: Map<String, Mate> = emptyMap(),
 )
+@Serializable data class Mate(val calls: Int = 0, val model: String = "", val restUntil: Long = 0, val note: String = "")
 
 @Serializable
 data class AppState(
@@ -369,11 +376,13 @@ data class Shop(
     /** null: belum diperiksa. */
     val loggedIn: Boolean? = null,
     val version: String = "", val doing: String? = null, val percent: Int = 0, val error: String? = null,
-    /** Halaman masuk Claude yang harus dibuka di peramban. */
+    /** Halaman masuk yang harus dibuka di peramban. */
     val loginPage: String? = null,
+    /** AI gratis tambahan yang ikut bekerja di samping Claude. */
+    val openCode: Boolean = false, val antigravity: Boolean = false, val googleIn: Boolean? = null,
 )
 
-enum class Need { INSTALL, LOGIN, WEB, UPDATE }
+enum class Need { INSTALL, LOGIN, WEB, UPDATE, OPENCODE, ANTIGRAVITY, GOOGLE }
 
 /** Satu spesialis di katalog The Agency. */
 @Serializable data class Talent(val id: String, val name: String, val division: String, val about: String)

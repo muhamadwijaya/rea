@@ -10,6 +10,7 @@ use studio::brain::Brain;
 use studio::company::{Company, Crew, Socials};
 use studio::gemini::SpokenWord;
 use studio::model::*;
+use studio::shelf::Find;
 use studio::social::*;
 use studio::store::Store;
 
@@ -19,6 +20,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
 struct World {
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
+    shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
 }
 impl World {
@@ -39,7 +41,7 @@ impl Brain for Mind {
         self.0.prompts.lock().unwrap().push(format!("{system}\n{prompt}"));
         let idea = |t: &str, p: i64| json!({"title": t, "angle": "", "hook": "", "whyNow": "", "source": "", "potential": p});
         let moment = |a: i64, b: i64, t: &str, s: i64| json!({"fromLine": a, "toLine": b, "title": t, "caption": "c", "hashtags": ["a"], "reason": "", "score": s});
-        let shot = json!({"narration": "diubah", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "ORBIT", "props": [], "hero": *self.0.hero.lock().unwrap(), "subject": if self.0.hero.lock().unwrap().is_empty() { "PLANET" } else { "KHUSUS" }, "action": "BERPUTAR", "effect": "TIDAK_ADA", "robot": "UTAMA"});
+        let shot = json!({"narration": "diubah", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "ORBIT", "props": [], "hero": *self.0.hero.lock().unwrap(), "find": if self.0.shelf.lock().unwrap().is_empty() { "" } else { "kidney" }, "subject": if self.0.hero.lock().unwrap().is_empty() { "PLANET" } else { "KHUSUS" }, "action": "BERPUTAR", "effect": "TIDAK_ADA", "robot": "UTAMA"});
         let has = |k: &str| schema["properties"].get(k).is_some();
         let v = if has("ideas") { json!({"ideas": [idea("A", 50), idea("B", 90)]}) }
             else if has("hours") { json!({"hours": (1..8).map(|d| json!({"day": d, "hour": 10, "score": 90})).collect::<Vec<_>>(), "note": "uji"}) }
@@ -72,6 +74,11 @@ impl Crew for Hands {
     fn read(&self, url: &str) -> Res<(String, String)> { if url.contains("rusak") { Err(fail("tidak terbaca")) } else { Ok(("Kenapa laut asin".into(), "Garam dari batuan terbawa hujan".into())) } }
     fn keep(&self, j: &Job, n: i64, glb: &[u8]) -> Res<String> { assert_eq!(&glb[..4], b"glTF"); Ok(format!("/x/{}-{n}.glb", j.id)) }
     fn model(&self, _: &Job) -> BTreeMap<i64, String> { self.0.built.lock().unwrap().clone() }
+    fn shelf(&self, want: &str) -> Vec<Find> { self.0.shelf.lock().unwrap().get(want).cloned().unwrap_or_default() }
+    fn picture(&self, _: &Find) -> Option<Vec<u8>> { Some(b"\x89PNG".to_vec()) }
+    fn fetch(&self, _: &Job, f: &Find) -> Res<String> { Ok(format!("/gudang/{}.glb", f.id)) }
+    fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], _: &Value) -> Option<Value> { self.0.prompts.lock().unwrap().push(format!("{ask}|{}", pictures.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("|"))); self.0.looks.lock().unwrap().pop_front() }
+    fn preview(&self, j: &Job, _: &Channel) -> Vec<Vec<u8>> { j.storyboard.as_ref().unwrap().shots.iter().map(|_| vec![1]).collect() }
 }
 
 struct Net(Arc<World>);
@@ -93,7 +100,7 @@ impl Play {
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
         let w = Arc::new(World {
-            dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(),
+            dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
         let store = Arc::new(Store::open(dir.file("s.json"), Arc::new(move || clock.load(Ordering::SeqCst)), Box::new(|| ())));
@@ -272,6 +279,33 @@ fn benda_utama_dimodelkan_dan_video_tetap_jadi_tanpa_bengkel() {
     assert_eq!(p.job().models.len(), 2, "benda yang sama cukup dimodelkan sekali untuk semua adegannya"); assert!(p.s().log.iter().any(|l| l.employee_id.as_deref() == Some("YOUTUBE-MODELER") && l.text.contains("roket merah")));
     p.w.built.lock().unwrap().clear(); p.order();
     assert!(p.s().jobs.iter().all(|j| j.stage == Stage::LIVE));
+}
+
+fn thing(id: &str, credit: &str) -> Find { Find { id: id.into(), title: id.into(), credit: credit.into(), ..Default::default() } }
+
+#[test]
+fn benda_dipilih_dengan_melihat_lalu_gambarnya_dicocokkan_dengan_naskah() {
+    let p = Play::new(); *p.w.hero.lock().unwrap() = "ginjal merah".into();
+    *p.w.shelf.lock().unwrap() = [("kidney".to_string(), vec![thing("kacang", ""), thing("ginjal", "Ginjal oleh A")]), ("heart organ".to_string(), vec![thing("jantung", "Jantung oleh B")])].into();
+    p.w.looks.lock().unwrap().extend([
+        json!({"picks": [{"number": 1, "choice": 2}, {"number": 9, "choice": 9}]}),
+        json!({"scenes": [{"number": 1, "shown": "ginjal", "fits": true}, {"number": 2, "shown": "ginjal", "fits": false, "find": "heart organ", "hero": "jantung merah", "subject": "KHUSUS"}, {"number": 7, "shown": "x", "fits": false, "find": "x"}]}),
+        json!({"picks": [{"number": 1, "choice": 1}]}),
+    ]);
+    p.order();
+    let j = p.job(); assert_eq!(j.stage, Stage::LIVE); assert!(j.seen);
+    assert_eq!(j.models, [(0, "/gudang/ginjal.glb".to_string()), (1, "/gudang/jantung.glb".to_string())].into());
+    let b = j.storyboard.unwrap(); assert_eq!((b.shots[1].find.as_str(), b.shots[1].hero.as_str(), b.shots[1].narration.as_str()), ("heart organ", "jantung merah", "Dua"));
+    assert!(p.w.asked(&["calon 2: ginjal"])); assert!(p.w.asked(&["gambar tiap adegan", "Adegan 2. Diucapkan: \"Dua\""]));
+    let post = p.w.posts.lock().unwrap()[0].2.clone(); assert!(post.contains("Ginjal oleh A") && post.contains("Jantung oleh B"), "{post}");
+}
+
+#[test]
+fn tanpa_ai_yang_bisa_melihat_hanya_nama_persis_yang_dipakai() {
+    let p = Play::new(); *p.w.hero.lock().unwrap() = "ginjal merah".into();
+    *p.w.shelf.lock().unwrap() = [("kidney".to_string(), vec![thing("kidney beans salad bowl", ""), thing("kidney", "")])].into();
+    p.w.spent.store(false, Ordering::SeqCst); p.order();
+    let j = p.job(); assert_eq!(j.stage, Stage::LIVE); assert!(j.models.values().all(|m| m.ends_with("/kidney.glb")), "{:?}", j.models);
 }
 
 #[test]

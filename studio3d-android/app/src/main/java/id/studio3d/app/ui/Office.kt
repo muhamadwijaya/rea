@@ -141,9 +141,9 @@ private fun Desks(state: AppState, working: Map<String, Working>) {
 @Composable
 private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
     val steps = buildList {
-        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Isi kunci OpenRouter", "Otak semua karyawan, memakai model gratis", "pengaturan"))
-        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator dan transkrip klip", "pengaturan"))
-        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude membuat model di Blender dengan akun langgananmu", "bengkel"))
+        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "pengaturan"))
+        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "pengaturan"))
+        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
         for (p in Platform.entries) if (!connected(p, secrets)) add(Triple("Hubungkan ${p.label}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }

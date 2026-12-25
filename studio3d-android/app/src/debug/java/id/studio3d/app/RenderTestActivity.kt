@@ -54,6 +54,7 @@ class RenderTestActivity : Activity() {
                     "model" -> shoot(scenes().run { copy(shots = shots.take(2)) }, mapOf("0" to File(dir, "model.glb").path, "1" to File(dir, "model.glb").path))
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
+                    "gudang" -> shelf()
                     "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }
                     "contoh" -> app.core.call("sample", args("out" to File(dir, "uji.mp4").path))
                     else -> shoot(scenes())
@@ -156,6 +157,15 @@ class RenderTestActivity : Activity() {
             Log.i("UJI", "adegan $i ${s.subject} ${s.action} ${s.effect}")
         }
         stage.close(); reader.close()
+    }
+
+    /** Tiap model di folder gudang tampil di adegannya sendiri, lewat jalur pratinjau yang sama dengan produksi. */
+    private fun shelf() {
+        val files = File(dir, "gudang").listFiles()!!.filter { it.extension == "glb" }.sorted()
+        val board = scenes().shots
+        val shots = files.mapIndexed { i, f -> id.studio3d.app.media.FilmShot(board[i % board.size].copy(subject = Prop.KHUSUS, effect = Effect.KILAU, robot = Presenter.entries[i % 2], action = if (i == 0) Action.BERBARIS else Action.MUNCUL), 0f, 4f, emptyList(), f.path) }
+        val made = id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots, 0xEC4647, null, dir.path)) { false }
+        Log.i("UJI", "gambar $made untuk ${files.map { it.name }}")
     }
 
     private suspend fun shoot(board: Storyboard, models: Map<String, String> = emptyMap(), photo: String? = null) =
