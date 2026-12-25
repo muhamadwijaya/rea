@@ -94,7 +94,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             )
         }
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = p.color) }) {
-            listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
+            listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, selectedContentColor = Ink, unselectedContentColor = Muted) { Text(t, Modifier.padding(vertical = 14.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) } }
         }
         val room = if (tab == 0) rememberRoom(state.staffOf(p), working, p.accent) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {

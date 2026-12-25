@@ -30,6 +30,8 @@ const CLAUDE_MARK: &str = "terpasang-claude";
 const WEB_MARK: &str = "terpasang-web";
 const BLENDER_MARK: &str = "terpasang-blender";
 
+const ROOT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 impl Sandbox {
     pub fn new(files: &Path, natives: PathBuf, arm: bool, dns: Box<dyn Fn() -> Vec<String> + Send + Sync>) -> Sandbox {
         let home = files.join("bengkel");
@@ -104,20 +106,27 @@ impl Sandbox {
 
     /// Blender dari arsip resmi Ubuntu; apt memeriksa tanda tangan paketnya.
     fn install_blender(&self, progress: Progress) -> Res<()> {
+        // Berkas bengkel bisa diunduh ulang, jadi dpkg tidak perlu menunggu disk per berkas; dokumentasi dan terjemahan tidak dipakai.
+        let conf = self.linux.join("etc/dpkg/dpkg.cfg.d"); fs::create_dir_all(&conf)?;
+        fs::write(conf.join("studio"), "force-unsafe-io\npath-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\npath-exclude=/usr/share/locale/*\n")?;
         const APT: [&str; 7] = ["-o", "APT::Sandbox::User=root", "-o", "Acquire::Retries=5", "-o", "Dpkg::Use-Pty=0", "-y"];
         let run = |label: &str, tail: &[&str]| -> Res<()> {
             progress(label, 0);
-            let mut args = vec!["/usr/bin/apt-get"]; args.extend(APT); args.extend(["-o", "APT::Status-Fd=1"]); args.extend(tail);
-            let env = [("DEBIAN_FRONTEND", "noninteractive"), ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")];
-            let r = self.run_as(&args, 60, &env, true, &|line| {
+            // apt menutup saluran statusnya bagi skrip paket, jadi tidak boleh sama dengan stdout.
+            let mut args = vec!["/bin/sh", "-c", "exec /usr/bin/apt-get \"$@\" 3>&1", "apt-get"]; args.extend(APT); args.extend(["-o", "APT::Status-Fd=3"]); args.extend(tail);
+            let env = [("DEBIAN_FRONTEND", "noninteractive"), ("PATH", ROOT_PATH)];
+            let r = self.run_as(&args, 180, &env, true, &|line| {
                 // Baris status apt: jenis:paket:persen:keterangan
                 let p: Vec<&str> = line.splitn(4, ':').collect();
                 if p.len() == 4 && p[0].ends_with("status") { if let Ok(pct) = p[2].parse::<f32>() { progress(if p[0] == "dlstatus" { "Mengunduh Blender" } else { "Memasang Blender" }, pct as i32) } }
             })?;
+            let _ = fs::write(self.home.join("blender.log"), format!("{}\n{}", r.out, r.err));
             if r.code == 0 { Ok(()) } else { Err(fail(format!("Blender tidak bisa dipasang: {}", tail_of(&r)))) }
         };
+        // Pemasangan yang terputus dirapikan dulu; tanpa ini apt menolak bekerja.
+        let _ = self.run_as(&["/usr/bin/dpkg", "--configure", "-a"], 60, &[("DEBIAN_FRONTEND", "noninteractive"), ("PATH", ROOT_PATH)], true, &|_| ());
         run("Memeriksa paket Blender", &["update"])?;
-        run("Mengunduh Blender", &["install", "--no-install-recommends", "blender", "python3-numpy"])?;
+        run("Mengunduh Blender", &["install", "--fix-broken", "--no-install-recommends", "blender", "python3-numpy"])?;
         let _ = self.run_as(&["/usr/bin/apt-get", "clean"], 5, &[], true, &|_| ());
         self.mark(BLENDER_MARK, "24.04")
     }
@@ -217,10 +226,10 @@ impl Sandbox {
     }
 }
 
-/// Baris kemajuan apt; tidak berguna di pesan galat.
-fn is_status(l: &str) -> bool { l.starts_with("dlstatus:") || l.starts_with("pmstatus:") }
+/// Baris status apt; tidak berguna di pesan galat.
+fn is_status(l: &str) -> bool { ["dlstatus:", "pmstatus:", "pmerror:"].iter().any(|k| l.starts_with(k)) }
 
-pub fn tail_of(r: &Ran) -> String { tail(format!("{}{}", r.err, r.out).trim(), 300) }
+pub fn tail_of(r: &Ran) -> String { tail(format!("{}\n{}", r.out.trim(), r.err.trim()).trim(), 600) }
 
 /// Proses yang pasti dihentikan. PRoot dengan --kill-on-exit ikut mematikan anak-anaknya bila diberi SIGTERM, bukan SIGKILL.
 pub struct Guard(pub Child);

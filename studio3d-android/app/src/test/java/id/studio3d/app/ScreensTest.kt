@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import id.studio3d.app.core.*
 import id.studio3d.app.ui.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,7 +133,7 @@ class ScreensTest {
         shot("rekrut")
         rule.onAllNodesWithText("Rekrut")[0].performClick()
         rule.waitUntil(10_000) { app.core.state.value.staff.any { it.platform == Platform.TIKTOK && it.role == Role.SPECIALIST } }
-        rule.onNodeWithText("Sudah di tim").assertExists()
+        assertTrue(rule.onAllNodesWithText("Sudah di tim").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun `pengaturan tersimpan di inti dan terbaca lagi`() {

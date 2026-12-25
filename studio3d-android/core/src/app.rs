@@ -145,6 +145,7 @@ impl App {
             "refreshLogin" => return Ok(json!(self.workshop.refresh_login())),
             "tryWorkshop" => {
                 *self.workshop.extra.lock().unwrap() = get::<BTreeMap<String, String>>(a, "env")?.into_iter().collect();
+                self.workshop.refresh_login();
                 return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() })));
             }
             _ => return Err(fail(format!("Perintah {cmd} tidak dikenal"))),

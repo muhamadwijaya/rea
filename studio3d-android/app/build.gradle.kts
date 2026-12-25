@@ -133,12 +133,14 @@ fun coreTask(name: String, vararg list: String) = tasks.register<BuildCore>(name
     abis.set(list.toList())
     target.set(layout.buildDirectory.dir("rust/$name"))
 }
+// -PuntukEmulator: rilis x86_64 untuk diuji di emulator.
+val forEmulator = providers.gradleProperty("untukEmulator").isPresent
 val coreForPhone = coreTask("coreForPhone", "arm64-v8a")
 val coreForEmulator = coreTask("coreForEmulator", "x86_64")
 val coreForTests = coreTask("coreForTests", "host")
 androidComponents.onVariants { v ->
     v.sources.jniLibs?.addGeneratedSourceDirectory(coreForPhone) { it.target }
-    if (v.buildType == "debug") v.sources.jniLibs?.addGeneratedSourceDirectory(coreForEmulator) { it.target }
+    if (v.buildType == "debug" || forEmulator) v.sources.jniLibs?.addGeneratedSourceDirectory(coreForEmulator) { it.target }
 }
 tasks.withType<Test>().configureEach {
     dependsOn(coreForTests)
@@ -167,7 +169,7 @@ android {
         }
     }
     // Rilis hanya untuk ponsel 64-bit; emulator memakai build debug.
-    buildTypes.named("release") { ndk { abiFilters += "arm64-v8a" } }
+    buildTypes.named("release") { ndk { abiFilters += if (forEmulator) "x86_64" else "arm64-v8a" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

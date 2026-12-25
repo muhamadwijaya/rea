@@ -172,7 +172,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             val scale = HERO_SIZE / (box.halfExtent.max() * 2).coerceAtLeast(1e-6f)
             scene.addEntities(model.entities)
             // Berdiri di depan samping maskot, bergantian kiri dan kanan.
-            val side = if (index % 2 == 0) 0.62f else -0.62f
+            val side = if (index % 2 == 0) 0.5f else -0.5f
             placed += Placed(model, side, box.halfExtent[1] * scale + 0.12f, 0.75f, scale, true, 0.1f, box.center.copyOf(), spin = true)
         }
         photoTexture?.let { texture ->
@@ -180,8 +180,9 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             bind(board, texture)
             scene.addEntities(board.entities)
             val ratio = photo!!.width.toFloat() / photo.height
-            val high = minOf(0.5f, 0.55f / ratio)
-            placed += Placed(board, if (index % 2 == 0) 0.6f else -0.6f, 1.05f + high * 0.4f, 0.7f, high, true, 0.1f, stretch = ratio, swing = 9f)
+            // Tetap di dalam bingkai pada bidikan terdekat dan tidak menutupi wajah maskot.
+            val high = minOf(0.42f, 0.34f / ratio)
+            placed += Placed(board, if (index % 2 == 0) 0.36f else -0.36f, 0.82f, 0.8f, high, true, 0.1f, stretch = ratio, swing = 9f)
         }
         // Benda utama harus jelas terlihat, jadi properti kecilnya dikurangi.
         val props = if (model != null || photoTexture != null) s.props.take(1) else s.props
