@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "4.1.0"
+version = "4.1.1"
 edition = "2021"
 publish = false
 description = "Inti Studio 3D: alur perusahaan, AI, media sosial, audio, mesh, bengkel, dan simulasi kantor."

@@ -185,7 +185,7 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 | YouTube | OAuth Client "TVs and Limited Input devices", YouTube Data API v3 aktif | Proyek API yang belum diaudit bisa membuat video terkunci privat; aplikasi mencatatnya bila terjadi |
 | TikTok | Login Kit (Desktop) + Content Posting API, redirect `http://127.0.0.1:3455/callback/`, scope `user.info.basic,user.info.stats,video.list,video.publish` | Pakai Sandbox dengan akunmu sebagai Target user. Alamat 127.0.0.1 diisi di Redirect URI milik Login Kit; Web/Desktop URL harus situs https. Sebelum lolos audit hanya bisa memposting privat, dari akun yang privat. Privasi "Draf" tidak memakai Direct Post: video dikirim ke kotak masuk TikTok (scope tambahan `video.upload`) atau dibagikan dari ponsel, lalu pemilik menerbitkannya sendiri |
 | Instagram | Akun profesional yang tertaut ke Halaman Facebook, user access token Meta | Selalu publik; tidak ada opsi privat |
-| Facebook | Halaman (bukan profil), user access token Meta | Maksimal 30 Reels per 24 jam |
+| Facebook | Halaman (bukan profil), user access token Meta; tambahkan izin `business_management` bila Halamannya milik portofolio bisnis | Maksimal 30 Reels per 24 jam |
 
 ## Mengembangkan
 

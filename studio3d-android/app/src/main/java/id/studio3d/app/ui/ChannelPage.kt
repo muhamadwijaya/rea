@@ -311,12 +311,12 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     var pages by remember { mutableStateOf<List<MetaPage>>(emptyList()) }
                     Body(
                         "Instagram dan Facebook memakai satu koneksi. Ambil User Access Token dari Graph API Explorer dengan izin pages_show_list, pages_read_engagement, " +
-                            "pages_manage_posts, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights. Isi App ID dan secret supaya token tidak cepat kedaluwarsa.",
+                            "pages_manage_posts, read_insights, instagram_basic, instagram_content_publish, instagram_manage_insights, business_management. Isi App ID dan secret supaya token tidak cepat kedaluwarsa.",
                         color = Muted,
                     )
                     secret("App ID", SecretKeys.META_APP, false); secret("App secret", SecretKeys.META_SECRET)
                     Field("User access token", "", secret = true) { token = it.trim() }
-                    Button({ work { pages = AppJson.decodeFromJsonElement(app.core.call("metaPages", args("token" to token))); if (pages.isEmpty()) message = "Token ini tidak punya akses ke Halaman mana pun" } }, enabled = !busy && token.isNotEmpty()) { Text("Cari Halaman") }
+                    Button({ work { pages = AppJson.decodeFromJsonElement(app.core.call("metaPages", args("token" to token))) } }, enabled = !busy && token.isNotEmpty()) { Text("Cari Halaman") }
                     for (page in pages) OutlinedButton({ pages = emptyList(); work { connect("metaUse", args("page" to AppJson.encodeToJsonElement(page), "platform" to p)) } }) { Text(page.name + (page.igName?.let { " dan @$it" } ?: " (tanpa Instagram)")) }
                     secrets[SecretKeys.META_PAGE_NAME]?.let { Note("Halaman dipakai: $it" + (secrets[SecretKeys.META_IG_NAME]?.let { ig -> ", Instagram @$ig" } ?: "")) }
                 }

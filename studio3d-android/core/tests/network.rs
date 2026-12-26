@@ -577,3 +577,21 @@ fn draf_tiktok_masuk_kotak_masuk_tanpa_direct_post() {
     let e = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1).publish(&post(&Dir::new(), "draft", false), &|| panic!("tidak boleh lanjut")).err().unwrap();
     assert!(e.text.contains("video.upload"), "{e}");
 }
+
+#[test]
+fn halaman_yang_tidak_terdaftar_dicari_dari_tokennya_dan_sebabnya_disebut() {
+    let ask = |scopes: &'static str, targets: &'static str, page: &'static str| {
+        let s = Server::new(move |_, q| match q.path.as_str() {
+            p if p.starts_with("/me/accounts") => ok(r#"{"data":[]}"#),
+            p if p.starts_with("/debug_token") => ok(format!(r#"{{"data":{{"scopes":[{scopes}],"granular_scopes":[{{"scope":"pages_show_list"{targets}}},{{"scope":"instagram_basic","target_ids":["99"]}}]}}}}"#)),
+            p if p.starts_with("/55") => ok(page), p => panic!("tidak boleh memanggil {p}"),
+        });
+        Meta::new(keys(&[]).0, &s.url, 1).pages("UT").map_err(|e| e.text)
+    };
+    let all = r#""pages_show_list","pages_read_engagement","pages_manage_posts""#; let to = r#","target_ids":["55"]"#;
+    let got = ask(all, to, r#"{"id":"55","name":"Toko","access_token":"PT","instagram_business_account":{"id":"7","username":"toko"}}"#).unwrap();
+    assert_eq!((got.len(), got[0].token.as_str(), got[0].ig_name.as_deref()), (1, "PT", Some("toko")));
+    assert!(ask(r#""pages_show_list""#, "", "{}").unwrap_err().contains("pages_read_engagement, pages_manage_posts"));
+    assert!(ask(all, to, r#"{"id":"55","name":"Toko"}"#).unwrap_err().contains("business_management"));
+    assert!(ask(all, "", "{}").unwrap_err().contains("centang Halamannya"));
+}

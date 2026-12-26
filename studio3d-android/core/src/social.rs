@@ -348,11 +348,27 @@ impl Meta {
             let r = self.get("oauth/access_token", None, &[("grant_type", "fb_exchange_token"), ("client_id", &app), ("client_secret", &secret), ("fb_exchange_token", user)])?;
             if let Some(t) = r["access_token"].text() { token = t }
         }
-        let r = self.get("me/accounts", Some(&token), &[("fields", "id,name,access_token,instagram_business_account{id,username}"), ("limit", "100")])?;
-        Ok(r["data"].items().iter().filter_map(|p| {
+        const FIELDS: &str = "id,name,access_token,instagram_business_account{id,username}";
+        let page = |p: &Value| {
             let ig = &p["instagram_business_account"];
             Some(MetaPage { id: p["id"].text()?, name: p["name"].text().unwrap_or_default(), token: p["access_token"].text()?, ig_id: ig["id"].text(), ig_name: ig["username"].text() })
-        }).collect())
+        };
+        let r = self.get("me/accounts", Some(&token), &[("fields", FIELDS), ("limit", "100")])?;
+        let listed: Vec<MetaPage> = r["data"].items().iter().filter_map(page).collect();
+        if !listed.is_empty() { return Ok(listed) }
+        // Halaman milik portofolio bisnis bisa tidak ikut terdaftar walau sudah dicentang saat login. Nomornya tetap tercatat di tokennya.
+        let info = self.get("debug_token", Some(&token), &[("input_token", &token)])?["data"].clone();
+        let mut ids: Vec<String> = info["granular_scopes"].items().iter().filter(|g| g["scope"].text().is_some_and(|s| s.starts_with("pages_"))).flat_map(|g| g["target_ids"].items().iter().filter_map(|x| x.text()).collect::<Vec<_>>()).collect();
+        ids.sort(); ids.dedup();
+        let mut why = None; let mut found = vec![];
+        for id in &ids { match self.get(id, Some(&token), &[("fields", FIELDS)]) { Ok(p) => found.extend(page(&p)), Err(e) => why = Some(e.text) } }
+        if !found.is_empty() { return Ok(found) }
+        let has: Vec<String> = info["scopes"].items().iter().filter_map(|x| x.text()).collect();
+        let lacks = |all: &[&str]| all.iter().filter(|x| !has.iter().any(|h| h == *x)).copied().collect::<Vec<_>>().join(", ");
+        let lost = lacks(&["pages_show_list", "pages_read_engagement", "pages_manage_posts"]);
+        Err(refused(if !lost.is_empty() { format!("Token ini belum punya izin {lost}. Tambahkan di Graph API Explorer, lalu tekan Generate Access Token lagi.") }
+        else if !ids.is_empty() { format!("Halamannya sudah dicentang, tapi Meta tidak memberi kuncinya.{} {}", if lacks(&["business_management"]).is_empty() { "" } else { " Tambahkan izin business_management, lalu buat token baru." }, why.unwrap_or("Pastikan akun Facebook ini punya kendali penuh atas Halamannya.".into())) }
+        else { format!("Izinnya lengkap, tapi tidak ada Halaman yang ikut. Pastikan akun Facebook yang login adalah pengelola Halamannya, lalu di jendela login pilih Edit setelan dan centang Halamannya.{}", if lacks(&["business_management"]).is_empty() { "" } else { " Bila Halamannya ada di Meta Business Suite, tambahkan juga izin business_management." }) }))
     }
     pub fn choose(&self, p: &MetaPage) {
         (self.keys.put)(&[
