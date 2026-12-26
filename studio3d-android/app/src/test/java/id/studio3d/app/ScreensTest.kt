@@ -121,6 +121,18 @@ class ScreensTest {
     @Test fun `halaman atur`() = channel("Atur", "channel-atur")
     @Test fun `halaman kantor channel`() = channel("Kantor", "channel-kantor")
 
+    @Test fun `draf tiktok diterbitkan pemilik dari kartunya`() {
+        fun wait(id: String, title: String, remote: String?) = Job(id, Platform.TIKTOK, now, now, Stage.SHARE, videoPath = "/x.mp4", remoteId = remote, script = Script(title, "", emptyList(), emptyList()))
+        val s = sample().run { copy(channels = channels.map { if (it.platform == Platform.TIKTOK) it.copy(settings = it.settings.copy(privacy = "draft")) else it }, jobs = listOf(wait("a", "Lampu konser", "p1"), wait("b", "Kembang api", null))) }
+        show { ChannelPage(app, Platform.TIKTOK, s, emptyMap(), emptyMap()) }
+        rule.onNodeWithText("Konten").performClick()
+        rule.onNodeWithText("Drafnya sudah dikirim ke kotak masuk TikTok", substring = true).assertExists()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tekan Bagikan ke TikTok", substring = true)); shot("tiktok-draf")
+        assertTrue(rule.onAllNodesWithText("Sudah kuterbitkan").fetchSemanticsNodes().isNotEmpty())
+        rule.onNodeWithText("Atur").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tidak perlu audit", substring = true)); shot("tiktok-atur")
+    }
+
     private fun clipper(tab: String) {
         val s = sample().run { copy(
             sources = listOf(ClipSource("s", "Podcast bareng founder kopi", "x", now, listOf(Platform.TIKTOK), stage = SourceStage.DONE, ratePerMille = 20_000)),

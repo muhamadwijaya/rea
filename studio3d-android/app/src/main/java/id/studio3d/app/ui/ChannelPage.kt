@@ -199,15 +199,19 @@ fun JobCard(app: StudioApp, job: Job) {
         Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         job.error?.let { Body(it, color = Danger) }
+        if (job.stage == Stage.SHARE && job.shareTo == null) Body(
+            if (job.remoteId != null) "Drafnya sudah dikirim ke kotak masuk ${job.platform.label}. Buka ${job.platform.label}, ketuk pemberitahuannya, tempel caption, lalu terbitkan."
+            else "Tekan Bagikan ke ${job.platform.label}. Caption ikut tersalin, tinggal tempel lalu terbitkan.", color = Muted)
         if (job.crew.isNotEmpty()) Members(job)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
             if (job.stage == Stage.FAILED) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
             if (job.videoPath != null) {
                 OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
-                if (job.stage == Stage.SHARE) Button({ share() }) { Text("Bagikan ke ${job.shareTo}") }
+                if (job.stage == Stage.SHARE) Button({ share() }) { Text("Bagikan ke ${job.shareTo ?: job.platform.label}") }
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
+            if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
             if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
             if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY, Stage.SHARE)) TextButton({ app.core.send("discard", args("id" to job.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
@@ -296,7 +300,7 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                 Platform.TIKTOK -> {
                     Body(
                         "Di developers.tiktok.com pilih Sandbox, tidak perlu Submit for review. Tambahkan Login Kit (Desktop) dan Content Posting API (nyalakan Direct Post), lalu tambahkan akun TikTok-mu di Target users. " +
-                            "Alamat http://127.0.0.1:3455/callback/ diisi di Login Kit, bagian Redirect URI, bukan di Web/Desktop URL. Akun TikTok-nya harus privat dan privasi channel ini \"Pribadi\" selama belum lolos audit.",
+                            "Alamat http://127.0.0.1:3455/callback/ diisi di Login Kit, bagian Redirect URI, bukan di Web/Desktop URL. Selama aplikasimu belum lolos audit TikTok, pakai privasi \"Draf\" di bawah untuk video publik. \"Pribadi\" hanya jalan bila akun TikTok-nya juga privat.",
                         color = Muted,
                     )
                     secret("Client key", SecretKeys.TT_KEY, false); secret("Client secret", SecretKeys.TT_SECRET)
@@ -344,7 +348,13 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             if (p != Platform.INSTAGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(s.privacy == "public", { edit { it.copy(privacy = "public") } }, { Text("Publik") })
                 FilterChip(s.privacy == "private", { edit { it.copy(privacy = "private") } }, { Text(if (p == Platform.FACEBOOK) "Draf" else "Pribadi") })
+                if (p == Platform.TIKTOK) FilterChip(s.privacy == "draft", { edit { it.copy(privacy = "draft") } }, { Text("Draf") })
             }
+            if (p == Platform.TIKTOK) Note(when (s.privacy) {
+                "draft" -> "Tidak perlu audit. Saat jadwalnya tiba kamu diberi tahu, lalu tinggal menerbitkan dari TikTok. Supaya drafnya masuk sendiri ke kotak masuk TikTok, tambahkan izin video.upload di developers.tiktok.com lalu hubungkan akunnya lagi."
+                "private" -> "Akun TikTok-nya harus privat selama aplikasimu belum lolos audit."
+                else -> "Terbit publik otomatis hanya untuk aplikasi yang sudah lolos audit TikTok."
+            })
         }
     }
 }

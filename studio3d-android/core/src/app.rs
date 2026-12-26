@@ -181,6 +181,7 @@ impl App {
             "order" => c.order_now(get(a, "platform")?),
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
+            "posted" => c.posted(&id()),
             "revoice" => c.revoice(&id()),
             "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?)?.display().to_string())),
             "discard" => c.discard(&id()),
@@ -212,7 +213,7 @@ impl App {
             "youtubeWait" => { self.youtube.await_login(&serde_json::from_value(a.clone())?, &stop)?; return self.verify(Platform::YOUTUBE) }
             "tiktokLogin" => {
                 self.stop_login.store(false, Ordering::Relaxed);
-                self.tiktok.login(&|url| { let _ = self.host.on("open", json!(url)); }, &stop)?;
+                self.tiktok.login(c.drafts(Platform::TIKTOK), &|url| { let _ = self.host.on("open", json!(url)); }, &stop)?;
                 return self.verify(Platform::TIKTOK);
             }
             "metaPages" => return Ok(json!(self.meta.pages(&get::<String>(a, "token")?)?)),

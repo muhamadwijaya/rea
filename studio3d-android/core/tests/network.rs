@@ -560,3 +560,20 @@ fn situs_aset_yang_sebenarnya() {
     let a = p.open("https://polyhaven.com/a/ArmChair_01", "").unwrap(); println!("{a:?}"); let f = p.search(&[a], "arm chair"); let g = p.model(&f[0].id).unwrap(); println!("{} bait", std::fs::metadata(&g).unwrap().len());
     let a = p.open("https://ambientcg.com/view?id=Wood049", ""); println!("{a:?}"); a.unwrap(); println!("{} bait bata", p.material(&[], "brick").unwrap().len());
 }
+
+#[test]
+fn draf_tiktok_masuk_kotak_masuk_tanpa_direct_post() {
+    let s = Server::new(|url, q| match q.path.as_str() {
+        p if p.starts_with("/v2/oauth") => ok(r#"{"access_token":"T","expires_in":86400}"#),
+        p if p.contains("inbox/video/init") => ok(format!(r#"{{"data":{{"publish_id":"d1","upload_url":"{url}/up"}},"error":{{"code":"ok"}}}}"#)),
+        "/up" => ok("").code(201),
+        p if p.contains("status/fetch") => ok(r#"{"data":{"status":"SEND_TO_USER_INBOX"},"error":{"code":"ok"}}"#),
+        p => panic!("tidak boleh memanggil {p}"),
+    });
+    let tt = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1);
+    let out = tt.publish(&post(&Dir::new(), "draft", false), &|| ()).unwrap(); assert_eq!((out.id.as_str(), out.url.as_str()), ("d1", ""));
+    assert!(tt.landed("d1").unwrap().is_none(), "belum diterbitkan pemilik");
+    let s = Server::new(|_, q| if q.path.starts_with("/v2/oauth") { ok(r#"{"access_token":"T","expires_in":86400}"#) } else { ok(r#"{"error":{"code":"scope_not_authorized","message":"x"}}"#).code(401) });
+    let e = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1).publish(&post(&Dir::new(), "draft", false), &|| panic!("tidak boleh lanjut")).err().unwrap();
+    assert!(e.text.contains("video.upload"), "{e}");
+}

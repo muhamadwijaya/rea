@@ -26,6 +26,8 @@ pub trait Social: Send + Sync {
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published>;
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>>;
     fn account(&self) -> Res<Account>;
+    /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
+    fn landed(&self, _id: &str) -> Res<Option<Published>> { Ok(None) }
 }
 
 pub fn full_caption(s: &Script, limit: usize) -> String {
@@ -161,6 +163,8 @@ impl Social for YouTube {
 pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token }
 pub const TIKTOK_REDIRECT: &str = "http://127.0.0.1:3455/callback/";
 const TIKTOK_SCOPES: &str = "user.info.basic,user.info.stats,video.list,video.publish";
+/// Privasi channel yang mengirim video ke kotak masuk TikTok, lalu pemilik menerbitkannya sendiri. Aturan audit Direct Post tidak berlaku di sini.
+pub const DRAFT: &str = "draft";
 /// TikTok memakai hex, bukan base64url seperti RFC 7636.
 pub fn hex_sha256(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
 
@@ -169,13 +173,15 @@ impl TikTok {
     fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client key dan secret TikTok belum diisi")) }
 
     /// Login Kit untuk desktop: browser kembali ke server kecil di 127.0.0.1 ponsel ini.
-    pub fn login(&self, open: &dyn Fn(&str), stop: &dyn Fn() -> bool) -> Res<()> {
+    /// Izin mengirim [draft] hanya diminta bila dipakai, karena TikTok menolak login yang meminta izin di luar daftar aplikasinya.
+    pub fn login(&self, draft: bool, open: &dyn Fn(&str), stop: &dyn Fn() -> bool) -> Res<()> {
+        let scopes = if draft { format!("{TIKTOK_SCOPES},video.upload") } else { TIKTOK_SCOPES.into() };
         let (verifier, state) = (random_hex(48), random_hex(16));
         let (key, secret) = (self.need("tt.client_key")?, self.need("tt.client_secret")?);
         let server = std::net::TcpListener::bind("127.0.0.1:3455").map_err(|_| fail("Login TikTok lain masih berjalan, coba lagi sebentar"))?;
         server.set_nonblocking(true)?;
         open(&format!("https://www.tiktok.com/v2/auth/authorize/?{}", query(&[
-            ("client_key", &key), ("response_type", "code"), ("scope", TIKTOK_SCOPES), ("redirect_uri", TIKTOK_REDIRECT), ("state", &state),
+            ("client_key", &key), ("response_type", "code"), ("scope", &scopes), ("redirect_uri", TIKTOK_REDIRECT), ("state", &state),
             ("code_challenge", &hex_sha256(&verifier)), ("code_challenge_method", "S256"),
         ])));
         let code = await_code(&server, "TikTok", Some(&state), stop)?;
@@ -200,8 +206,49 @@ impl TikTok {
     fn post(&self, path: &str, body: Value) -> Res<Value> {
         Ok(self.net.send(Req::json(format!("{}{path}", self.api), &body).header("Authorization", self.bearer()?))?.json["data"].clone())
     }
+
+    fn send(&self, init: &Value, video: &std::path::Path, size: u64, commit: &dyn Fn()) -> Res<String> {
+        let publish_id = init["publish_id"].text().ok_or_else(|| refused("TikTok tidak memberi publish_id"))?;
+        let url = init["upload_url"].text().ok_or_else(|| refused("TikTok tidak memberi alamat unggah"))?;
+        let (chunk, parts) = pieces(size);
+        commit();
+        for i in 0..parts {
+            let from = i * chunk; let to = if i + 1 == parts { size } else { from + chunk };
+            self.net.send(Req::part("PUT", url.clone(), video, from, to - from, "video/mp4").header("Content-Range", format!("bytes {from}-{}/{size}", to.saturating_sub(1))))?;
+        }
+        Ok(publish_id)
+    }
+
+    /// Menunggu sampai [publish_id] mencapai [goal]. PUBLISH_COMPLETE selalu berarti selesai.
+    fn settle(&self, publish_id: &str, goal: &str) -> Res<Value> {
+        for _ in 0..60 {
+            sleep(self.poll);
+            let s = self.post("/v2/post/publish/status/fetch/", json!({"publish_id": publish_id}))?;
+            match s["status"].text().as_deref() {
+                Some(x) if x == goal || x == "PUBLISH_COMPLETE" => return Ok(s),
+                Some("FAILED") => return Err(refused(format!("TikTok gagal memproses video: {}", s["fail_reason"].text().unwrap_or_default()))),
+                _ => {}
+            }
+        }
+        Err(unknown("TikTok belum selesai memproses video"))
+    }
+
+    fn draft(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let size = std::fs::metadata(&post.video)?.len();
+        let init = self.post("/v2/post/publish/inbox/video/init/", json!({"source_info": source(size)})).map_err(|e| match &e.kind {
+            Kind::Refused(c) if c == "scope_not_authorized" => refused("TikTok belum mengizinkan aplikasi ini mengirim draf. Tambahkan izin video.upload di developers.tiktok.com, lalu tekan Hubungkan TikTok lagi"),
+            Kind::Refused(c) if c == "spam_risk_too_many_pending_share" => refused("Sudah ada 5 draf yang belum kamu terbitkan di TikTok dalam 24 jam ini"),
+            _ => e,
+        })?;
+        let id = self.send(&init, &post.video, size, commit)?;
+        self.settle(&id, "SEND_TO_USER_INBOX")?;
+        Ok(Published { id, url: String::new(), note: None })
+    }
 }
 
+/// Satu potongan utuh berlaku sampai 64 MB. Di atas itu, potongan terakhir ikut memuat sisanya.
+fn pieces(size: u64) -> (u64, u64) { if size <= CHUNK * 2 { (size, 1) } else { (CHUNK, size / CHUNK) } }
+fn source(size: u64) -> Value { let (chunk, parts) = pieces(size); json!({"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": parts}) }
 
 /// Menunggu peramban kembali ke 127.0.0.1 membawa kode. [state] None: layanan itu tidak memantulkan penanda, kodenya terkunci oleh PKCE.
 pub fn await_code(server: &std::net::TcpListener, whose: &str, state: Option<&str>, stop: &dyn Fn() -> bool) -> Res<String> {
@@ -232,46 +279,34 @@ impl Social for TikTok {
     fn connected(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        if post.privacy == DRAFT { return self.draft(post, commit) }
         let creator = self.post("/v2/post/publish/creator_info/query/", json!({}))?;
         let level = if post.privacy == "public" { "PUBLIC_TO_EVERYONE" } else { "SELF_ONLY" };
         if !creator["privacy_level_options"].items().iter().any(|v| v == level) { return Err(refused(format!("Akun TikTok ini tidak mengizinkan privasi {level}"))) }
         let size = std::fs::metadata(&post.video)?.len();
-        // Satu potongan utuh berlaku sampai 64 MB. Di atas itu, potongan terakhir ikut memuat sisanya.
-        let (chunk, parts) = if size <= CHUNK * 2 { (size, 1) } else { (CHUNK, size / CHUNK) };
         let init = self.post("/v2/post/publish/video/init/", json!({
             "post_info": {
                 "title": full_caption(&post.script, 2200), "privacy_level": level, "disable_duet": false, "disable_comment": false, "disable_stitch": false,
                 // TikTok menolak label kerja sama berbayar pada video pribadi.
                 "brand_content_toggle": post.ad && level != "SELF_ONLY", "brand_organic_toggle": false, "is_aigc": post.ai,
             },
-            "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": parts},
+            "source_info": source(size),
         })).map_err(|e| match &e.kind {
             Kind::Refused(c) if c == "unaudited_client_can_only_post_to_private_accounts" =>
-                refused("Aplikasi TikTok-mu belum lolos audit. Ubah privasi channel ke \"Pribadi\" atau ajukan audit di developers.tiktok.com"),
+                refused("Aplikasi TikTok-mu belum lolos audit, jadi belum boleh menerbitkan sendiri. Buka Atur, pilih \"Draf\", lalu tekan Coba lagi"),
             _ => e,
         })?;
-        let publish_id = init["publish_id"].text().ok_or_else(|| refused("TikTok tidak memberi publish_id"))?;
-        let url = init["upload_url"].text().ok_or_else(|| refused("TikTok tidak memberi alamat unggah"))?;
-        commit();
-        for i in 0..parts {
-            let from = i * chunk; let to = if i + 1 == parts { size } else { from + chunk };
-            self.net.send(Req::part("PUT", url.clone(), &post.video, from, to - from, "video/mp4").header("Content-Range", format!("bytes {from}-{}/{size}", to.saturating_sub(1))))?;
-        }
-        for _ in 0..60 {
-            sleep(self.poll);
-            let s = self.post("/v2/post/publish/status/fetch/", json!({"publish_id": publish_id}))?;
-            match s["status"].text().as_deref() {
-                Some("PUBLISH_COMPLETE") => {
-                    // Ejaan "publicaly" memang dari TikTok; hanya terisi untuk video publik.
-                    let id = s["publicaly_available_post_id"][0].text();
-                    let url = match (&id, creator["creator_username"].text()) { (Some(i), Some(u)) => format!("https://www.tiktok.com/@{u}/video/{i}"), _ => String::new() };
-                    return Ok(Published { id: id.unwrap_or(publish_id), url, note: None });
-                }
-                Some("FAILED") => return Err(refused(format!("TikTok gagal memproses video: {}", s["fail_reason"].text().unwrap_or_default()))),
-                _ => {}
-            }
-        }
-        Err(unknown("TikTok belum selesai memproses video"))
+        let publish_id = self.send(&init, &post.video, size, commit)?;
+        let s = self.settle(&publish_id, "PUBLISH_COMPLETE")?;
+        // Ejaan "publicaly" memang dari TikTok; hanya terisi untuk video publik.
+        let id = s["publicaly_available_post_id"][0].text();
+        let url = match (&id, creator["creator_username"].text()) { (Some(i), Some(u)) => format!("https://www.tiktok.com/@{u}/video/{i}"), _ => String::new() };
+        Ok(Published { id: id.unwrap_or(publish_id), url, note: None })
+    }
+
+    fn landed(&self, id: &str) -> Res<Option<Published>> {
+        let s = self.post("/v2/post/publish/status/fetch/", json!({"publish_id": id}))?;
+        Ok((s["status"] == "PUBLISH_COMPLETE").then(|| Published { id: s["publicaly_available_post_id"][0].text().unwrap_or(id.into()), url: String::new(), note: None }))
     }
 
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {

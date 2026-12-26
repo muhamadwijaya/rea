@@ -634,3 +634,17 @@ fn benda_kantor_dikenali_dipindah_diubah_dan_dihapus() {
     p.c.place_thing(&t.id, "TIKTOK", 0.0, 0.0, 0.0, 0.4).unwrap(); assert_eq!(p.s().things[0].room, "TIKTOK");
     p.c.remove_thing(&t.id); assert!(p.s().things.is_empty() && !std::path::Path::new(&t.file).exists());
 }
+
+#[test]
+fn draf_tiktok_selalu_sampai_ke_pemilik() {
+    let tt = Platform::TIKTOK;
+    // Tanpa akun terhubung, ditolak TikTok, dan diterima: ketiganya berakhir siap diterbitkan pemilik, tidak ada yang gagal.
+    for (offline, refuse) in [(true, false), (false, true), (false, false)] {
+        let p = Play::new(); p.w.offline.store(offline, Ordering::SeqCst);
+        if refuse { *p.w.publish.lock().unwrap() = Box::new(|_| Err(refused("izin kurang"))) }
+        p.c.store.update(|s| { let c = &mut s.channel_mut(tt).settings; c.enabled = true; c.privacy = "draft".into(); });
+        p.c.order_now(tt); for _ in 0..3 { p.at(p.w.now() + HOUR); p.c.tick(); }
+        let j = p.s().jobs[0].clone(); assert_eq!((j.stage, j.error.clone()), (Stage::SHARE, None)); assert_eq!(j.remote_id.is_some(), !offline && !refuse);
+        p.c.posted(&j.id); let s = p.s(); let j = s.job(&j.id).unwrap(); assert_eq!(j.stage, Stage::LIVE); assert!(j.remote_id.is_some() && j.published_at > 0);
+    }
+}

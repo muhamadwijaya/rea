@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::roster::{self, talent};
 use crate::schedule;
 use crate::shape;
-use crate::social::{Post, Social};
+use crate::social::{Published, DRAFT, Post, Social};
 use crate::store::Store;
 use crate::transcript::{self, Moment, Moments};
 use std::collections::{BTreeMap, HashMap};
@@ -594,6 +594,13 @@ impl Company {
     }
 
     pub fn approve(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::APPROVAL) { j.stage = Stage::READY }) }
+    /// Channel yang videonya diterbitkan pemilik sendiri dari aplikasi platformnya.
+    pub fn drafts(&self, p: Platform) -> bool { p == Platform::TIKTOK && self.s().channel(p).settings.privacy == DRAFT }
+    /// Pemilik sudah menerbitkan sendiri videonya, jadi angkanya mulai diikuti.
+    pub fn posted(&self, id: &str) {
+        let now = self.now();
+        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE) { j.stage = Stage::LIVE; j.published_at = now; j.remote_id.get_or_insert(id.into()); })
+    }
     pub fn retry(&self, id: &str) {
         self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED) { j.stage = j.failed_stage.take().unwrap_or(Stage::IDEA); j.error = None; j.attempts = 0 })
     }
@@ -956,7 +963,7 @@ impl Company {
                 let mine = (0..=6).zip([Role::TREND, Role::WRITER, Role::DIRECTOR, Role::QC, Role::MODELER, Role::RENDER, Role::PUBLISHER]).find(|x| x.1 == e.role).map(|x| x.0);
                 if step == 6 && owner == e.role {
                     (format!("Bagaimana {what}? Jadwalnya {}.", self.when(j.slot_at)), if j.stage == Stage::APPROVAL { "Videonya sudah jadi dan menunggu izin pemilik di tab Konten.".into() }
-                        else if !self.socials[&p].connected() { format!("Videonya sudah jadi, tapi akun {} belum dihubungkan pemilik.", p.label()) } else { format!("Videonya sudah jadi. Saya unggah {}.", self.when(j.slot_at)) }, false)
+                        else if !self.drafts(p) && !self.socials[&p].connected() { format!("Videonya sudah jadi, tapi akun {} belum dihubungkan pemilik.", p.label()) } else { format!("Videonya sudah jadi. Saya unggah {}.", self.when(j.slot_at)) }, false)
                 } else if owner == e.role {
                     (format!("{what} berhenti di tahap {}. Jadwalnya {}, kerjakan sekarang.", j.stage.step(), self.when(j.slot_at)), stop.clone().filter(|_| j.stage.thinking()).unwrap_or("Siap, saya kerjakan sekarang.".into()), stop.is_none() || !j.stage.thinking())
                 } else {
@@ -1063,7 +1070,7 @@ impl Company {
         while self.alive() {
             let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
             // Video jadi menunggu sampai akunnya terhubung, bukan dianggap gagal.
-            if job.stage == Stage::READY && !self.socials[&job.platform].connected() { return Ok(()) }
+            if job.stage == Stage::READY && !self.drafts(job.platform) && !self.socials[&job.platform].connected() { return Ok(()) }
             let done = match job.stage {
                 Stage::IDEA => self.pick_idea(&job),
                 Stage::SCRIPT => self.write_script(&job),
@@ -1529,7 +1536,9 @@ impl Company {
         self.store.busy(&e, format!("Mengunggah \"{}\"", title(job)), || {
             let privacy = self.s().channel(job.platform).settings.privacy.clone();
             let post = Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy, ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP };
-            let done = api.publish(&post, &|| self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING }))?;
+            let commit = || self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING });
+            if self.drafts(job.platform) { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
+            let done = api.publish(&post, &commit)?;
             let now = self.now();
             self.show(&e, "Video tayang", &post.script.title, &done.url);
             self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now });
@@ -1540,11 +1549,29 @@ impl Company {
         })
     }
 
+    /// Draf yang ditolak platformnya tetap sampai ke pemilik: videonya siap dibagikan dari kartunya.
+    fn hand_over(&self, job: &Job, post: &Post, e: &Employee, sent: Res<Option<Published>>) -> Res<()> {
+        let id = match sent {
+            Ok(x) => x.map(|x| x.id),
+            Err(x) if matches!(x.kind, Kind::Refused(_)) => { self.store.log(x.text, Some(e), None, true); None }
+            Err(x) => return Err(x),
+        };
+        let text = if id.is_some() { format!("Buka kotak masuk {}, ketuk pemberitahuannya, lalu terbitkan.", job.platform.label()) } else { format!("Tekan Bagikan ke {} di kartunya, lalu terbitkan.", job.platform.label()) };
+        self.save(&job.id, |j| { j.stage = Stage::SHARE; j.remote_id = id; j.error = None });
+        self.store.log(format!("Menunggu kamu terbitkan: {}", post.script.title), Some(e), None, false);
+        self.crew.notify(&format!("\"{}\" siap terbit", post.script.title), &text);
+        Ok(())
+    }
+
     pub fn refresh_metrics(&self, p: Platform, force: bool) -> Res<()> {
         let api = &self.socials[&p];
         if !api.connected() || (!force && self.now() - self.s().channel(p).metrics_at < 3 * HOUR) { return Ok(()) }
         self.store.busy(&self.who(p, Role::ANALYST), "Mengambil angka performa", || {
             let account = api.account()?;
+            for j in self.s().jobs.iter().filter(|j| j.platform == p && j.stage == Stage::SHARE) {
+                let Some(id) = &j.remote_id else { continue };
+                if let Ok(Some(x)) = api.landed(id) { self.save(&j.id, |j| j.remote_id = Some(x.id)); self.posted(&j.id) }
+            }
             let s = self.s();
             let mut live: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.stage == Stage::LIVE).collect();
             live.sort_by_key(|j| -j.published_at); live.truncate(50);
