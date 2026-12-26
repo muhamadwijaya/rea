@@ -311,6 +311,20 @@ fn gagal_sebelum_unggah_dicoba_tiga_kali_lalu_bisa_diulang_pemilik() {
 }
 
 #[test]
+fn jatah_unggah_habis_menunda_semua_video_jadi_tanpa_gagal() {
+    let p = Play::new(); *p.w.publish.lock().unwrap() = Box::new(|_| Err(later("habis")));
+    p.order(); let one = p.job(); let t = p.w.now(); let sent = p.w.publishes() + 1;
+    p.c.store.update(|s| { s.jobs[0].slot_at = t - 1; s.jobs.push(Job { id: "dua".into(), slot_at: t, ..one.clone() }) }); p.c.tick();
+    let s = p.s(); let (a, b) = (s.job(&one.id).unwrap(), s.job("dua").unwrap());
+    assert_eq!((a.stage, a.slot_at, b.stage, b.slot_at), (Stage::READY, t + 6 * HOUR, Stage::READY, t + 7 * HOUR)); assert!(a.error.as_ref().unwrap().contains("habis"));
+    for _ in 0..20 { p.at(p.w.now() + 15 * MINUTE); p.c.tick(); }
+    assert_eq!(p.w.publishes(), sent, "tidak mencoba terus selama jatahnya habis");
+    *p.w.publish.lock().unwrap() = Box::new(|_| Ok(()));
+    for _ in 0..12 { p.at(p.w.now() + 15 * MINUTE); p.c.tick(); }
+    let s = p.s(); assert!([one.id.as_str(), "dua"].iter().all(|id| s.job(id).unwrap().stage == Stage::LIVE));
+}
+
+#[test]
 fn proses_mati_saat_mengunggah_tidak_menggandakan_video() {
     let p = Play::new(); p.c.store.update(|s| s.jobs.push(Job { id: "j".into(), stage: Stage::UPLOADING, ..Default::default() })); p.enable();
     p.c.tick();

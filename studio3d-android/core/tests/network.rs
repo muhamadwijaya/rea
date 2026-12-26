@@ -595,3 +595,13 @@ fn halaman_yang_tidak_terdaftar_dicari_dari_tokennya_dan_sebabnya_disebut() {
     assert!(ask(all, to, r#"{"id":"55","name":"Toko"}"#).unwrap_err().contains("business_management"));
     assert!(ask(all, "", "{}").unwrap_err().contains("centang Halamannya"));
 }
+
+#[test]
+fn jatah_unggah_youtube_habis_berarti_menunggu() {
+    for (code, reason, word) in [(400, "uploadLimitExceeded", Some("youtube.com/verify")), (403, "quotaExceeded", Some("Google Cloud")), (400, "invalidTitle", None)] {
+        let s = Server::new(move |_, q| if q.path.starts_with("/upload") { ok(format!(r#"{{"error":{{"code":{code},"message":"tolak","errors":[{{"reason":"{reason}"}}]}}}}"#)).code(code) } else { ok(r#"{"access_token":"A","expires_in":3600}"#) });
+        let yt = YouTube::new(keys(&[("yt.client_id", "i"), ("yt.client_secret", "s"), ("yt.refresh", "r")]).0, &s.url, &s.url);
+        let e = yt.publish(&post(&Dir::new(), "public", false), &|| panic!("belum terunggah")).err().unwrap();
+        match word { Some(w) => { assert!(e.kind == Kind::Later); assert!(e.text.contains(w)) } None => assert!(matches!(e.kind, Kind::Refused(_))) }
+    }
+}

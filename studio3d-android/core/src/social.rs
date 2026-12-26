@@ -127,7 +127,11 @@ impl Social for YouTube {
         let start = self.net.send(
             Req::json(format!("{}/upload/youtube/v3/videos?uploadType=resumable&part={part}", self.api), &body)
                 .header("Authorization", self.bearer()?).header("X-Upload-Content-Type", "video/mp4").header("X-Upload-Content-Length", size.to_string()),
-        )?;
+        ).map_err(|e| match &e.kind {
+            Kind::Refused(c) if c == "uploadLimitExceeded" => later("Jatah unggah harian channel YouTube-mu habis. Verifikasi nomor HP di youtube.com/verify supaya jatahnya bertambah"),
+            Kind::Refused(c) if c == "quotaExceeded" || c == "dailyLimitExceeded" => later("Jatah harian proyek Google Cloud-mu habis"),
+            _ => e,
+        })?;
         let session = start.header("Location").ok_or_else(|| refused("YouTube tidak memberi alamat unggah"))?;
         let bearer = self.bearer()?;
         commit();

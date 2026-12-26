@@ -106,7 +106,8 @@ impl Net {
         let a = self.raw(r)?;
         // TikTok menyertakan objek error berkode "ok" pada jawaban yang sukses.
         let e = &a.json["error"];
-        let code = e["code"].text().or(e["type"].text()).or(e.text()).unwrap_or_default();
+        // Google menaruh alasannya di daftar "errors"; "code"-nya hanya angka HTTP.
+        let code = e["errors"][0]["reason"].text().or(e["code"].text()).or(e["type"].text()).or(e.text()).unwrap_or_default();
         if !(200..300).contains(&a.code) || (!e.is_null() && code != "ok") {
             let why = e["message"].text().or(a.json["error_description"].text()).unwrap_or(format!("HTTP {}", a.code));
             return Err(Fail { kind: if a.code < 500 { Kind::Refused(code) } else { Kind::Unknown }, text: format!("{host}: {why}") });

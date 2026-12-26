@@ -1085,11 +1085,24 @@ impl Company {
             match done {
                 Ok(()) => if let Some(x) = job.stage.work() { self.finish(&job.id, x) },
                 Err(e) if e.kind == Kind::Paused => return Err(e),
-                Err(e) if e.kind == Kind::Later => { self.wait(&job, e); return Ok(()) }
+                Err(e) if e.kind == Kind::Later => {
+                    if job.stage == Stage::READY { self.hold(job.platform) }
+                    self.wait(&job, e); return Ok(())
+                }
                 Err(e) => { self.failed(&job, e); return Ok(()) }
             }
         }
         Ok(())
+    }
+
+    /// Jatah unggah platform ini habis: semua video yang sudah jadi mundur bersama, lalu tayang bergiliran.
+    fn hold(&self, p: Platform) {
+        let from = self.now() + 6 * HOUR;
+        self.store.update(|s| {
+            let mut all: Vec<&mut Job> = s.jobs.iter_mut().filter(|j| j.platform == p && j.stage == Stage::READY && j.slot_at < from).collect();
+            all.sort_by_key(|j| j.slot_at);
+            for (i, j) in all.into_iter().enumerate() { j.slot_at = from + i as i64 * HOUR }
+        })
     }
 
     /// Pekerjaan tetap di tahapnya dan dicoba lagi pada putaran berikutnya, tanpa dihitung gagal.
