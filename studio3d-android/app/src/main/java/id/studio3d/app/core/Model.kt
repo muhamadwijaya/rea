@@ -71,7 +71,7 @@ data class Employee(
     val faults: Int = 0,
 )
 
-@Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG }
+@Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH }
 
 @Serializable
 enum class Move(val clip: String) {
@@ -98,7 +98,7 @@ enum class Prop {
 /** Gerak benda utama; penjelasan tiap nilai ada di core/src/model.rs. */
 @Serializable enum class Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
 
-@Serializable enum class Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN }
+@Serializable enum class Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN, KABUT, UAP, AURA, KUNANG_KUNANG, CIPRATAN }
 
 /** Peran robot di satu adegan. */
 @Serializable enum class Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
@@ -123,7 +123,11 @@ data class Shot(
     val action: Action = Action.MUNCUL,
     val effect: Effect = Effect.TIDAK_ADA,
     val robot: Presenter = Presenter.UTAMA,
+    /** Benda lain yang ikut diucapkan; muncul saat kata [Extra.say] terdengar. */
+    val extras: List<Extra> = emptyList(),
 )
+
+@Serializable data class Extra(val find: String, val hero: String, val say: String)
 
 @Serializable data class Storyboard(val music: MusicMood, val shots: List<Shot>)
 
@@ -240,6 +244,36 @@ data class Job(
     /** Bahan fakta yang dibaca tim, dan alamatnya. */
     val facts: String = "",
     val factUrl: String = "",
+    /** Yang ditunjuk direktur untuk video ini, urut menurut langkahnya, beserta arah umumnya. */
+    val crew: List<Duty> = emptyList(),
+    val plan: String = "",
+)
+
+/** Langkah satu video, menurut urutannya. */
+@Serializable enum class Step(val label: String) { FAKTA("cek fakta"), NASKAH("naskah"), ADEGAN("adegan 3D"), MUTU("kontrol mutu"), MODEL("model 3D"), RENDER("render"), TAYANG("tayang") }
+/** Tugas satu orang di satu video. [lead] mengerjakan langkahnya, selain itu memberi masukan yang tersimpan di [note]. */
+@Serializable data class Duty(val who: String = "", val name: String = "", val title: String = "", val step: Step = Step.NASKAH, val task: String = "", val lead: Boolean = false, val done: Long = 0, val note: String = "")
+
+@Serializable enum class PrayerStage { ASKED, GRANTED, REFUSED }
+/** Permohonan direktur kepada pemilik untuk anggota yang belum ada di timnya. */
+@Serializable data class Prayer(
+    val id: String = "", val at: Long = 0, val platform: Platform? = null, val by: String = "", val title: String = "", val desk: String = "", val why: String = "",
+    val step: Step = Step.NASKAH, val talent: String = "", val job: String = "", val stage: PrayerStage = PrayerStage.ASKED, val answeredAt: Long = 0, val answer: String = "", val name: String = "",
+)
+
+@Serializable enum class ThingKind(val label: String) { BENDA("benda"), PERABOT("perabot"), HEWAN("hewan"), TANAMAN("tanaman"), MESIN("mesin"), KENDARAAN("kendaraan"), MATERIAL("contoh material"), TOKOH("tokoh") }
+@Serializable enum class Drift(val label: String) { DIAM("diam di tempatnya"), BERKELIARAN("berjalan keliling kantor"), MELAYANG("melayang di tempatnya"), BERPUTAR("berputar di tempatnya") }
+/** Benda pemilik di kantor. [size] tingginya dalam meter; [x] dan [z] meter dari tengah tepi depan ruangan; [turn] derajat. */
+@Serializable data class Thing(
+    val id: String = "", val at: Long = 0, val room: String = "", val file: String = "", val title: String = "", val name: String = "", val kind: ThingKind = ThingKind.BENDA, val motion: Drift = Drift.DIAM,
+    val usable: Boolean = false, val how: String = "", val size: Float = 0.8f, val x: Float = 0f, val z: Float = 0f, val turn: Float = 0f, val color: String = "", val glow: Boolean = false, val known: Boolean = false, val note: String = "",
+)
+
+@Serializable enum class AssetStage { READ, DONE, FAILED }
+/** Satu isi gudang aset 3D milik pemilik. [some] contoh nama isinya. */
+@Serializable data class Asset(
+    val id: String = "", val at: Long = 0, val url: String = "", val title: String = "", val note: String = "", val stage: AssetStage = AssetStage.DONE, val error: String = "",
+    val license: String = "", val credit: String = "", val models: Int = 0, val materials: Int = 0, val particles: Int = 0, val some: List<String> = emptyList(), val used: Int = 0,
 )
 
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
@@ -399,6 +433,9 @@ data class AppState(
     val strategy: Strategy? = null,
     val wishes: List<Wish> = emptyList(),
     val lessons: List<Lesson> = emptyList(),
+    val prayers: List<Prayer> = emptyList(),
+    val assets: List<Asset> = emptyList(),
+    val things: List<Thing> = emptyList(),
     val skills: List<Skill> = emptyList(),
     /** Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel. */
     val mascots: Map<String, String> = emptyMap(),

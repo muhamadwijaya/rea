@@ -32,6 +32,36 @@ pub fn alive(glb: &[u8], who: &Persona) -> Option<(Vec<u8>, Body)> {
     Some((d.pack(), body))
 }
 
+/// Karakter yang tiap geraknya menggerakkan simpul yang sama. Pemutar animasi hanya menulis simpul yang ada di geraknya, jadi tanpa ini
+/// sisa gerak sebelumnya menetap: sesudah "Death" melempar kepalanya, robot tampil tanpa leher di semua adegan berikutnya.
+/// Bagian badan juga tidak dilempar lagi saat jatuh, supaya robotnya jatuh utuh.
+pub fn steady(glb: &[u8]) -> Option<Vec<u8>> {
+    let mut d = Doc::open(glb)?; let count = d.j["animations"].as_array()?.len();
+    let loose: Vec<bool> = (0..d.up.len()).map(|i| { let n = d.name(i).to_lowercase(); n.contains("head") || n.contains("shoulder") }).collect();
+    let aim = |c: &Json| Some((c["target"]["node"].as_u64()? as usize, c["target"]["path"].as_str()?.to_string()));
+    let mut all = std::collections::BTreeSet::new();
+    for a in list(&mut d.j, "animations") {
+        let falls = a["name"].as_str().unwrap_or("").to_lowercase().contains("death");
+        list(a, "channels").retain(|c| !falls || !aim(c).is_some_and(|(n, p)| p == "translation" && loose.get(n) == Some(&true)));
+        all.extend(a["channels"].as_array().unwrap().iter().filter_map(aim).filter(|x| x.1 != "weights"));
+    }
+    let time = d.floats(&[0.0, 0.1], "SCALAR", 1, None); let t = &mut list(&mut d.j, "accessors")[time]; t["min"] = json!([0.0]); t["max"] = json!([0.1]);
+    let mut rest = BTreeMap::new();
+    for (n, p) in all {
+        let (kind, still): (_, &[f64]) = match p.as_str() { "translation" => ("VEC3", &[0.0; 3]), "scale" => ("VEC3", &[1.0; 3]), "rotation" => ("VEC4", &[0.0, 0.0, 0.0, 1.0]), _ => continue };
+        let v: Vec<f64> = d.j["nodes"][n][&p].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).filter(|v: &Vec<f64>| v.len() == still.len()).unwrap_or_else(|| still.to_vec());
+        let at = d.floats(&[v.clone(), v].concat(), kind, still.len(), None); rest.insert((n, p), at);
+    }
+    for i in 0..count {
+        let a = &mut d.j["animations"][i]; let has: Vec<_> = a["channels"].as_array()?.iter().filter_map(aim).collect();
+        for (key, at) in rest.iter().filter(|(k, _)| !has.contains(k)) {
+            let s = list(a, "samplers"); s.push(json!({"input": time, "output": at, "interpolation": "LINEAR"})); let s = s.len() - 1;
+            list(a, "channels").push(json!({"sampler": s, "target": {"node": key.0, "path": key.1}}));
+        }
+    }
+    Some(d.pack())
+}
+
 // ------------------------------------------------------------ Berkas glTF
 
 pub(crate) struct Doc { pub j: Json, pub bin: Vec<u8>, pub up: Vec<Option<usize>>, pub order: Vec<usize>, pub local: Vec<M>, pub world: Vec<M> }

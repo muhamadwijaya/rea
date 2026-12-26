@@ -33,7 +33,12 @@ open class StudioApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Proses render hanya menggambar; perusahaannya cukup satu, di proses utama.
+        if (Build.VERSION.SDK_INT >= 28 && getProcessName() != packageName) return
+        if (Build.VERSION.SDK_INT < 28 && File("/proc/self/cmdline").readText().substringBefore('\u0000') != packageName) return
+        Recovery.arm(this)
         startHeartbeat()
+        Recovery.resume(this)
     }
 
     protected open fun startHeartbeat() = CompanyWorker.schedule(this)

@@ -8,6 +8,8 @@ object Native {
     /** Mengembalikan {"ok": …} atau {"error": "…"}; menahan thread sampai selesai. */
     @JvmStatic external fun call(app: Long, cmd: String, arg: String): String
     @JvmStatic external fun mesh(name: String, a: Int, b: Int): ByteArray
+    /** Karakter bergerak yang tiap geraknya tidak meninggalkan sisa ke gerak berikutnya. */
+    @JvmStatic external fun steady(glb: ByteArray): ByteArray
     @JvmStatic external fun officeOpen(people: Int, seed: Long): Long
     /** Bagian kapal menurut nomornya; daftarnya di core/src/ship.rs. */
     @JvmStatic external fun officePart(id: Long, part: Int, accent: Int): ByteArray
@@ -20,5 +22,9 @@ object Native {
     @JvmStatic external fun officeFilm(id: Long, on: Boolean)
     /** Karyawan yang bisa terbang menempuh jalan jauh di udara. */
     @JvmStatic external fun officeWings(id: Long, who: Int, on: Boolean)
+    /** Benda milik pemilik, tujuh angka tiap benda: nomor tetap, x, z, arah (derajat), jari-jari, berkeliaran, dan bisa dipakai. */
+    @JvmStatic external fun officeFurnish(id: Long, things: FloatArray)
+    /** Empat angka tiap benda: x, z, arah (radian), dan kecepatan jalannya. */
+    @JvmStatic external fun officeStuff(id: Long): FloatArray
     @JvmStatic external fun officeClose(id: Long)
 }

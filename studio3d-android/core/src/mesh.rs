@@ -1,5 +1,5 @@
 //! Pembuat model low-poly. Hasilnya GLB standar sehingga dimuat lewat jalur yang sama dengan maskot.
-use crate::model::{Effect, Form, Part, Prop};
+use crate::model::{Effect, Form, Motion, Part, Prop};
 use std::f32::consts::PI;
 
 pub type V = [f32; 3];
@@ -9,6 +9,13 @@ pub const fn glow(rgb: u32) -> u32 { GLOW | (rgb & 0xFF_FFFF) }
 /// Dan ini kaca yang tembus pandang.
 const GLASS: u32 = 0xDD00_0000;
 pub const fn glass(rgb: u32) -> u32 { GLASS | (rgb & 0xFF_FFFF) }
+
+/// Dan ini permukaan kasar yang tidak memantul, seperti tanah dan dinding.
+const MATTE: u32 = 0xCC00_0000;
+pub const fn matte(rgb: u32) -> u32 { MATTE | (rgb & 0xFF_FFFF) }
+
+/// Dan ini material bergambar; angka di bawahnya nomor gambarnya.
+const PICTURE: u32 = 0xBB00_0000;
 
 #[derive(Default)]
 pub struct Mesh { parts: Vec<(u32, Vec<[f32; 6]>)>, origin: V, tilt: f32, turn: f32, stretch: Option<V> }
@@ -49,17 +56,57 @@ impl Mesh {
         for i in 0..profile.len() - 1 { for k in 0..sides { self.quad(color, v(i, k), v(i, k + 1), v(i + 1, k + 1), v(i + 1, k)) } }
         self
     }
+    /// Benda putar berprofil halus: titik-titiknya dilewati lengkungan, bukan garis lurus. Ujung di sumbunya membulat.
+    pub fn turned(&mut self, color: u32, profile: &[(f32, f32)]) -> &mut Self {
+        let n = profile.len(); let end = |p: (f32, f32), q: (f32, f32)| if p.0 == 0.0 { (-q.0, q.1) } else { p };
+        let mut all = vec![end(profile[0], profile[1])]; all.extend(profile); all.push(end(profile[n - 1], profile[n - 2]));
+        let mut out = vec![];
+        for w in all.windows(4) { for k in 0..6 {
+            let t = k as f32 / 6.0; let f = |a: f32, b: f32, c: f32, d: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
+            out.push((f(w[0].0, w[1].0, w[2].0, w[3].0).max(0.0), f(w[0].1, w[1].1, w[2].1, w[3].1)));
+        } }
+        out.push(profile[n - 1]); self.lathe(color, &out, 36)
+    }
+    /// Pipa mulus menyusuri titik-titik [path] yang berjalan sepanjang sumbu X.
+    pub fn tube(&mut self, color: u32, path: &[V], r: f32) -> &mut Self {
+        let at = |i: usize, k: usize| { let (p, q) = (path[i.saturating_sub(1)], path[(i + 1).min(path.len() - 1)]); let a = 2.0 * PI * k as f32 / 18.0; let c = path[i];
+            // Penampangnya tegak lurus arah pipanya.
+            let (dx, dy, dz) = (q[0] - p[0], q[1] - p[1], q[2] - p[2]); let l = (dx * dx + dy * dy + dz * dz).sqrt(); let (y, z) = (r * a.cos(), r * a.sin()); [c[0] - (y * dy + z * dz) / l, c[1] + y, c[2] + z] };
+        for i in 0..path.len() - 1 { for k in 0..18 { self.quad(color, at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)) } }
+        self
+    }
+    /// Gapura lonjong utuh menghadap kamera, selebar [rx] dan setinggi [ry] dari pusatnya.
+    pub fn arch(&mut self, color: u32, rx: f32, ry: f32, thick: f32, depth: f32) -> &mut Self {
+        let z = depth / 2.0; let at = |i: usize, k: f32, z: f32| { let a = PI * i as f32 / 48.0; [(rx + k * thick / 2.0) * a.cos(), (ry + k * thick / 2.0) * a.sin(), z] };
+        for i in 0..48 {
+            let j = i + 1;
+            self.quad(color, at(i, -1.0, z), at(i, 1.0, z), at(j, 1.0, z), at(j, -1.0, z)); self.quad(color, at(j, -1.0, -z), at(j, 1.0, -z), at(i, 1.0, -z), at(i, -1.0, -z));
+            self.quad(color, at(i, 1.0, z), at(i, 1.0, -z), at(j, 1.0, -z), at(j, 1.0, z)); self.quad(color, at(j, -1.0, z), at(j, -1.0, -z), at(i, -1.0, -z), at(i, -1.0, z));
+        }
+        self
+    }
     pub fn boxy(&mut self, color: u32, w: f32, h: f32, d: f32) -> &mut Self { let (x, y) = (w / 2.0, h / 2.0); self.prism(color, &[(-x, -y), (x, -y), (x, y), (-x, y)], d) }
     pub fn cone(&mut self, color: u32, r: f32, h: f32, top: f32, sides: usize) -> &mut Self { self.lathe(color, &[(0.0, -h / 2.0), (r, -h / 2.0), (top, h / 2.0), (0.0, h / 2.0)], sides) }
-    pub fn cylinder(&mut self, color: u32, r: f32, h: f32) -> &mut Self { self.cone(color, r, h, r, 14) }
+    pub fn cylinder(&mut self, color: u32, r: f32, h: f32) -> &mut Self { self.cone(color, r, h, r, 28) }
     pub fn ball(&mut self, color: u32, r: f32, rings: usize) -> &mut Self {
         let p: Vec<_> = (0..=rings).map(|i| { let a = PI * i as f32 / rings as f32 - PI / 2.0; (r * a.cos(), r * a.sin()) }).collect();
-        self.lathe(color, &p, 14)
+        self.lathe(color, &p, (rings * 5 / 2).max(16))
     }
-    pub fn sphere(&mut self, color: u32, r: f32) -> &mut Self { self.ball(color, r, 8) }
+    pub fn sphere(&mut self, color: u32, r: f32) -> &mut Self { self.ball(color, r, 12) }
     pub fn ring(&mut self, color: u32, r: f32, thick: f32) -> &mut Self {
         let p: Vec<_> = (0..=8).map(|i| { let a = 2.0 * PI * i as f32 / 8.0; (r + thick * a.cos(), thick * a.sin()) }).collect();
         self.lathe(color, &p, 24)
+    }
+    /// Setengah lingkaran pipa yang berdiri seperti pelangi, menghadap kamera.
+    pub fn bend(&mut self, color: u32, r: f32, thick: f32) -> &mut Self {
+        let at = |i: usize, k: usize| { let (a, b) = (PI * i as f32 / 16.0, 2.0 * PI * k as f32 / 14.0); let q = r + thick * b.cos(); [q * a.cos(), q * a.sin() - 0.25, thick * b.sin()] };
+        for i in 0..16 { for k in 0..14 { self.quad(color, at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)) } }
+        self
+    }
+    /// Setengah bola berongga yang terbuka ke atas.
+    pub fn bowl(&mut self, color: u32) -> &mut Self {
+        let side = |r: f32| (0..=8).map(move |i| { let a = PI * i as f32 / 16.0; (r * a.sin(), 0.5 - r * a.cos() * 2.0) });
+        let p: Vec<_> = side(0.5).chain(side(0.44).collect::<Vec<_>>().into_iter().rev()).collect(); self.lathe(color, &p, 24)
     }
     /// Koin atau cakram yang menghadap kamera.
     pub fn disc(&mut self, color: u32, r: f32, depth: f32, sides: usize) -> &mut Self {
@@ -106,30 +153,104 @@ impl Mesh {
         let rings = [side(a, b, low), side(c, d, high)]; self.at(0.0, 0.0, 0.0).solid(color, &rings)
     }
 
-    pub fn glb(&self) -> Vec<u8> {
-        let mut bin: Vec<u8> = vec![];
-        let (mut accessors, mut views, mut primitives, mut materials) = (vec![], vec![], vec![], vec![]);
-        for (color, data) in &self.parts {
+    /// Menyalin bentuk [other] ke sini dengan letak, ukuran, dan arah tertentu.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put(&mut self, other: &Mesh, x: f32, y: f32, z: f32, size: f32, turn: f32) -> &mut Self {
+        let (s, c) = (turn * PI / 180.0).sin_cos(); let spin = |v: &[f32]| [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s];
+        for (color, data) in &other.parts {
+            let i = self.parts.iter().position(|q| q.0 == *color).unwrap_or_else(|| { self.parts.push((*color, vec![])); self.parts.len() - 1 });
+            self.parts[i].1.extend(data.iter().map(|v| { let (p, n) = (spin(&v[..3]), spin(&v[3..])); [p[0] * size + x, p[1] * size + y, p[2] * size + z, n[0], n[1], n[2]] }));
+        }
+        self
+    }
+
+    /// Arah permukaan yang halus: sisi yang hampir sejajar menyatu, tepi yang tajam tetap tajam.
+    fn smooth(data: &[[f32; 6]]) -> Vec<[f32; 6]> {
+        let key = |v: &[f32; 6]| [0, 1, 2].map(|k| (v[k] * 2000.0).round() as i32);
+        let mut near: std::collections::HashMap<[i32; 3], Vec<V>> = std::collections::HashMap::with_capacity(data.len() / 3);
+        for v in data { near.entry(key(v)).or_default().push([v[3], v[4], v[5]]) }
+        data.iter().map(|v| {
+            let mut n = [0f32; 3];
+            for q in &near[&key(v)] { if q[0] * v[3] + q[1] * v[4] + q[2] * v[5] > 0.72 { for k in 0..3 { n[k] += q[k] } } }
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9); [v[0], v[1], v[2], n[0] / l, n[1] / l, n[2] / l]
+        }).collect()
+    }
+
+    pub fn glb(&self) -> Vec<u8> { scene(&[(self, None)], &[]) }
+}
+
+/// Gerak satu simpul: letak asalnya, geraknya, sejauh apa, dan nomor urut supaya geraknya tidak serempak.
+type Moving = (V, Motion, V, usize);
+
+/// Beberapa benda dalam satu berkas; yang punya gerak mendapat simpul dan animasi berulangnya sendiri.
+fn scene(all: &[(&Mesh, Option<Moving>)], pictures: &[(Vec<u8>, u32)]) -> Vec<u8> {
+    use serde_json::json;
+    let mut bin: Vec<u8> = vec![];
+    let (mut accessors, mut views, mut meshes, mut materials, mut nodes, mut animations) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for (mesh, moving) in all {
+        let mut primitives = vec![];
+        for (color, raw) in &mesh.parts {
+            // Titik yang sama cukup ditulis sekali; berkasnya jauh lebih kecil.
+            let mut seen = std::collections::HashMap::with_capacity(raw.len() / 4); let mut data: Vec<[f32; 8]> = vec![]; let picture = (color & 0xFF00_0000 == PICTURE).then_some((color & 0xFF_FFFF) as usize);
+            let order: Vec<u32> = Mesh::smooth(raw).into_iter().zip(raw).map(|(v, flat)| {
+                // Gambarnya ditempel dari sisi yang paling dihadapi permukaannya, jadi tidak tertarik di bentuk apa pun.
+                let (x, y, z) = (flat[3].abs(), flat[4].abs(), flat[5].abs()); let (a, b) = if picture.is_none() { (0.0, 0.0) } else if y >= x && y >= z { (v[0], v[2]) } else if x > z { (v[2], -v[1]) } else { (v[0], -v[1]) };
+                [v[0], v[1], v[2], v[3], v[4], v[5], a * 1.6, b * 1.6]
+            }).map(|v| *seen.entry([0, 1, 2, 3, 4, 5, 6, 7].map(|k| (v[k] * if k < 3 { 4000.0 } else { 100.0 }).round() as i32)).or_insert_with(|| { data.push(v); data.len() as u32 - 1 })).collect();
             let n = data.len(); let start = bin.len();
-            for k in [0, 3] { for v in data { for j in 0..3 { bin.extend(v[k + j].to_le_bytes()) } } }
-            views.push(serde_json::json!({"buffer": 0, "byteOffset": start, "byteLength": n * 12}));
-            views.push(serde_json::json!({"buffer": 0, "byteOffset": start + n * 12, "byteLength": n * 12}));
+            for k in [0, 3] { for v in &data { for j in 0..3 { bin.extend(v[k + j].to_le_bytes()) } } }
+            views.push(json!({"buffer": 0, "byteOffset": start, "byteLength": n * 12}));
+            views.push(json!({"buffer": 0, "byteOffset": start + n * 12, "byteLength": n * 12}));
             let edge = |f: fn(f32, f32) -> f32, s: f32| (0..3).map(|j| data.iter().fold(s, |a, v| f(a, v[j]))).collect::<Vec<_>>();
-            accessors.push(serde_json::json!({"bufferView": views.len() - 2, "componentType": 5126, "count": n, "type": "VEC3", "min": edge(f32::min, f32::MAX), "max": edge(f32::max, f32::MIN)}));
-            accessors.push(serde_json::json!({"bufferView": views.len() - 1, "componentType": 5126, "count": n, "type": "VEC3"}));
-            primitives.push(serde_json::json!({"attributes": {"POSITION": accessors.len() - 2, "NORMAL": accessors.len() - 1}, "material": materials.len()}));
-            let c = linear(*color);
-            let mut m = serde_json::json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1], "metallicFactor": 0, "roughnessFactor": 0.6}});
-            if color & 0xFF00_0000 == GLOW { m["emissiveFactor"] = serde_json::json!([c[0] * 0.6, c[1] * 0.6, c[2] * 0.6]) }
-            if color & 0xFF00_0000 == GLASS { m["alphaMode"] = serde_json::json!("BLEND"); m["pbrMetallicRoughness"] = serde_json::json!({"baseColorFactor": [c[0], c[1], c[2], 0.2], "metallicFactor": 0, "roughnessFactor": 0.15}) }
+            accessors.push(json!({"bufferView": views.len() - 2, "componentType": 5126, "count": n, "type": "VEC3", "min": edge(f32::min, f32::MAX), "max": edge(f32::max, f32::MIN)}));
+            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": n, "type": "VEC3"}));
+            let list = bin.len(); for i in &order { bin.extend(i.to_le_bytes()) }
+            views.push(json!({"buffer": 0, "byteOffset": list, "byteLength": order.len() * 4}));
+            accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5125, "count": order.len(), "type": "SCALAR"}));
+            primitives.push(json!({"attributes": {"POSITION": accessors.len() - 3, "NORMAL": accessors.len() - 2}, "indices": accessors.len() - 1, "material": materials.len()}));
+            if picture.is_some() {
+                let at = bin.len(); for v in &data { bin.extend(v[6].to_le_bytes()); bin.extend(v[7].to_le_bytes()) }
+                views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": n * 8})); accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": n, "type": "VEC2"}));
+                let last = primitives.len() - 1; primitives[last]["attributes"]["TEXCOORD_0"] = json!(accessors.len() - 1);
+            }
+            let c = linear(picture.and_then(|p| pictures.get(p)).map_or(*color, |p| p.1));
+            let mut m = json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1], "metallicFactor": 0, "roughnessFactor": 0.42}});
+            if color & 0xFF00_0000 == GLOW { m["emissiveFactor"] = json!([c[0] * 0.6, c[1] * 0.6, c[2] * 0.6]) }
+            if color & 0xFF00_0000 == GLASS { m["alphaMode"] = json!("BLEND"); m["pbrMetallicRoughness"] = json!({"baseColorFactor": [c[0], c[1], c[2], 0.3], "metallicFactor": 0, "roughnessFactor": 0.12}) }
+            if color & 0xFF00_0000 == MATTE { m["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.9) }
+            if let Some(p) = picture { m["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": p}); m["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.7) }
             materials.push(m);
         }
-        let json = serde_json::json!({
-            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}], "meshes": [{"primitives": primitives}],
-            "materials": materials, "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": bin.len()}],
-        });
-        pack(&json.to_string(), &bin)
+        let node = nodes.len();
+        nodes.push(json!({"mesh": meshes.len(), "translation": moving.map_or([0.0; 3], |m| m.0)}));
+        meshes.push(json!({"primitives": primitives}));
+        let Some((at, motion, go, n)) = *moving else { continue };
+        // Pasangan (detik, nilai) satu putaran; awal dan akhirnya sama supaya tidak tersentak.
+        let along = |u: f32| vec![at[0] + go[0] * u, at[1] + go[1] * u, at[2] + go[2] * u];
+        let phase = (n as f32 * 0.37) % 1.0;
+        let (path, keys): (&str, Vec<(f32, Vec<f32>)>) = match motion {
+            Motion::DIAM => continue,
+            Motion::PUTAR | Motion::BALING => ("rotation", (0..=8).map(|k| { let (s, c) = (PI * k as f32 / 8.0).sin_cos(); (k as f32 * 0.4, if motion == Motion::PUTAR { vec![0.0, 0.0, -s, c] } else { vec![0.0, s, 0.0, c] }) }).collect()),
+            Motion::BOLAK_BALIK => ("translation", (0..=16).map(|k| { let u = k as f32 / 16.0; (u * 2.4, along((1.0 - (u * 2.0 * PI).cos()) / 2.0)) }).collect()),
+            Motion::MENGALIR => { let left = (1.0 - phase) * 1.8; ("translation", vec![(0.0, along(phase)), (left, along(1.0)), (left + 0.001, along(0.0)), (1.801, along(phase))]) }
+            Motion::BERDENYUT => ("scale", (0..=12).map(|k| { let u = k as f32 / 12.0; let s = 1.0 + 0.16 * (u * 2.0 * PI).sin().max(0.0); (u * 1.2, vec![s, s, s]) }).collect()),
+        };
+        let start = bin.len(); for (t, _) in &keys { bin.extend(t.to_le_bytes()) }
+        let middle = bin.len(); for (_, v) in &keys { for x in v { bin.extend(x.to_le_bytes()) } }
+        views.push(json!({"buffer": 0, "byteOffset": start, "byteLength": middle - start})); views.push(json!({"buffer": 0, "byteOffset": middle, "byteLength": bin.len() - middle}));
+        accessors.push(json!({"bufferView": views.len() - 2, "componentType": 5126, "count": keys.len(), "type": "SCALAR", "min": [0.0], "max": [keys[keys.len() - 1].0]}));
+        accessors.push(json!({"bufferView": views.len() - 1, "componentType": 5126, "count": keys.len(), "type": if path == "rotation" { "VEC4" } else { "VEC3" }}));
+        animations.push(json!({"name": format!("bagian{n}"), "channels": [{"sampler": 0, "target": {"node": node, "path": path}}], "samplers": [{"input": accessors.len() - 2, "output": accessors.len() - 1}]}));
     }
+    let mut images = vec![];
+    for (p, _) in pictures { while bin.len() % 4 != 0 { bin.push(0) } views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": p.len()})); images.push(json!({"bufferView": views.len() - 1, "mimeType": if p.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" }})); bin.extend(p) }
+    let mut j = json!({
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}], "nodes": nodes, "meshes": meshes,
+        "materials": materials, "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": bin.len()}],
+    });
+    if !images.is_empty() { j["textures"] = json!((0..images.len()).map(|i| json!({"source": i})).collect::<Vec<_>>()); j["images"] = json!(images) }
+    if !animations.is_empty() { j["animations"] = json!(animations) }
+    pack(&j.to_string(), &bin)
 }
 
 pub fn linear(color: u32) -> [f32; 3] {
@@ -204,11 +325,9 @@ pub fn textured(blend: bool) -> Vec<u8> {
     }).to_string(), &bin)
 }
 
-pub fn ground(color: u32) -> Vec<u8> { Mesh::new().at(0.0, -0.25, 0.0).cone(color, 40.0, 0.5, 40.0, 48).glb() }
-pub fn stage(color: u32, rim: u32) -> Vec<u8> { Mesh::new().at(0.0, -0.1, 0.0).cone(color, 1.7, 0.24, 1.7, 40).at(0.0, -0.03, 0.0).cone(rim, 1.85, 0.06, 1.85, 40).glb() }
-
 /// Semua properti kira-kira muat dalam kubus 1 satuan; yang berdiri dimulai dari y = 0.
-pub fn prop(p: Prop) -> Vec<u8> {
+pub fn prop(p: Prop) -> Vec<u8> { shape(p).glb() }
+pub fn shape(p: Prop) -> Mesh {
     let mut mesh = Mesh::new(); let m = &mut mesh;
     match p {
         Prop::POHON => { m.at(0.0, 0.2, 0.0).cylinder(0x8A5A3B, 0.08, 0.4).at(0.0, 0.6, 0.0).cone(0x3E9B4F, 0.38, 0.55, 0.1, 9).at(0.0, 0.95, 0.0).cone(0x4DB560, 0.28, 0.5, 0.0, 9); }
@@ -360,16 +479,16 @@ pub fn prop(p: Prop) -> Vec<u8> {
         Prop::PAYUNG => { for k in 0..8 { let a = k as f32 * PI / 4.0; let b = a + PI / 4.0; let c = if k % 2 == 0 { 0xE8423F } else { 0xFFF4E0 }; m.at(0.0, 0.62, 0.0); let e = |q: f32, r: f32, y: f32| [q.cos() * r, y, q.sin() * r]; let (p1, p2, q1, q2, top) = (e(a, 0.5, 0.0), e(b, 0.5, 0.0), e(a, 0.3, 0.24), e(b, 0.3, 0.24), [0.0, 0.36, 0.0]); m.quad(c, p2, p1, q1, q2); m.tri(c, q2, q1, top); m.quad(c, p1, p2, q2, q1); m.tri(c, q1, q2, top); } m.at(0.0, 0.5, 0.0).cylinder(0x5A3A26, 0.018, 0.96).at(0.05, 0.04, 0.0).ball(0x5A3A26, 0.05, 6); }
         Prop::PINTU => { m.at(0.0, 0.52, -0.02).boxy(0x7A4B2A, 0.66, 1.04, 0.08).at(0.0, 0.5, 0.02).boxy(0xC98F5A, 0.54, 0.98, 0.08); for y in [0.27, 0.72] { m.at(0.0, y, 0.065).boxy(0xE2B07C, 0.38, 0.34, 0.02); } m.at(0.2, 0.5, 0.09).ball(0xFFC83D, 0.04, 6); }
         Prop::CERMIN => { m.at(0.0, 0.58, 0.0).stretch(0.75, 1.0, 1.0).disc(0xD9A03B, 0.45, 0.07, 28).disc(0xDDF3FF, 0.38, 0.09, 28).at(-0.08, 0.68, 0.05).tilt(-30.0).boxy(glow(0xFFFFFF), 0.04, 0.34, 0.01).at(0.02, 0.6, 0.05).tilt(-30.0).boxy(glow(0xFFFFFF), 0.02, 0.26, 0.01).at(0.0, 0.05, 0.0).boxy(0xD9A03B, 0.4, 0.1, 0.24); }
-        Prop::TEKO => { m.at(0.0, 0.28, 0.0).lathe(0x3BA7A0, &[(0.0, -0.26), (0.22, -0.26), (0.31, -0.06), (0.26, 0.14), (0.12, 0.24), (0.0, 0.24)], 18).at(0.0, 0.56, 0.0).ball(0xFFC83D, 0.05, 6).at(-0.36, 0.34, 0.0).tilt(38.0).cone(0x3BA7A0, 0.09, 0.32, 0.04, 9); for i in 0..9 { let a = -1.3 + i as f32 * 0.33; m.at(0.28 + 0.15 * a.cos(), 0.31 + 0.17 * a.sin(), 0.0).ball(0x33938D, 0.035, 5); } }
-        Prop::BOTOL => { m.at(0.0, 0.45, 0.0).lathe(0x7FD0F0, &[(0.0, -0.45), (0.19, -0.45), (0.2, 0.15), (0.08, 0.33), (0.08, 0.44)], 16).at(0.0, 0.92, 0.0).cylinder(0x2F7DD1, 0.095, 0.09).at(0.0, 0.36, 0.0).cylinder(0xFFFFFF, 0.207, 0.22); }
+        Prop::TEKO => { m.at(0.0, 0.28, 0.0).turned(0x3BA7A0, &[(0.0, -0.26), (0.22, -0.26), (0.31, -0.06), (0.26, 0.14), (0.12, 0.24), (0.0, 0.24)]).at(0.0, 0.56, 0.0).ball(0xFFC83D, 0.05, 6).at(-0.36, 0.34, 0.0).tilt(38.0).cone(0x3BA7A0, 0.09, 0.32, 0.04, 9); for i in 0..9 { let a = -1.3 + i as f32 * 0.33; m.at(0.28 + 0.15 * a.cos(), 0.31 + 0.17 * a.sin(), 0.0).ball(0x33938D, 0.035, 5); } }
+        Prop::BOTOL => { m.at(0.0, 0.45, 0.0).lathe(0x7FD0F0, &[(0.0, -0.45), (0.17, -0.45), (0.19, -0.43), (0.2, -0.38), (0.2, 0.13), (0.19, 0.2), (0.15, 0.27), (0.1, 0.32), (0.08, 0.37), (0.08, 0.44)], 32).at(0.0, 0.92, 0.0).cylinder(0x2F7DD1, 0.095, 0.09).at(0.0, 0.36, 0.0).cylinder(0xFFFFFF, 0.207, 0.22); }
         Prop::PESAWAT => { m.at(0.0, 0.0, 0.0).tilt(90.0).lathe(0xF5F7FA, &[(0.0, -0.5), (0.05, -0.45), (0.11, -0.2), (0.11, 0.25), (0.07, 0.42), (0.0, 0.5)], 14).at(-0.33, 0.07, 0.0).boxy(0x4FA8F0, 0.12, 0.05, 0.12).at(0.42, 0.17, 0.0).tilt(-18.0).boxy(0xE8423F, 0.14, 0.24, 0.025); for s in [-1.0, 1.0] { m.at(0.04, -0.02, s * 0.33).turn(s * 22.0).boxy(0xD5DAE1, 0.2, 0.025, 0.52).at(0.4, 0.05, s * 0.14).turn(s * 22.0).boxy(0xE8423F, 0.12, 0.02, 0.22).at(-0.04, -0.08, s * 0.27).tilt(90.0).cylinder(0x5B6470, 0.045, 0.16); } }
         Prop::KAPAL => { m.at(0.0, 0.16, 0.0).prism(0xB5463A, &[(-0.34, -0.14), (0.34, -0.14), (0.5, 0.12), (-0.5, 0.12)], 0.34).at(0.0, 0.3, 0.0).boxy(0xF7E3C4, 0.84, 0.05, 0.3).at(0.02, 0.66, 0.0).cylinder(0x7A4B2A, 0.022, 0.72).at(0.05, 0.62, 0.0).prism(0xFFFFFF, &[(0.0, -0.24), (0.36, -0.24), (0.0, 0.32)], 0.02).at(-0.02, 0.6, 0.0).prism(0xFFF4E0, &[(0.0, -0.22), (0.0, 0.24), (-0.28, -0.22)], 0.02).at(0.09, 1.0, 0.0).boxy(0xE8423F, 0.14, 0.07, 0.01); }
         Prop::KERETA => { m.at(-0.12, 0.36, 0.0).tilt(90.0).cylinder(0x2F7DD1, 0.17, 0.62).at(0.28, 0.43, 0.0).boxy(0xE8423F, 0.32, 0.5, 0.4).at(0.28, 0.71, 0.0).boxy(0x2B3140, 0.4, 0.06, 0.46).at(0.28, 0.54, 0.0).boxy(0x8FD3F4, 0.2, 0.16, 0.42).at(-0.32, 0.6, 0.0).cone(0x2B3140, 0.05, 0.2, 0.08, 10).at(0.0, 0.16, 0.0).boxy(0x2B3140, 0.9, 0.08, 0.32).at(-0.44, 0.36, 0.0).tilt(90.0).cylinder(0xFFC83D, 0.1, 0.05); for x in [-0.3, 0.0, 0.3] { for z in [-0.17, 0.17] { m.at(x, 0.11, z).disc(0xE8583F, 0.11, 0.05, 14).disc(0xFFC83D, 0.04, 0.07, 10); } } }
         Prop::SEPEDA => { for x in [-0.32, 0.32] { for i in 0..22 { let a = i as f32 * 2.0 * PI / 22.0; m.at(x + 0.21 * a.cos(), 0.23 + 0.21 * a.sin(), 0.0).ball(0x2B3140, 0.027, 4); } for k in 0..4 { m.at(x, 0.23, 0.0).tilt(k as f32 * 45.0).cylinder(0xB9C0CB, 0.006, 0.4); } } let mut bar = |x1: f32, y1: f32, x2: f32, y2: f32, c: u32| { let (dx, dy) = (x2 - x1, y2 - y1); m.at((x1 + x2) / 2.0, (y1 + y2) / 2.0, 0.0).tilt(-dx.atan2(dy) * 180.0 / PI).cylinder(c, 0.022, (dx * dx + dy * dy).sqrt()); }; for (a, b, c, d) in [(-0.32, 0.23, -0.2, 0.62), (-0.23, 0.5, 0.12, 0.5), (-0.2, 0.52, 0.02, 0.22), (0.02, 0.22, 0.14, 0.58), (0.02, 0.22, 0.32, 0.23), (0.12, 0.5, 0.32, 0.23)] { bar(a, b, c, d, 0xE8423F) } m.at(-0.21, 0.64, 0.0).boxy(0x2B3140, 0.05, 0.03, 0.32).at(0.15, 0.6, 0.0).boxy(0x2B3140, 0.2, 0.05, 0.1); }
         Prop::PIZZA => { m.at(0.0, 0.0, 0.0).tilt(8.0).prism(0xFFD05A, &[(-0.36, 0.36), (0.0, -0.46), (0.36, 0.36)], 0.09).at(-0.05, 0.38, 0.0).tilt(98.0).cylinder(0xD98F45, 0.075, 0.76); for (x, y) in [(-0.13, 0.2), (0.12, 0.12), (-0.03, -0.1), (0.17, 0.28)] { m.at(x, y, 0.05).disc(0xD9402E, 0.075, 0.04, 12); } for (x, y) in [(0.02, 0.27), (-0.12, 0.04), (0.06, -0.02)] { m.at(x, y, 0.05).tilt(40.0).boxy(0x4DB560, 0.08, 0.03, 0.04); } }
         Prop::KOPI => { m.at(0.0, 0.03, 0.0).cone(0xFFFFFF, 0.3, 0.05, 0.42, 22).at(0.0, 0.26, 0.0).cone(0xFFFFFF, 0.16, 0.4, 0.27, 18).at(0.0, 0.462, 0.0).cylinder(0x5A3420, 0.235, 0.01); for i in 0..8 { let a = -1.3 + i as f32 * 0.37; m.at(0.25 + 0.12 * a.cos(), 0.28 + 0.12 * a.sin(), 0.0).ball(0xFFFFFF, 0.034, 5); } for (x, k) in [(-0.08, 0.0), (0.07, 1.4)] { for i in 0..7 { m.at(x + ((i as f32) * 0.9 + k).sin() * 0.03, 0.55 + i as f32 * 0.06, 0.0).ball(0xF2F5F8, 0.028, 4); } } }
-        Prop::APEL => { m.at(0.0, 0.36, 0.0).lathe(0xE0342E, &[(0.0, -0.3), (0.16, -0.35), (0.32, -0.15), (0.36, 0.08), (0.26, 0.28), (0.1, 0.3), (0.0, 0.22)], 18).at(0.02, 0.7, 0.0).tilt(-10.0).cylinder(0x6B4226, 0.022, 0.2).at(0.14, 0.74, 0.0).tilt(-55.0).stretch(0.5, 1.2, 0.25).ball(0x5BBF5E, 0.12, 6); }
-        Prop::TELUR => { m.at(0.0, 0.42, 0.0).lathe(0xF7E3C4, &[(0.0, -0.4), (0.17, -0.36), (0.29, -0.2), (0.31, -0.02), (0.25, 0.2), (0.14, 0.37), (0.0, 0.44)], 20); }
+        Prop::APEL => { m.at(0.0, 0.36, 0.0).turned(0xE0342E, &[(0.0, -0.29), (0.09, -0.33), (0.18, -0.34), (0.29, -0.23), (0.355, -0.03), (0.36, 0.12), (0.29, 0.26), (0.17, 0.31), (0.07, 0.27), (0.0, 0.2)]).at(0.02, 0.7, 0.0).tilt(-10.0).cylinder(0x6B4226, 0.022, 0.2).at(0.14, 0.74, 0.0).tilt(-55.0).stretch(0.5, 1.2, 0.25).ball(0x5BBF5E, 0.12, 12); }
+        Prop::TELUR => { m.at(0.0, 0.42, 0.0).turned(0xF7E3C4, &[(0.0, -0.4), (0.17, -0.36), (0.29, -0.2), (0.31, -0.02), (0.25, 0.2), (0.14, 0.37), (0.0, 0.44)]); }
         Prop::NASI => { m.at(0.0, 0.18, 0.0).cone(0x2F7DD1, 0.2, 0.34, 0.42, 20).at(0.0, 0.02, 0.0).cylinder(0x2F7DD1, 0.18, 0.04).at(0.0, 0.34, 0.0).stretch(1.0, 0.75, 1.0).ball(0xFFFFFF, 0.39, 9).at(0.12, 0.63, 0.14).ball(0xE8583F, 0.07, 6); for s in [0.0, 0.07] { m.at(0.32 + s, 0.62, 0.0).tilt(-32.0).cylinder(0x8A5A3B, 0.016, 0.75); } }
         Prop::ES_KRIM => { m.at(0.0, 0.24, 0.0).cone(0xE0A050, 0.0, 0.5, 0.21, 12).at(0.0, 0.56, 0.0).ball(0xF7A8BC, 0.23, 9).at(0.0, 0.8, 0.0).ball(0xFFF4E0, 0.18, 8).at(0.0, 1.0, 0.0).ball(0xE0342E, 0.06, 6); for i in 0..9 { let a = i as f32 * 2.4; m.at(a.cos() * 0.2, 0.62 + (i % 3) as f32 * 0.05, a.sin() * 0.2).tilt(i as f32 * 50.0).boxy([0x3FA9F5, 0xFFD84A, 0x4DB560][i % 3], 0.05, 0.016, 0.016); } }
         Prop::MAGNET => { for i in 0..=14 { let a = PI + PI * i as f32 / 14.0; m.at(0.27 * a.cos(), 0.27 * a.sin() - 0.05, 0.0).tilt(a * 180.0 / PI).boxy(0xE0342E, 0.19, 0.075, 0.18); } for s in [-1.0, 1.0] { m.at(s * 0.27, 0.07, 0.0).boxy(0xE0342E, 0.19, 0.26, 0.18).at(s * 0.27, 0.27, 0.0).boxy(0xE9EDF5, 0.19, 0.15, 0.18).at(s * 0.27, 0.46, 0.0).tilt(-20.0).boxy(glow(0xFFD84A), 0.03, 0.14, 0.03); } }
@@ -382,40 +501,80 @@ pub fn prop(p: Prop) -> Vec<u8> {
         Prop::SILANG => { for s in [-1.0, 1.0] { m.at(0.0, 0.0, 0.0).tilt(s * 45.0).boxy(glow(0xF0403C), 0.17, 0.92, 0.14); } }
         Prop::KHUSUS => { m.at(0.0, 0.35, 0.0).boxy(0x7B4DE0, 0.7, 0.7, 0.7).at(0.0, 0.35, 0.0).boxy(0xFFD54A, 0.16, 0.72, 0.72).boxy(0xFFD54A, 0.72, 0.72, 0.16).at(0.0, 0.48, 0.37).disc(0xFFFFFF, 0.14, 0.04, 16); }
     }
-    mesh.glb()
+    mesh
 }
 
-/// Butir partikel yang disebar di sekitar benda utama.
-pub fn bit(e: Effect) -> Vec<u8> {
+/// Butir partikel yang disebar di sekitar benda utama: benda padat kecil, atau gambar lembut yang selalu menghadap kamera.
+/// [file]: gambar partikel milik pemilik, dipakai menggantikan gambar bawaan.
+pub fn bit(e: Effect, file: &str) -> Vec<u8> {
     let mut mesh = Mesh::new(); let m = mesh.at(0.0, 0.0, 0.0);
     match e {
-        Effect::CONFETTI | Effect::DAUN => { m.stretch(1.0, 0.6, 0.12).ball(0xFFFFFF, 0.5, 5); }
-        Effect::KILAU | Effect::TIDAK_ADA => { m.prism(glow(0xFFFFFF), &star(4, 0.5, 0.13), 0.1); }
-        Effect::API | Effect::PERCIKAN | Effect::LEDAKAN | Effect::LISTRIK => { m.cone(glow(0xFFFFFF), 0.3, 0.9, 0.0, 5); }
-        Effect::HUJAN => { m.stretch(0.22, 1.0, 0.22).ball(0xFFFFFF, 0.5, 5); }
+        Effect::CONFETTI => { m.stretch(1.0, 0.6, 0.12).ball(0xFFFFFF, 0.5, 5); }
+        // Helai daun: dua sisi meruncing dengan tulang daun di tengahnya.
+        Effect::DAUN => { m.prism(0xFFFFFF, &[(-0.5, 0.0), (-0.25, -0.2), (0.1, -0.23), (0.5, 0.0), (0.1, 0.23), (-0.25, 0.2)], 0.05); m.at(-0.1, 0.0, 0.03).boxy(0xE8E8D0, 0.8, 0.03, 0.03); }
         Effect::HATI => return prop(Prop::HATI),
         Effect::KOIN => return prop(Prop::KOIN),
-        _ => { m.ball(0xFFFFFF, 0.5, 6); }
+        _ => return match std::fs::read(file).ok().filter(|_| !file.is_empty()).and_then(|b| image::load_from_memory(&b).ok()) {
+            Some(i) => { let i = i.to_rgba8(); let dull = i.pixels().filter(|p| p[3] > 40).all(|p| p.0[..3].iter().max().unwrap() - p.0[..3].iter().min().unwrap() < 40); card(&i, if dull { "polos" } else { "warna" }) }
+            None => card(&crate::spark::sprite(e), "polos"),
+        },
     }
     mesh.glb()
 }
+/// Bidang satu satuan bergambar, tanpa pencahayaan. Material bernama "polos" boleh diwarnai.
+fn card(i: &image::RgbaImage, name: &str) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(vec![]); let _ = i.write_to(&mut png, image::ImageFormat::Png); let png = png.into_inner();
+    let mut bin: Vec<u8> = vec![]; let corners = [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+    for (x, y) in corners { for v in [x, y, 0.0] { bin.extend(v.to_le_bytes()) } }
+    for (x, y) in corners { for v in [x + 0.5, 0.5 - y] { bin.extend(v.to_le_bytes()) } }
+    let n = png.len(); bin.extend(png);
+    pack(&serde_json::json!({
+        "asset": {"version": "2.0"}, "extensionsUsed": ["KHR_materials_unlit"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+        "materials": [{"name": name, "extensions": {"KHR_materials_unlit": {}}, "doubleSided": true, "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        "textures": [{"source": 0}], "images": [{"bufferView": 2, "mimeType": "image/png"}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3", "min": [-0.5, -0.5, 0], "max": [0.5, 0.5, 0]}, {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC2"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 72}, {"buffer": 0, "byteOffset": 72, "byteLength": 48}, {"buffer": 0, "byteOffset": 120, "byteLength": n}],
+        "buffers": [{"byteLength": 120 + n}],
+    }).to_string(), &bin)
+}
 
-/// Benda susunan Desainer Model. Bagian yang tidak masuk akal dilewati.
-pub fn assembled(parts: &[Part]) -> Option<Vec<u8>> {
-    let mut mesh = Mesh::new();
+/// Benda susunan Desainer Model, lengkap dengan bagian yang bergerak. Bagian yang tidak masuk akal dilewati.
+/// [material] memberi gambar sebuah material menurut namanya.
+pub fn assembled(parts: &[Part], material: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    // Satu benda cukup beberapa material; warna bagiannya tetap mewarnai gambarnya.
+    let mut known: Vec<(String, Option<Vec<u8>>)> = vec![]; let mut pictures: Vec<(Vec<u8>, u32)> = vec![];
+    let mut still = Mesh::new(); let mut moving: Vec<(Mesh, Moving)> = vec![];
     let size = |v: i64| v.clamp(1, 300) as f32 / 100.0; let spot = |v: i64| v.clamp(-300, 300) as f32 / 100.0;
     let mut used = 0;
-    for p in parts.iter().take(60) {
+    for (n, p) in parts.iter().take(80).enumerate() {
         let Ok(rgb) = u32::from_str_radix(p.color.trim().trim_start_matches('#'), 16) else { continue };
-        let c = if p.glow { glow(rgb) } else { rgb & 0xFF_FFFF }; let (w, h, d) = (size(p.w), size(p.h), size(p.d));
-        let m = mesh.at(spot(p.x), spot(p.y), spot(p.z)).tilt(p.tilt as f32).turn(p.turn as f32).stretch(w, h, d);
+        let c = if p.glow { glow(rgb) } else if p.clear { glass(rgb) } else {
+            let name = p.material.trim().to_lowercase();
+            if !name.is_empty() && known.len() < 4 && !known.iter().any(|k| k.0 == name) { known.push((name.clone(), material(&name))) }
+            match known.iter().find(|k| k.0 == name).and_then(|k| k.1.as_ref()) {
+                // Warna dicampur putih supaya gambarnya tidak menggelap.
+                Some(b) => { let tint = [16, 8, 0].iter().fold(0, |a, s| a | ((((rgb >> s) & 0xFF) / 3 + 170) << s)); let i = pictures.iter().position(|x| x.1 == tint && x.0 == *b).unwrap_or_else(|| { pictures.push((b.clone(), tint)); pictures.len() - 1 }); PICTURE | i as u32 }
+                None => rgb & 0xFF_FFFF,
+            }
+        }; let (w, h, d) = (size(p.w), size(p.h), size(p.d));
+        let at = [spot(p.x), spot(p.y), spot(p.z)]; let go = [spot(p.go_x), spot(p.go_y), spot(p.go_z)];
+        let travels = matches!(p.motion, Motion::BOLAK_BALIK | Motion::MENGALIR);
+        let own = p.motion != Motion::DIAM && !(travels && go == [0.0; 3]);
+        let mut alone = Mesh::new(); let mesh = if own { &mut alone } else { &mut still };
+        let o = if own { [0.0; 3] } else { at };
+        let m = mesh.at(o[0], o[1], o[2]).tilt(p.tilt as f32).turn(p.turn as f32).stretch(w, h, d);
         match p.form {
-            Form::KOTAK => m.boxy(c, 1.0, 1.0, 1.0), Form::BOLA => m.ball(c, 0.5, 10), Form::TABUNG => m.cone(c, 0.5, 1.0, 0.5, 18),
-            Form::KERUCUT => m.cone(c, 0.5, 1.0, 0.0, 18), Form::CINCIN => m.ring(c, 0.4, 0.1),
+            Form::KOTAK => m.boxy(c, 1.0, 1.0, 1.0), Form::BOLA => m.ball(c, 0.5, 14), Form::TABUNG => m.cone(c, 0.5, 1.0, 0.5, 28),
+            Form::KERUCUT => m.cone(c, 0.5, 1.0, 0.0, 28), Form::CINCIN => m.ring(c, 0.4, 0.1), Form::LENGKUNG => m.bend(c, 0.38, 0.12), Form::MANGKUK => m.bowl(c),
         };
+        if own { moving.push((alone, (at, p.motion, go, n))) }
         used += 1;
     }
-    (used >= 2).then(|| mesh.glb())
+    if used < 2 { return None }
+    let mut all: Vec<(&Mesh, Option<Moving>)> = if still.parts.is_empty() { vec![] } else { vec![(&still, None)] };
+    all.extend(moving.iter().map(|(m, x)| (m, Some(*x))));
+    Some(scene(&all, &pictures))
 }
 
 fn star(points: usize, outer: f32, inner: f32) -> Vec<(f32, f32)> {

@@ -116,6 +116,11 @@ pub fn replace(staff: &[Employee], old: &Employee, now: i64) -> Employee {
         brain: old.brain.clone(), brain_only: old.brain_only, skills: old.skills.clone(), ..seat }
 }
 
+/// Orang baru untuk jabatan yang tidak ada di The Agency; jabatan dan tugasnya diisi pemanggil.
+pub fn invent(staff: &[Employee], platform: Option<Platform>, why: &str, now: i64) -> Employee {
+    Employee { id: format!("agen-{}", random_hex(6)), platform, role: Role::SPECIALIST, name: free_name(staff, ""), hired_at: now, hired_because: why.into(), ..Default::default() }
+}
+
 /// Merekrut dari The Agency. Nama panggilan diambil dari daftar yang belum dipakai tim itu.
 pub fn recruit(staff: &[Employee], t: &Talent, platform: Option<Platform>, why: &str, now: i64) -> Employee {
     Employee { id: format!("agen-{}", random_hex(6)), platform, role: Role::SPECIALIST, name: free_name(staff, ""), title: t.name.clone(), job_desk: t.about.clone(), hired_at: now, hired_because: why.into(), skill: t.id.clone(), ..Default::default() }

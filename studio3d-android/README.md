@@ -81,7 +81,10 @@ direkrut pemilik untuk semua tim.
 
 1. Periset membaca bahan fakta (Wikipedia) sebelum naskah ditulis. Naskah dengan istilah produksi atau kalimat lebih dari 32
    kata ditolak otomatis.
-2. Tiap baris naskah punya satu benda utama yang tampil besar di adegannya, dengan gerak, partikel, dan benda pendukung.
+2. Tiap baris naskah punya satu benda utama dan sampai tiga benda lain yang ikut diucapkan. Benda tambahan muncul tepat saat
+   namanya terdengar, dan kamera berpindah menyorotnya (`shots.rs`). Satu sudut kamera paling lama tiga detik.
+   Kalimat tentang cara kerja diperagakan dengan penampang yang bagiannya bergerak: berputar, naik turun, atau mengalir.
+   Tempatnya salah satu dari 17 ruang dan alam yang luas (`place.rs`), misalnya dapur, laboratorium, bawah laut, atau dalam tubuh.
    Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
 3. Setiap adegan menyebut nama bendanya. Benda itu dicari di gudang model gratis, dan AI memilih calon yang benar dengan
    melihat gambarnya. Yang tidak ada dibuat Claude di bengkel memakai panduan pemodelan `core/src/panduan3d.md`, atau
@@ -89,6 +92,28 @@ direkrut pemilik untuk semua tim.
 4. Sebelum dirender, satu gambar dari tiap adegan diperiksa terhadap kalimatnya. Benda yang tidak nyambung diganti, satu putaran.
 5. Editor yang menemukan kesalahan langsung menulis versi benarnya. Setelah perbaikan kedua video diteruskan; topik yang
    tidak layak diganti satu kali pada putaran yang sama.
+
+## Direktur dan timnya
+
+- Untuk tiap video, direktur membaca daftar anggota yang sebenarnya saat itu (fungsi, skill, rekam jejak, beban), termasuk yang
+  baru direkrut, lalu menunjuk siapa mengerjakan langkah apa. Kartu videonya memuat seluruh anggota proyek, tugas, dan masukannya.
+- Bila keahlian yang dibutuhkan belum ada, direktur mengirim permohonan ke kolom **Pray for Director**. Kabulkan merekrut
+  orangnya; yang ditolak tidak diminta lagi selama 14 hari.
+
+## Aset 3D
+
+- Tab **Aset 3D** menerima repositori GitHub, tautan Poly Haven dan ambientCG, halaman unduhan, serta berkas GLB, glTF, USDZ, ZIP,
+  dan gambar. Isi repositori hanya didaftar; berkasnya diunduh saat dibutuhkan.
+- Tim 3D mencari di gudang ini dulu, lalu gudang gratis. Material bertekstur menempel pada benda buatan tim, dan gambar partikel
+  menggantikan partikel bawaan.
+- Situs yang menolak unduhan otomatis atau butuh login perlu diunduh lewat peramban, lalu dipilih dengan Tambah berkas.
+
+## Benda di kantor
+
+- Pemilik bisa menaruh paling banyak delapan benda per ruangan (GLB, USDZ, atau gambar material sampai 50 MB). AI menentukan
+  namanya, jenisnya, bisa dipakai tim atau tidak, ukuran, dan geraknya. Hewan berkeliling lewat lorong; benda yang berguna didatangi tim.
+- Benda bisa dipindah, dihapus, dipakai juga di video, atau diubah lewat permintaan tertulis: warna, cahaya, ukuran, letak, dan
+  geraknya. Bentuk modelnya tidak berubah.
 
 ## Target, tautan, dan pelatihan
 
@@ -180,6 +205,10 @@ gradle :app:assembleRelease
 - `core/data/agency.json` dibuat dari repositori The Agency oleh `core/tools/agency.py`.
 - Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
+- `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.
+  Taruh APK di `/data/local/tmp/r.apk` dan isi `lib/<abi>`-nya di `/data/local/tmp/lib`, lalu:
+  `cd /data/local/tmp; LD_LIBRARY_PATH=lib CLASSPATH=r.apk app_process -Djava.library.path=/data/local/tmp/lib / id.studio3d.app.Peraga /data/local/tmp/r.apk /data/local/tmp/peraga 0 9 11`
+  (nomor tempat 0 sampai 16, atau `kantor`; hasilnya PNG di folder kedua).
 
 APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore sendiri.
 

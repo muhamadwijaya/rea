@@ -11,7 +11,7 @@ names! {
         PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Model 3D",
         CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi"
     }
-    Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG }
+    Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH }
     Move { DIAM, JALAN, LARI, JOGET, MELAMBAI, MENGANGGUK, MENGGELENG, LOMPAT, MEMUKUL, JEMPOL, JATUH, DUDUK }
     Mood { NETRAL, MARAH, KAGET, SEDIH }
     CameraMove { ORBIT, MENDEKAT, MENJAUH, RENDAH, TURUN_DARI_ATAS, CLOSE_UP, GESER_SAMPING }
@@ -28,11 +28,20 @@ names! {
     }
     /// Yang dilakukan benda utama selama adegan.
     Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
-    Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN }
+    Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN, KABUT, UAP, AURA, KUNANG_KUNANG, CIPRATAN }
+    /// Isi gudang aset pemilik.
+    AssetPart { MODEL = "model", MATERIAL = "material", PARTICLE = "partikel" }
+    AssetStage { READ, DONE, FAILED }
     /// Peran robot di satu adegan.
     Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
     /// Bentuk dasar yang disusun Desainer Model.
-    Form { KOTAK, BOLA, TABUNG, KERUCUT, CINCIN }
+    Form { KOTAK, BOLA, TABUNG, KERUCUT, CINCIN, LENGKUNG, MANGKUK }
+    /// Gerak satu bagian, untuk memperagakan cara kerja sebuah benda.
+    Motion { DIAM, PUTAR, BALING, BOLAK_BALIK, MENGALIR, BERDENYUT }
+    /// Langkah satu video, menurut urutannya.
+    Step { FAKTA = "cek fakta", NASKAH = "naskah", ADEGAN = "adegan 3D", MUTU = "kontrol mutu", MODEL = "model 3D", RENDER = "render", TAYANG = "tayang" }
+    /// Permohonan anggota dari direktur: menunggu, dikabulkan, atau ditolak pemilik.
+    PrayerStage { ASKED, GRANTED, REFUSED }
     /// Mesin suara narator, menurut urutan cadangannya. Jatah gratisnya dihitung sendiri-sendiri.
     VoiceEngine { STUDIO = "Gemini TTS", LIVE = "Gemini Live", RINGAN = "Gemini TTS ringan", PONSEL = "suara bawaan ponsel" }
     /// Yang dilakukan bila mesin suara pilihan tidak bisa dipakai.
@@ -52,6 +61,10 @@ names! {
     Flight { TIDAK_BISA = "tidak terbang", ROKET = "terbang dengan roket", TERULUR = "terbang dengan tangan terulur" }
     /// Jurus saat marah.
     Power { TIDAK_ADA = "tanpa jurus", SINAR_TANGAN = "sinar dari telapak tangan", SINAR_MATA = "sinar dari mata", SINAR_DADA = "sinar dari dada", API = "semburan api", PETIR = "petir", JARING = "jaring dari pergelangan", BOLA_ENERGI = "bola energi", HANTAMAN = "hantaman ke lantai", TINJU = "tinju" }
+    /// Jenis benda milik pemilik di kantor.
+    ThingKind { BENDA = "benda", PERABOT = "perabot", HEWAN = "hewan", TANAMAN = "tanaman", MESIN = "mesin", KENDARAAN = "kendaraan", MATERIAL = "contoh material", TOKOH = "tokoh" }
+    /// Geraknya di kantor.
+    Drift { DIAM = "diam di tempatnya", BERKELIARAN = "berjalan keliling kantor", MELAYANG = "melayang di tempatnya", BERPUTAR = "berputar di tempatnya" }
     /// Alat pembuat model di bengkel.
     Tool { BLENDER = "Blender", SOLIDCRAFT = "SolidCraft" }
 }
@@ -68,14 +81,26 @@ shape! {
         #[serde(default)] action: Action,
         #[serde(default)] effect: Effect,
         #[serde(default)] robot: Presenter,
+        /// Benda lain yang ikut diucapkan di baris ini; masing-masing muncul dan disorot saat kata say terdengar.
+        #[serde(default)] extras: Vec<Extra>,
     }
+    /// find: nama bendanya dalam bahasa Inggris, hero: bentuk dan warnanya, say: kata di narasi yang menyebutnya.
+    Extra { find: String, hero: String, say: String }
     Storyboard { music: MusicMood, shots: Vec<Shot> }
     /// potential: perkiraan 0-100 menurut agen riset, bukan data terukur.
     Idea { title: String, angle: String, hook: String, why_now: String, source: String, potential: i64 }
     /// shows: benda yang harus terlihat pada tiap baris, menurut penulisnya.
     Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] shows: Vec<String> }
     /// Ukuran dalam perseratus: 100 = setinggi benda utuh. tilt dan turn dalam derajat.
-    Part { form: Form, color: String, x: i64, y: i64, z: i64, w: i64, h: i64, d: i64, tilt: i64, turn: i64, glow: bool }
+    Part { form: Form, color: String, x: i64, y: i64, z: i64, w: i64, h: i64, d: i64, tilt: i64, turn: i64, glow: bool,
+        /// Tembus pandang, untuk kaca, air, atau dinding yang isinya harus terlihat.
+        #[serde(default)] clear: bool,
+        /// Nama material bertekstur dalam bahasa Inggris, misalnya "wood"; kosong untuk warna polos.
+        #[serde(default)] material: String,
+        #[serde(default)] motion: Motion,
+        /// Sejauh mana bagian ini berpindah saat BOLAK_BALIK atau MENGALIR.
+        #[serde(default)] go_x: i64, #[serde(default)] go_y: i64, #[serde(default)] go_z: i64
+    }
     /// Siapa karakter unggahan dan bagaimana ia bergerak, menurut AI atau pemilik. color: warna jurusnya, "#RRGGBB".
     Persona { name: String, known: bool, gait: Gait, flight: Flight, power: Power, #[serde(default)] color: String, #[serde(default)] note: String }
     /// Bagian satu channel dari target uang pemilik.
@@ -86,7 +111,7 @@ shape! {
 
 macro_rules! first { ($($t:ident = $v:ident),*) => { $(impl Default for $t { fn default() -> Self { $t::$v } })* }; }
 // Robot sebagai pemeran utama adalah satu-satunya bentuk adegan sebelum versi 3.2.
-first! { Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ, Gait = BIASA, Flight = TIDAK_BISA, Power = TIDAK_ADA }
+first! { ThingKind = BENDA, Drift = DIAM, Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ, Gait = BIASA, Flight = TIDAK_BISA, Power = TIDAK_ADA, Motion = DIAM, Step = NASKAH, AssetPart = MODEL, AssetStage = READ, PrayerStage = ASKED }
 impl Persona {
     /// Yang bisa ia lakukan, dalam satu kalimat; kosong bila belum dikenali.
     pub fn can(&self) -> String {
@@ -191,6 +216,17 @@ data! {
         facts: String = String::new(), fact_url: String = String::new(),
         /// Kata kunci untuk mencari fakta.
         topic: String = String::new(),
+        /// Yang ditunjuk direktur untuk video ini menurut alur kerjanya, dan arahannya; kosong sebelum tim dibentuk.
+        crew: Vec<Duty> = vec![], plan: String = String::new(),
+    }
+    /// Tugas satu orang di satu video. done: kapan selesai, 0 bila belum. note: masukan yang benar-benar ia berikan.
+    Duty { who: String = String::new(), name: String = String::new(), title: String = String::new(), #[serde(deserialize_with = "lenient")] step: Step = Step::default(), task: String = String::new(), lead: bool = false, done: i64 = 0, note: String = String::new() }
+    /// Permohonan direktur kepada pemilik ("GOD") untuk anggota yang belum ada di timnya.
+    /// talent: id orang yang cocok di The Agency, kosong bila jabatannya dibuat baru. job: video yang membutuhkannya. name: nama orangnya setelah dikabulkan.
+    Prayer {
+        id: String = String::new(), at: i64 = 0, platform: Option<Platform> = None, by: String = String::new(), title: String = String::new(), desk: String = String::new(), why: String = String::new(),
+        #[serde(deserialize_with = "lenient")] step: Step = Step::default(), talent: String = String::new(), job: String = String::new(), #[serde(deserialize_with = "lenient")] stage: PrayerStage = PrayerStage::default(),
+        answered_at: i64 = 0, answer: String = String::new(), name: String = String::new(),
     }
     Snapshot { day: String = String::new(), views: i64 = 0, likes: i64 = 0, followers: i64 = 0 }
     Playbook { rules: Vec<String> = vec![], avoid: Vec<String> = vec![], version: i64 = 0, updated_at: i64 = 0, history: Vec<String> = vec![] }
@@ -242,13 +278,31 @@ data! {
     }
     /// rest_until: sedang istirahat sampai saat itu karena alasan di note.
     Mate { calls: i64 = 0, model: String = String::new(), rest_until: i64 = 0, note: String = String::new() }
+    /// Satu isi gudang aset pemilik: tautan, repositori, atau berkas. some: contoh nama isinya, credit: pembuat yang harus disebut.
+    Asset {
+        id: String = String::new(), at: i64 = 0, url: String = String::new(), title: String = String::new(), note: String = String::new(),
+        #[serde(deserialize_with = "lenient")] stage: AssetStage = AssetStage::DONE, error: String = String::new(),
+        license: String = String::new(), credit: String = String::new(), models: i64 = 0, materials: i64 = 0, particles: i64 = 0, some: Vec<String> = vec![],
+        /// Berapa kali isinya dipakai di video.
+        used: i64 = 0,
+    }
+    /// Benda 3D dari pemilik yang ditaruh di kantor. room: nama ruangannya, how: cara tim memakainya, find: namanya dalam bahasa Inggris.
+    /// size: tinggi dalam meter. x: meter dari tengah ruangan, z: meter dari tepi depannya, turn: derajat. color kosong berarti warna aslinya.
+    Thing {
+        id: String = String::new(), at: i64 = 0, room: String = String::new(), file: String = String::new(), title: String = String::new(),
+        name: String = String::new(), find: String = String::new(), #[serde(deserialize_with = "lenient")] kind: ThingKind = ThingKind::BENDA, #[serde(deserialize_with = "lenient")] motion: Drift = Drift::DIAM,
+        usable: bool = false, how: String = String::new(), size: f64 = 0.8, x: f64 = 0.0, z: f64 = 0.0, turn: f64 = 0.0, color: String = String::new(), glow: bool = false,
+        /// Sudah dikenali AI. note: jawaban AI yang terakhir untuk pemilik.
+        known: bool = false, note: String = String::new(),
+    }
     AppState {
+        things: Vec<Thing> = vec![],
         company: CompanySettings = CompanySettings::default(),
         channels: Vec<Channel> = Platform::ALL.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
         staff: Vec<Employee> = vec![], jobs: Vec<Job> = vec![], log: Vec<LogEntry> = vec![], report: Option<DailyReport> = None,
         ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
         desks: BTreeMap<String, Desk> = BTreeMap::new(), incomes: Vec<Income> = vec![], strategy: Option<Strategy> = None, wishes: Vec<Wish> = vec![],
-        lessons: Vec<Lesson> = vec![], trained_at: i64 = 0, skills: Vec<Skill> = vec![],
+        lessons: Vec<Lesson> = vec![], trained_at: i64 = 0, skills: Vec<Skill> = vec![], prayers: Vec<Prayer> = vec![], assets: Vec<Asset> = vec![],
         /// Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
         mascots: BTreeMap<String, String> = BTreeMap::new(),
         /// Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya.
@@ -280,7 +334,16 @@ impl AppState {
         if all.is_empty() { String::new() } else { format!("Keahlian yang kamu pelajari sendiri, terapkan bila cocok dengan tugasnya. Ini hanya teknik kerja; tugas, format jawaban, dan larangan di instruksi lain selalu menang:\n<keahlian>\n{}\n</keahlian>\n", all.join("\n")) }
     }
 }
+impl Step {
+    /// Jabatan inti yang mengerjakannya bila direktur tidak menunjuk orang lain.
+    pub fn core(self) -> Role {
+        match self { Step::FAKTA => Role::TREND, Step::NASKAH => Role::WRITER, Step::ADEGAN => Role::DIRECTOR, Step::MUTU => Role::QC, Step::MODEL => Role::MODELER, Step::RENDER => Role::RENDER, Step::TAYANG => Role::PUBLISHER }
+    }
+}
 impl Stage {
+    pub fn work(self) -> Option<Step> {
+        Some(match self { Stage::SCRIPT => Step::NASKAH, Stage::STORYBOARD => Step::ADEGAN, Stage::QC => Step::MUTU, Stage::MODEL => Step::MODEL, Stage::RENDER => Step::RENDER, Stage::READY | Stage::UPLOADING => Step::TAYANG, _ => return None })
+    }
     /// Siapa yang mengerjakan tahap ini, dan urutannya di jalur produksi.
     pub fn owner(self) -> (Role, usize) {
         match self {
@@ -326,6 +389,10 @@ impl Shot {
     /// Tidak ada benda bawaan yang mewakilinya, jadi harus dibuatkan.
     pub fn needs_model(&self) -> bool { self.has_hero() && self.subject == Prop::KHUSUS }
 }
+/// Nomor benda tambahan ke-[k] milik adegan [shot] di Job::models; benda utamanya memakai nomor adegan itu sendiri.
+pub fn slot(shot: usize, k: usize) -> i64 { (shot + (k + 1) * 1000) as i64 }
+/// Paling banyak benda tambahan di satu adegan; lebih dari ini layar tegak jadi sesak.
+pub const EXTRAS: usize = 3;
 impl Job {
     /// Naskah dengan nama pembuat model di caption, sesuai syarat lisensinya.
     pub fn post(&self) -> Option<Script> {

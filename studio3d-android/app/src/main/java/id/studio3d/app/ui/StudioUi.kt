@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Facebook
 import androidx.compose.material.icons.filled.MusicNote
@@ -65,6 +66,7 @@ fun StudioUi(app: StudioApp) = StudioTheme {
                 item("kantor", "Kantor", Icons.Filled.Apartment, Ink)
                 for (p in Platform.entries) item(p.name, p.label, p.icon, p.color)
                 item("clipper", "Clipper", Icons.Filled.ContentCut, ClipperColor)
+                item("aset", "Aset 3D", Icons.Filled.ViewInAr, AssetColor)
             }
         },
     ) { inner ->
@@ -74,6 +76,7 @@ fun StudioUi(app: StudioApp) = StudioTheme {
                 "pengaturan" -> CompanySettingsPage(app, state, secrets, onBack = { page = "kantor" }, onWorkshop = { page = "bengkel" })
                 "bengkel" -> WorkshopPage(app, state, onBack = { page = "pengaturan" }, onOpenModel = { page = "bengkel:$it" })
                 "clipper" -> ClipperPage(app, state, working)
+                "aset" -> AssetPage(app, state)
                 else -> if (page.startsWith("bengkel:")) ModelEditor(app, page.removePrefix("bengkel:")) { page = "bengkel" }
                 else ChannelPage(app, Platform.valueOf(page), state, working, secrets)
             }

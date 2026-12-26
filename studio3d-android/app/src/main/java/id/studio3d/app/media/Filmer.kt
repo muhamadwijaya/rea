@@ -10,6 +10,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import id.studio3d.app.core.CameraMove
 import id.studio3d.app.core.Shot
 import id.studio3d.app.core.WordTime
 import id.studio3d.app.core.args
@@ -30,6 +31,7 @@ private const val SAMPLE_RATE = 48_000
 class Film(
     val shots: List<FilmShot>, val talk: List<Float>, val sound: String, val fps: Int, val width: Int, val height: Int, val bitrate: Int,
     val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val out: String,
+    /** Gambar partikel milik pemilik menurut nama efeknya. */ val sprites: Map<String, String> = emptyMap(),
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
@@ -37,10 +39,18 @@ class Film(
     /** Hanya pemandunya yang tampil, menghadap kamera; untuk mengenali siapa dia. */
     val alone: Boolean = false,
 )
-@Serializable class FilmShot(val shot: Shot, val start: Float, val seconds: Float, val words: List<WordTime>, val model: String? = null)
+/** [extras] model tiap benda tambahan dan [cues] detik munculnya, [cuts] pergantian sudut kamera; semuanya dihitung core/src/shots.rs. */
+@Serializable class FilmShot(
+    val shot: Shot, val start: Float, val seconds: Float, val words: List<WordTime>, val model: String? = null,
+    val extras: List<String?> = emptyList(), val cues: List<Float> = emptyList(), val cuts: List<Angle> = emptyList(),
+) {
+    fun files() = extras.map { it?.let(::File)?.takeIf { f -> f.exists() }?.readBytes() }
+}
+/** Satu sudut kamera sejak detik [at]. [on]: -1 seluruh adegan, 0 benda utama, 1 dan seterusnya benda tambahan. */
+@Serializable class Angle(val at: Float, val view: CameraMove, val on: Int)
 
 /** Mengubah lini masa menjadi MP4 vertikal: Filament → MediaCodec H.264, suara → AAC. Konteks OpenGL-nya terikat pada thread pemanggil. */
-class Filmer(private val context: Context) {
+class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah mesin render sempat mati. */ private val gentle: Boolean = false) {
     /** Mengembalikan nomor adegan yang modelnya tidak bisa dibuka. */
     fun shoot(film: Film, stopped: () -> Boolean, progress: (Int) -> Unit): JsonElement {
         progress(0)
@@ -62,12 +72,12 @@ class Filmer(private val context: Context) {
         val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
         val files = mutableListOf<JsonPrimitive>()
         try {
-            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size)
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size, gentle)
             try {
                 stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
                 for ((i, s) in plan.shots.withIndex()) {
                     if (stopped()) throw IOException("Pratinjau dihentikan")
-                    stage.begin(s.shot, i, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes())
+                    stage.begin(s.shot, i, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes(), s)
                     if (plan.alone) stage.alone()
                     while (true) reader.acquireLatestImage()?.close() ?: break
                     stage.frame(1.6f, 0.4f, 0f, (i + 1) * 1_000_000_000L)
@@ -113,7 +123,7 @@ class Filmer(private val context: Context) {
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
-            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size)
+            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle).apply { sprites = film.sprites }
             try {
                 val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24))
                 var index = -1
@@ -124,7 +134,7 @@ class Filmer(private val context: Context) {
                     val s = film.shots[now]
                     if (now != index) {
                         index = now
-                        if (!stage.begin(s.shot, now, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes())) skipped += now
+                        if (!stage.begin(s.shot, now, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes(), s)) skipped += now
                     }
                     val t = at - s.start
                     if (overlay.draw(s.words, t, s.shot.headline)) stage.setOverlay(overlay.bitmap)

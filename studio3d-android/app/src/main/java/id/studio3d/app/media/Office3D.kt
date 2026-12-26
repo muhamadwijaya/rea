@@ -29,7 +29,9 @@ import com.google.android.filament.gltfio.FilamentInstance
 import com.google.android.filament.gltfio.Gltfio
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.android.filament.gltfio.UbershaderProvider
+import id.studio3d.app.core.Drift
 import id.studio3d.app.core.Native
+import id.studio3d.app.core.Thing
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.serialization.json.Json
@@ -49,7 +51,7 @@ import kotlin.math.tan
  */
 class Office3D(context: Context, private val sim: Long, private val people: Int, accent: Int) {
     // Tiap gambar mengirim 1.376 matriks tulang; antrean bawaan 1 MB penuh bila GPU sempat tertinggal.
-    private val engine = Engine.Builder().config(Engine.Config().apply { minCommandBufferSizeMB = 2; commandBufferSizeMB = 6 }).build()
+    private val engine = roomy()
     private val entities = EntityManager.get()
     private val renderer = engine.createRenderer()
     private val scene = engine.createScene()
@@ -69,7 +71,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private val open = FloatArray(PARTS) { if (it == ROOF) 0f else 1f }
     private val inScene = BooleanArray(PARTS)
     private val robots = arrayOfNulls<FilamentInstance>(people)
-    private val team = checkNotNull(loader.createInstancedAsset(direct(plain(context.assets.open("robot.glb").use { it.readBytes() })), robots)) { "Robot tidak bisa dimuat" }
+    private val team = checkNotNull(loader.createInstancedAsset(direct(plain(Native.steady(context.assets.open("robot.glb").use { it.readBytes() }))), robots)) { "Robot tidak bisa dimuat" }
     private val bodies: List<Body>
     private val clips: List<Int>
     /** Papan tulis, TV, lalu monitor tiap meja. */
@@ -290,6 +292,50 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         }
     }
 
+    /** Benda milik pemilik; urutannya sama dengan yang dikirim ke simulasi. */
+    private var stuff = emptyList<Item>()
+    private inner class Item(val key: String, val asset: FilamentAsset) {
+        val motions = Motions(asset); var thing = Thing()
+        fun live(x: Float, z: Float, yaw: Float, speed: Float) {
+            val moving = speed > 0.05f; val step = clock * 9f
+            motions.play(if (moving) motions.walk else null, clock)
+            // Yang tidak punya gerak jalan sendiri melangkah kecil dan bergoyang.
+            val hop = if (moving && motions.walk == null) kotlin.math.abs(sin(step)) * 0.05f * thing.size.coerceAtMost(1f) else 0f
+            val up = if (thing.motion == Drift.MELAYANG) 0.35f + 0.08f * sin(clock * 1.5f + x) else hop
+            Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, x, up, z)
+            Matrix.rotateM(m, 0, Math.toDegrees(yaw.toDouble()).toFloat() + if (thing.motion == Drift.BERPUTAR) (clock * 40f) % 360f else 0f, 0f, 1f, 0f)
+            if (hop > 0f) Matrix.rotateM(m, 0, sin(step) * 4f, 0f, 0f, 1f)
+            val k = thing.size / motions.tall; Matrix.scaleM(m, 0, k, k, k)
+            motions.run { Matrix.translateM(m, 0, -center[0], half[1] - center[1], -center[2]) }
+            engine.transformManager.run { setTransform(getInstance(asset.root), m) }
+        }
+    }
+
+    /** Memasang benda milik pemilik. Mengembalikan nama yang modelnya tidak bisa dibuka. */
+    fun furnish(all: List<Thing>): List<String> {
+        if (closed) return emptyList()
+        val old = stuff.associateBy { it.key }.toMutableMap(); val failed = mutableListOf<String>()
+        stuff = all.mapNotNull { t ->
+            val key = "${t.id}|${t.file}|${t.color}|${t.glow}"
+            val item = old.remove(key) ?: runCatching { loader.createAsset(direct(plain(java.io.File(t.file).readBytes()))) }.getOrNull()?.let { a ->
+                resources.loadResources(a); a.releaseSourceData(); dye(a, t); scene.addEntities(a.entities); engine.flush(); Item(key, a)
+            }
+            if (item == null) failed += t.name else item.thing = t
+            item
+        }
+        for (x in old.values) { scene.removeEntities(x.asset.entities); loader.destroyAsset(x.asset) }
+        Native.officeFurnish(sim, stuff.flatMap { x -> x.thing.run { listOf((id.hashCode() and 0x7FFFFF).toFloat(), this.x, z, turn, maxOf(x.motions.half[0], x.motions.half[2]) * size / x.motions.tall, if (motion == Drift.BERKELIARAN) 1f else 0f, if (usable) 1f else 0f) } }.toFloatArray())
+        return failed
+    }
+    /** Warna dan cahaya permintaan pemilik di atas material aslinya. */
+    private fun dye(a: FilamentAsset, t: Thing) {
+        val c = t.color.removePrefix("#").toIntOrNull(16)?.let(::linear)
+        for (x in a.instance.materialInstances) {
+            if (c != null && x.material.hasParameter("baseColorFactor")) x.setParameter("baseColorFactor", c[0], c[1], c[2], 1f)
+            if (t.glow && x.material.hasParameter("emissiveFactor")) { val g = c ?: floatArrayOf(1f, 1f, 1f); x.setParameter("emissiveFactor", g[0] * 0.8f, g[1] * 0.8f, g[2] * 0.8f) }
+        }
+    }
+
     fun surface(s: Surface?) {
         if (closed) return
         swapChain?.let { engine.destroySwapChain(it); engine.flushAndWait() }
@@ -310,6 +356,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         // Tanpa layar, perintah gambar tidak pernah dikosongkan dan antreannya meluap sampai aplikasi tertutup paksa.
         if (swapChain == null) return
         for (i in 0 until people) pose(i, busy.getOrElse(i) { false })
+        val now = Native.officeStuff(sim); if (now.size == stuff.size * 4) stuff.forEachIndexed { i, x -> x.live(now[i * 4], now[i * 4 + 1], now[i * 4 + 2], now[i * 4 + 3]) }
         for (i in sheets.indices) scroll(i)
         aim(dt); fly(dt)
     }
@@ -482,6 +529,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         surface(null); closed = true
         ship.forEach(loader::destroyAsset); loader.destroyAsset(team); loader.destroyAsset(glass); loader.destroyAsset(film)
         characters.filterNotNull().forEach { it.puppet?.destroy(); loader.destroyAsset(it.asset) }
+        stuff.forEach { loader.destroyAsset(it.asset) }
         pictures.filterNotNull().forEach(engine::destroyTexture)
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
         engine.destroyIndirectLight(light); engine.destroyColorGrading(grading); engine.destroyEntity(sun)

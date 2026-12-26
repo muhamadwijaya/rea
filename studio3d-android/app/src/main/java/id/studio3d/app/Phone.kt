@@ -6,8 +6,9 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import id.studio3d.app.core.AppJson
 import id.studio3d.app.media.Clipper
-import id.studio3d.app.media.Filmer
 import id.studio3d.app.media.Narrator
+import id.studio3d.app.media.Renderer
+import id.studio3d.app.work.CompanyWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -33,11 +34,12 @@ class Phone(private val app: StudioApp) {
             "secrets" -> app.secrets.put(*arg.jsonObject.map { (k, v) -> k to v.jsonPrimitive.contentOrNull }.toTypedArray())
             "dns" -> return JsonArray(servers().map(::JsonPrimitive))
             "say" -> return JsonArray(Narrator(app).speak(AppJson.decodeFromJsonElement(arg)).map { JsonPrimitive(it) })
-            "film" -> return Filmer(app).shoot(AppJson.decodeFromJsonElement(arg), stopped) { progress.value = it }
-            "stills" -> return Filmer(app).stills(AppJson.decodeFromJsonElement(arg), stopped)
+            "film" -> return Renderer(app).run(cmd, arg, stopped) { progress.value = it }
+            "stills" -> return Renderer(app).run(cmd, arg, stopped)
             "cut" -> Clipper(app).cut(AppJson.decodeFromJsonElement(arg), stopped)
             "audio" -> Clipper(app).audio(arg.jsonObject.getValue("uri").jsonPrimitive.content, arg.jsonObject.getValue("out").jsonPrimitive.content, stopped)
             "open" -> app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(arg.jsonPrimitive.content)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "notify" -> arg.jsonObject.let { CompanyWorker.tell(app, it.getValue("title").jsonPrimitive.content, it.getValue("text").jsonPrimitive.content) }
             "halt" -> halts.incrementAndGet()
             else -> error("Perintah $cmd tidak dikenal")
         }

@@ -154,8 +154,10 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             for ((job, file) in models) Panel {
                 val picture = remember(file.path) { listOf(".png", ".webp").firstNotNullOfOrNull { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + it) }?.asImageBitmap() }
                 picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
+                // Kunci mulai seribu adalah benda tambahan di adegan yang sama; lihat slot() di core/src/model.rs.
                 val shot = job.models.entries.first { it.value == file.path }.key
-                Text(job.storyboard?.shots?.getOrNull(shot)?.hero.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                val scene = job.storyboard?.shots?.getOrNull(shot % EXTRA)
+                Text((if (shot < EXTRA) scene?.hero else scene?.extras?.getOrNull(shot / EXTRA - 1)?.hero).orEmpty(), style = MaterialTheme.typography.titleMedium)
                 Note("Untuk \"${job.script?.title}\"" + job.credits[shot]?.let { ". Model: $it" }.orEmpty())
                 if (shop.web && File(file.path.removeSuffix(".glb") + ".sc").exists()) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
             }
@@ -254,3 +256,5 @@ fun ModelEditor(app: StudioApp, model: String, onBack: () -> Unit) = Column(Modi
         }
     }, onRelease = { it.destroy() })
 }
+
+private const val EXTRA = 1000

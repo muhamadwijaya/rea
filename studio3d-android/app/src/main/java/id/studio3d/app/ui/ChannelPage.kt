@@ -104,6 +104,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             when (tab) {
                 0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board) { t -> edit { it.copy(board = t) } }
                 1 -> {
+                    prayers(state, p)
                     item { WishBox(app, state, p) }
                     item {
                         Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }) { Text("Buat video sekarang") } }) {
@@ -119,6 +120,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                 }
                 2 -> analytics(state, ch)
                 3 -> {
+                    prayers(state, p)
                     item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") } }
                     item { Recruit(app, state, p) }
                     items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
@@ -197,6 +199,7 @@ fun JobCard(app: StudioApp, job: Job) {
         Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         job.error?.let { Body(it, color = Danger) }
+        if (job.crew.isNotEmpty()) Members(job)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
             if (job.stage == Stage.FAILED) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }

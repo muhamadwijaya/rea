@@ -2,6 +2,7 @@
 use crate::base::*;
 use crate::brain::{FreeBrain, Secret};
 use crate::company::{Company, Socials};
+use crate::depot::Depot;
 use crate::film::{Host, Studio};
 use crate::gemini::Gemini;
 use crate::library::Library;
@@ -25,13 +26,13 @@ use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), poll: 5000,
         }
     }
 }
@@ -70,7 +71,11 @@ impl App {
         brain.mates = vec![Arc::new(OpenCode::new(workshop.clone())), Arc::new(Antigravity(workshop.clone()))];
         let brain = Arc::new(brain);
         let shelf = Shelf { net: Net::new(1), gate: l.gate.clone(), assets: l.assets.clone(), dir: setup.files.join("gudang") };
-        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let depot = Depot { net: Net::new(2), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), haven: l.haven.clone(), cg: l.cg.clone(), dir: setup.files.join("aset") };
+        depot.tidy();
+        // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
+        if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
+        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
         let socials: Socials = [
             (Platform::YOUTUBE, youtube.clone() as Arc<dyn Social>), (Platform::TIKTOK, tiktok.clone()),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -83,6 +88,20 @@ impl App {
         let name = self.company.socials[&p].account()?.name;
         self.store.update(|s| s.channel_mut(p).account_name = name.clone());
         Ok(json!(name))
+    }
+
+    /// Aset langsung tampil di daftar selagi isinya dibaca, dan tetap tampil beserta sebabnya bila gagal.
+    fn add_asset(&self, url: &str, file: &str, name: &str, note: &str) -> Res<()> {
+        let url = url.trim(); if url.is_empty() && file.is_empty() { return Err(fail("Tempel tautannya atau pilih berkasnya dulu")) }
+        if !url.is_empty() && self.store.get().assets.iter().any(|x| x.url == url && x.stage != AssetStage::FAILED) { return Err(fail("Tautan itu sudah ada di gudang")) }
+        let wait = random_hex(8); let at = now();
+        self.store.update(|s| { s.assets.retain(|x| url.is_empty() || x.url != url); s.assets.insert(0, Asset { id: wait.clone(), at, url: url.into(), title: if name.is_empty() { url.into() } else { name.into() }, note: note.into(), stage: AssetStage::READ, ..Default::default() }) });
+        let got = if file.is_empty() { self.studio.depot.open(url, note) } else { self.studio.depot.import(file.as_ref(), name, note) };
+        let mut kept = false;
+        self.store.update(|s| if let Some(x) = s.assets.iter_mut().find(|x| x.id == wait) { kept = true; match &got { Ok(a) => *x = Asset { at, ..a.clone() }, Err(e) => { x.stage = AssetStage::FAILED; x.error = e.text.clone() } } });
+        let a = got?; if !kept { self.studio.depot.remove(&a.id); return Ok(()) }
+        self.store.log(format!("Aset 3D baru untuk tim: {} ({} model, {} material, {} partikel)", a.title, a.models, a.materials, a.particles), None, None, false);
+        Ok(())
     }
 
     pub fn call(&self, cmd: &str, a: &Value) -> Res<Value> {
@@ -100,6 +119,8 @@ impl App {
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(Job::post).map(|x| full_caption(&x, 2200)))),
             "tick" => return Ok(json!(c.tick())),
+            // Aplikasinya sempat mati mendadak; proses yang baru melaporkan sebabnya.
+            "fell" => { let why: String = get(a, "why")?; self.store.log(format!("Aplikasi sempat tertutup: {}. Sudah dibuka lagi dan pekerjaan tim dilanjutkan.", take(&why, 200)), None, None, true) }
             "supervise" => return Ok(json!(c.supervise(get(a, "platform")?))),
             "halt" => { c.halt(); self.host.on("halt", Value::Null)?; }
 
@@ -107,6 +128,26 @@ impl App {
             "channel" => { let (p, v): (Platform, ChannelSettings) = (get(a, "platform")?, get(a, "settings")?); self.store.update(|s| s.channel_mut(p).settings = v) }
             "jobDesk" => { let text: String = get(a, "text")?; self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id()) { e.job_desk = text }) }
             "recruit" => c.recruit(&id(), get(a, "platform")?)?,
+            "answer" => c.answer(&id(), get(a, "yes")?, a["note"].as_str().unwrap_or(""))?,
+            "addAsset" => self.add_asset(a["url"].as_str().unwrap_or(""), a["file"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""), a["note"].as_str().unwrap_or(""))?,
+            "retryAsset" => { let old = self.store.get().assets.iter().find(|x| x.id == id()).cloned().ok_or_else(|| fail("Aset itu sudah dihapus"))?; self.store.update(|s| s.assets.retain(|x| x.id != old.id)); self.add_asset(&old.url, "", "", &old.note)? }
+            "removeAsset" => { self.store.update(|s| s.assets.retain(|x| x.id != id())); self.studio.depot.remove(&id()) }
+            "addThing" => {
+                let mut file: String = a["file"].text().unwrap_or_default(); let asset = a["asset"].text().unwrap_or_default();
+                if !asset.is_empty() { let from = self.studio.depot.first(&asset)?; let to = std::path::Path::new(&get::<String>(a, "folder")?).join(format!("{}.unggahan", random_hex(8))); if let Some(d) = to.parent() { std::fs::create_dir_all(d)? } std::fs::copy(from, &to)?; file = to.to_string_lossy().into(); }
+                return Ok(json!(c.add_thing(&get::<String>(a, "room")?, &file, a["title"].as_str().unwrap_or(""), a["hint"].as_str().unwrap_or(""))?))
+            }
+            "knowThing" => return Ok(json!(c.know_thing(&id(), a["hint"].as_str().unwrap_or(""))?)),
+            "editThing" => return Ok(json!(c.edit_thing(&id(), &get::<String>(a, "want")?)?)),
+            "placeThing" => c.place_thing(&id(), a["room"].as_str().unwrap_or(""), get(a, "x")?, get(a, "z")?, get(a, "turn")?, get(a, "size")?)?,
+            "removeThing" => c.remove_thing(&id()),
+            // Benda kantor ikut masuk gudang, supaya tim 3D bisa memakainya di video.
+            "shareThing" => {
+                let t = self.store.get().things.iter().find(|t| t.id == id()).cloned().ok_or_else(|| fail("Benda itu sudah tidak ada di kantor"))?;
+                let name = format!("{}.glb", if t.find.is_empty() { &t.name } else { &t.find }.replace(['/', '\\'], " ")); let copy = std::path::Path::new(&t.file).with_extension("salin");
+                std::fs::copy(&t.file, &copy)?; self.add_asset("", &copy.to_string_lossy(), &name, &format!("Dari kantor: {}", t.name))?
+            }
+            "removePrayer" => self.store.update(|s| s.prayers.retain(|x| x.id != id() || x.stage == PrayerStage::ASKED)),
             "dismiss" => c.dismiss(&id()),
             "rename" => c.rename(&id(), &get::<String>(a, "name")?)?,
             "prepare" => return Ok(c.prepare(&get::<String>(a, "file")?, a["title"].as_str().unwrap_or(""))?),
@@ -206,7 +247,7 @@ pub fn sample() -> Storyboard {
     use {CameraMove as C, Mood as M, Move as G, Prop as P, Setting3D as S};
     use {Action as A, Effect as E, Presenter as R};
     let shot = |narration: &str, headline: &str, setting, subject, action, effect, robot, camera, props: &[P]| Shot {
-        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot,
+        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot, extras: vec![],
     };
     Storyboard { music: MusicMood::CERIA, shots: vec![
         shot("Satu hari di planet Venus lebih lama dari satu tahunnya! Kok bisa?", "VENUS", S::LUAR_ANGKASA, P::PLANET, A::MEMBESAR, E::KILAU, R::DI_SAMPING, C::MENDEKAT, &[P::JAM, P::TANDA_TANYA]),

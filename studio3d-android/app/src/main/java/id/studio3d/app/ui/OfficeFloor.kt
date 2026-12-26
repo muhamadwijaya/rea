@@ -153,6 +153,8 @@ class Room(val key: String, val platform: Platform?, val floor: Floor, val scene
     var playing by mutableStateOf<String?>(null)
     var picked by mutableStateOf<String?>(null)
     var frame by mutableLongStateOf(0L)
+    /** Benda pemilik yang modelnya tidak bisa dibuka di ponsel ini. */
+    var broken by mutableStateOf(emptyList<String>())
     val seats get() = floor.seats
 }
 
@@ -174,6 +176,8 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
         room.floor.seats = seat(room.seats, staff, working, count)
         room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent); room.scene?.character(i, e.character, state.figures[e.character]?.size ?: 1f) }
     }
+    val things = state.things.filter { it.room == key }
+    LaunchedEffect(room, things) { room.broken = room.scene?.furnish(things).orEmpty() }
     LaunchedEffect(room, state.talks) { room.floor.hear(state.talks) }
     val owner = LocalLifecycleOwner.current
     val app = context.applicationContext as? StudioApp
@@ -250,6 +254,7 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
             look("Papan", room.picked == BOARD) { room.picked = BOARD }
         }
     }
+    Things(room.key, state, room.broken)
     if (room.picked == SCREEN) Panel(Modifier.padding(top = 10.dp)) {
         Text("Layar besar: ${room.show.label}", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

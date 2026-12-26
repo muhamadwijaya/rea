@@ -498,3 +498,65 @@ fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
     let mut c = serde_json::to_value(studio::model::ChannelSettings::default()).unwrap(); c["voiceSpare"] = json!("TUNGGU");
     app.call("channel", &json!({"platform": "YOUTUBE", "settings": c})).unwrap(); assert_eq!(film().unwrap_err().kind, Kind::Later);
 }
+
+// ---------------------------------------------------------------- Gudang aset pemilik
+
+fn depot(s: &Server, d: &Dir) -> studio::depot::Depot { studio::depot::Depot { net: studio::net::Net::new(1), api: s.url.clone(), raw: format!("{}/raw", s.url), pack: format!("{}/pack", s.url), haven: s.url.clone(), cg: s.url.clone(), dir: d.file("aset") } }
+fn png(c: [u8; 4]) -> Vec<u8> { let mut b = std::io::Cursor::new(vec![]); image::RgbaImage::from_pixel(4, 4, image::Rgba(c)).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() }
+fn zipped(files: &[(&str, Vec<u8>)]) -> Vec<u8> { use std::io::Write; let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![])); for (n, b) in files { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(b).unwrap() } z.finish().unwrap().into_inner() }
+/// glTF dengan data dan gambar terpisah, seperti yang dibagikan kebanyakan situs aset.
+fn loose() -> (Vec<u8>, Vec<u8>) {
+    let mut bin = vec![]; for v in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] { bin.extend(v.to_le_bytes()) }
+    (json!({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}], "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}], "textures": [{"source": 0}], "images": [{"uri": "tex/kayu%20tua.png"}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}], "bufferViews": [{"buffer": 0, "byteLength": 36}], "buffers": [{"uri": "data.bin", "byteLength": 36}]}).to_string().into_bytes(), bin)
+}
+
+#[test]
+fn repositori_aset_didaftar_dan_modelnya_diambil_saat_perlu() {
+    let glb = studio::mesh::prop(studio::model::Prop::ROKET); let (gltf, bin) = loose();
+    let s = Server::new(move |_, q| match q.path.split('?').next().unwrap() {
+        "/repos/a/b/git/trees/HEAD" => ok(json!({"tree": [{"type": "blob", "path": "models/WoodenChair.glb", "size": 9}, {"type": "blob", "path": "models/WoodenChair.gltf", "size": 9}, {"type": "blob", "path": "models/Avocado/glTF/scene.gltf", "size": 9}, {"type": "blob", "path": "fx/smoke_01.png", "size": 9}, {"type": "blob", "path": "mat/Brick_Color.jpg", "size": 9}, {"type": "blob", "path": "mat/Brick_NormalGL.jpg", "size": 9}, {"type": "blob", "path": "jalan.sh", "size": 9}]}).to_string()),
+        "/repos/a/b" => ok(r#"{"license":{"spdx_id":"MIT"}}"#),
+        "/raw/a/b/HEAD/models/WoodenChair.glb" => ok(glb.clone()), "/raw/a/b/HEAD/models/Avocado/glTF/scene.gltf" => ok(gltf.clone()), "/raw/a/b/HEAD/models/Avocado/glTF/data.bin" => ok(bin.clone()),
+        "/raw/a/b/HEAD/models/Avocado/glTF/tex/kayu%20tua.png" | "/raw/a/b/HEAD/fx/smoke_01.png" => ok(png([200, 200, 200, 90])), "/raw/a/b/HEAD/mat/Brick_Color.jpg" => ok(png([180, 80, 60, 255])),
+        _ => ok("").code(404),
+    });
+    let d = Dir::new(); let p = depot(&s, &d); let a = p.open("https://github.com/a/b", "untuk video rumah").unwrap();
+    assert_eq!((a.models, a.materials, a.particles, a.license.as_str(), a.credit.as_str()), (2, 1, 1, "MIT", "a/b di GitHub (MIT)")); assert!(!s.all().iter().any(|q| q.path.starts_with("/raw")), "isinya belum diunduh");
+    let all = [a.clone()]; let f = p.search(&all, "wooden chair"); assert_eq!((f.len(), f[0].title.as_str()), (1, "wooden chair")); assert!(f[0].about.contains("untuk video rumah"));
+    assert!(studio::mesh::usable(&p.model(&f[0].id).unwrap())); p.model(&f[0].id).unwrap(); assert_eq!(s.all().iter().filter(|q| q.path.ends_with("Chair.glb")).count(), 1, "diunduh sekali saja");
+    // glTF yang terpisah-pisah menjadi satu GLB utuh.
+    let one = std::fs::read(p.model(&p.search(&all, "avocado")[0].id).unwrap()).unwrap(); let n = u32::from_le_bytes(one[12..16].try_into().unwrap()) as usize; let j: Value = serde_json::from_slice(&one[20..20 + n]).unwrap();
+    assert!(j["images"][0]["uri"].is_null() && j["buffers"][0]["uri"].is_null()); assert_eq!(j["buffers"].as_array().unwrap().len(), 1); assert_eq!(j["images"][0]["mimeType"], "image/png");
+    assert!(p.sprite(&all, &["fog", "smoke"]).unwrap().exists()); assert!(p.sprite(&all, &["fire"]).is_none()); assert!(p.material(&all, "Brick").is_some());
+    assert!(p.search(&all, "kidney").is_empty()); p.remove(&a.id); assert!(p.model(&f[0].id).is_err()); assert!(d.0.exists());
+}
+
+#[test]
+fn berkas_zip_halaman_dan_tautan_buntu() {
+    let glb = studio::mesh::prop(studio::model::Prop::BUKU); let (gltf, bin) = loose(); let both = zipped(&[("kit/../../jahat.glb", glb.clone()), ("kit/Lampu Meja.gltf", gltf), ("kit/data.bin", bin), ("kit/tex/kayu tua.png", png([1, 2, 3, 255])), ("kit/baca.txt", vec![1])]);
+    let zip = both.clone(); let cg = zipped(&[("Wood1_1K-JPG_Color.jpg", png([120, 80, 40, 255])), ("Wood1_1K-JPG_NormalGL.jpg", png([128, 128, 255, 255]))]);
+    let s = Server::new(move |_, q| match q.path.as_str() {
+        "/unduh/paket.zip" => ok(zip.clone()), "/toko/benda" => ok(r#"<title>Toko Benda</title><a href="/unduh/paket.zip">Unduh</a>"#), "/kosong" => ok("<title>x</title>Masuk dulu"),
+        p if p.starts_with("/api/v2/full_json") => ok(r#"{"foundAssets":[{"assetId":"Wood1"}]}"#), p if p.starts_with("/get?file=Wood1") => ok(cg.clone()), _ => ok("").code(403),
+    });
+    let d = Dir::new(); let p = depot(&s, &d);
+    let a = p.open(&format!("{}/toko/benda", s.url), "").unwrap(); assert_eq!((a.title.as_str(), a.models, a.some.clone()), ("Toko Benda", 1, vec!["lampu meja".to_string()])); assert!(!d.file("aset/jahat.glb").exists() && !d.file("jahat.glb").exists());
+    assert!(studio::mesh::usable(&p.model(&p.search(&[a], "lampu meja")[0].id).unwrap()));
+    for bad in ["/kosong", "/tolak"] { assert!(p.open(&format!("{}{bad}", s.url), "").unwrap_err().text.contains("lewat peramban")) }
+    assert!(p.open("ftp://x/y.glb", "").is_err()); assert_eq!(std::fs::read_dir(d.file("aset")).unwrap().count(), 1, "yang gagal tidak meninggalkan sampah");
+    // Berkas dari ponsel, dan material gratis yang diambil sekali.
+    let f = d.file("pilih"); std::fs::write(&f, &glb).unwrap(); let a = p.import(&f, "Buku Biru.glb", "").unwrap(); assert!(!f.exists()); assert_eq!(a.title, "buku biru"); assert!(p.model(&p.search(&[a], "buku biru")[0].id).is_ok());
+    std::fs::write(&f, b"halo").unwrap(); assert!(p.import(&f, "catatan.pdf", "").is_err());
+    let m = p.material(&[], "wood").unwrap(); assert!(m.starts_with(&[0xFF, 0xD8])); p.material(&[], "wood").unwrap(); assert_eq!(s.all().iter().filter(|q| q.path.starts_with("/get")).count(), 1);
+}
+
+/// Dijalankan sendiri dengan `--ignored`: memastikan situs aslinya masih berbentuk seperti yang dibaca aplikasi.
+#[test]
+#[ignore]
+fn situs_aset_yang_sebenarnya() {
+    if let Ok(f) = std::env::var("SSL_CERT_FILE") { studio::net::trust(&std::fs::read_to_string(f).unwrap()) }
+    let d = Dir::new(); let p = studio::depot::Depot { net: studio::net::Net::new(1), api: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), dir: d.file("aset") };
+    let a = p.open("https://polyhaven.com/a/ArmChair_01", "").unwrap(); println!("{a:?}"); let f = p.search(&[a], "arm chair"); let g = p.model(&f[0].id).unwrap(); println!("{} bait", std::fs::metadata(&g).unwrap().len());
+    let a = p.open("https://ambientcg.com/view?id=Wood049", ""); println!("{a:?}"); a.unwrap(); println!("{} bait bata", p.material(&[], "brick").unwrap().len());
+}

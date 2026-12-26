@@ -224,7 +224,10 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
     private suspend fun floor() {
         val s = app.core.state.value; val yt = id.studio3d.app.core.Platform.YOUTUBE; val team = s.staff.filter { it.platform == yt }; val now = System.currentTimeMillis()
         val jobs = listOf("Meriset tren dan ide konten", "Meriset jam FYP", "Menulis naskah").mapIndexed { i, t -> team[i + 1].id to id.studio3d.app.core.Working(t, now - 40_000L * i) }.toMap()
-        val state = s.copy(talks = listOf(id.studio3d.app.core.Talk(now, team[0].id, team[5].id, "Catatanmu soal Venus kemarin bagus, tapi kok mejamu sepi?", "Saya menunggu naskah barunya. Boleh saya bantu cek faktanya dulu?", true, listOf("Boleh, mulai dari angka suhunya.", "Oke, saya cocokkan dengan sumbernya."))))
+        val drift = id.studio3d.app.core.Drift.entries
+        fun thing(i: Int, prop: Prop, x: Float, z: Float, size: Float, how: id.studio3d.app.core.Drift, color: String = "", glow: Boolean = false) = File(cacheDir, "benda-$prop.glb").let { f -> f.writeBytes(id.studio3d.app.core.Native.mesh(prop.name, 0, 0)); id.studio3d.app.core.Thing("b$i", room = "uji", file = f.path, name = prop.name, motion = how, usable = i > 0, size = size, x = x, z = z, color = color, glow = glow) }
+        val things = listOf(thing(0, Prop.KUCING, -1.3f, 0.9f, 0.45f, drift[1]), thing(1, Prop.ROKET, 1.3f, 0.9f, 1.2f, drift[2]), thing(2, Prop.MOBIL, 2.9f, 0.9f, 0.7f, drift[3], "#FFC83D"), thing(3, Prop.APEL, 0f, 1.5f, 0.5f, drift[0], "#3DFF8A", true))
+        val state = s.copy(things = things, talks = listOf(id.studio3d.app.core.Talk(now, team[0].id, team[5].id, "Catatanmu soal Venus kemarin bagus, tapi kok mejamu sepi?", "Saya menunggu naskah barunya. Boleh saya bantu cek faktanya dulu?", true, listOf("Boleh, mulai dari angka suhunya.", "Oke, saya cocokkan dengan sumbernya."))))
         setContent { id.studio3d.app.ui.StudioTheme { val room = id.studio3d.app.ui.rememberRoom("uji", yt, team, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, yt.accent, state); id.studio3d.app.ui.OfficeView(room, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, state, "Catatan uji") } }
         delay(100_000)
     }
@@ -279,7 +282,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         val from = intent.getStringExtra("ke")?.toInt() ?: 0; val props = Prop.entries.filter { it != Prop.KHUSUS }
         fun at(n: Int) = props[(from * 32 + n) % props.size]
         return Storyboard(MusicMood.CERIA, Setting3D.entries.mapIndexed { i, s ->
-            Shot("Adegan ${s.name.lowercase()} diuji", s.name.replace('_', ' '), s, Move.entries[i], Mood.entries[i % 4], CameraMove.entries[(i + from) % 7], listOf(at(i * 4 + 1), at(i * 4 + 2), at(i * 4 + 3)), subject = at(i * 4),
+            Shot("Adegan ${s.name.lowercase()} diuji", s.name.replace('_', ' '), s, Move.entries[i % Move.entries.size], Mood.entries[i % 4], CameraMove.entries[(i + from) % 7], listOf(at(i * 4 + 1), at(i * 4 + 2), at(i * 4 + 3)), subject = at(i * 4),
                 action = Action.entries[(from * 8 + i) % Action.entries.size], effect = Effect.entries[1 + (from * 8 + i) % (Effect.entries.size - 1)], robot = Presenter.entries[i % 3])
         })
     }

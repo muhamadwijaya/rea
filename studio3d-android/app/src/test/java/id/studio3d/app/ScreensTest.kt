@@ -151,6 +151,39 @@ class ScreensTest {
         rule.onNodeWithText("OpenCode: 6 tugas hari ini", substring = true).assertExists()
     }
 
+    @Test fun `doa direktur dikabulkan pemilik`() {
+        val s = sample(); val pray = Prayer("d", now, Platform.YOUTUBE, "YOUTUBE-CHANNEL_HEAD", "Animator Air", "Membuat gerak air dan cairan", "Adegan lautnya butuh air yang mengalir nyata", Step.ADEGAN, job = "1")
+        val crew = listOf(Duty("YOUTUBE-WRITER", "Sari", "Penulis Naskah", Step.NASKAH, "Tulis soal putaran", true, now), Duty("x", "Bayu", "Technical Artist", Step.ADEGAN, "Usulkan cahaya", false, now, "Pakai cahaya senja"), Duty("YOUTUBE-RENDER", "Dewi", "Teknisi Render", Step.RENDER, "Render videonya", true))
+        val state = s.copy(prayers = listOf(pray), jobs = s.jobs.map { if (it.id == "1") it.copy(crew = crew, plan = "Perlihatkan putaran Venus dari dekat.") else it })
+        val page = androidx.compose.runtime.mutableStateOf(0)
+        show { if (page.value == 0) Office(state, emptyMap(), emptyMap(), true, {}, {}) else JobCard(app, state.jobs[0]) }
+        rule.onNodeWithText("Butuh Animator Air").assertIsDisplayed(); rule.onNodeWithText("Kabulkan").assertExists(); shot("doa")
+        page.value = 1; rule.onNodeWithText("Tim proyek: Sari, Bayu, Dewi").assertExists(); rule.onNodeWithText("Lihat pembagian tugas").performClick()
+        rule.onNodeWithText("Pakai cahaya senja", substring = true).assertExists(); shot("proyek")
+    }
+
+    @Test fun `aset 3d dari ponsel masuk gudang tim`() {
+        val f = File(app.filesDir, "pilih.unduh").apply { writeBytes(Native.mesh("KUCING", 0, 0)) }
+        show { val s by app.core.state.collectAsState(); AssetPage(app, s) }
+        kotlinx.coroutines.runBlocking { app.core.call("addAsset", args("file" to f.path, "name" to "OrangeCat.glb", "note" to "untuk video hewan")) }
+        rule.waitUntil(10_000) { app.core.state.value.assets.any { it.title == "orange cat" && it.models == 1 } }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Catatanmu: untuk video hewan")); shot("aset")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Hapus")); rule.onNodeWithText("Hapus").performClick(); rule.waitUntil(10_000) { app.core.state.value.assets.isEmpty() }
+    }
+
+    @Test fun `benda kantor dipindah dan dihapus pemilik`() {
+        val f = File(app.filesDir, "kantor").apply { mkdirs() }.resolve("k.unggahan").apply { writeBytes(Native.mesh("KUCING", 0, 0)) }
+        // Tanpa AI bendanya tetap masuk, hanya belum dikenali.
+        val said = kotlinx.coroutines.runBlocking { runCatching { app.core.call("addThing", args("room" to "YOUTUBE", "file" to f.path, "title" to "kucing_oren.glb", "hint" to "")) }.exceptionOrNull()?.message.orEmpty() }
+        assertTrue(said, "Kenali lagi" in said); rule.waitUntil(10_000) { app.core.state.value.things.any { it.name == "kucing oren" && !it.known } }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { Things("YOUTUBE", s, emptyList()) } }
+        rule.onNodeWithText("Atur 1 benda di ruangan ini").performClick(); rule.onNodeWithText("Pindahkan").performClick(); shot("benda")
+        rule.onNodeWithText("TikTok").performScrollTo().performClick(); rule.waitUntil(10_000) { app.core.state.value.things.single().room == "TIKTOK" }
+        app.core.send("placeThing", args("id" to app.core.state.value.things.single().id, "room" to "YOUTUBE", "x" to 0, "z" to 0, "turn" to 0, "size" to 0.5)); rule.waitUntil(10_000) { app.core.state.value.things.single().room == "YOUTUBE" }
+        rule.onNodeWithText("Hapus").performScrollTo().performClick(); rule.onNodeWithText("Ya, hapus").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.core.state.value.things.isEmpty() && File(app.filesDir, "kantor").list().orEmpty().isEmpty() }
+    }
+
     @Test fun `bilah bawah memuat semua tab`() { rule.setContent { StudioUi(app) }; rule.onNodeWithText("Clipper").assertIsDisplayed(); shot("utama") }
 
     @Test fun `merekrut dari katalog The Agency`() {

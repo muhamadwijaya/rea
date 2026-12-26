@@ -60,7 +60,7 @@ fn license_of(text: &str) -> String {
 }
 
 /// Menghitung yang lewat, untuk membedakan arsip yang sengaja dihentikan dari koneksi putus.
-struct Counted<'a, R>(R, &'a Cell<u64>);
+pub struct Counted<'a, R>(pub R, pub &'a Cell<u64>);
 impl<R: Read> Read for Counted<'_, R> { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { let n = self.0.read(b)?; self.1.set(self.1.get() + n as u64); Ok(n) } }
 
 impl Library {

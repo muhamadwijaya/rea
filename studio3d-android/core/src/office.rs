@@ -38,8 +38,18 @@ pub const LINES: usize = 8;
 /// Layar bioskop di atas dinding belakang: lebar, tinggi, dan titik tengahnya dari lantai.
 pub(crate) const CINEMA: (f32, f32, f32) = (7.0, 3.94, 5.35);
 struct Spot { at: P, yaw: f32, guest: P }
+/// Sejauh mana benda pemilik boleh ditaruh: ke samping dari tengah, dan ke belakang serta ke depan dari tepi ruang santai, dalam meter.
+pub const WIDE: f32 = 5.7;
+pub const DEEP: (f32, f32) = (-2.9, 1.7);
+/// Tempat bersantai bawaan; sesudahnya adalah tempat berdiri di depan benda milik pemilik.
+const LOUNGE: usize = 8;
+/// Benda milik pemilik. Hewan berjalan di lorong, tidak pernah menembus meja.
+struct Thing { id: i32, home: P, turn: f32, at: P, yaw: f32, roams: bool, usable: bool, den: Den, path: Vec<P>, wait: f32, speed: f32 }
+/// Tempat singgah hewan: rumahnya, lorong depan, lorong samping, atau di dekat meja seseorang.
+#[derive(Clone, Copy)]
+enum Den { Home, Hall(f32), Side(f32, f32), Desk(usize) }
 
-pub struct Office { pub(crate) desks: Vec<P>, spots: Vec<Spot>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32,
+pub struct Office { pub(crate) desks: Vec<P>, spots: Vec<Spot>, things: Vec<Thing>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32,
     /// Ada tontonan di layar besar: yang luang berkumpul dan menghadap ke sana.
     pub film: bool }
 
@@ -87,7 +97,7 @@ impl Office {
             at: *d, yaw: if dir(i) > 0.0 { 0.0 } else { PI }, path: vec![], plan: Plan::Desk, seated: true, sit: 1.0, wait: 2.0 + dice.unit() as f32 * 14.0, clip: 2, since: 9.0,
             lane: dice.unit() as f32 * 0.4 - 0.2, pace: 0.9 + dice.unit() as f32 * 0.35, speed: 0.0, look: 0.0, glance: 0.0, blink: 0.0, shove: (0.0, 0.0), wings: false, soar: false, air: 0.0,
         }).collect();
-        Office { desks, spots, agents, talks: vec![], last: 0, dice, half, front, film: false }
+        Office { desks, spots, things: vec![], agents, talks: vec![], last: 0, dice, half, front, film: false }
     }
 
     fn lane(&self, desk: usize, own: f32) -> f32 { self.desks[desk].1 - (AISLE + own * 0.5) * dir(desk) }
@@ -151,7 +161,7 @@ impl Office {
     }
 
     fn tick(&mut self, dt: f32, busy: &[bool]) {
-        self.converse(dt);
+        self.converse(dt); self.roam(dt);
         for i in 0..self.agents.len() {
             let work = busy.get(i).copied().unwrap_or(false);
             let visiting = self.talks.iter().any(|t| t.from == i && t.from != t.to);
@@ -168,6 +178,56 @@ impl Office {
         }
     }
 
+    /// Benda milik pemilik, tujuh angka tiap benda: nomor tetapnya, x dan z terhadap tepi depan, arah (derajat), jari-jari, berkeliaran, dan bisa dipakai.
+    pub fn furnish(&mut self, v: &[f32]) {
+        let mut old = std::mem::take(&mut self.things);
+        for c in v.chunks_exact(7) {
+            let z = self.half.1 + c[2].clamp(DEEP.0, DEEP.1);
+            // Di depan tepi ruangan, hidung kapalnya menyempit.
+            let side = (self.half.0 - 0.8 - ((z - self.half.1) * 0.92).max(0.0)).min(WIDE); let home = (c[1].clamp(-side, side), z); let turn = c[3].to_radians(); let radius = c[4].clamp(0.05, 1.5);
+            let mut t = Thing { id: c[0] as i32, home, turn, at: home, yaw: turn, roams: c[5] > 0.5, usable: c[6] > 0.5, den: Den::Home, path: vec![], wait: 2.0 + self.dice.unit() as f32 * 5.0, speed: 0.0 };
+            // Yang sedang berjalan-jalan meneruskan jalannya.
+            if let Some(o) = old.iter().position(|o| o.id == t.id && o.roams && t.roams && o.home == home) { let o = old.swap_remove(o); t = Thing { turn, ..o } }
+            let near = (home.0, home.1 - radius - 0.5); let spot = Spot { at: near, yaw: 0.0, guest: (home.0 + if home.0 > 0.0 { -0.9 } else { 0.9 }, near.1) };
+            let k = LOUNGE + self.things.len(); if k < self.spots.len() { self.spots[k] = spot } else { self.spots.push(spot) }
+            self.things.push(t);
+        }
+    }
+    /// Empat angka per benda: x, z, arah (radian), dan kecepatan jalannya.
+    pub fn stuff(&self) -> Vec<f32> { self.things.iter().flat_map(|t| [t.at.0, t.at.1, t.yaw, t.speed]).collect() }
+
+    /// Jalan dari sebuah tempat singgah ke lorong depan.
+    fn way(&self, home: P, d: Den) -> Vec<P> {
+        let hall = self.front + 0.15; let side = |s: f32| s.signum() * (self.half.0 - 0.75);
+        match d {
+            Den::Home => vec![home, (home.0, hall)],
+            Den::Hall(x) => vec![(x, hall)],
+            Den::Side(s, z) => vec![(side(s), z), (side(s), hall)],
+            Den::Desk(j) => { let (x, z) = (self.desks[j].0 + GUEST, self.lane(j, 0.0)); let s = side(x); vec![(x, z), (s, z), (s, hall)] }
+        }
+    }
+    fn roam(&mut self, dt: f32) {
+        for i in 0..self.things.len() {
+            if !self.things[i].roams { let t = &mut self.things[i]; t.yaw = t.turn; continue }
+            if self.things[i].path.is_empty() {
+                let t = &mut self.things[i]; t.speed = 0.0; t.wait -= dt; if t.wait > 0.0 { continue }
+                let (roll, r) = (self.dice.unit(), self.dice.unit() as f32); let (w, back) = (self.half.0, self.desks.first().map_or(0.0, |d| d.1));
+                let to = if roll < 0.3 || self.desks.is_empty() { Den::Hall((r * 2.0 - 1.0) * (w - 1.2)) } else if roll < 0.5 { Den::Side(if r < 0.5 { -1.0 } else { 1.0 }, back + r * (self.front - back)) }
+                    else if roll < 0.8 { Den::Desk(self.dice.pick(self.desks.len())) } else { Den::Home };
+                let (at, home, den) = (self.things[i].at, self.things[i].home, self.things[i].den);
+                let mut path = self.way(home, den); let mut back = self.way(home, to); back.reverse(); path.extend(back);
+                let wait = 3.0 + self.dice.unit() as f32 * 9.0; let t = &mut self.things[i]; t.path = rounded(path, at); t.den = to; t.wait = wait;
+            }
+            let t = &mut self.things[i]; t.speed = (t.speed + 1.2 * dt).min(0.75); let mut step = t.speed * dt;
+            while let Some(&to) = t.path.first() {
+                let far = gap(t.at, to);
+                if far > 1e-3 { let yaw = (to.0 - t.at.0).atan2(to.1 - t.at.1); t.yaw = face(t.yaw, yaw, 8.0, dt); if turn(t.yaw, yaw).abs() > 1.0 { step *= 0.2 } }
+                if far > step { t.at = (t.at.0 + (to.0 - t.at.0) / far * step, t.at.1 + (to.1 - t.at.1) / far * step); break }
+                t.at = to; step -= far; t.path.remove(0);
+            }
+        }
+    }
+
     /// Yang sedang luang mengambil kopi, duduk bersama, atau kembali ke meja.
     fn wander(&mut self, i: usize) {
         let roll = self.dice.unit();
@@ -175,7 +235,7 @@ impl Office {
             if roll < if self.film { 0.85 } else { 0.35 } && matches!(self.agents[i].plan, Plan::Spot(_)) { let wait = 6.0 + self.dice.unit() as f32 * 10.0; let clip = [0, 5, 4][self.dice.pick(3)]; let a = &mut self.agents[i]; set(a, clip); a.wait = wait; return }
             self.go(i, Plan::Desk); return
         }
-        let free: Vec<usize> = (0..self.spots.len()).filter(|s| !self.agents.iter().any(|a| a.plan == Plan::Spot(*s) || matches!(a.plan, Plan::Guest(_, Some(x)) if x == *s))).collect();
+        let free: Vec<usize> = (0..self.spots.len()).filter(|s| *s < LOUNGE || self.things.get(s - LOUNGE).is_some_and(|t| t.usable && !t.roams)).filter(|s| !self.agents.iter().any(|a| a.plan == Plan::Spot(*s) || matches!(a.plan, Plan::Guest(_, Some(x)) if x == *s))).collect();
         // Paling banyak setengah tim yang bersantai, supaya kantornya tetap terasa bekerja.
         let out = self.agents.iter().filter(|a| a.plan != Plan::Desk).count();
         if free.is_empty() || out * 2 >= self.agents.len() + 1 || roll < if self.film { 0.05 } else { 0.3 } { self.agents[i].wait = 5.0 + roll as f32 * 10.0 }
@@ -375,5 +435,20 @@ mod tests {
             assert!(there.iter().all(|a| turn(a.yaw, PI).abs() < 0.1), "penonton menghadap layar"); most = most.max(there.len());
         }
         assert!(most >= 3, "hanya {most} yang menonton"); assert!(o.agents[..2].iter().all(|a| a.plan == Plan::Desk), "yang bekerja tetap bekerja");
+    }
+
+    #[test]
+    fn hewan_berkeliling_tanpa_menembus_meja_dan_benda_dipakai_tim() {
+        let mut o = Office::new(10, 7); o.furnish(&[1.0, -1.3, 0.9, 0.0, 0.2, 1.0, 1.0, 2.0, 1.3, 0.9, 90.0, 0.4, 0.0, 1.0, 3.0, 99.0, 99.0, 0.0, 0.4, 0.0, 0.0]);
+        let still = o.stuff()[4..].to_vec(); assert!(still[4] < o.half.0 - 1.5 && still[5] <= o.half.1 + DEEP.1, "di dalam kapal"); assert!((still[2] - PI / 2.0).abs() < 1e-3);
+        let (mut far, mut used, mut before) = (0.0f32, false, o.things[0].at);
+        for _ in 0..30 * 400 {
+            o.step(DT, &[]); let c = o.things[0].at; assert!(gap(before, c) < 0.06, "melompat"); before = c; far = far.max(gap(c, o.things[0].home));
+            assert!(!o.desks.iter().enumerate().any(|(i, d)| (c.0 - d.0).abs() < 0.8 && ((c.1 - d.1) * dir(i) - 0.65).abs() < 0.35), "menembus meja di {c:?}");
+            used |= o.agents.iter().any(|a| a.plan == Plan::Spot(LOUNGE + 1) && a.path.is_empty() && a.clip != 1 && turn(a.yaw, 0.0).abs() < 0.1);
+            assert!(!o.agents.iter().any(|a| matches!(a.plan, Plan::Spot(s) if s == LOUNGE || s == LOUNGE + 2)), "yang berjalan dan yang tidak berguna tidak didatangi");
+        }
+        assert!(far > 3.0, "hanya sejauh {far}"); assert!(used, "tidak ada yang memakainya");
+        let at = o.things[0].at; o.furnish(&[1.0, -1.3, 0.9, 0.0, 0.3, 1.0, 1.0]); assert_eq!(o.things[0].at, at, "hewannya tidak kembali ke awal saat benda lain dihapus"); o.step(60.0, &[]); assert_eq!(o.stuff().len(), 4);
     }
 }

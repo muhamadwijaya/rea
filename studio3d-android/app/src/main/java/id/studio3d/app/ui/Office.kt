@@ -71,6 +71,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
                 IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
             }
         }
+        prayers(state, null)
         item { OfficeView(room, working, state, state.company.board) }
         item { Panel(Modifier.padding(horizontal = 16.dp)) { Field("Catatan di papan tulis", state.company.board, "Tampil di papan kantor, dan semua tim mengikutinya", lines = 2, onChange = onNote) } }
         item { Desks(state, working) }

@@ -114,4 +114,4 @@ impl Shelf {
 }
 
 /// Mesin render membuka kuantisasi dan bahan umum; tekstur WebP serta geometri terkompresi tidak.
-fn readable(extensions: &Value) -> bool { !extensions.items().iter().any(|e| e.text().is_some_and(|e| ["EXT_texture_webp", "EXT_texture_avif", "KHR_texture_basisu", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_draco_mesh_compression"].contains(&e.as_str()))) }
+pub fn readable(extensions: &Value) -> bool { !extensions.items().iter().any(|e| e.text().is_some_and(|e| ["EXT_texture_webp", "EXT_texture_avif", "KHR_texture_basisu", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_draco_mesh_compression"].contains(&e.as_str()))) }

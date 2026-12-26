@@ -31,7 +31,7 @@ data class Peer(val name: String, val file: String, val size: Float)
  * ukur, atau di panggung video dengan kamera dan bingkai yang sama seperti videonya. Semua fungsi dipanggil dari thread utama.
  */
 class Fitting3D(context: Context, private val office: Boolean, accent: Int, peers: List<Peer>) {
-    private val engine = Engine.create()
+    private val engine = roomy()
     private val entities = EntityManager.get()
     private val renderer = engine.createRenderer()
     private val scene = engine.createScene()
@@ -47,7 +47,7 @@ class Fitting3D(context: Context, private val office: Boolean, accent: Int, peer
     private val floor = load(Native.mesh("fitting", if (office) 1 else 0, accent))
 
     private inner class Guest(peer: Peer, val x: Float, context: Context) {
-        val asset: FilamentAsset = load(Office3D.plain(if (peer.file.isEmpty()) context.assets.open("robot.glb").use { it.readBytes() } else java.io.File(peer.file).readBytes()))
+        val asset: FilamentAsset = load(Office3D.plain(if (peer.file.isEmpty()) Native.steady(context.assets.open("robot.glb").use { it.readBytes() }) else java.io.File(peer.file).readBytes()))
         val puppet = Puppet.of(engine, loader, resources, scene, asset)
         val motions = Motions(asset)
         val tall = puppet?.tall ?: if (peer.file.isEmpty()) motions.half[1] * 2 else motions.tall

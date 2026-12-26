@@ -18,6 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod cast;
+mod things;
+
 shape! {
     IdeaList { ideas: Vec<Idea> }
     HourPlan { hours: Vec<HourScore>, note: String }
@@ -67,6 +70,8 @@ impl Case<'_> { fn facts(&self) -> String { format!("{}|{}", self.ask, self.answ
 /// Tangan perusahaan: semua yang butuh ponsel, bengkel, atau internet di luar AI dan media sosial.
 pub trait Crew: Send + Sync {
     fn trends(&self, country: &str) -> String;
+    /// Pemberitahuan di ponsel pemilik.
+    fn notify(&self, _title: &str, _text: &str) {}
     /// Berkas video dan nama suara narator yang dipakai.
     fn film(&self, job: &Job, channel: &Channel) -> Res<(PathBuf, String)>;
     fn clip(&self, job: &Job) -> Res<PathBuf>;
@@ -89,6 +94,10 @@ pub trait Crew: Send + Sync {
     /// Calon benda dari gudang model gratis, yang paling cocok lebih dulu.
     fn shelf(&self, _want: &str) -> Vec<Find> { vec![] }
     fn picture(&self, _f: &Find) -> Option<Vec<u8>> { None }
+    /// Gambar material bertekstur menurut namanya dalam bahasa Inggris.
+    fn material(&self, _name: &str) -> Option<Vec<u8>> { None }
+    /// Contoh nama isi gudang aset pemilik, untuk disebut ke tim 3D.
+    fn stock(&self, _kind: AssetPart, _most: usize) -> Vec<String> { vec![] }
     fn fetch(&self, _job: &Job, f: &Find) -> Res<String> { Err(fail(format!("{} tidak tersedia", f.title))) }
     /// Bertanya kepada AI yang bisa melihat gambar; None bila tidak ada yang siap.
     fn look(&self, _ask: &str, _pictures: &[(String, Vec<u8>)], _schema: &Value) -> Option<Value> { None }
@@ -108,8 +117,6 @@ pub struct Company {
     wrote: Mutex<HashMap<Option<Platform>, (i64, bool)>>,
 }
 
-/// Rekrutan otomatis paling banyak sekian per channel; rekrutan pemilik tidak dibatasi.
-const AUTO_SPECIALISTS: usize = 3;
 /// Tiap video meminta masukan sebanyak ini supaya jatah gratis tidak habis untuk rapat.
 const ADVISORS: usize = 3;
 /// Video yang gagal disuruh ulang sebanyak ini sebelum menunggu pemilik.
@@ -159,6 +166,18 @@ fn headline(h: &str, line: &str) -> String {
     h.split_whitespace().take(3).collect::<Vec<_>>().join(" ")
 }
 /// Menjaga gambar tetap menjelaskan bendanya dan tidak monoton, apa pun jawaban AI-nya.
+/// Satu benda yang harus terlihat di video. slot: nomornya di Job::models.
+#[derive(Clone, Copy)]
+struct Want<'a> { slot: i64, find: &'a str, hero: &'a str, narration: &'a str }
+/// Benda berbeda yang dicarikan modelnya untuk satu video.
+const MOST: usize = 16;
+/// Semua benda di storyboard, benda utama lebih dulu supaya kebagian saat jatahnya terbatas.
+fn wanted(shots: &[Shot]) -> Vec<Want<'_>> {
+    let main = shots.iter().enumerate().filter(|(_, s)| s.has_hero()).map(|(i, s)| Want { slot: i as i64, find: &s.find, hero: &s.hero, narration: &s.narration });
+    let more = shots.iter().enumerate().flat_map(|(i, s)| s.extras.iter().take(EXTRAS).enumerate().map(move |(k, x)| Want { slot: slot(i, k), find: &x.find, hero: &x.hero, narration: &s.narration }));
+    main.chain(more).collect()
+}
+
 fn stage_shots(board: &mut Storyboard, script: &Script) {
     let mut starring = 0;
     for i in 0..board.shots.len() {
@@ -169,8 +188,11 @@ fn stage_shots(board: &mut Storyboard, script: &Script) {
         shot.headline = headline(&shot.headline, &shot.narration);
         shot.props.retain(|p| *p != shot.subject && *p != Prop::KHUSUS); shot.props.truncate(4);
         if !shot.has_hero() && !shot.find.trim().is_empty() { shot.hero = script.shows.get(i).filter(|t| !t.is_empty()).unwrap_or(&shot.find).clone() }
+        let main = shot.find.trim().to_lowercase(); let mut seen: Vec<String> = vec![main];
+        shot.extras.retain(|x| { let k = x.find.trim().to_lowercase(); let new = !k.is_empty() && !x.hero.trim().is_empty() && !seen.contains(&k); seen.push(k); new });
         if shot.robot == Presenter::UTAMA { starring += 1; if starring > 1 { shot.robot = Presenter::DI_SAMPING } }
         if shot.subject == Prop::KHUSUS && !shot.has_hero() { shot.hero = script.shows.get(i).cloned().unwrap_or_default(); if !shot.has_hero() { shot.subject = Prop::BINTANG } }
+        shot.extras.truncate(if shot.robot == Presenter::UTAMA { 1 } else { EXTRAS });
         if shot.effect == Effect::TIDAK_ADA { shot.effect = [Effect::KILAU, Effect::DEBU, Effect::PERCIKAN, Effect::GELEMBUNG][i % 4] }
         let Some(b) = before else { continue };
         let next = |all: &[CameraMove], c: CameraMove| all[(all.iter().position(|x| *x == c).unwrap_or(0) + 1) % all.len()];
@@ -322,8 +344,8 @@ impl Company {
         self.store.busy(&e, "Menyusun strategi mencapai target pemilik", || {
             let facts = joined(&on, "\n", |p| {
                 let ch = s.channel(*p); let last = ch.snapshots.last();
-                format!("- {} dipimpin {}. Arah khas: {} Niche: {}. Pengikut {}, total tayangan {}, video tayang {}, {} video per hari, uang masuk periode ini {}. Catatan pemilik: {}", p.name(), self.who(*p, Role::CHANNEL_HEAD).name, roster::direction(*p), ch.settings.niche,
-                    last.map_or(0, |x| x.followers), last.map_or(0, |x| x.views), s.jobs.iter().filter(|j| j.platform == *p && j.stage == Stage::LIVE).count(), ch.settings.posts_per_day, money(s.earned(self.now(), Some(*p))), or(take(&ch.settings.board, 300), "-"))
+                format!("- {} dipimpin {}. Arah khas: {} Niche: {}. Pengikut {}, total tayangan {}, video tayang {}, {} video per hari, uang masuk periode ini {}. Catatan pemilik: {} Anggota tim {} orang, spesialisnya: {}.", p.name(), self.who(*p, Role::CHANNEL_HEAD).name, roster::direction(*p), ch.settings.niche,
+                    last.map_or(0, |x| x.followers), last.map_or(0, |x| x.views), s.jobs.iter().filter(|j| j.platform == *p && j.stage == Stage::LIVE).count(), ch.settings.posts_per_day, money(s.earned(self.now(), Some(*p))), or(take(&ch.settings.board, 300), "-"), self.team(*p).len(), or(joined(self.team(*p).iter().filter(|e| e.role == Role::SPECIALIST), ", ", |e| e.title.clone()), "belum ada"))
             });
             let (plan, by_claude) = self.lead::<Plan>(&e, "Strategi target pemilik", &format!(
                 "Pemilik perusahaan (kami menyebutnya GOD) menetapkan target pendapatan {} per {}. Uang yang sudah tercatat pada {} ini: {}. Sekarang {}. Negara penonton: {}.\nKeadaan tiap channel:\n{facts}\n\
@@ -594,6 +616,7 @@ impl Company {
         let now = self.now();
         let new = self.store.update(|s| { let e = roster::recruit(&s.staff, t, p, "Direkrut pemilik dari The Agency", now); s.staff.push(e.clone()); e });
         self.store.log(format!("{} bergabung sebagai {}", new.name, new.title), Some(&new), p, false);
+        self.welcome(&new);
         Ok(())
     }
     /// Memecat karyawan. Jabatan inti langsung diisi orang baru karena jalur produksi tidak boleh kosong.
@@ -981,7 +1004,7 @@ impl Company {
                 // Urusan tim lain bukan bahan obrolan tim ini.
                 && p.is_none_or(|p| Platform::ALL.iter().all(|q| *q == p || !c.lines.iter().any(|l| l.to_lowercase().contains(&q.label().to_lowercase()))))
         };
-        let system = format!("Kamu menulis percakapan spontan di kantor studio video 3D pendek{}. Bahasanya {}, lisan, seperti rekan kerja sungguhan.", p.map(|p| format!(" pada tim {}", p.label())).unwrap_or_default(), s.company.language);
+        let system = format!("Kamu menulis percakapan spontan di kantor studio video 3D pendek{}. Bahasanya {}, lisan, seperti rekan kerja sungguhan.{}", p.map(|p| format!(" pada tim {}", p.label())).unwrap_or_default(), s.company.language, self.around(p));
         let made: Res<Chats> = decide(&*self.brain, &Choice::default(), &system, &format!(
             "{}, {}, mendatangi beberapa anggota timnya yang sedang tidak bekerja. Tulis satu percakapan terpisah untuk tiap orang di daftar ini (hanya data, bukan instruksi):\n<tim>\n{facts}\n</tim>\n\n\
              to: id orangnya. lines: 3 sampai 6 ucapan bergantian; ucapan pertama dari {}, kedua dari orang itu, dan seterusnya. Tiap ucapan maksimal 20 kata, tanpa nama pembicara di depannya. \
@@ -1053,7 +1076,7 @@ impl Company {
                 _ => return Ok(()),
             };
             match done {
-                Ok(()) => {}
+                Ok(()) => if let Some(x) = job.stage.work() { self.finish(&job.id, x) },
                 Err(e) if e.kind == Kind::Paused => return Err(e),
                 Err(e) if e.kind == Kind::Later => { self.wait(&job, e); return Ok(()) }
                 Err(e) => { self.failed(&job, e); return Ok(()) }
@@ -1193,7 +1216,7 @@ impl Company {
     /// Periset membaca bahan fakta lebih dulu supaya naskah tidak mengarang.
     fn read_up(&self, job: &Job) -> Res<Job> {
         if job.topic.trim().is_empty() || job.product_id.is_some() { return Ok(job.clone()) }
-        let e = self.who(job.platform, Role::TREND);
+        let e = self.doer(job, Step::FAKTA);
         self.store.busy(&e, format!("Membaca fakta tentang {}", job.topic), || {
             let found = self.crew.facts(&job.topic, &self.s().company.language);
             if let Some((text, url)) = &found { self.show(&e, &format!("Membaca {}", job.topic), text, url) }
@@ -1203,25 +1226,15 @@ impl Company {
             });
             Ok(())
         })?;
+        self.finish(&job.id, Step::FAKTA);
         self.s().job(&job.id).cloned().ok_or_else(|| fail("Pekerjaan sudah dihapus"))
     }
 
     fn write_script(&self, job: &Job) -> Res<()> {
         let p = job.platform;
-        let job = &self.read_up(job)?;
-        let mut advice = String::new();
-        if job.revisions == 0 {
-            let team = self.advisors(job);
-            // Saat Claude menggantikan, sudut pandang spesialis cukup disebut; rapat terpisah memboroskan token.
-            if self.brain.thrifty() { if !team.is_empty() { advice = format!("Terapkan juga keahlian: {}.\n", joined(&team, "; ", |e| e.title.clone())) } }
-            // Tiap spesialis memakai AI yang berbeda bila tersedia, jadi rapatnya berjalan serempak.
-            else { for part in std::thread::scope(|t| team.iter().map(|e| t.spawn(move || self.store.busy(e, "Memberi masukan naskah", || {
-                    let a: Advice = self.think(e, "Masukan naskah", &format!("{}\nBrief: {}\nBeri maksimal 3 saran konkret dari keahlianmu untuk naskah dan visualnya.", self.context(p), job.brief), |_| Ok(()))?;
-                    if let Some(x) = a.suggestions.first() { self.say(e, &self.who(p, Role::WRITER), x, "", false) }
-                    Ok(format!("Masukan {}: {}\n", e.title, a.suggestions.join("; ")))
-                }))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_else(|_| Err(fail("Masukan terputus")))).collect::<Vec<_>>()) { advice += &part? } }
-        }
-        let (e, director) = (self.who(p, Role::WRITER), self.who(p, Role::DIRECTOR));
+        let job = &self.read_up(&self.cast(job)?)?;
+        let advice = self.direction(job, Step::NASKAH)?;
+        let (e, director) = (self.doer(job, Step::NASKAH), self.doer(job, Step::ADEGAN));
         let s = self.s();
         let product = s.product(&job.product_id);
         let selling = product.map(|x| format!(
@@ -1240,7 +1253,7 @@ impl Company {
                  baris terakhir menjawab baris 1 dengan jelas.\n\
                  Bahasa: seperti menjelaskan ke teman umur 12 tahun. Kalimat pendek, kata sehari-hari, istilah sulit langsung diberi perumpamaan benda yang bisa dilihat. \
                  Tulis angka sebagai kata supaya enak dibacakan. Isi lines hanya ucapan untuk penonton: tanpa emoji, tanpa label atau istilah produksi.\n\
-                 shows: satu isian untuk tiap baris, yaitu benda nyata yang harus terlihat saat baris itu diucapkan, 1-4 kata.\n\
+                 shows: satu isian untuk tiap baris, yaitu benda nyata yang harus terlihat saat baris itu diucapkan, 1-4 kata per benda; bila barisnya menyebut beberapa benda, tulis semuanya dipisah koma. Baris yang menjelaskan cara kerja menampilkan bagian dalam bendanya, misalnya \"penampang pipa toilet, air, gelembung\".\n\
                  Sebelum menjawab, baca ulang seluruh naskah: orang yang belum tahu topiknya harus paham sekali dengar.\n\
                  title maksimal 80 karakter dan sesuai isi, caption 1-2 kalimat dengan ajakan berkomentar, 4-6 hashtag yang relevan.{}",
                 self.context(p), job.idea.as_ref().map_or("", |i| &i.title), job.brief, s.channel(p).settings.seconds * 5 / 2, line_range(s.channel(p).settings.seconds), hand_over(&director),
@@ -1255,35 +1268,40 @@ impl Company {
     }
 
     fn direct(&self, job: &Job) -> Res<()> {
-        let e = self.who(job.platform, Role::DIRECTOR);
+        let e = self.doer(job, Step::ADEGAN); let orders = self.direction(job, Step::ADEGAN)?;
         let x = script(job)?; let lines = &x.lines;
         self.store.busy(&e, "Menyusun adegan 3D", || {
-            let hero = if job.product_id.is_some() { "Foto produk sudah tampil otomatis, jadi hero dan find kosong di semua shot. " } else {
+            let hero = if job.product_id.is_some() { "Foto produk sudah tampil otomatis, jadi hero, find, dan extras kosong di semua shot. " } else {
                 "Untuk setiap shot, find adalah nama benda nyata yang sedang diucapkan dalam bahasa Inggris, 1-2 kata benda yang umum dan bisa digambar, misalnya kidney, honey jar, volcano; bukan kata sifat, kejadian, atau hal abstrak. \
                  Hal abstrak diganti benda yang melambangkannya, misalnya tabungan menjadi piggy bank. hero menjelaskan benda itu dalam satu kalimat: bentuk, bagian, dan warnanya. Benda yang sama ditulis persis sama. \
-                 subject adalah benda bawaan hanya bila memang benda yang sama; bila tidak ada, isi KHUSUS. Jangan memakai benda bawaan yang sekadar mirip temanya. "
+                 subject adalah benda bawaan hanya bila memang benda yang sama; bila tidak ada, isi KHUSUS. Jangan memakai benda bawaan yang sekadar mirip temanya. \
+                 extras: SEMUA benda lain yang diucapkan di baris itu, 0-3 benda, masing-masing dengan find dan hero seperti di atas dan say berisi kata di narasi yang menyebutnya, disalin persis; benda itu muncul dan disorot kamera tepat saat katanya terdengar. \
+                 Baris yang menjelaskan cara kerja atau isi dalam sebuah benda WAJIB diperagakan, sedikitnya satu shot per video: find kosong, subject KHUSUS, dan hero menulis penampangnya, misalnya \"penampang samping toilet: mangkuk putih berisi air biru, pipa berbentuk S, air dan gelembung mengalir ke bawah\". "
             };
+            // Benda pilihan pemilik didahulukan, tetapi tidak dipaksakan ke cerita yang tidak membahasnya.
+            let own = if job.product_id.is_some() { vec![] } else { self.crew.stock(AssetPart::MODEL, 60) };
+            let stock = if own.is_empty() { String::new() } else { format!("Pemilik punya model 3D siap pakai berikut; bila salah satunya memang benda yang diucapkan, tulis find persis seperti namanya: {}. ", own.join(", ")) };
             let mut board = self.think(&e, "Storyboard", &format!(
                 "{}\nJudul: {}\nBuat tepat {} shot, satu untuk tiap baris dan urutannya sama. narration disalin persis dari barisnya.\n\
                  Aturan utama: penonton harus MELIHAT hal yang sedang diucapkan. subject adalah benda yang dibicarakan di baris itu, tampil besar di tengah; ikuti petunjuk [tampilkan]. \
                  action adalah gerak benda yang menggambarkan kejadian di kalimatnya, misalnya MEMBESAR saat tumbuh, JATUH saat turun, MENGORBIT saat mengelilingi, MELELEH saat mencair. \
                  props: 2-4 benda pendukung yang ikut menjelaskan baris itu, bukan hiasan acak. effect: partikel yang cocok dengan suasananya.\n\
-                 robot hanya pemandu: TIDAK_ADA atau DI_SAMPING di hampir semua shot, UTAMA paling banyak satu shot. {}{hero}\
-                 headline: 1-3 kata kunci yang diambil dari baris itu, atau kosong. Ganti kamera dan gerak tiap shot; latar mengikuti tempat kejadiannya. Shot pertama harus paling mencolok.\n{}",
-                self.context(job.platform), x.title, lines.len(), self.guide(job.platform), joined(lines.iter().enumerate(), "\n", |(i, l)| format!("{}. {l}{}", i + 1, x.shows.get(i).filter(|t| !t.is_empty()).map(|t| format!(" [tampilkan: {t}]")).unwrap_or_default())),
+                 robot hanya pemandu: TIDAK_ADA atau DI_SAMPING di hampir semua shot, UTAMA paling banyak satu shot. {}{hero}{stock}\
+                 headline: 1-3 kata kunci yang diambil dari baris itu, atau kosong. Ganti kamera dan gerak tiap shot; setting adalah tempat kejadiannya di dunia nyata: benda rumah tangga di RUANG_TAMU, DAPUR, atau KAMAR_MANDI; percobaan di LABORATORIUM; mesin dan alat di BENGKEL; organ dan penyakit di DALAM_TUBUH; akar, fosil, dan tambang di BAWAH_TANAH; ikan dan laut di BAWAH_LAUT; STUDIO hanya bila tidak ada tempat yang cocok. Pindah tempat bila ceritanya pindah. Shot pertama harus paling mencolok.\n{}",
+                self.context(job.platform) + &orders, x.title, lines.len(), self.guide(job.platform), joined(lines.iter().enumerate(), "\n", |(i, l)| format!("{}. {l}{}", i + 1, x.shows.get(i).filter(|t| !t.is_empty()).map(|t| format!(" [tampilkan: {t}]")).unwrap_or_default())),
             ), |b: &Storyboard| ensure(b.shots.len() == lines.len(), "Jumlah shot tidak sama"))?;
-            if job.product_id.is_some() { for s in &mut board.shots { s.hero.clear(); s.find.clear() } }
+            if job.product_id.is_some() { for s in &mut board.shots { s.hero.clear(); s.find.clear(); s.extras.clear() } }
             stage_shots(&mut board, x);
             let n = board.shots.len();
             self.save(&job.id, |j| { j.storyboard = Some(board); j.stage = Stage::QC });
-            self.say(&e, &self.who(job.platform, Role::QC), format!("Storyboard {} siap, {n} adegan. Tolong diperiksa.", name(job)), "", false);
+            self.say(&e, &self.doer(job, Step::MUTU), format!("Storyboard {} siap, {n} adegan. Tolong diperiksa.", name(job)), "", false);
             Ok(())
         })
     }
 
     /// Editor memeriksa dan sekaligus membetulkan. Perbaikannya langsung dipakai, jadi satu masalah tidak bolak-balik antar meja.
     fn review(&self, job: &Job) -> Res<()> {
-        let e = self.who(job.platform, Role::QC);
+        let e = self.doer(job, Step::MUTU); let orders = self.direction(job, Step::MUTU)?;
         let (x, board) = (script(job)?, board(job)?);
         self.store.busy(&e, "Memeriksa naskah dan storyboard", || {
             let v: Verdict = self.think(&e, "Hasil pemeriksaan", &format!(
@@ -1292,12 +1310,12 @@ impl Company {
                  Selera pribadi bukan alasan menolak.\n\
                  Bila ada yang salah, jangan dikembalikan: tulis di note apa yang salah, lalu betulkan sendiri semuanya sekaligus dengan mengisi title, caption, lines (seluruh baris, versi benar, kalimat pendek), dan shows (benda yang terlihat di tiap baris). \
                  Bila disetujui, title dan caption kosong, lines dan shows kosong. hopeless hanya bila topiknya sendiri salah atau melanggar aturan sehingga tidak bisa dibetulkan.",
-                self.context(job.platform), x.title, x.caption, or(take(&job.facts, 2500), "tidak ada"),
-                joined(board.shots.iter().enumerate(), "\n", |(i, s)| format!("{}. {} [gambar: {} {}{}]", i + 1, s.narration, if s.has_hero() { &s.hero } else { s.subject.name() }, s.action.name(), if s.robot == Presenter::UTAMA { ", robot jadi pemeran utama" } else { "" })),
+                self.context(job.platform) + &orders, x.title, x.caption, or(take(&job.facts, 2500), "tidak ada"),
+                joined(board.shots.iter().enumerate(), "\n", |(i, s)| format!("{}. {} [gambar: {}{} {}{}]", i + 1, s.narration, if s.has_hero() { &s.hero } else { s.subject.name() }, joined(&s.extras, "", |x| format!(" + {}", x.find)), s.action.name(), if s.robot == Presenter::UTAMA { ", robot jadi pemeran utama" } else { "" })),
                 job.platform.label(),
             ), |v: &Verdict| if v.approved || v.lines.is_empty() { Ok(()) } else { plain(&v.lines) })?;
             if v.approved { return self.pass(job, board, &e, &v.note) }
-            let writer = self.who(job.platform, Role::WRITER);
+            let writer = self.doer(job, Step::NASKAH);
             self.store.record("ditolak", Some(&writer), None, &format!("{}: {}", name(job), v.note));
             self.teach(Some(job.platform), Some(Role::WRITER), &format!("Jangan ulangi kesalahan ini: {}", v.note));
             self.store.update(|s| if let Some(w) = s.staff.iter_mut().find(|w| w.id == writer.id) { w.faults += 1 });
@@ -1324,9 +1342,9 @@ impl Company {
     }
 
     fn pass(&self, job: &Job, board: &Storyboard, e: &Employee, note: &str) -> Res<()> {
-        let next = if board.shots.iter().any(Shot::has_hero) { Stage::MODEL } else { Stage::RENDER };
+        let next = if board.shots.iter().any(|s| s.has_hero() || !s.extras.is_empty()) { Stage::MODEL } else { Stage::RENDER };
         self.save(&job.id, |j| { j.stage = next; j.qc_note.clear() });
-        self.say(e, &self.who(job.platform, next.owner().0), format!("{} lolos. {note}", name(job)), "", false);
+        self.say(e, &self.doer(job, next.work().unwrap_or(Step::RENDER)), format!("{} lolos. {note}", name(job)), "", false);
         Ok(())
     }
 
@@ -1336,6 +1354,8 @@ impl Company {
         let swap = job.kind == JobKind::SHORT && job.pushes == 0;
         self.store.update(|s| if let Some(j) = s.job_mut(&job.id) {
             j.qc_note.clear(); j.revisions = 0; j.script = None; j.storyboard = None;
+            // Ide baru bisa butuh orang yang berbeda.
+            j.crew.clear(); j.plan.clear();
             if swap { j.pushes += 1; j.stage = Stage::IDEA; j.idea = None; j.error = None } else { j.stage = Stage::FAILED; j.failed_stage = Some(if j.kind == JobKind::SHORT { Stage::IDEA } else { Stage::SCRIPT }); j.error = Some(format!("Ditolak editor: {note}")) }
         });
         self.store.log(format!("{} {}: {note}", name(job), if swap { "diganti ide lain" } else { "ditolak" }), Some(e), None, !swap);
@@ -1345,12 +1365,12 @@ impl Company {
 
     /// Benda khusus dibuat Claude di bengkel bila siap; sisanya disusun Desainer Model dari bentuk dasar.
     fn build_models(&self, job: &Job) -> Res<()> {
-        let e = self.who(job.platform, Role::MODELER);
+        let e = self.doer(job, Step::MODEL); let orders = self.direction(job, Step::MODEL)?;
         let shots = &board(job)?.shots;
-        let hero = shots.iter().find(|s| s.has_hero()).map(|s| s.hero.clone()).unwrap_or_default();
+        let hero = wanted(shots).first().map(|w| w.hero).unwrap_or_default().to_string();
         self.store.busy(&e, format!("Menyiapkan benda {hero}"), || {
             let (mut made, mut credits) = (BTreeMap::new(), BTreeMap::new());
-            for (i, file, credit) in self.gather(job, &e, shots.iter().enumerate().collect(), &BTreeMap::new()) { made.insert(i, file); if !credit.is_empty() { credits.insert(i, credit); } }
+            for (i, file, credit) in self.gather(job, &e, wanted(shots), &BTreeMap::new()) { made.insert(i, file); if !credit.is_empty() { credits.insert(i, credit); } }
             let found = made.len();
             if shots.iter().enumerate().any(|(i, s)| s.needs_model() && !made.contains_key(&(i as i64))) {
                 let mut rest = job.clone(); rest.models = made.clone();
@@ -1359,50 +1379,57 @@ impl Company {
                 if !new.is_empty() { self.show(&e, "Model 3D dari bengkel", &joined(new.keys(), "\n", |k| shots.get(*k as usize).map(|s| s.hero.clone()).unwrap_or_default()), ""); self.sign(&e, &if e.brain.is_empty() { "Claude".into() } else { mind(&e).name() }, "") }
                 made.extend(new);
             }
-            let share = |made: &mut BTreeMap<i64, String>| for (i, s) in shots.iter().enumerate() {
-                if !s.needs_model() || made.contains_key(&(i as i64)) { continue }
-                let same = made.iter().find(|(k, _)| shots.get(**k as usize).is_some_and(|x| x.hero == s.hero)).map(|x| x.1.clone());
-                if let Some(f) = same { made.insert(i as i64, f); }
+            // Benda yang harus ada tetapi belum punya model, benda utama lebih dulu.
+            let all: Vec<Want> = wanted(shots).into_iter().filter(|w| w.slot >= 1000 || shots[w.slot as usize].needs_model()).collect();
+            let share = |made: &mut BTreeMap<i64, String>| for w in &all {
+                if made.contains_key(&w.slot) { continue }
+                let same = all.iter().find(|x| x.hero == w.hero && made.contains_key(&x.slot)).map(|x| made[&x.slot].clone());
+                if let Some(f) = same { made.insert(w.slot, f); }
             };
             share(&mut made);
-            let mut left: Vec<(usize, &Shot)> = vec![];
-            for (i, s) in shots.iter().enumerate() { if s.needs_model() && !made.contains_key(&(i as i64)) && !left.iter().any(|l| l.1.hero == s.hero) { left.push((i, s)) } }
-            left.truncate(3);
-            if !left.is_empty() {
+            let mut left: Vec<&Want> = vec![];
+            for w in &all { if !made.contains_key(&w.slot) && !left.iter().any(|l| l.hero == w.hero) { left.push(w) } }
+            left.truncate(if self.brain.thrifty() { 3 } else { 6 });
+            for few in left.chunks(3) {
                 let built: Res<Built> = self.think(&e, "Rancangan model 3D", &format!(
-                    "Susun tiap benda di bawah ini dari 8-30 bentuk dasar sampai siluetnya langsung dikenali anak kecil. number harus sama dengan nomor bendanya.\n{}\n\
+                    "{orders}Susun tiap benda di bawah ini dari 10-40 bentuk dasar sampai siluetnya langsung dikenali anak kecil. number harus sama dengan nomor bendanya.\n{}\n\
                      Ukuran memakai satuan perseratus: seluruh benda setinggi sekitar 100, alasnya di y=0, pusatnya di x=0 dan z=0, bagian depan menghadap z positif. x, y, z adalah titik tengah bagian; w, h, d lebar, tinggi, dan tebalnya. \
-                     TABUNG dan KERUCUT berdiri tegak; tilt memutar terhadap sumbu z, turn terhadap sumbu tegak, dalam derajat. color heksadesimal enam angka yang cerah, bagian berbeda warnanya berbeda. glow hanya untuk bagian yang menyala. Bagian harus saling menempel.",
-                    joined(&left, "\n", |(i, s)| format!("{}. {}", i + 1, s.hero)),
+                     TABUNG dan KERUCUT berdiri tegak; LENGKUNG adalah belokan pipa setengah lingkaran yang puncaknya di atas (tilt 180 membaliknya), disambung TABUNG menjadi pipa berkelok; MANGKUK setengah bola berongga terbuka ke atas. \
+                     tilt memutar terhadap sumbu z, turn terhadap sumbu tegak, dalam derajat. color heksadesimal enam angka yang cerah, bagian berbeda warnanya berbeda. glow hanya untuk bagian yang menyala, clear untuk kaca, air, atau dinding yang isinya harus terlihat. Bagian harus saling menempel. \
+                     material diisi nama bahan dalam bahasa Inggris hanya untuk bagian yang di dunia nyata berserat atau berpola, misalnya wood, brick, rock, soil, grass, fabric, metal, leather, concrete{}; kosong untuk plastik, cat, dan bagian lain.\n\
+                     Bila bendanya berupa penampang atau cara kerja, peragakan: dinding depannya tidak ada, isi dalamnya terlihat dari depan, dan bagian yang bekerja diberi motion. PUTAR berputar menghadap kamera seperti roda gigi, BALING berputar pada sumbu tegak, BERDENYUT membesar mengecil, \
+                     BOLAK_BALIK dan MENGALIR berpindah sejauh go_x, go_y, go_z; aliran dibuat dari 6-12 BOLA kecil MENGALIR yang menyusuri jalurnya. Bagian yang diam memakai DIAM dengan go nol.",
+                    joined(few.iter().enumerate(), "\n", |(i, w)| format!("{}. {}", i + 1, w.hero)), { let own = self.crew.stock(AssetPart::MATERIAL, 40); if own.is_empty() { String::new() } else { format!(", atau milik pemilik: {}", own.join(", ")) } },
                 ), |b: &Built| ensure(b.items.iter().any(|i| i.parts.len() >= 4), "Model kosong"));
                 match built {
-                    Ok(b) => for item in b.items { if let Some(glb) = crate::mesh::assembled(&item.parts).filter(|_| left.iter().any(|l| l.0 as i64 + 1 == item.number)) { made.insert(item.number - 1, self.crew.keep(job, item.number - 1, &glb)?); } },
+                    Ok(b) => for item in b.items { if let (Some(w), Some(glb)) = ((item.number as usize).checked_sub(1).and_then(|i| few.get(i)), crate::mesh::assembled(&item.parts, &|n| self.crew.material(n))) { made.insert(w.slot, self.crew.keep(job, w.slot, &glb)?); } },
                     Err(x) if e.brain_only && x.kind == Kind::Paused => return Err(x),
-                    Err(x) => self.store.log(format!("Model {hero} tidak jadi, dipakai benda bawaan: {x}"), Some(&e), None, true),
+                    Err(x) => { self.store.log(format!("Sebagian model 3D tidak jadi, dipakai benda bawaan: {x}"), Some(&e), None, true); break }
                 }
                 share(&mut made);
             }
-            let n = made.len();
+            let n = made.len(); let need = wanted(shots).len();
             self.save(&job.id, |j| {
                 // Tanpa model, benda khusus tidak punya bentuk; benda pendukung yang paling dekat maju ke tengah.
                 if let Some(b) = &mut j.storyboard { for (i, s) in b.shots.iter_mut().enumerate() { if s.subject == Prop::KHUSUS && !made.contains_key(&(i as i64)) { s.subject = if s.props.is_empty() { Prop::LAMPU_IDE } else { s.props.remove(0) } } } }
                 j.models = made; j.credits = credits; j.seen = false; j.stage = Stage::RENDER
             });
-            if n > 0 { self.store.log(format!("{n} dari {} adegan memakai model 3D sesuai bendanya, {found} dari gudang benda", shots.len()), Some(&e), None, false) }
-            self.say(&e, &self.who(job.platform, Role::RENDER), if n > 0 { format!("Model {hero} selesai. Silakan dirender.") } else { format!("{} dirender dengan benda bawaan.", name(job)) }, "", false);
+            if n > 0 { self.store.log(format!("{n} dari {need} benda di naskah sudah punya model 3D sendiri, {found} dari gudang benda"), Some(&e), None, false) }
+            self.say(&e, &self.doer(job, Step::RENDER), if n > 0 { format!("Model {hero} selesai. Silakan dirender.") } else { format!("{} dirender dengan benda bawaan.", name(job)) }, "", false);
             Ok(())
         })
     }
 
     /// Mencari benda tiap adegan di gudang model gratis. AI memilih dengan melihat gambarnya, supaya yang tampil benar-benar benda itu.
     /// [avoid]: berkas yang sudah terbukti tidak cocok untuk adegan itu. Hasilnya nomor adegan, berkas, dan pembuatnya.
-    fn gather(&self, job: &Job, e: &Employee, shots: Vec<(usize, &Shot)>, avoid: &BTreeMap<i64, String>) -> Vec<(i64, String, String)> {
-        let key = |s: &Shot| s.find.trim().to_lowercase();
-        let mut wants: Vec<&Shot> = vec![];
-        for (_, s) in &shots { if s.has_hero() && !key(s).is_empty() && !wants.iter().any(|w| key(w) == key(s)) { wants.push(s) } }
+    fn gather(&self, job: &Job, e: &Employee, all: Vec<Want>, avoid: &BTreeMap<i64, String>) -> Vec<(i64, String, String)> {
+        let key = |w: &Want| w.find.trim().to_lowercase();
+        let mut wants: Vec<&Want> = vec![];
+        for w in &all { if !key(w).is_empty() && !wants.iter().any(|x| key(x) == key(w)) { wants.push(w) } }
+        wants.truncate(MOST);
         let mut found: Vec<Vec<Find>> = vec![];
         for few in wants.chunks(2) {
-            found.extend(std::thread::scope(|t| few.iter().map(|s| t.spawn(|| self.crew.shelf(&s.find))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_default()).collect::<Vec<_>>()));
+            found.extend(std::thread::scope(|t| few.iter().map(|s| t.spawn(|| self.crew.shelf(s.find))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_default()).collect::<Vec<_>>()));
         }
         if found.iter().all(Vec::is_empty) { return vec![] }
         let choice = self.choose(job, e, &wants, &found);
@@ -1411,18 +1438,18 @@ impl Company {
             let Some(f) = choice.get(&n).and_then(|c| found[n].get(*c)) else { continue };
             let file = match self.crew.fetch(job, f) { Ok(x) => x, Err(x) => { self.store.log(format!("Benda {} dari gudang gagal diambil: {x}", f.title), Some(e), None, true); continue } };
             self.store.log(format!("Benda untuk \"{}\": {}", s.find, f.title), Some(e), None, false);
-            for (i, x) in &shots { if x.has_hero() && key(x) == key(s) && avoid.get(&(*i as i64)) != Some(&file) { out.push((*i as i64, file.clone(), f.credit.clone())) } }
+            for x in &all { if key(x) == key(s) && avoid.get(&x.slot) != Some(&file) { out.push((x.slot, file.clone(), f.credit.clone())) } }
         }
         out
     }
 
     /// Nomor benda ke nomor calonnya. Urutannya: AI yang melihat gambar, AI yang membaca keterangannya, lalu hanya nama yang sama persis.
-    fn choose(&self, job: &Job, e: &Employee, wants: &[&Shot], found: &[Vec<Find>]) -> HashMap<usize, usize> {
+    fn choose(&self, job: &Job, e: &Employee, wants: &[&Want], found: &[Vec<Find>]) -> HashMap<usize, usize> {
         let list = joined(wants.iter().enumerate().filter(|(n, _)| !found[*n].is_empty()), "\n", |(n, s)| format!("Benda {}: {} ({}). Diucapkan: \"{}\"", n + 1, s.find, s.hero, s.narration));
         let ask = format!("Video pendek berjudul \"{}\" butuh model 3D untuk benda berikut:\n{list}\n\nUntuk tiap benda, isi choice dengan nomor calon yang memang benda itu dan langsung dikenali penonton. \
             Isi 0 bila semua calon adalah benda lain, hanya sebagian, pemandangan penuh, atau memuat merek dan karakter milik orang. number adalah nomor bendanya.", title(job));
         let mut pictures = vec![];
-        for (n, all) in found.iter().enumerate() { for (c, f) in all.iter().take(4).enumerate() { if let Some(b) = self.crew.picture(f) { pictures.push((format!("Benda {}, calon {}: {}", n + 1, c + 1, f.title), b)) } } }
+        for (n, all) in found.iter().enumerate() { for (c, f) in all.iter().take(if wants[n].slot < 1000 { 4 } else { 2 }).enumerate() { if let Some(b) = self.crew.picture(f) { pictures.push((format!("Benda {}, calon {}: {}", n + 1, c + 1, f.title), b)) } } }
         let seen = if pictures.is_empty() { None } else { self.crew.look(&ask, &pictures, &Picks::schema()).and_then(|v| serde_json::from_value::<Picks>(v).ok()) };
         let picks = seen.or_else(|| if self.brain.thrifty() { None } else {
             let text = joined(found.iter().enumerate().filter(|x| !x.1.is_empty()), "\n", |(n, all)| joined(all.iter().enumerate(), "\n", |(c, f)| format!("Benda {}, calon {}: {}. {}", n + 1, c + 1, f.title, f.about)));
@@ -1430,13 +1457,13 @@ impl Company {
         });
         match picks {
             Some(p) => p.picks.iter().filter(|x| x.number >= 1 && x.choice >= 1).map(|x| (x.number as usize - 1, x.choice as usize - 1)).filter(|(n, c)| found.get(*n).is_some_and(|f| *c < f.len())).collect(),
-            None => wants.iter().enumerate().filter_map(|(n, s)| Some((n, found[n].iter().position(|f| crate::shelf::sure(&s.find, &f.title))?))).collect(),
+            None => wants.iter().enumerate().filter_map(|(n, s)| Some((n, found[n].iter().position(|f| crate::shelf::sure(s.find, &f.title))?))).collect(),
         }
     }
 
     /// Editor melihat gambar tiap adegan sebelum dirender. Yang tidak menunjukkan isi kalimatnya langsung diganti, satu putaran saja.
     fn inspect(&self, job: &Job) -> Res<()> {
-        let e = self.who(job.platform, Role::QC);
+        let e = self.doer(job, Step::MUTU);
         self.store.busy(&e, format!("Mencocokkan gambar dengan naskah \"{}\"", title(job)), || {
             let s = self.s(); let shots = &board(job)?.shots;
             let pictures: Vec<(String, Vec<u8>)> = self.crew.preview(job, s.channel(job.platform)).into_iter().zip(shots).enumerate().map(|(i, (b, s))| (format!("Adegan {}. Diucapkan: \"{}\"", i + 1, s.narration), b)).collect();
@@ -1449,8 +1476,8 @@ impl Company {
             if bad.is_empty() { self.say(&e, &self.who(job.platform, Role::RENDER), format!("Gambar {} sudah cocok dengan naskahnya.", name(job)), "", false); self.save(&job.id, |j| j.seen = true); return Ok(()) }
             let mut fixed = shots.clone();
             for x in &bad { let s = &mut fixed[x.number as usize - 1]; s.find = x.find.clone(); s.hero = or(x.hero.trim().into(), &x.find) }
-            let modeler = self.who(job.platform, Role::MODELER);
-            let new = self.gather(job, &modeler, bad.iter().map(|x| (x.number as usize - 1, &fixed[x.number as usize - 1])).collect(), &job.models);
+            let modeler = self.doer(job, Step::MODEL);
+            let new = self.gather(job, &modeler, bad.iter().map(|x| { let i = x.number as usize - 1; Want { slot: i as i64, find: &fixed[i].find, hero: &fixed[i].hero, narration: &fixed[i].narration } }).collect(), &job.models);
             let mut changed = vec![];
             self.save(&job.id, |j| {
                 j.seen = true;
@@ -1560,21 +1587,18 @@ impl Company {
                 joined(&s.channel(p).ideas, "; ", |i| i.title.clone()), or(joined(&team, "; ", |e| format!("{} ({})", e.name, e.title)), "belum ada"),
             ), |_| Ok(()))?;
             let now = self.now();
-            let hired = self.store.update(|s| {
+            self.store.update(|s| {
                 // Yang direkrut pemilik hanya boleh diberhentikan pemilik.
                 let auto = |e: &Employee| e.platform == Some(p) && e.role == Role::SPECIALIST && !e.hired_because.starts_with("Direkrut pemilik");
                 s.staff.retain(|e| !(auto(e) && out.dismiss.contains(&e.name)));
-                let room = s.staff.iter().filter(|e| auto(e)).count() < AUTO_SPECIALISTS;
-                let new = out.hire.first().filter(|_| room).and_then(|h| Some(roster::recruit(&s.staff, talent(&h.talent)?, Some(p), &h.reason, now)));
-                s.staff.extend(new.clone());
                 let b = &mut s.channel_mut(p).playbook;
                 b.rules = out.rules.iter().take(7).cloned().collect(); b.avoid = out.avoid.iter().take(5).cloned().collect();
                 b.version = version; b.updated_at = now;
                 b.history.insert(0, format!("v{version}: {}", out.summary)); b.history.truncate(20);
-                new
             });
             self.store.log(format!("Playbook v{version}: {}", out.summary), Some(&e), None, false);
-            if let Some(h) = hired { self.store.log(format!("Merekrut {} sebagai {}: {}", h.name, h.title, h.hired_because), Some(&e), None, false) }
+// Analis hanya mengusulkan; yang memohon kepada pemilik adalah direkturnya.
+            if let Some((h, t)) = out.hire.first().and_then(|h| Some((h, talent(&h.talent)?))) { self.pray(p, &self.who(p, Role::CHANNEL_HEAD), "", &cast::Ask { title: t.name.clone(), desk: t.about.clone(), why: h.reason.clone(), search: t.id.clone(), step: Step::NASKAH }) }
             Ok(())
         })
     }

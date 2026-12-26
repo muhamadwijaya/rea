@@ -53,6 +53,17 @@ class CompanyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return ForegroundInfo(id, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         }
 
+        /** Pesan yang butuh jawaban pemilik, misalnya permohonan direktur. */
+        fun tell(context: Context, title: String, text: String) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(PRAYERS, "Pray for Director", NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            // Tanpa izin notifikasi, pesannya tetap ada di halaman Kantor.
+            manager.notify(title.hashCode(), NotificationCompat.Builder(context, PRAYERS).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build())
+        }
+
+        private const val PRAYERS = "doa"
         private const val CHANNEL = "kerja"
         private const val TAG_NOW = "sekarang"
         private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

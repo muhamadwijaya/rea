@@ -3,9 +3,9 @@ use crate::app::{App, Setup};
 use crate::base::*;
 use crate::film::Host;
 use crate::mesh;
-use crate::model::{Effect, Prop};
+use crate::model::{Effect, Prop, Setting3D};
 use crate::office::Office;
-use jni::objects::{GlobalRef, JClass, JFloatArray, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
@@ -77,14 +77,21 @@ fn bytes(env: &mut JNIEnv, r: Res<Vec<u8>>) -> jbyteArray {
 pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _: JClass, name: JString, a: jint, b: jint) -> jbyteArray {
     let name = text(&mut env, &name);
     let r = safe(|| Ok(match name.as_str() {
-        "ground" => mesh::ground(a as u32),
-        "stage" => mesh::stage(a as u32, b as u32),
+        n if n.starts_with("place:") => crate::place::place(*Setting3D::ALL.iter().find(|s| s.name() == &n[6..]).ok_or_else(|| fail(format!("Tempat {n} tidak dikenal")))?, a as u32 & 0xFF_FFFF, b as u32),
+        "light" => crate::place::light(a as u32, b as u32),
         "quad" => mesh::textured(a != 0),
         "fitting" => crate::ship::fitting(a != 0, b as u32 & 0xFF_FFFF),
         n if n.starts_with("ray:") => mesh::ray(&n[4..], a as u32 & 0xFF_FFFF),
-        n if n.starts_with("bit:") => mesh::bit(*Effect::ALL.iter().find(|e| e.name() == &n[4..]).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?),
+        n if n.starts_with("bit:") => { let (e, file) = n[4..].split_once('|').unwrap_or((&n[4..], "")); mesh::bit(*Effect::ALL.iter().find(|x| x.name() == e).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?, file) }
         n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
     }));
+    bytes(&mut env, r)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_steady(mut env: JNIEnv, _: JClass, glb: JByteArray) -> jbyteArray {
+    let b = env.convert_byte_array(&glb).unwrap_or_default();
+    let r = safe(|| Ok(crate::rig::steady(&b).unwrap_or(b.clone())));
     bytes(&mut env, r)
 }
 
@@ -140,6 +147,21 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeFilm(_: JNIEnv, _:
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeClose(_: JNIEnv, _: JClass, id: jlong) { OFFICES.remove(id) }
 
 /// Karyawan ke-[who] bisa terbang, jadi perjalanan jauhnya ditempuh di udara.
+/// Tujuh angka per benda milik pemilik; lihat Office::furnish.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeFurnish(env: JNIEnv, _: JClass, id: jlong, v: jni::sys::jfloatArray) {
+    // SAFETY: Kotlin selalu mengirim FloatArray yang tidak null dan tetap hidup selama panggilan ini.
+    let v = unsafe { jni::objects::JFloatArray::from_raw(v) };
+    let mut all = vec![0f32; env.get_array_length(&v).unwrap_or(0) as usize];
+    let _ = env.get_float_array_region(&v, 0, &mut all);
+    if let Some(o) = OFFICES.get(id) { o.lock().unwrap().furnish(&all) }
+}
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeStuff(mut env: JNIEnv, _: JClass, id: jlong) -> jfloatArray {
+    let r = safe(|| Ok(OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?.lock().unwrap().stuff()));
+    floats(&mut env, r)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeWings(_: JNIEnv, _: JClass, id: jlong, who: jint, on: jni::sys::jboolean) {
     if let Some(o) = OFFICES.get(id) { o.lock().unwrap().wings(who as usize, on != 0) }

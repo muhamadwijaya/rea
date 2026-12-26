@@ -1,0 +1,82 @@
+package id.studio3d.app
+
+import android.content.ContextWrapper
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.media.ImageReader
+import id.studio3d.app.core.Action
+import id.studio3d.app.core.CameraMove
+import id.studio3d.app.core.Drift
+import id.studio3d.app.core.Effect
+import id.studio3d.app.core.Mood
+import id.studio3d.app.core.Move
+import id.studio3d.app.core.Native
+import id.studio3d.app.core.Presenter
+import id.studio3d.app.core.Prop
+import id.studio3d.app.core.Setting3D
+import id.studio3d.app.core.Shot
+import id.studio3d.app.core.Thing
+import id.studio3d.app.media.Angle
+import id.studio3d.app.media.FilmShot
+import id.studio3d.app.media.Office3D
+import id.studio3d.app.media.Stage3D
+import java.io.File
+import java.util.zip.ZipFile
+
+/**
+ * Mesin gambar tanpa layanan Android lain, untuk emulator yang lambat. Dijalankan dengan app_process:
+ * argumennya APK, folder hasil, lalu "kantor" atau nomor tempat yang digambar.
+ */
+object Peraga {
+    private const val W = 360
+    private const val H = 640
+    private val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
+
+    @JvmStatic fun main(a: Array<String>) {
+        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
+        System.out.flush(); Runtime.getRuntime().halt(0)
+    }
+
+    private fun strip(n: Int, file: File, draw: (Int) -> Unit) {
+        val sheet = Bitmap.createBitmap(W * n, H, Bitmap.Config.ARGB_8888)
+        for (k in 0 until n) {
+            draw(k); Thread.sleep(80)
+            reader.acquireLatestImage()?.use { img -> val p = img.planes[0]; Canvas(sheet).drawBitmap(Bitmap.createBitmap(p.rowStride / 4, H, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }, W * k * 1f, 0f, null) }
+        }
+        file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }; println(file.name)
+    }
+
+    /** Tiap tempat dari tiga sudut kamera dengan partikel berbeda. Berkas di folder peraga menjadi benda utamanya. */
+    private fun places(apk: String, dir: File, which: List<Int>) {
+        val robot = ZipFile(apk).use { z -> z.getInputStream(z.getEntry("assets/robot.glb")).readBytes() }
+        val stage = Stage3D(reader.surface, W, H, robot, 0xEC4647); stage.setOverlay(Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)); var n = 0L
+        val own = File(dir, "peraga").listFiles().orEmpty().sorted(); val props = Prop.entries.filter { it != Prop.KHUSUS }
+        val extra = listOf(Prop.APEL, Prop.BUKU).map { p -> File(dir, "$p.glb").apply { writeBytes(Native.mesh(p.name, 0, 0)) }.path }
+        for (i in which) {
+            val angles = listOf(Angle(0f, CameraMove.entries[i % 7], -1), Angle(2f, CameraMove.CLOSE_UP, 0), Angle(4f, CameraMove.entries[(i + 3) % 7], 1), Angle(6f, CameraMove.entries[(i + 5) % 7], 2))
+            val shot = Shot("", "", Setting3D.entries[i], Move.entries[i % Move.entries.size], Mood.entries[i % 4], CameraMove.entries[i % 7], List(3) { props[(i * 4 + 1 + it) % props.size] }, subject = props[(i * 7) % props.size],
+                action = Action.MUNCUL, effect = Effect.entries[1 + i % (Effect.entries.size - 1)], robot = Presenter.entries[i % 3])
+            stage.begin(shot, i, own.getOrNull(i % own.size.coerceAtLeast(1))?.readBytes(), FilmShot(shot, 0f, 8f, emptyList(), null, extra, listOf(0.5f, 1f), angles))
+            strip(4, File(dir, "tempat-$i.png")) { k -> n++; val t = listOf(1.6f, 3f, 5f, 6.4f)[k]; stage.frame(t, t / 8f, 0.3f, n * 40_000_000) }
+            println("tempat $i ${shot.setting} ${shot.effect}")
+        }
+    }
+
+    /** Kantor dengan empat benda milik pemilik: hewan, yang melayang, yang berputar, dan yang diwarnai. */
+    private fun office(apk: String, dir: File) {
+        val assets = AssetManager::class.java.getDeclaredConstructor().newInstance(); AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(assets, apk)
+        val sim = Native.officeOpen(10, 7); val room = Office3D(object : ContextWrapper(null) { override fun getAssets() = assets }, sim, 10, 0xEC4647); val idle = BooleanArray(10)
+        fun thing(i: Int, prop: Prop, x: Float, z: Float, size: Float, how: Drift, color: String = "") = File(dir, "benda-$prop.glb").let { f ->
+            f.writeBytes(Native.mesh(prop.name, 0, 0)); Thing("b$i", file = f.path, name = prop.name, motion = how, usable = i > 0, size = size, x = x, z = z, color = color, glow = color.isNotEmpty())
+        }
+        println("rusak: " + room.furnish(listOf(thing(0, Prop.KUCING, -1.3f, 0.9f, 0.45f, Drift.BERKELIARAN), thing(1, Prop.ROKET, 1.3f, 0.9f, 1.2f, Drift.MELAYANG), thing(2, Prop.MOBIL, 2.9f, 0.9f, 0.7f, Drift.BERPUTAR), thing(3, Prop.APEL, 0f, 1.5f, 0.5f, Drift.DIAM, "#3DFF8A"))))
+        room.surface(reader.surface); room.resize(W, H); var n = 0L
+        strip(4, File(dir, "kantor.png")) { k ->
+            room.turn = if (k < 2) 20f else -25f; room.zoom = if (k % 2 == 0) Office3D.HOME else 0.55f
+            repeat(24) { repeat(5) { room.step(0.1f, idle) }; n++; room.render(n * 40_000_000) }
+        }
+        room.close(); Native.officeClose(sim)
+    }
+}

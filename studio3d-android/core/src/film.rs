@@ -6,6 +6,7 @@ use crate::gemini::{Gemini, SpokenWord};
 use crate::model::*;
 use crate::net::{query, Net, Req};
 use crate::library::{Library, Repo};
+use crate::depot::Depot;
 use crate::shelf::{Find, Shelf};
 use crate::social::{trends, YouTube};
 use crate::store::Store;
@@ -24,7 +25,7 @@ const FPS: usize = 30;
 
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
-    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub library: Library,
+    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub library: Library, pub depot: Depot,
 }
 
 pub fn accent(p: Platform) -> u32 { match p { Platform::YOUTUBE => 0xEC4647, Platform::TIKTOK => 0x00B894, Platform::INSTAGRAM => 0x8A2F9E, Platform::FACEBOOK => 0x257DE0 } }
@@ -101,6 +102,20 @@ impl Studio {
         Ok(out)
     }
 
+    /// Gambar partikel pemilik untuk efek yang dipakai naskah ini.
+    fn sprites(&self, board: &Storyboard) -> BTreeMap<&'static str, PathBuf> {
+        let assets = &self.store.get().assets; if assets.iter().all(|a| a.particles == 0) { return BTreeMap::new() }
+        let mut all: Vec<Effect> = board.shots.iter().map(|s| s.effect).collect(); all.sort(); all.dedup();
+        all.into_iter().filter_map(|e| {
+            let words: &[&str] = match e {
+                Effect::API => &["flame", "fire"], Effect::ASAP => &["smoke"], Effect::KABUT => &["fog", "smoke", "cloud"], Effect::UAP => &["steam", "smoke"], Effect::PERCIKAN => &["spark"], Effect::KILAU => &["star", "flare"],
+                Effect::LEDAKAN => &["explosion", "muzzle", "fire"], Effect::LISTRIK => &["lightning", "electric"], Effect::HUJAN => &["rain"], Effect::SALJU => &["snow", "snowflake"], Effect::GELEMBUNG => &["bubble"], Effect::DEBU => &["dust"],
+                Effect::AURA => &["aura", "magic", "twirl"], Effect::KUNANG_KUNANG => &["glow", "light"], Effect::CIPRATAN => &["splash", "drop"], _ => return None,
+            };
+            Some((e.name(), self.depot.sprite(assets, words)?))
+        }).collect()
+    }
+
     pub fn shoot(&self, board: &Storyboard, p: Platform, c: &ChannelSettings, models: &BTreeMap<i64, String>, photo: Option<&str>, out: &Path) -> Res<VoiceEngine> {
         let lines: Vec<String> = board.shots.iter().map(|s| s.narration.clone()).collect();
         let kept = out.with_extension("suara");
@@ -109,7 +124,9 @@ impl Studio {
         for (i, clip) in clips.iter().enumerate() {
             let seconds = clip.len() as f32 / RATE as f32;
             let model = models.get(&(i as i64)).filter(|m| Path::new(m).exists());
-            shots.push(json!({"shot": board.shots[i], "start": voice.len() as f64 / RATE as f64, "seconds": (clip.len() + GAP) as f64 / RATE as f64, "words": time_words(&lines[i], seconds), "model": model}));
+            let words = time_words(&lines[i], seconds); let shot = &board.shots[i]; let long = (clip.len() + GAP) as f32 / RATE as f32;
+            let extras = extra_files(shot, i, models); let cues = crate::shots::cues(shot, &words); let ready: Vec<bool> = extras.iter().map(Option::is_some).collect();
+            shots.push(json!({"shot": shot, "start": voice.len() as f64 / RATE as f64, "seconds": long, "cuts": crate::shots::cuts(shot, i, long, &cues, &ready), "words": words, "model": model, "extras": extras, "cues": cues}));
             voice.extend_from_slice(clip); voice.resize(voice.len() + GAP, 0.0);
         }
         let talk: Vec<f32> = (0..voice.len() * FPS / RATE).map(|f| (audio::loudness(&voice, f * RATE / FPS) * 100.0).round() / 100.0).collect();
@@ -119,7 +136,7 @@ impl Studio {
         let (w, h, bitrate) = self.size();
         let began = std::time::Instant::now();
         let s = self.store.get(); let guide = s.mascot(p);
-        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": guide, "size": s.size(guide), "photo": photo, "out": out}));
+        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
         self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
@@ -127,6 +144,11 @@ impl Studio {
         let _ = std::fs::remove_file(kept);
         Ok(engine)
     }
+}
+
+/// Berkas benda tambahan satu adegan, urut menurut naskahnya; None bila modelnya tidak ada.
+fn extra_files<'a>(shot: &Shot, i: usize, models: &'a BTreeMap<i64, String>) -> Vec<Option<&'a String>> {
+    (0..shot.extras.len().min(EXTRAS)).map(|k| models.get(&slot(i, k)).filter(|m| Path::new(m).exists())).collect()
 }
 
 /// Rekaman tiap baris dalam satu berkas: penanda naskah, mesin suara, panjang tiap baris, lalu WAV-nya.
@@ -225,17 +247,27 @@ impl Crew for Studio {
         Ok(f.display().to_string())
     }
 
+    fn notify(&self, title: &str, text: &str) { let _ = self.host.on("notify", json!({"title": title, "text": text})); }
     fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
     fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> { self.workshop.build(job, by.brain.strip_prefix("Claude:").unwrap_or(""), &self.store.get().studied(by)) }
     fn find_skills(&self, want: &str) -> Res<Vec<Repo>> { self.library.search(want) }
     fn open_skill(&self, link: &str) -> Res<Skill> { self.library.open(link) }
     fn read_skill(&self, s: &Skill, files: &[String]) -> Res<String> { self.library.read(s, files) }
 
-    fn shelf(&self, want: &str) -> Vec<Find> { self.shelf.search(want) }
+    /// Aset pemilik lebih dulu, lalu gudang gratis; keduanya tetap dipilih AI dengan melihat isinya.
+    fn shelf(&self, want: &str) -> Vec<Find> {
+        let mut own = self.depot.search(&self.store.get().assets, want);
+        if own.iter().any(|f| crate::shelf::sure(want, &f.title)) { return own }
+        own.extend(self.shelf.search(want)); own.truncate(5); own
+    }
+    fn material(&self, name: &str) -> Option<Vec<u8>> { self.depot.material(&self.store.get().assets, name) }
+    fn stock(&self, kind: AssetPart, most: usize) -> Vec<String> { self.depot.names(&self.store.get().assets, kind, most) }
     fn picture(&self, f: &Find) -> Option<Vec<u8>> { self.shelf.picture(f) }
     /// Disalin ke folder pekerjaannya, supaya menghapus video tidak ikut menghapus gudangnya.
     fn fetch(&self, job: &Job, f: &Find) -> Res<String> {
-        let from = self.shelf.fetch(f)?;
+        let own = f.id.strip_prefix("aset:").and_then(|x| x.split(':').next());
+        let from = if own.is_some() { self.depot.model(&f.id)? } else { self.shelf.fetch(f)? };
+        if let Some(id) = own { self.store.update(|s| if let Some(a) = s.assets.iter_mut().find(|a| a.id == id) { a.used += 1 }) }
         let dir = self.workshop.models_of(&job.id); std::fs::create_dir_all(&dir)?;
         let to = dir.join(format!("benda-{}", from.file_name().unwrap_or_default().to_string_lossy()));
         std::fs::copy(&from, &to)?;
@@ -249,7 +281,7 @@ impl Crew for Studio {
     fn portrait(&self, file: &str) -> Option<Vec<u8>> {
         if !self.gemini.ready() { return None }
         let dir = self.dir("potret").ok()?;
-        let shot = json!({"narration": "", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "MENDEKAT", "props": [], "robot": "UTAMA", "effect": "TIDAK_ADA", "subject": "BINTANG", "action": "MUNCUL", "hero": "", "find": ""});
+        let shot = json!({"narration": "", "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "MENDEKAT", "props": [], "robot": "UTAMA", "effect": "TIDAK_ADA", "subject": "BINTANG", "action": "MUNCUL", "hero": "", "find": "", "extras": []});
         let done = self.host.on("stills", json!({"shots": [{"shot": shot, "start": 0, "seconds": 4, "words": [], "model": null}], "accent": 0x5B6CFF, "mascot": file, "photo": null, "dir": dir, "alone": true}));
         let got = done.ok().and_then(|v| std::fs::read(v.items().first()?.text()?).ok()); let _ = std::fs::remove_dir_all(dir); got
     }
@@ -257,7 +289,7 @@ impl Crew for Studio {
         let Some(b) = &job.storyboard else { return vec![] };
         let s = self.store.get();
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
-        let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists())})).collect();
+        let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists()), "extras": extra_files(x, i, &job.models)})).collect();
         let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };
         let guide = s.mascot(job.platform);
         let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "mascot": guide, "size": s.size(guide), "photo": photo, "dir": dir}));

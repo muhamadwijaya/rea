@@ -138,20 +138,32 @@ fn teks_klip_relatif_terhadap_potongan() {
 }
 
 fn bricks() -> Vec<Part> {
-    let part = |form, color: &str| Part { form, color: color.into(), x: 0, y: 50, z: 0, w: 40, h: 100, d: 40, tilt: 10, turn: 0, glow: true };
+    let part = |form, color: &str| Part { form, color: color.into(), x: 0, y: 50, z: 0, w: 40, h: 100, d: 40, tilt: 10, turn: 0, glow: true, clear: false, material: String::new(), motion: Motion::DIAM, go_x: 0, go_y: 0, go_z: 0 };
     vec![part(Form::BOLA, "#FF0000"), part(Form::CINCIN, "00ff00"), part(Form::TABUNG, "bukan warna"), part(Form::KERUCUT, "0000FF")]
+}
+
+fn wooden() -> Vec<Part> { bricks().into_iter().map(|p| Part { material: if p.form == Form::KERUCUT { "zzz" } else { "Wood" }.into(), glow: false, motion: if p.form == Form::BOLA { Motion::PUTAR } else { Motion::DIAM }, ..p }).collect() }
+
+#[test]
+fn material_menempel_dan_yang_tidak_ada_kembali_polos() {
+    let asked = std::cell::RefCell::new(vec![]); let b = mesh::assembled(&wooden(), &|n| { asked.borrow_mut().push(n.to_string()); (n == "wood").then(|| b"\x89PNGx".to_vec()) }).unwrap();
+    assert_eq!(*asked.borrow(), ["wood", "zzz"], "tiap material diminta sekali");
+    let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; let j: serde_json::Value = serde_json::from_slice(&b[20..20 + n]).unwrap();
+    let all: Vec<bool> = j["meshes"].as_array().unwrap().iter().flat_map(|m| m["primitives"].as_array().unwrap().clone()).map(|p| { let uv = !p["attributes"]["TEXCOORD_0"].is_null(); assert_eq!(uv, !j["materials"][p["material"].as_u64().unwrap() as usize]["pbrMetallicRoughness"]["baseColorTexture"].is_null()); uv }).collect();
+    assert_eq!(all.iter().filter(|x| **x).count(), 2); assert!(all.contains(&false));
+    let v = &j["bufferViews"][j["images"][0]["bufferView"].as_u64().unwrap() as usize]; let at = 28 + n + v["byteOffset"].as_u64().unwrap() as usize; assert_eq!(&b[at..at + 5], b"\x89PNGx");
 }
 
 #[test]
 fn halaman_web_dibaca_isinya_saja() {
     let (t, x) = studio::film::readable_page("<html><head><title>Cadangan</title><meta property=\"og:title\" content=\"Kenapa &quot;laut&quot; asin?\"><meta name=\"description\" content=\"Garam dari batu\"></head><body><nav><p>Menu</p></nav><script>var p='<p>bukan isi artikel yang panjang sekali sampai empat puluh huruf</p'</script><p class=\"a\">Air hujan melarutkan <b>garam</b> dari batuan lalu membawanya ke laut.</p></body></html>");
     assert_eq!(t, "Kenapa \"laut\" asin?"); assert!(x.starts_with("Garam dari batu")); assert!(x.contains("melarutkan garam dari")); assert!(!x.contains("Menu"));
-    assert!(mesh::assembled(&bricks()[..1]).is_none());
+    assert!(mesh::assembled(&bricks()[..1], &|_| None).is_none());
 }
 
 #[test]
 fn semua_model_bawaan_berupa_glb_sah() {
-    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain(Power::ALL.iter().map(|p| mesh::ray(p.name(), 0x66CCFF))).chain([mesh::ray("JET", 1)]).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true)]).chain((0..=12).map(|n| studio::office::Office::new(10, 1).part(n, 0xEC4647))).chain([studio::ship::fitting(true, 1), studio::ship::fitting(false, 1)]);
+    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e, ""))).chain(mesh::assembled(&bricks(), &|_| None)).chain(mesh::assembled(&wooden(), &|n| (n == "wood").then(|| b"\x89PNGx".to_vec()))).chain(Power::ALL.iter().map(|p| mesh::ray(p.name(), 0x66CCFF))).chain([mesh::ray("JET", 1)]).chain([mesh::textured(true)]).chain((0..=12).map(|n| studio::office::Office::new(10, 1).part(n, 0xEC4647))).chain([studio::ship::fitting(true, 1), studio::ship::fitting(false, 1)]);
     for b in all {
         let at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
         assert_eq!(at(0), 0x46546C67); assert_eq!(at(8), b.len());
@@ -239,4 +251,14 @@ fn yang_bisa_terbang_terbang_di_jalan_jauh() {
     let (mut high, mut other) = (0f32, 0f32);
     for _ in 0..600 { o.step(0.05, &[false; 12]); let v = o.frame(); assert_eq!(v.len(), 12 * 9); high = high.max(v[8]); other = other.max(v[17]); }
     assert!(high > 0.95 && other == 0.0, "{high} {other}");
+}
+
+#[test]
+fn robot_tidak_membawa_sisa_gerak_sebelumnya() {
+    let glb = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../app/src/main/assets/robot.glb")).expect("robot.glb diunduh oleh Gradle; bangun aplikasinya sekali dulu"); let out = studio::rig::steady(&glb).unwrap();
+    let j = |b: &[u8]| { let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; serde_json::from_slice::<serde_json::Value>(&b[20..20 + n]).unwrap() };
+    let moved = |a: &serde_json::Value| a["channels"].as_array().unwrap().iter().filter(|c| c["target"]["path"] != "weights").map(|c| (c["target"]["node"].as_u64().unwrap(), c["target"]["path"].as_str().unwrap().to_string())).collect::<std::collections::BTreeSet<_>>();
+    let all: Vec<_> = j(&out)["animations"].as_array().unwrap().iter().map(moved).collect();
+    assert!(all.len() == 14 && all.windows(2).all(|w| w[0] == w[1]), "tiap gerak menulis simpul yang sama");
+    assert!(j(&glb)["animations"].as_array().unwrap().iter().map(moved).any(|m| m != all[0]), "berkas aslinya memang tidak seragam");
 }
