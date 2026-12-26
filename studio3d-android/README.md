@@ -11,7 +11,7 @@ Tidak ada server perantara; semua berjalan di ponsel.
 |---|---|
 | Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Semua AI yang terhubung bekerja bersamaan: model gratis OpenRouter, DeepSeek lewat OpenCode, Antigravity, dan Gemini. Yang gagal langsung digantikan yang lain. Saat jatah OpenRouter habis, Claude Code memimpin lewat login langganan pemilik |
 | Strategi target pemilik, memahami tautan, melatih tim | Claude Code bila sudah masuk; selain itu model gratis |
-| Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio; suara bawaan ponsel sebagai cadangan |
+| Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio. Suara dan mesinnya (TTS, Live, TTS ringan, suara ponsel) didengar dulu di tab Atur. Bila mesin pilihan habis jatahnya, video memakai mesin Gemini lain, menunggu, atau memakai suara ponsel, sesuai pilihan pemilik |
 | Mencari benda 3D yang sesuai naskah | Gudang model gratis (3dassets.dev dan asset-gate); Gemini memilih dengan melihat gambarnya |
 | Membuat benda yang tidak ada di gudang | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |

@@ -90,6 +90,16 @@ fn wav_stereo_24_khz_menjadi_48_khz() {
 }
 
 #[test]
+fn suara_24_khz_dinaikkan_tanpa_desis_bayangan() {
+    let wav = |hz: f32| { let mut b: Vec<u8> = b"RIFF\0\0\0\0WAVEfmt ".to_vec(); for v in [16u32, 1 | 1 << 16, 24000, 48000, 2 | 16 << 16] { b.extend(v.to_le_bytes()) } b.extend(b"data"); b.extend((-1i32).to_le_bytes());
+        for i in 0..24000 { b.extend((((i as f32 * hz * std::f32::consts::TAU / 24000.0).sin() * 16000.0) as i16).to_le_bytes()) } b };
+    // Kekuatan satu nada pada rekaman 48 kHz.
+    let at = |x: &[f32], hz: f32| { let (mut s, mut c) = (0f32, 0f32); for (i, v) in x[4800..43200].iter().enumerate() { let a = i as f32 * hz * std::f32::consts::TAU / RATE as f32; s += v * a.sin(); c += v * a.cos() } s.hypot(c) / 19200.0 };
+    let x = audio::read_wav(&wav(7000.0)).unwrap();
+    assert!((at(&x, 7000.0) - 0.488).abs() < 0.01, "{}", at(&x, 7000.0)); assert!(at(&x, 17000.0) < 0.002, "{}", at(&x, 17000.0));
+}
+
+#[test]
 fn musik_dan_campuran_tidak_pecah() {
     for m in MusicMood::ALL {
         let x = audio::music(*m, RATE * 5, 1);

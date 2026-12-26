@@ -135,6 +135,8 @@ impl App {
             "order" => c.order_now(get(a, "platform")?),
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
+            "revoice" => c.revoice(&id()),
+            "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?)?.display().to_string())),
             "discard" => c.discard(&id()),
             "addSource" => c.add_source(serde_json::from_value(a.clone())?),
             "retrySource" => c.retry_source(&id()),
@@ -146,9 +148,9 @@ impl App {
                 self.store.update(|s| s.products.retain(|p| p.id != id()))
             }
             "affiliate" => c.order_affiliate(&id(), a["shareTo"].text().as_deref()),
-            "sample" => { let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &BTreeMap::new(), None, out.as_ref())? }
+            "sample" => { let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &BTreeMap::new(), None, out.as_ref())?; }
             // Hanya dipakai layar uji debug.
-            "shoot" => self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), a["out"].text().unwrap_or_default().as_ref())?,
+            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), a["out"].text().unwrap_or_default().as_ref())?; }
 
             "models" => return Ok(json!(self.brain.refresh()?.len())),
             "openrouterLogin" => {

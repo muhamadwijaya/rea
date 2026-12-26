@@ -9,7 +9,7 @@ use studio::base::*;
 use studio::brain::{decide, free_models, Brain, Claude, FreeBrain, Mate, Tired};
 use studio::company::Brief;
 use studio::gemini::{Gemini, SpokenWord};
-use studio::model::Script;
+use studio::model::{Script, VoiceEngine};
 use studio::social::*;
 use studio::shelf::Shelf;
 use studio::store::Store;
@@ -313,12 +313,64 @@ fn gemini_melihat_gambar_beserta_keterangannya() {
 // ---------------------------------------------------------------- Gemini dan unduhan
 
 #[test]
-fn suara_gemini_pindah_model_saat_jatah_habis() {
-    let s = Server::new(|_, q| if !q.body.contains("lite") { ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) } else { ok(r#"{"steps":[{"type":"thought"},{"type":"model_output","content":[{"type":"audio","data":"AQID"}]}]}"#) });
-    assert_eq!(Gemini::new(keys(&[("gemini.key", "g")]).0.get, &s.url).speak("halo", "Puck", "ceria").unwrap(), [1, 2, 3]);
+fn permintaan_tts_dan_penyebab_gagalnya() {
+    let wav = |n: usize| { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&vec![0.3; n])) };
+    let s = Server::new(move |_, q| if !q.body.contains("lite") { ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) } else { ok(json!({"steps": [{"type": "thought"}, {"type": "model_output", "content": [{"type": "audio", "data": wav(48_000)}]}]}).to_string()) });
+    let g = Gemini::new(keys(&[("gemini.key", "g")]).0.get, &s.url); let halo = ["halo".to_string()];
+    assert_eq!(g.read(&halo, "Puck", "ceria", VoiceEngine::RINGAN).unwrap()[0].len(), 48_000);
     let all = s.all(); let q = all.last().unwrap(); let b = q.json();
     assert_eq!(b["generation_config"]["speech_config"][0]["voice"], "Puck"); assert_eq!(b["response_format"]["type"], "audio");
     assert_eq!(b["input"][0]["content"][0]["annotations"][0]["style"], "ceria"); assert_eq!(q.headers["x-goog-api-key"], "g"); assert_eq!(q.headers["api-revision"], "2026-05-20");
+    let e = g.read(&halo, "Puck", "ceria", VoiceEngine::STUDIO).unwrap_err(); assert_eq!(e.kind, Kind::Later); assert!(e.text.contains("Gemini TTS") && e.text.contains("quota"));
+    let bad = Server::new(|_, _| ok(r#"{"error":{"code":400,"message":"blocked"}}"#).code(400));
+    assert_eq!(Gemini::new(keys(&[("gemini.key", "g")]).0.get, &bad.url).read(&halo, "Puck", "", VoiceEngine::STUDIO).unwrap_err().kind, Kind::Other, "naskah yang ditolak tidak ditunggu");
+}
+
+/// Server Live tiruan. Model pertama kehabisan jatah; model berikutnya menjawab dulu, lalu membaca setelah diingatkan.
+#[test]
+fn gemini_live_membacakan_tiap_baris_persis() {
+    use base64::Engine; use tungstenite::{accept_hdr, handshake::server::Request, protocol::{frame::coding::CloseCode, CloseFrame}, Message};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let url = format!("http://{}", l.local_addr().unwrap());
+    let log: Arc<std::sync::Mutex<Vec<Value>>> = Default::default(); let seen = log.clone();
+    std::thread::spawn(move || for s in l.incoming().flatten() {
+        let mut path = String::new();
+        let Ok(mut ws) = accept_hdr(s, |r: &Request, a| { path = r.uri().to_string(); Ok(a) }) else { continue };
+        assert!(path.ends_with("BidiGenerateContent?key=k%2Fy"), "{path}");
+        while let Ok(m) = ws.read() {
+            let Message::Text(t) = m else { break }; let v: Value = serde_json::from_str(&t).unwrap(); seen.lock().unwrap().push(v.clone());
+            if let Some(m) = v["setup"]["model"].as_str() {
+                if m.contains("2.5") { let _ = ws.close(Some(CloseFrame { code: CloseCode::Error, reason: "You exceeded your current quota".into() })); continue }
+                ws.send(Message::binary(json!({"setupComplete": {}}).to_string().into_bytes())).unwrap(); continue
+            }
+            let ask = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().to_string();
+            let said = if ask == "Kok bisa begitu?" { "Pertanyaan bagus, jadi begini penjelasannya" } else { ask.trim_start_matches("Ucapkan persis kalimat ini saja: ") };
+            let pcm: Vec<u8> = (0..24_000).flat_map(|i| (((i as f32 * 0.1).sin() * 9000.0) as i16).to_le_bytes()).collect();
+            for half in pcm.chunks(24_000) { ws.send(Message::text(json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": base64::engine::general_purpose::STANDARD.encode(half)}}]}}}).to_string())).unwrap(); }
+            ws.send(Message::text(json!({"serverContent": {"outputTranscription": {"text": said}}}).to_string())).unwrap();
+            ws.send(Message::text(json!({"serverContent": {"turnComplete": true}}).to_string())).unwrap();
+        }
+    });
+    let g = Gemini::new(keys(&[("gemini.key", "k/y")]).0.get, &url); let lines = ["Venus berputar lambat.".to_string(), "Kok bisa begitu?".to_string()];
+    let x = g.read(&lines, "Sadaltager", "ceria", VoiceEngine::LIVE).unwrap();
+    assert_eq!(x.len(), 2); for c in &x { assert!((c.len() as f32 / 48_000.0 - 1.0).abs() < 0.05, "{}", c.len()) }
+    let all = log.lock().unwrap(); assert_eq!(all.len(), 5, "dua setup, lalu tiga ucapan dalam satu sesi");
+    assert_eq!(all[1]["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Sadaltager"); assert_eq!(all[1]["setup"]["generationConfig"]["responseModalities"][0], "AUDIO");
+}
+
+/// Sambungan terenkripsi yang gagal dilaporkan sebagai galat biasa, dan kuncinya tidak ikut tertulis.
+#[test]
+fn gemini_live_terenkripsi_tidak_membocorkan_kunci() {
+    let s = Server::new(|_, _| ok("bukan tls"));
+    let e = Gemini::new(keys(&[("gemini.key", "RAHASIA")]).0.get, &s.url.replace("http://", "https://")).read(&["halo".into()], "Puck", "", VoiceEngine::LIVE).unwrap_err();
+    assert_eq!(e.kind, Kind::Later); assert!(e.text.contains("tidak terhubung") && !e.text.contains("RAHASIA"), "{}", e.text);
+}
+
+#[test]
+fn ucapan_dicocokkan_dengan_naskah() {
+    use studio::live::faithful;
+    let l = "Sekali putaran butuh dua ratus empat puluh tiga hari bumi.";
+    assert!(faithful(l, " Sekali putaran butuh 243 hari Bumi.", 4.0)); assert!(faithful(l, "", 4.0));
+    assert!(!faithful(l, "Baik, saya siap membantu membacakan naskahnya untuk Anda.", 4.0)); assert!(!faithful(l, "", 0.4)); assert!(!faithful(l, &format!("{l} Nah, menarik sekali bukan? Venus memang planet yang unik dan penuh kejutan, yuk bahas lagi."), 9.0));
 }
 
 #[test]
@@ -351,4 +403,42 @@ fn unduhan_terputus_dilanjutkan_dan_bisa_dibatalkan() {
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "0123456789"); assert!(asked.join().unwrap()[1].contains("range: bytes=5-"));
     let s = Server::new(|_, _| ok("x".repeat(100)));
     assert_eq!(net.download(&s.url, &d.file("g"), "uji", &|_| Err(fail("Dibatalkan"))).unwrap_err().text, "Dibatalkan");
+}
+
+/// Ponsel tiruan: render pertama gagal, berikutnya berhasil. Mencatat perintah yang diterima.
+struct Phone { fails: AtomicU16, asked: std::sync::Mutex<Vec<String>> }
+impl studio::film::Host for Phone {
+    fn on(&self, cmd: &str, arg: Value) -> Res<Value> {
+        self.asked.lock().unwrap().push(cmd.into());
+        match cmd {
+            "secret" => Ok(if arg == "gemini.key" { json!("g") } else { Value::Null }),
+            "film" => { assert!(arg["sound"].text().is_some_and(|f| std::fs::metadata(f).unwrap().len() > 48_000)); if self.fails.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() { Err(fail("ponsel panas")) } else { Ok(json!({"skipped": []})) } }
+            "say" => panic!("suara ponsel tidak boleh dipakai"),
+            _ => Ok(Value::Null),
+        }
+    }
+}
+
+#[test]
+fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
+    use base64::Engine;
+    let d = Dir::new(); let tone: Vec<f32> = (0..96_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+    let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
+    let full = Arc::new(std::sync::atomic::AtomicBool::new(false)); let empty = full.clone();
+    let s = Server::new(move |_, q| if empty.load(Ordering::SeqCst) && !q.body.contains("lite") { ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) } else { ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": sound}]}]}).to_string()) });
+    let host = Arc::new(Phone { fails: AtomicU16::new(1), asked: Default::default() });
+    let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"gemini": s.url}})).unwrap(), host.clone());
+    let hear = |voice: &str, engine: &str| app.call("tryVoice", &json!({"platform": "YOUTUBE", "voice": voice, "engine": engine}));
+    let a = hear("Kore", "STUDIO").unwrap(); assert_eq!(hear("Kore", "STUDIO").unwrap(), a); assert_eq!(s.all().len(), 1, "contoh kedua kali diputar dari simpanan");
+    let wav = studio::audio::read_wav(&std::fs::read(a.as_str().unwrap()).unwrap()).unwrap(); assert!((wav.iter().fold(0f32, |m, v| m.max(v.abs())) - 0.85).abs() < 0.01);
+    assert_ne!(hear("Kore", "RINGAN").unwrap(), a); assert_eq!(s.all().len(), 2);
+    assert!(hear("../x", "STUDIO").is_err()); assert_eq!(s.all().len(), 2);
+    let film = || app.call("sample", &json!({"out": d.file("v.mp4")}));
+    assert_eq!(film().unwrap_err().text, "ponsel panas"); film().unwrap(); assert_eq!(s.all().len(), 3, "render ulang memakai rekaman yang sama");
+    film().unwrap(); assert_eq!(s.all().len(), 4, "video berikutnya direkam baru"); assert!(!d.file("v.suara").exists());
+    // Jatah suara penuh habis: contohnya mengaku habis, bukan diam-diam diganti; video turun hanya bila diizinkan.
+    full.store(true, Ordering::SeqCst); assert!(hear("Leda", "STUDIO").unwrap_err().text.contains("Jatah Gemini TTS habis"));
+    film().unwrap();
+    let mut c = serde_json::to_value(studio::model::ChannelSettings::default()).unwrap(); c["voiceSpare"] = json!("TUNGGU");
+    app.call("channel", &json!({"platform": "YOUTUBE", "settings": c})).unwrap(); assert_eq!(film().unwrap_err().kind, Kind::Later);
 }

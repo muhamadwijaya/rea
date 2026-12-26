@@ -102,7 +102,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         Section("Suara AI") {
             Panel {
                 Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator, transkrip klip, serta memilih benda 3D dan mencocokkan gambar dengan naskah.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }
-                Note("Pilih suaranya per channel di tab Atur. Bila jatah gratis habis, video memakai suara bawaan ponsel.")
+                Note("Coba dan pilih suaranya per channel di tab Atur, termasuk apa yang dilakukan saat jatah gratisnya habis.")
             }
         }
         Section("Bengkel 3D") {

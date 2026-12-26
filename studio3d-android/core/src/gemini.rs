@@ -1,5 +1,7 @@
 use crate::base::*;
 use crate::brain::Secret;
+use crate::audio;
+use crate::model::VoiceEngine;
 use crate::net::{Net, Req};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -11,35 +13,36 @@ pub struct SpokenWord { pub text: String, pub start: f64, pub end: f64 }
 
 /// Google AI Studio: suara narator dan transkrip. Keduanya punya tingkat gratis.
 pub struct Gemini { pub net: Net, pub secret: Secret, pub base: String }
-const VOICE_MODELS: [&str; 2] = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
 
 impl Gemini {
     pub fn new(secret: Secret, base: &str) -> Gemini { Gemini { net: Net::new(15), secret, base: base.into() } }
     pub fn ready(&self) -> bool { (self.secret)("gemini.key").is_some() }
     fn key(&self) -> Res<String> { (self.secret)("gemini.key").ok_or_else(|| fail("Kunci Google AI Studio belum diisi di Pengaturan")) }
 
-    /// WAV 24 kHz. Model berikutnya dicoba bila jatah gratis model pertama habis atau sedang bermasalah.
-    pub fn speak(&self, text: &str, voice: &str, style: &str) -> Res<Vec<u8>> {
-        let mut last = String::new();
-        for model in VOICE_MODELS {
-            let asked = self.interact(&json!({
-                "model": model,
-                "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": style}]}]}],
-                "response_format": {"type": "audio"},
-                "generation_config": {"speech_config": [{"voice": voice}]},
-            }));
-            match asked {
-                Ok(r) => match output(&r).iter().rev().find(|c| c["type"] == "audio").and_then(|c| c["data"].text()) {
-                    Some(d) => return base64::engine::general_purpose::STANDARD.decode(d).map_err(|_| fail("Suara Gemini tidak terbaca")),
-                    None => last = "Gemini tidak mengirim suara".into(),
-                },
-                Err(e) => {
-                    if matches!(&e.kind, Kind::Refused(c) if c == "401" || c == "403") { return Err(fail(format!("Kunci Google AI Studio ditolak: {e}"))) }
-                    last = e.text
-                }
-            }
+    /// Membacakan [lines] dengan satu mesin, satu rekaman 48 kHz per baris. Galat Later berarti jatah, kunci, atau jaringan; naskahnya sendiri tidak bermasalah.
+    pub fn read(&self, lines: &[String], voice: &str, style: &str, engine: VoiceEngine) -> Res<Vec<Vec<f32>>> {
+        match engine {
+            VoiceEngine::LIVE => crate::live::read(&self.base, &self.key()?, lines, voice, style),
+            // Satu permintaan untuk seluruh naskah: hemat jatah gratis dan nadanya menyambung antarbaris.
+            _ => Ok(audio::split(&audio::read_wav(&self.tts(&lines.join(" <long pause> "), voice, style, engine)?)?, lines)),
         }
-        Err(fail(format!("Suara Gemini tidak tersedia: {last}")))
+    }
+
+    fn tts(&self, text: &str, voice: &str, style: &str, engine: VoiceEngine) -> Res<Vec<u8>> {
+        let r = self.interact(&json!({
+            "model": if engine == VoiceEngine::STUDIO { "gemini-3.8-flash-tts" } else { "gemini-3.8-flash-lite-tts" },
+            "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": style}]}]}],
+            "response_format": {"type": "audio"},
+            "generation_config": {"speech_config": [{"voice": voice}]},
+        })).map_err(|e| {
+            let code = match &e.kind { Kind::Refused(c) => c.as_str(), _ => "" };
+            if matches!(code, "401" | "403") || e.text.contains("API key") { later(format!("Kunci Google AI Studio kosong atau ditolak, periksa di Pengaturan: {e}")) }
+            // Naskah yang ditolak tidak akan diterima bila ditunggu.
+            else if matches!(code, "400" | "invalid_request") { fail(format!("Gemini menolak naskah ini: {e}")) }
+            else { later(format!("Jatah {} habis atau layanannya bermasalah: {e}", engine.label())) }
+        })?;
+        let data = output(&r).iter().rev().find(|c| c["type"] == "audio").and_then(|c| c["data"].text()).ok_or_else(|| fail("Gemini tidak mengirim suara"))?;
+        base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| fail("Suara Gemini tidak terbaca"))
     }
 
     /// Jawaban teks; dipakai sebagai cadangan gratis kedua untuk otak karyawan.

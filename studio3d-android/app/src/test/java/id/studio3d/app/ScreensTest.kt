@@ -170,6 +170,18 @@ class ScreensTest {
         rule.waitUntil(10_000) { file.exists() && "Uji niche" in file.readText() && "\"tool\":\"SOLIDCRAFT\"" in file.readText() }
     }
 
+    @Test fun `suara dicoba dulu baru dipakai`() {
+        fun voice() = app.core.state.value.channel(Platform.YOUTUBE).settings.voice
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { VoiceSettings(app, Platform.YOUTUBE, s.channel(Platform.YOUTUBE).settings) { app.core.channel(Platform.YOUTUBE, it) } } }
+        rule.onNodeWithText("Pakai suara ini").assertDoesNotExist()
+        rule.onNodeWithText("Kore, tegas").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Isi kunci Google AI Studio", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("mendengar saja belum mengganti", "Puck", voice()); shot("suara")
+        rule.onNodeWithText("Pakai suara ini").performScrollTo().performClick(); rule.waitUntil(10_000) { voice() == "Kore" }
+        rule.onNodeWithText("Tunggu").performScrollTo().performClick()
+        rule.waitUntil(10_000) { app.core.state.value.channel(Platform.YOUTUBE).settings.voiceSpare == VoiceSpare.TUNGGU }
+    }
+
     @Test fun `target pemilik tersimpan dan uang masuk dihitung`() {
         show { Column(Modifier.verticalScroll(rememberScrollState())) { val s by app.core.state.collectAsState(); GodTarget(app, s) } }
         rule.onNodeWithText("Nominal target").performTextInput("5000000x"); rule.onNodeWithText("Per tahun").performClick(); rule.onNodeWithText("Tetapkan target").performClick()

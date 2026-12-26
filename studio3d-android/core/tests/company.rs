@@ -19,7 +19,7 @@ const YT: Platform = Platform::YOUTUBE;
 type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
-struct World { chats: Mutex<Vec<Value>>,
+struct World { mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
@@ -66,8 +66,8 @@ impl Brain for Mind {
 struct Hands(Arc<World>);
 impl Crew for Hands {
     fn trends(&self, _: &str) -> String { "tren".into() }
-    fn film(&self, j: &Job, _: &Channel) -> Res<PathBuf> { let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok(f) }
-    fn clip(&self, j: &Job) -> Res<PathBuf> { self.film(j, &Channel::default()) }
+    fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
+    fn clip(&self, j: &Job) -> Res<PathBuf> { Ok(self.film(j, &Channel::default())?.0) }
     fn download(&self, _: &ClipSource) -> Res<String> { Ok("file:///lokal.mp4".into()) }
     // 120 kata, satu kata per detik, kalimat tiap 10 kata.
     fn transcribe(&self, _: &ClipSource) -> Res<Vec<SpokenWord>> { Ok((0..120).map(|i| SpokenWord { text: if i % 10 == 9 { format!("titik{i}.") } else { format!("kata{i}") }, start: i as f64, end: i as f64 + 0.8 }).collect()) }
@@ -102,7 +102,7 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World { chats: Mutex::default(),
+        let w = Arc::new(World { mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
@@ -502,4 +502,19 @@ fn tiap_tim_punya_arah_sendiri() {
     assert!(yt.iter().all(|x| !x.contains("resep sambal") && !x.contains(direction(tt)))); assert!(tk.iter().all(|x| !x.contains("rahasia planet") && !x.contains(direction(YT))));
     drop(all);
     for t in &p.s().talks { let team = |id: &str| id.split('-').next().unwrap().to_string(); assert_eq!(team(&t.from), team(&t.to), "obrolan tidak menyeberang tim") }
+}
+
+#[test]
+fn video_menunggu_suara_ai_lalu_bisa_direkam_ulang() {
+    let p = Play::new(); p.enable(); p.w.mute.store(true, Ordering::SeqCst);
+    for _ in 0..5 { p.c.tick(); p.at(p.w.now() + 15 * MINUTE); }
+    let j = p.s().jobs.iter().find(|j| j.platform == YT && j.stage == Stage::RENDER).cloned().expect("menunggu di tahap render");
+    assert_eq!((j.attempts, j.pushes), (0, 0), "menunggu bukan gagal"); assert!(j.error.unwrap().contains("jatah suara habis"));
+    assert_eq!(p.s().log.iter().filter(|l| l.text.contains("jatah suara habis")).count(), p.s().jobs.iter().filter(|j| j.stage == Stage::RENDER).count(), "dicatat sekali per video");
+    p.c.store.update(|s| { let c = &mut s.channel_mut(YT).settings; c.auto_publish = false; c.voice = "Kore".into() });
+    p.w.mute.store(false, Ordering::SeqCst); p.c.tick();
+    let done = p.s().job(&j.id).cloned().unwrap(); assert_eq!((done.stage, done.voice.as_str(), done.error), (Stage::APPROVAL, "Kore", None));
+    p.c.store.update(|s| s.channel_mut(YT).settings.voice = "Leda".into()); p.c.revoice(&j.id);
+    let again = p.s().job(&j.id).cloned().unwrap(); assert_eq!((again.stage, again.video_path), (Stage::RENDER, None));
+    p.c.tick(); assert_eq!(p.s().job(&j.id).unwrap().voice, "Leda");
 }

@@ -33,6 +33,10 @@ names! {
     Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
     /// Bentuk dasar yang disusun Desainer Model.
     Form { KOTAK, BOLA, TABUNG, KERUCUT, CINCIN }
+    /// Mesin suara narator, menurut urutan cadangannya. Jatah gratisnya dihitung sendiri-sendiri.
+    VoiceEngine { STUDIO = "Gemini TTS", LIVE = "Gemini Live", RINGAN = "Gemini TTS ringan", PONSEL = "suara bawaan ponsel" }
+    /// Yang dilakukan bila mesin suara pilihan tidak bisa dipakai.
+    VoiceSpare { TUNGGU, AI, PONSEL }
     Period { MINGGU = "minggu", BULAN = "bulan", TAHUN = "tahun" }
     WishStage { READ, DONE, FAILED }
     MusicMood { CERIA, TEGANG, SANTAI, EPIK }
@@ -167,6 +171,8 @@ data! {
         seen: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
+        /// Suara yang benar-benar dipakai di videonya.
+        voice: String = String::new(),
         /// Bahan fakta yang dibaca tim sebelum menulis, beserta alamatnya.
         facts: String = String::new(), fact_url: String = String::new(),
         /// Kata kunci untuk mencari fakta.
@@ -177,7 +183,8 @@ data! {
     ChannelSettings {
         enabled: bool = false, niche: String = "Fakta unik dan sains sehari-hari yang bikin penasaran".into(), audience: String = "Anak muda Indonesia 16-30 tahun".into(),
         tone: String = "Santai, cepat, lucu, bahasa sehari-hari".into(), posts_per_day: i64 = 1, seconds: i64 = 30, auto_publish: bool = true,
-        privacy: String = "public".into(), voice: String = "Puck".into(), voice_pitch: f32 = 1.15,
+        privacy: String = "public".into(), voice: String = "Puck".into(),
+        #[serde(deserialize_with = "lenient")] voice_engine: VoiceEngine = VoiceEngine::default(), #[serde(deserialize_with = "lenient")] voice_spare: VoiceSpare = VoiceSpare::default(),
         /// Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja.
         board: String = String::new(),
     }
@@ -236,6 +243,8 @@ data! {
     /// Pekerjaan yang sedang berlangsung; tidak disimpan karena hilang saat proses mati.
     Working { task: String = String::new(), since: i64 = 0 }
 }
+impl Default for VoiceEngine { fn default() -> Self { VoiceEngine::STUDIO } }
+impl Default for VoiceSpare { fn default() -> Self { VoiceSpare::AI } }
 impl Default for Tool { fn default() -> Self { Tool::BLENDER } }
 
 impl AppState {

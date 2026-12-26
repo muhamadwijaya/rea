@@ -125,7 +125,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
                 }
-                else -> { item { Account(app, p, secrets) }; item { Settings(p, ch.settings, ::edit) }; item {
+                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { Settings(p, ch.settings, ::edit) }; item {
                     Section("Karakter di dalam video") { Panel {
                         val own = state.mascots[p.name].orEmpty()
                         Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
@@ -195,6 +195,7 @@ fun JobCard(app: StudioApp, job: Job) {
         Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
         if (job.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE)) StageBar(job)
         Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
+        if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         job.error?.let { Body(it, color = Danger) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
@@ -204,6 +205,7 @@ fun JobCard(app: StudioApp, job: Job) {
                 if (job.stage == Stage.SHARE) Button({ share() }) { Text("Bagikan ke ${job.shareTo}") }
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
+            if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
             if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY, Stage.SHARE)) TextButton({ app.core.send("discard", args("id" to job.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
         }
@@ -334,10 +336,6 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             Body("Durasi sekitar ${s.seconds} detik")
             Slider(s.seconds.toFloat(), { v -> edit { it.copy(seconds = (v / 5).roundToInt() * 5) } }, valueRange = 15f..p.maxSeconds.toFloat(), steps = (p.maxSeconds - 15) / 5 - 1)
             Note("Paling panjang ${p.maxSeconds} detik di ${p.label}. Makin panjang videonya, makin lama rendernya.")
-            Body("Suara narator")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((name, kind) in VOICES) FilterChip(s.voice == name, { edit { it.copy(voice = name) } }, { Text("$name, $kind") })
-            }
             Toggle("Tayang otomatis", "Bila dimatikan, setiap video menunggu izinmu dulu", s.autoPublish) { v -> edit { it.copy(autoPublish = v) } }
             if (p != Platform.INSTAGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(s.privacy == "public", { edit { it.copy(privacy = "public") } }, { Text("Publik") })
@@ -352,6 +350,3 @@ fun Toggle(title: String, why: String, on: Boolean, change: (Boolean) -> Unit) =
     Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); Note(why) }
     Switch(on, change)
 }
-
-/** Suara Gemini yang cocok untuk video pendek. */
-private val VOICES = listOf("Puck" to "ceria", "Zephyr" to "cerah", "Fenrir" to "semangat", "Leda" to "muda", "Kore" to "tegas", "Charon" to "informatif", "Aoede" to "ringan", "Sulafat" to "hangat")

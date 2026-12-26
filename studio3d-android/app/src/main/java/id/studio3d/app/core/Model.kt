@@ -230,6 +230,8 @@ data class Job(
     /** Nomor shot ke pembuat model yang wajib disebut di caption. */
     val credits: Map<Int, String> = emptyMap(),
     val pushes: Int = 0,
+    /** Suara yang benar-benar dipakai di videonya. */
+    val voice: String = "",
     /** Bahan fakta yang dibaca tim, dan alamatnya. */
     val facts: String = "",
     val factUrl: String = "",
@@ -249,6 +251,12 @@ data class Playbook(
     val history: List<String> = emptyList(),
 )
 
+/** Mesin suara narator. Jatah gratisnya dihitung sendiri-sendiri. */
+@Serializable enum class VoiceEngine(val label: String) { STUDIO("Gemini TTS"), LIVE("Gemini Live"), RINGAN("TTS ringan"), PONSEL("Suara ponsel") }
+
+/** Yang dilakukan bila mesin suara pilihan tidak bisa dipakai. */
+@Serializable enum class VoiceSpare(val label: String) { AI("Pakai mesin AI lain"), TUNGGU("Tunggu"), PONSEL("Boleh suara ponsel") }
+
 @Serializable
 data class ChannelSettings(
     val enabled: Boolean = false,
@@ -261,8 +269,8 @@ data class ChannelSettings(
     val privacy: String = "public",
     /** Nama suara Gemini. */
     val voice: String = "Puck",
-    /** Nada suara bawaan ponsel, dipakai hanya bila Gemini tidak tersedia. 1.0 = asli. */
-    val voicePitch: Float = 1.15f,
+    val voiceEngine: VoiceEngine = VoiceEngine.STUDIO,
+    val voiceSpare: VoiceSpare = VoiceSpare.AI,
     /** Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja. */
     val board: String = "",
 )

@@ -10,6 +10,8 @@ pub enum Kind {
     Refused(String),
     /// Hasil di server tidak diketahui.
     Unknown,
+    /// Menunggu sesuatu yang akan pulih sendiri. Pekerjaan ini saja yang ditunda, yang lain tetap jalan.
+    Later,
     /// Isi jawaban AI tidak masuk akal; model lain dicoba.
     Invalid,
     Other,
@@ -28,6 +30,7 @@ pub fn fail(text: impl Into<String>) -> Fail { Fail { kind: Kind::Other, text: t
 pub fn refused(text: impl Into<String>) -> Fail { Fail { kind: Kind::Refused(String::new()), text: text.into() } }
 pub fn unknown(text: impl Into<String>) -> Fail { Fail { kind: Kind::Unknown, text: text.into() } }
 pub fn paused(text: impl Into<String>) -> Fail { Fail { kind: Kind::Paused, text: text.into() } }
+pub fn later(text: impl Into<String>) -> Fail { Fail { kind: Kind::Later, text: text.into() } }
 pub fn ensure(ok: bool, text: &str) -> Res<()> { if ok { Ok(()) } else { Err(Fail { kind: Kind::Invalid, text: text.into() }) } }
 
 /// Akses JSON yang tidak pernah panik; isian yang hilang menjadi kosong atau nol.

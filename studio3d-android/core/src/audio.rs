@@ -32,6 +32,9 @@ pub fn read_wav(b: &[u8]) -> Res<Vec<f32>> {
     Err(bad())
 }
 
+/// PCM mentah 16-bit mono menjadi 48 kHz.
+pub fn pcm(b: &[u8], rate: usize) -> Vec<f32> { resample(b.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0).collect(), rate) }
+
 /// PCM 16-bit mono.
 pub fn write_wav(x: &[f32]) -> Vec<u8> {
     let n = (x.len() * 2) as u32;
@@ -43,13 +46,26 @@ pub fn write_wav(x: &[f32]) -> Vec<u8> {
     b
 }
 
+/// Mengubah laju sampel dengan sinc berjendela, supaya suara 24 kHz tidak mendapat desis bayangan di nada tinggi.
 fn resample(x: Vec<f32>, rate: usize) -> Vec<f32> {
     if rate == RATE || x.is_empty() { return x }
-    let last = x.len() - 1;
-    (0..x.len() * RATE / rate).map(|i| {
-        let p = i as f64 * rate as f64 / RATE as f64;
-        let k = (p as usize).min(last); let f = (p - k as f64) as f32;
-        x[k] * (1.0 - f) + x[(k + 1).min(last)] * f
+    const HALF: usize = 16;
+    let gcd = { let (mut a, mut b) = (RATE, rate); while b > 0 { (a, b) = (b, a % b) } a };
+    let (up, down) = (RATE / gcd, rate / gcd);
+    let cut = (RATE as f64 / rate as f64).min(1.0);
+    // Letak sampel baru di antara sampel lama hanya punya [up] kemungkinan, jadi bobotnya dihitung sekali.
+    let weights: Vec<Vec<f32>> = (0..up).map(|n| {
+        let w: Vec<f64> = (0..2 * HALF).map(|k| {
+            let d = k as f64 - (HALF - 1) as f64 - n as f64 / up as f64; let a = PI * d * cut;
+            (if a.abs() < 1e-9 { 1.0 } else { a.sin() / a }) * (0.5 + 0.5 * (PI * d / HALF as f64).cos())
+        }).collect();
+        let sum: f64 = w.iter().sum();
+        w.iter().map(|v| (v / sum) as f32).collect()
+    }).collect();
+    let last = x.len() as isize - 1;
+    (0..x.len() * up / down).map(|i| {
+        let at = (i * down / up) as isize - (HALF as isize - 1);
+        weights[i * down % up].iter().enumerate().map(|(k, w)| w * x[(at + k as isize).clamp(0, last) as usize]).sum()
     }).collect()
 }
 
@@ -152,16 +168,22 @@ pub fn music(mood: MusicMood, samples: usize, seed: u64) -> Vec<f32> {
     out
 }
 
-/// Musik otomatis mengecil saat maskot bicara.
-pub fn mix(voice: &[f32], music: &[f32]) -> Vec<f32> {
+/// Menyamakan kerasnya suara narator.
+pub fn level(mut voice: Vec<f32>) -> Vec<f32> {
     let peak = voice.iter().fold(0f32, |a, v| a.max(v.abs()));
-    let gain = if peak > 0.01 { 0.85 / peak } else { 1.0 };
+    if peak > 0.01 { for v in &mut voice { *v *= 0.85 / peak } }
+    voice
+}
+
+/// Musik otomatis mengecil saat maskot bicara. Hanya puncak yang melewati batas yang dilunakkan, suaranya sendiri tidak diubah.
+pub fn mix(voice: &[f32], music: &[f32]) -> Vec<f32> {
+    let voice = level(voice.to_vec());
     let mut env = 0f32;
+    let soft = |x: f32| { let a = x.abs(); if a <= 0.88 { x } else { x.signum() * (0.88 + 0.12 * ((a - 0.88) / 0.12).tanh()) } };
     voice.iter().zip(music).enumerate().map(|(i, (v, m))| {
-        let v = v * gain;
         env += (v.abs() - env) * if v.abs() > env { 0.01 } else { 0.00006 };
         let tail = ((voice.len() - i) as f32 / (RATE / 2) as f32).min(1.0);
-        (v + m * (0.9 - 0.55 * (env * 3.0).min(1.0)) * tail).tanh()
+        soft(v + m * (0.9 - 0.55 * (env * 3.0).min(1.0)) * tail)
     }).collect()
 }
 

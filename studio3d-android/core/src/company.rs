@@ -61,7 +61,8 @@ impl Case<'_> { fn facts(&self) -> String { format!("{}|{}", self.ask, self.answ
 /// Tangan perusahaan: semua yang butuh ponsel, bengkel, atau internet di luar AI dan media sosial.
 pub trait Crew: Send + Sync {
     fn trends(&self, country: &str) -> String;
-    fn film(&self, job: &Job, channel: &Channel) -> Res<PathBuf>;
+    /// Berkas video dan nama suara narator yang dipakai.
+    fn film(&self, job: &Job, channel: &Channel) -> Res<(PathBuf, String)>;
     fn clip(&self, job: &Job) -> Res<PathBuf>;
     /// Mengunduh sumber dan mengembalikan alamat berkas lokalnya.
     fn download(&self, source: &ClipSource) -> Res<String>;
@@ -438,6 +439,13 @@ impl Company {
     pub fn approve(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::APPROVAL) { j.stage = Stage::READY }) }
     pub fn retry(&self, id: &str) {
         self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED) { j.stage = j.failed_stage.take().unwrap_or(Stage::IDEA); j.error = None; j.attempts = 0 })
+    }
+    /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
+    pub fn revoice(&self, id: &str) {
+        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.storyboard.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+            j.stage = Stage::RENDER; j.error = None; j.attempts = 0; j.voice.clear(); j.video_path.take()
+        }));
+        if let Some(f) = old { let _ = std::fs::remove_file(f); }
     }
     pub fn discard(&self, id: &str) {
         if let Some(j) = self.s().job(id) { drop_files(j); self.store.record("pemilik", None, Some(j.platform), &format!("Menghapus video {}: {}", name(j), j.brief)) }
@@ -912,10 +920,19 @@ impl Company {
             match done {
                 Ok(()) => {}
                 Err(e) if e.kind == Kind::Paused => return Err(e),
+                Err(e) if e.kind == Kind::Later => { self.wait(&job, e); return Ok(()) }
                 Err(e) => { self.failed(&job, e); return Ok(()) }
             }
         }
         Ok(())
+    }
+
+    /// Pekerjaan tetap di tahapnya dan dicoba lagi pada putaran berikutnya, tanpa dihitung gagal.
+    fn wait(&self, job: &Job, e: Fail) {
+        let text = format!("Menunggu, dicoba lagi otomatis. {e}");
+        // Gambarnya sudah dicocokkan sebelum menunggu; tidak perlu diperiksa ulang tiap putaran.
+        let new = self.store.update(|s| s.job_mut(&job.id).is_some_and(|j| { j.seen = true; j.error.replace(text.clone()).as_ref() != Some(&text) }));
+        if new { self.store.log(text, None, Some(job.platform), true) }
     }
 
     fn failed(&self, job: &Job, e: Fail) {
@@ -1328,9 +1345,9 @@ impl Company {
         let job = &now;
         self.store.busy(&e, format!("{} \"{}\"", if clip { "Memotong" } else { "Merender" }, title(job)), || {
             let s = self.s(); let ch = s.channel(job.platform);
-            let file = if clip { self.crew.clip(job)? } else { self.crew.film(job, ch)? };
+            let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { self.crew.film(job, ch)? };
             let auto = ch.settings.auto_publish;
-            self.save(&job.id, |j| { j.video_path = Some(file.display().to_string()); j.stage = if j.share_to.is_some() { Stage::SHARE } else if auto { Stage::READY } else { Stage::APPROVAL } });
+            self.save(&job.id, |j| { j.video_path = Some(file.display().to_string()); j.voice = voice; j.stage = if j.share_to.is_some() { Stage::SHARE } else if auto { Stage::READY } else { Stage::APPROVAL } });
             let text = match &job.share_to { Some(t) => format!("Video siap dibagikan ke {t}"), None if auto => "Video selesai dirender".into(), None => "Video selesai, menunggu izin pemilik".into() };
             self.store.log(text, Some(&e), None, false);
             self.say(&e, &self.who(job.platform, Role::PUBLISHER), format!("{} sudah jadi.{}", name(job), if job.share_to.is_none() { format!(" Jadwalnya {}.", self.when(job.slot_at)) } else { String::new() }), "", false);

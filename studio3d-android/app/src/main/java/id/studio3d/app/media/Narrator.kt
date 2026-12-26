@@ -11,7 +11,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-@Serializable class Speech(val lines: List<String>, val language: String, val pitch: Float, val dir: String)
+@Serializable class Speech(val lines: List<String>, val language: String, val dir: String)
 
 /** Suara bawaan ponsel, cadangan ketika suara AI Gemini tidak tersedia. */
 class Narrator(private val context: Context) {
@@ -23,8 +23,12 @@ class Narrator(private val context: Context) {
             val ok = withTimeoutOrNull(20_000) { ready.await() } == true &&
                 tts.setLanguage(localeOf(s.language)) >= TextToSpeech.LANG_AVAILABLE
             if (!ok) return@runBlocking s.lines.map { null }
-            tts.setPitch(s.pitch)
-            tts.setSpeechRate(1.12f)
+            // Mesin sering memilih suara paling ringan sebagai bawaan; ambil yang mutunya tertinggi dan sudah terpasang.
+            runCatching {
+                tts.voices?.filter { it.locale.language == tts.voice?.locale?.language && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+                    ?.maxByOrNull { it.quality * 10 + if (it.isNetworkConnectionRequired) 0 else 1 }?.let { tts.voice = it }
+            }
+            tts.setSpeechRate(1.05f)
             val waits = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String) = Unit
