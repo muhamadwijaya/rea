@@ -48,6 +48,10 @@ ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu
 
 ## Kantor 3D
 
+- Kantornya kapal bergaya jet tempur film pahlawan super yang melayang di luar angkasa, dengan nebula, bintang, Bumi, dan planet
+  lain di sekelilingnya. Bentuknya rancangan sendiri (`ship.rs`, `space.rs`), bukan salinan model film.
+- Pandangannya berputar 360 derajat. Dinding yang menghalangi kamera turun sendiri. Bila kamera menjauh, atapnya menutup dan
+  seluruh kapal terlihat dari luar.
 - Posisi karyawan bertahan selama aplikasi hidup; saat tab dibuka lagi, waktu yang terlewat disusulkan.
 - Balon ucapan berisi pesan yang ditulis agen saat menyerahkan pekerjaan, atau teguran atasan yang disusun dari
   keadaan pekerjaan sebenarnya. Tidak ada percakapan acak.
@@ -95,6 +99,8 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 - AI mengenali tokohnya dari gambar (butuh kunci Google AI Studio) atau dari nama berkas dan keterangan pemilik, lalu memilih
   cara berjalan, cara terbang, dan jurusnya. Di kantor ia terbang untuk jarak jauh dan mengeluarkan jurus saat menegur; di
   video, gerak LARI dan LOMPAT menjadi terbang dan suasana MARAH menjadi jurusnya.
+- Sebelum dipakai, karakter baru dijejerkan dengan rekan satu tim di sebelah tiang ukur, atau dengan pemandu video sekarang di
+  bingkai kamera videonya. Tingginya bisa diatur 40 sampai 160% dari robot bawaan, dan bisa diubah lagi tanpa mengunggah ulang.
 - Hewan, kendaraan, dan benda digerakkan sebagai satu badan.
 - Pemilik bertanggung jawab atas hak pakai karakternya.
 

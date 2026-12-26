@@ -15,6 +15,8 @@ pub mod mesh;
 pub mod model;
 pub mod net;
 pub mod office;
+pub mod ship;
+pub mod space;
 pub mod roster;
 pub mod sandbox;
 pub mod schedule;

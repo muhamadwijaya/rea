@@ -128,7 +128,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         Section("Karakter di dalam video") {
             Panel {
                 Body("Mengganti robot pemandu di video semua channel. Tiap channel bisa punya karakter sendiri di tab Atur.")
-                ModelPicker(app, "pemandu", "", state.mascots[""].orEmpty(), state.figures[state.mascots[""]], "mascot", args("platform" to null))
+                ModelPicker(app, "pemandu", "", state.mascots[""].orEmpty(), state.figures[state.mascots[""]], "mascot", args("platform" to null), false, 0x5B6CFF) { s -> guides(s, null) }
             }
         }
         Section("Mesin 3D") {

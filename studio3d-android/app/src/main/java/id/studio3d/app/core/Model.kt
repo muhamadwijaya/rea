@@ -15,9 +15,9 @@ data class Persona(val name: String = "", val known: Boolean = false, val gait: 
         )
     }
 }
-/** [limbs] sendi yang bekerja, kosong bila modelnya digerakkan sebagai satu badan. */
+/** [limbs] sendi yang bekerja, kosong bila modelnya digerakkan sebagai satu badan. [size] tingginya terhadap robot bawaan. */
 @Serializable
-data class Figure(val persona: Persona = Persona(), val limbs: String = "", val title: String = "")
+data class Figure(val persona: Persona = Persona(), val limbs: String = "", val title: String = "", val size: Float = 1f)
 
 @Serializable
 enum class Platform(val label: String, val videoName: String, val maxSeconds: Int) {

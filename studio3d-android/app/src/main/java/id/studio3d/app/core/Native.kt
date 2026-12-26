@@ -9,7 +9,8 @@ object Native {
     @JvmStatic external fun call(app: Long, cmd: String, arg: String): String
     @JvmStatic external fun mesh(name: String, a: Int, b: Int): ByteArray
     @JvmStatic external fun officeOpen(people: Int, seed: Long): Long
-    @JvmStatic external fun officeRoom(id: Long, accent: Int, night: Int): ByteArray
+    /** Bagian kapal menurut nomornya; daftarnya di core/src/ship.rs. */
+    @JvmStatic external fun officePart(id: Long, part: Int, accent: Int): ByteArray
     @JvmStatic external fun officeStep(id: Long, dt: Float, busy: BooleanArray): FloatArray
     /** Enam angka tiap bidang: x, y, z, arah (derajat), lebar, tinggi. Urutannya papan tulis, TV, lalu monitor tiap meja. */
     @JvmStatic external fun officeScreens(id: Long): FloatArray

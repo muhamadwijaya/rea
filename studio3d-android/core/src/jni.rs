@@ -80,6 +80,7 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _:
         "ground" => mesh::ground(a as u32),
         "stage" => mesh::stage(a as u32, b as u32),
         "quad" => mesh::textured(a != 0),
+        "fitting" => crate::ship::fitting(a != 0, b as u32 & 0xFF_FFFF),
         n if n.starts_with("ray:") => mesh::ray(&n[4..], a as u32 & 0xFF_FFFF),
         n if n.starts_with("bit:") => mesh::bit(*Effect::ALL.iter().find(|e| e.name() == &n[4..]).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?),
         n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
@@ -91,8 +92,8 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _:
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeOpen(_: JNIEnv, _: JClass, people: jint, seed: jlong) -> jlong { OFFICES.put(Mutex::new(Office::new(people.max(0) as usize, seed as u64))) }
 
 #[no_mangle]
-pub extern "system" fn Java_id_studio3d_app_core_Native_officeRoom(mut env: JNIEnv, _: JClass, id: jlong, accent: jint, night: jint) -> jbyteArray {
-    let r = safe(|| Ok(OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?.lock().unwrap().room(accent as u32 & 0xFF_FFFF, night != 0)));
+pub extern "system" fn Java_id_studio3d_app_core_Native_officePart(mut env: JNIEnv, _: JClass, id: jlong, part: jint, accent: jint) -> jbyteArray {
+    let r = safe(|| Ok(OFFICES.get(id).ok_or_else(|| fail("Kantor sudah ditutup"))?.lock().unwrap().part(part, accent as u32 & 0xFF_FFFF)));
     bytes(&mut env, r)
 }
 

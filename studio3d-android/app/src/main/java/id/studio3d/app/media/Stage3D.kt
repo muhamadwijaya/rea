@@ -46,7 +46,7 @@ import kotlin.math.sin
 private class Look(val top: Int, val bottom: Int, val ground: Int, val sun: Int, val lux: Float, val scenery: List<Prop>)
 
 /** Panggung 3D di atas Filament (mesin render PBR Google). Semua fungsi harus dipanggil dari satu thread yang sama. */
-class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null, mascot: ByteArray? = null) {
+class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null, mascot: ByteArray? = null, size: Float = 1f) {
     /** Benda yang sedang dijelaskan. [size] menyamakan ukuran semua benda, [rank] nomor kembarannya dalam barisan. */
     private class Star(val asset: FilamentAsset, val size: Float, val center: FloatArray, val half: Float, val floats: Boolean, val rank: Int, val stretch: Float = 1f)
     private class Grains(val asset: FilamentAsset, val each: Array<FilamentInstance?>, val effect: Effect, val size: Float)
@@ -117,7 +117,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         overlayCamera.lookAt(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 
         val box = robot.boundingBox
-        robotScale = ROBOT_HEIGHT / (puppet?.tall ?: motions?.tall ?: (box.halfExtent[1] * 2))
+        robotScale = ROBOT_HEIGHT * size / (puppet?.tall ?: motions?.tall ?: (box.halfExtent[1] * 2))
         scene.addEntities(robot.entities)
         scene.addEntities(backdrop.entities)
         overlayScene.addEntities(overlay.entities)
@@ -337,7 +337,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         }
         if (air > 0f) { val u = (t / 0.8f).coerceIn(0f, 1f); lift = u * u * (3 - 2 * u) * 0.42f + 0.05f * sin(t * 2.2f) * u }
         val (x, z, size) = when (s.robot) {
-            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, 0.88f)
+            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, LEADING)
             Presenter.DI_SAMPING -> { twist -= 35f * lead; Triple(0.62f * lead, 0.9f, 0.38f) }
             Presenter.TIDAK_ADA -> Triple(0f, 0f, 0f)
         }
@@ -365,7 +365,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         }
         val pop = popIn((t + 0.3f) / 0.45f).coerceAtLeast(0.001f)
         val (x, z, size) = when (s.robot) {
-            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, 0.88f)
+            Presenter.UTAMA -> Triple(-0.32f * lead, 0f, LEADING)
             Presenter.DI_SAMPING -> { twist -= 35f * lead; Triple(0.62f * lead, 0.9f, 0.38f) }
             Presenter.TIDAK_ADA -> Triple(0f, 0f, 0f)
         }
@@ -472,7 +472,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             CameraMove.CLOSE_UP -> { ty = 1.05f; floatArrayOf(mix(-0.35f, 0.35f), 1.55f, mix(4.4f, 4f)) }
             CameraMove.GESER_SAMPING -> { tx = mix(-0.25f, 0.25f); floatArrayOf(mix(-1.6f, 1.6f), 1.5f, 5.9f) }
         }
-        camera.setProjection(42.0, width.toDouble() / height, 0.1, 100.0, Camera.Fov.VERTICAL)
+        camera.setProjection(FOV, width.toDouble() / height, 0.1, 100.0, Camera.Fov.VERTICAL)
         // Tanpa robot besar, kamera maju supaya benda yang dijelaskan memenuhi layar.
         if (shot?.robot != Presenter.UTAMA) for (i in 0..2) eye[i] = eye[i] * 0.88f + if (i == 1) 0.12f else 0f
         camera.lookAt(eye[0].toDouble(), eye[1].toDouble(), eye[2].toDouble(), tx.toDouble(), ty.toDouble(), 0.0, 0.0, 1.0, 0.0)
@@ -518,7 +518,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         engine.destroy()
     }
 
-    private companion object {
+    companion object {
         /** Gerak yang pantas diulang terus, yang paling tenang lebih dulu. */
         val CALM = listOf("idle", "swim", "fly", "walk", "run", "gallop")
         val HARSH = listOf("death", "attack", "hit", "jump")
@@ -536,12 +536,15 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         init { Filament.init(); Gltfio.init() }
 
         const val ROBOT_HEIGHT = 1.9f
+        /** Ukuran pemandu saat ia tokoh utama adegan. */
+        const val LEADING = 0.88f
+        const val FOV = 42.0
         val ORIGIN = FloatArray(3)
         const val OPAQUE = 0xFF shl 24
         val HOLD = setOf(Move.JATUH, Move.DUDUK)
         val ONCE = HOLD + setOf(Move.LOMPAT, Move.MEMUKUL, Move.JEMPOL, Move.MENGANGGUK, Move.MENGGELENG, Move.MELAMBAI)
 
-        val looks = mapOf(
+        private val looks = mapOf(
             Setting3D.STUDIO to Look(0x5BC8F5, 0xE4F6FF, 0xCFEAF7, 0xFFF4E0, 95_000f, listOf(Prop.AWAN, Prop.BINTANG, Prop.AWAN, Prop.BINTANG, Prop.AWAN)),
             Setting3D.TAMAN to Look(0x4DB4F0, 0xD9F3FF, 0x77C95B, 0xFFF1CF, 105_000f, listOf(Prop.POHON, Prop.BUNGA, Prop.AWAN, Prop.POHON, Prop.RUMAH, Prop.AWAN, Prop.POHON, Prop.POHON)),
             Setting3D.KOTA to Look(0xFFA45C, 0xFFE3B8, 0x8C93A3, 0xFFD9A0, 95_000f, listOf(Prop.GEDUNG, Prop.GEDUNG, Prop.GEDUNG, Prop.AWAN, Prop.GEDUNG, Prop.GEDUNG, Prop.GEDUNG)),

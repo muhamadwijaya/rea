@@ -2,10 +2,13 @@
 use crate::model::{Effect, Form, Part, Prop};
 use std::f32::consts::PI;
 
-type V = [f32; 3];
+pub type V = [f32; 3];
 /// Byte teratas ini menandai warna yang menyala sendiri.
 const GLOW: u32 = 0xEE00_0000;
 pub const fn glow(rgb: u32) -> u32 { GLOW | (rgb & 0xFF_FFFF) }
+/// Dan ini kaca yang tembus pandang.
+const GLASS: u32 = 0xDD00_0000;
+pub const fn glass(rgb: u32) -> u32 { GLASS | (rgb & 0xFF_FFFF) }
 
 #[derive(Default)]
 pub struct Mesh { parts: Vec<(u32, Vec<[f32; 6]>)>, origin: V, tilt: f32, turn: f32, stretch: Option<V> }
@@ -76,6 +79,33 @@ impl Mesh {
         self
     }
 
+    /// Bidang datar cembung yang menghadap ke arah [to].
+    pub fn facet(&mut self, color: u32, p: &[V], to: V) -> &mut Self {
+        let (u, v) = ([0, 1, 2].map(|k| p[1][k] - p[0][k]), [0, 1, 2].map(|k| p[2][k] - p[0][k]));
+        let front = (u[1] * v[2] - u[2] * v[1]) * to[0] + (u[2] * v[0] - u[0] * v[2]) * to[1] + (u[0] * v[1] - u[1] * v[0]) * to[2] > 0.0;
+        for i in 1..p.len() - 1 { if front { self.tri(color, p[0], p[i], p[i + 1]) } else { self.tri(color, p[0], p[i + 1], p[i]) } }
+        self
+    }
+    /// Badan tertutup yang merentang di antara penampang-penampang bersudut sama banyak. Arah putaran sudutnya bebas.
+    pub fn solid(&mut self, color: u32, rings: &[Vec<V>]) -> &mut Self {
+        let n = rings[0].len(); let mut all: Vec<[V; 3]> = vec![];
+        for w in rings.windows(2) { for i in 0..n { let k = (i + 1) % n; all.push([w[0][i], w[0][k], w[1][k]]); all.push([w[0][i], w[1][k], w[1][i]]) } }
+        for (ring, up) in [(&rings[0], false), (&rings[rings.len() - 1], true)] {
+            let c = [0, 1, 2].map(|j| ring.iter().map(|p| p[j]).sum::<f32>() / n as f32);
+            for i in 0..n { let (a, b) = (ring[i], ring[(i + 1) % n]); all.push(if up { [c, a, b] } else { [c, b, a] }) }
+        }
+        // Isi bertanda: bila negatif, semua sisinya menghadap ke dalam dan dibalik.
+        let o = all[0][0]; let volume: f32 = all.iter().map(|t| { let [a, b, c] = t.map(|p| [p[0] - o[0], p[1] - o[1], p[2] - o[2]]); a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]) }).sum();
+        for [a, b, c] in all { if volume < 0.0 { self.tri(color, a, c, b) } else { self.tri(color, a, b, c) } }
+        self
+    }
+    /// Papan tegak dari [a] ke [b] di lantai, setebal [thick] ke kiri arahnya; tepi atasnya boleh bergeser ke [c] dan [d].
+    #[allow(clippy::too_many_arguments)]
+    pub fn slab(&mut self, color: u32, a: (f32, f32), b: (f32, f32), low: f32, c: (f32, f32), d: (f32, f32), high: f32, thick: f32) -> &mut Self {
+        let side = |p: (f32, f32), q: (f32, f32), y: f32| { let l = (q.0 - p.0).hypot(q.1 - p.1).max(1e-5); let (nx, nz) = ((q.1 - p.1) / l * thick, -(q.0 - p.0) / l * thick); vec![[p.0, y, p.1], [q.0, y, q.1], [q.0 + nx, y, q.1 + nz], [p.0 + nx, y, p.1 + nz]] };
+        let rings = [side(a, b, low), side(c, d, high)]; self.at(0.0, 0.0, 0.0).solid(color, &rings)
+    }
+
     pub fn glb(&self) -> Vec<u8> {
         let mut bin: Vec<u8> = vec![];
         let (mut accessors, mut views, mut primitives, mut materials) = (vec![], vec![], vec![], vec![]);
@@ -91,6 +121,7 @@ impl Mesh {
             let c = linear(*color);
             let mut m = serde_json::json!({"pbrMetallicRoughness": {"baseColorFactor": [c[0], c[1], c[2], 1], "metallicFactor": 0, "roughnessFactor": 0.6}});
             if color & 0xFF00_0000 == GLOW { m["emissiveFactor"] = serde_json::json!([c[0] * 0.6, c[1] * 0.6, c[2] * 0.6]) }
+            if color & 0xFF00_0000 == GLASS { m["alphaMode"] = serde_json::json!("BLEND"); m["pbrMetallicRoughness"] = serde_json::json!({"baseColorFactor": [c[0], c[1], c[2], 0.2], "metallicFactor": 0, "roughnessFactor": 0.15}) }
             materials.push(m);
         }
         let json = serde_json::json!({

@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -146,18 +147,17 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
     val context = LocalContext.current
     val count = staff.size.coerceAtMost(SEATS)
     val room = remember(key, count) {
-        val hour = java.time.LocalTime.now().hour
         val floor = Floor.of(key, count) { seat(emptyList(), staff, working, count) }.apply { comeBack() }
         // Tanpa mesin 3D halaman tetap berguna: daftar tugas dan aktivitas ada di bawahnya.
-        val scene = if (count == 0) null else try { Office3D(context, floor.sim, count, accent, hour !in 6..17) } catch (e: Throwable) { android.util.Log.w("Kantor", "Mesin 3D tidak tersedia", e); null }
+        val scene = if (count == 0) null else try { Office3D(context, floor.sim, count, accent) } catch (e: Throwable) { android.util.Log.w("Kantor", "Mesin 3D tidak tersedia", e); null }
         // WebView bisa tidak ada atau sedang diperbarui sistem; kantornya tetap terbuka.
         val browser = if (scene == null || !state.company.liveScreens) null else runCatching { Browser(context) }.getOrNull()
         Room(key, platform, floor, scene, browser)
     }
     DisposableEffect(room) { onDispose { room.floor.leave(); room.scene?.close(); room.browser?.close() } }
-    LaunchedEffect(room, staff, working) {
+    LaunchedEffect(room, staff, working, state.figures) {
         room.floor.seats = seat(room.seats, staff, working, count)
-        room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent); room.scene?.character(i, e.character) }
+        room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent); room.scene?.character(i, e.character, state.figures[e.character]?.size ?: 1f) }
     }
     LaunchedEffect(room, state.talks) { room.floor.hear(state.talks) }
     val owner = LocalLifecycleOwner.current
@@ -216,22 +216,24 @@ private fun Production(name: String, busy: Int, jobs: List<Job>) {
 
 @Composable
 fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note: String) = Column(Modifier.padding(16.dp).fillMaxWidth()) {
-    val night = java.time.LocalTime.now().hour !in 6..17
     Box(
         Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(if (night) listOf(Color(0xFF1D2447), Color(0xFF4A3F75)) else listOf(Color(0xFFA9DAF7), Color(0xFFEAF6FD))))
+            .background(Brush.verticalGradient(listOf(Color(0xFF05070F), Color(0xFF1D1738))))
             .semantics { contentDescription = "Kantor 3D, ${room.seats.count { it.id in working }} dari ${room.seats.size} karyawan sedang bekerja" },
     ) {
         val scene = room.scene
-        if (scene == null) Body("Kantor 3D tidak bisa dibuka di ponsel ini.", Modifier.align(Alignment.Center), color = if (night) Color.White else Ink)
+        if (scene == null) Body("Kantor 3D tidak bisa dibuka di ponsel ini.", Modifier.align(Alignment.Center), color = Color.White)
         // Tab media sosial memakai tempat yang sama di layar; tanpa kunci ini ruangan baru mewarisi permukaan gambar milik ruangan lama.
         else key(room) { Scene(room, scene, working, state, note) }
-        if (room.scene != null) Row(Modifier.align(Alignment.BottomStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            @Composable fun look(label: String, to: String?) = Text(
-                label, Modifier.clip(RoundedCornerShape(20.dp)).background(if (room.picked == to) Sun else Color.White.copy(alpha = 0.92f)).clickable { room.picked = to }.padding(horizontal = 12.dp, vertical = 7.dp),
+        if (scene != null) Row(Modifier.align(Alignment.BottomStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val far = scene.zoom >= Office3D.OUT
+            @Composable fun look(label: String, on: Boolean, go: () -> Unit) = Text(
+                label, Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) Sun else Color.White.copy(alpha = 0.92f)).clickable(onClick = go).padding(horizontal = 12.dp, vertical = 7.dp),
                 color = Ink, style = MaterialTheme.typography.labelLarge,
             )
-            look("Ruangan", null); look("Papan tulis", BOARD); look("TV", SCREEN)
+            look("Ruangan", room.picked == null && !far) { room.picked = null; scene.zoom = Office3D.HOME }
+            look("Dari luar", room.picked == null && far) { room.picked = null; scene.zoom = Office3D.AFAR }
+            look("Papan tulis", room.picked == BOARD) { room.picked = BOARD }; look("TV", room.picked == SCREEN) { room.picked = SCREEN }
         }
     }
     room.seats.firstOrNull { it.id == room.picked }?.let { e ->
@@ -241,7 +243,7 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
             val desk = state.desks[e.id]
             if (desk == null) Body(e.jobDesk, color = Muted) else { Note("Hasil kerja terakhir, ${desk.at.at("d MMM HH.mm")}: ${desk.task}"); Body(desk.text.take(700)) }
         }
-    } ?: if (room.scene != null) Note("Geser ke samping untuk memutar, cubit untuk mendekat. Ketuk karyawan untuk melihat layar kerjanya.", Modifier.padding(top = 8.dp)) else Unit
+    } ?: if (room.scene != null) Note("Geser ke samping untuk memutar 360 derajat, dua jari ke atas atau bawah untuk mengubah tinggi pandangan, cubit untuk mendekat atau keluar ke angkasa. Ketuk karyawan untuk melihat layar kerjanya.", Modifier.padding(top = 8.dp)) else Unit
 }
 
 @Composable
@@ -346,10 +348,10 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
                         if (fingers > 1 || abs(moved.x) > viewConfiguration.touchSlop) mine = true
                         if (!mine) continue
                         room.picked = null
-                        if (fingers > 1) scene.zoom /= e.calculateZoom() else scene.turn -= e.changes[0].positionChange().x / size.width * 120
+                        if (fingers > 1) { scene.zoom /= e.calculateZoom(); val pan = e.calculatePan(); scene.turn -= pan.x / size.width * 120; scene.tilt += pan.y / size.height * 90 } else scene.turn -= e.changes[0].positionChange().x / size.width * 120
                         e.changes.forEach { it.consume() }
                     }
-                    if (!mine) {
+                    if (!mine && !scene.outside) {
                         val p = FloatArray(3)
                         fun far(up: Float = 0f) = (Offset(p[0] * size.width, p[1] * size.height + up) - down.position).getDistance()
                         val people = room.seats.indices.map { i -> scene.head(i, p); room.seats[i].id to far(22.dp.toPx()) }
@@ -361,7 +363,6 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
             },
         factory = { context ->
             TextureView(context).apply {
-                isOpaque = false
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(t: android.graphics.SurfaceTexture, w: Int, h: Int) { scene.surface(Surface(t)); scene.resize(w, h) }
                     override fun onSurfaceTextureSizeChanged(t: android.graphics.SurfaceTexture, w: Int, h: Int) = scene.resize(w, h)
@@ -382,6 +383,7 @@ private fun feel(room: Room, scene: Office3D) {
 
 /** Balon ucapan lebih dulu, lalu papan nama. Yang bertugas digambar lebih dulu dan papannya menggeser ke atas bila bertumpuk. */
 private fun DrawScope.labels(scene: Office3D, texts: List<TextLayoutResult>, room: Room, working: Map<String, Working>, bubble: (String) -> TextLayoutResult) {
+    if (scene.outside) return
     val seats = room.seats; val picked = room.picked
     val at = Array(seats.size) { FloatArray(3).also { p -> scene.head(it, p) } }
     val placed = mutableListOf<Rect>()

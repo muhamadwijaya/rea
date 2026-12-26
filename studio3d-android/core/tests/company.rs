@@ -208,8 +208,14 @@ fn karyawan_dinamai_dan_dipecat_pemilik() {
     let old = who("YOUTUBE-WRITER"); p.c.dismiss(&old.id); let new = who("YOUTUBE-WRITER");
     assert_ne!(old.name, new.name); assert_eq!((new.role, new.done, new.skill), (Role::WRITER, 0, old.skill)); assert_eq!(p.s().staff.len(), 43);
     let f = p.w.dir.join("k.glb"); std::fs::write(&f, "bukan model, hanya teks yang cukup panjang supaya melewati batas ukuran berkas seratus bita, ya kan betul").unwrap();
-    assert!(p.c.character("ceo", f.to_str().unwrap(), "k.glb").is_err()); assert!(!f.exists());
-    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); p.c.character("ceo", f.to_str().unwrap(), "k.glb").unwrap(); assert!(!who("ceo").character.is_empty());
+    assert!(p.c.prepare(f.to_str().unwrap(), "k.glb").is_err()); assert!(!f.exists());
+    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); let cat = p.c.prepare(f.to_str().unwrap(), "k.glb").unwrap()["file"].as_str().unwrap().to_string();
+    // Selama masih diukur, belum ada yang memakainya; batal berarti berkasnya dibuang.
+    assert!(who("ceo").character.is_empty() && std::path::Path::new(&cat).exists()); p.c.forget(&cat); assert!(!std::path::Path::new(&cat).exists() && p.s().figures.is_empty()); assert!(p.c.character("ceo", &cat, 1.0).is_err());
+    std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); let cat = p.c.prepare(f.to_str().unwrap(), "k.glb").unwrap()["file"].as_str().unwrap().to_string();
+    p.c.character("ceo", &cat, 1.3).unwrap(); assert_eq!(who("ceo").character, cat); assert_eq!(p.s().figures[&cat].size, 1.3);
+    // Ukurannya bisa diganti lagi tanpa mengunggah ulang, dan yang sudah dipakai tidak ikut terbuang.
+    p.c.character("ceo", &cat, 9.0).unwrap(); p.c.forget(&cat); assert!(std::path::Path::new(&cat).exists()); assert_eq!(p.s().figures[&cat].size, 1.6);
 }
 
 /// Kerangka orang sederhana: batang untuk badan, kepala, lengan, dan kaki, masing-masing terikat ke tulangnya.
@@ -240,20 +246,20 @@ fn inside(file: &str) -> Value { let b = std::fs::read(file).unwrap(); let n = u
 fn karakter_unggahan_bergerak_seperti_tokohnya() {
     let p = Play::new(); let clips = |f: &str| -> Vec<String> { inside(f)["animations"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().into()).collect() };
     let f = p.w.dir.join("a.unggahan"); std::fs::write(&f, person()).unwrap();
-    let got = p.c.mascot(None, f.to_str().unwrap(), "zirah.glb").unwrap(); assert_eq!(got["limbs"], "kaki, tangan"); assert!(!f.exists());
+    let got = p.c.prepare(f.to_str().unwrap(), "zirah.glb").unwrap(); assert_eq!(got["limbs"], "kaki, tangan"); assert!(!f.exists()); p.c.mascot(None, got["file"].as_str().unwrap(), 1.25).unwrap();
     let first = got["file"].as_str().unwrap().to_string(); let all = clips(&first); for c in ["Walking", "Talking", "Working", "Idle"] { assert!(all.iter().any(|a| a == c), "{c}") } assert!(!all.iter().any(|a| a == "Flying" || a == "Power"));
     p.w.looks.lock().unwrap().push_back(json!({"name": "Ksatria Zirah", "known": true, "gait": "GAGAH", "flight": "ROKET", "power": "SINAR_TANGAN", "color": "#66CCFF", "note": "Percaya diri"}));
     p.c.store.update(|s| s.staff[0].character = first.clone());
     let text = p.c.recognize(&first, "terbang dan menembak plasma").unwrap(); assert!(text.contains("Ksatria Zirah") && text.contains("terbang")); assert!(p.w.asked(&["zirah.glb", "terbang dan menembak plasma"]));
-    let s = p.s(); let new = s.mascots[""].clone(); assert_ne!(new, first); assert_eq!(s.staff[0].character, new, "karyawan yang memakai berkas sama ikut berganti");
+    let s = p.s(); let new = s.mascots[""].clone(); assert_ne!(new, first); assert_eq!(s.staff[0].character, new, "karyawan yang memakai berkas sama ikut berganti"); assert_eq!(s.size(Some(&new)), 1.25, "ukurannya terbawa");
     let all = clips(&new); assert!(all.iter().any(|a| a == "Flying") && all.iter().any(|a| a == "Power"));
     let names: Vec<String> = inside(&new)["nodes"].as_array().unwrap().iter().filter_map(|n| n["name"].as_str().map(String::from)).collect();
     assert!(names.iter().any(|n| n == "studio asal SINAR_TANGAN 66CCFF") && names.iter().filter(|n| n.starts_with("studio jet")).count() == 2);
     // Dilepas dari video, berkasnya tetap ada karena masih dipakai karyawan.
-    p.c.mascot(None, "", "").unwrap(); assert!(std::path::Path::new(&new).exists());
-    p.c.character(&s.staff[0].id, "", "").unwrap(); assert!(!std::path::Path::new(&new).exists()); assert!(p.s().figures.is_empty());
+    p.c.mascot(None, "", 1.0).unwrap(); assert!(std::path::Path::new(&new).exists());
+    p.c.character(&s.staff[0].id, "", 1.0).unwrap(); assert!(!std::path::Path::new(&new).exists()); assert!(p.s().figures.is_empty());
     // Bukan bertubuh orang: tetap dipakai, sebagai satu badan.
-    std::fs::write(&f, studio::mesh::prop(Prop::MOBIL)).unwrap(); let got = p.c.mascot(None, f.to_str().unwrap(), "").unwrap(); assert_eq!(got["limbs"], ""); assert!(p.c.recognize(got["file"].as_str().unwrap(), "").is_err());
+    std::fs::write(&f, studio::mesh::prop(Prop::MOBIL)).unwrap(); let got = p.c.prepare(f.to_str().unwrap(), "").unwrap(); assert_eq!(got["limbs"], ""); p.c.mascot(None, got["file"].as_str().unwrap(), 1.0).unwrap(); assert!(p.c.recognize(got["file"].as_str().unwrap(), "").is_err());
 }
 
 /// Selama satu kaki menapak, telapaknya mundur secepat badan maju, jadi tidak terlihat meluncur.

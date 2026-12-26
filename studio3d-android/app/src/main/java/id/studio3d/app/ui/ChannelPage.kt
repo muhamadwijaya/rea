@@ -129,7 +129,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     Section("Karakter di dalam video") { Panel {
                         val own = state.mascots[p.name].orEmpty()
                         Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
-                        ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p))
+                        ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p), false, p.accent) { s -> guides(s, p) }
                     } }
                 } }
             }
@@ -246,7 +246,7 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
             Field("Job desk", e.jobDesk, lines = 3) { v ->
                 app.core.send("jobDesk", args("id" to e.id, "text" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(jobDesk = v) else it }) }
             }
-            ModelPicker(app, "karakter", e.id, e.character, figure, "character", args("id" to e.id))
+            ModelPicker(app, "karakter", e.id, e.character, figure, "character", args("id" to e.id), true, e.platform?.accent ?: 0x5B6CFF) { s -> colleagues(s, e) }
             var sure by remember(e.id) { mutableStateOf(false) }
             if (!sure) TextButton({ sure = true }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Pecat ${e.name}") }
             else {

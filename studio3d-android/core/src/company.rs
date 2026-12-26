@@ -458,19 +458,33 @@ impl Company {
         self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id) { e.name = name });
         Ok(())
     }
-    /// Karakter 3D pilihan pemilik; alamat kosong mengembalikan robot bawaan. Hasilnya alamat berkas dan sendi yang bekerja.
-    pub fn character(&self, id: &str, file: &str, title: &str) -> Res<Value> {
-        let (new, fig) = own_model(file, title)?;
-        let old = self.store.update(|s| { if !new.is_empty() { s.figures.insert(new.clone(), fig.clone()); } s.staff.iter_mut().find(|e| e.id == id).map(|e| std::mem::replace(&mut e.character, new.clone())).unwrap_or_default() });
-        self.retire(&old); self.retire(&new);
-        Ok(serde_json::json!({"file": new, "limbs": fig.limbs}))
+    /// Menyiapkan berkas unggahan tanpa memakainya, supaya pemilik bisa membandingkan ukurannya dulu. Hasilnya alamat berkas dan sendi yang bekerja.
+    pub fn prepare(&self, file: &str, title: &str) -> Res<Value> {
+        // Rancangan lama yang ditinggalkan, misalnya karena aplikasinya ditutup saat mengukur.
+        for f in self.s().figures.iter().filter(|x| x.1.draft).map(|x| x.0.clone()).collect::<Vec<_>>() { self.retire(&f) }
+        let (new, fig) = own_model(file, title)?; let limbs = fig.limbs.clone();
+        self.store.update(|s| s.figures.insert(new.clone(), Figure { draft: true, ..fig }));
+        Ok(serde_json::json!({"file": new, "limbs": limbs}))
+    }
+    /// Rancangan yang batal dipakai.
+    pub fn forget(&self, file: &str) { if self.s().figures.get(file).is_some_and(|f| f.draft) { self.retire(file) } }
+    /// Menetapkan ukuran karakter, sekaligus tanda bahwa berkasnya jadi dipakai.
+    fn settle(&self, file: &str, size: f64) -> Res<()> {
+        if file.is_empty() { return Ok(()) }
+        if !self.store.update(|s| s.figures.get_mut(file).map(|f| { f.size = if size.is_finite() { size.clamp(SMALLEST, LARGEST) } else { 1.0 }; f.draft = false }).is_some()) { return Err(fail("Karakter ini sudah tidak ada. Unggah lagi berkasnya")) }
+        Ok(())
+    }
+    /// Karakter 3D pilihan pemilik setinggi [size] kali robot bawaan; alamat kosong mengembalikan robotnya.
+    pub fn character(&self, id: &str, file: &str, size: f64) -> Res<()> {
+        self.settle(file, size)?;
+        let old = self.store.update(|s| s.staff.iter_mut().find(|e| e.id == id).map(|e| std::mem::replace(&mut e.character, file.into())).unwrap_or_default());
+        self.retire(&old); self.retire(file); Ok(())
     }
     /// Pemandu di dalam video: untuk satu channel, atau semua channel bila [platform] kosong.
-    pub fn mascot(&self, platform: Option<Platform>, file: &str, title: &str) -> Res<Value> {
-        let (new, fig) = own_model(file, title)?; let key = platform.map(|p| format!("{p:?}")).unwrap_or_default();
-        let old = self.store.update(|s| if new.is_empty() { s.mascots.remove(&key) } else { s.figures.insert(new.clone(), fig.clone()); s.mascots.insert(key, new.clone()) });
-        self.retire(&old.unwrap_or_default());
-        Ok(serde_json::json!({"file": new, "limbs": fig.limbs}))
+    pub fn mascot(&self, platform: Option<Platform>, file: &str, size: f64) -> Res<()> {
+        self.settle(file, size)?; let key = platform.map(|p| format!("{p:?}")).unwrap_or_default();
+        let old = self.store.update(|s| if file.is_empty() { s.mascots.remove(&key) } else { s.mascots.insert(key, file.into()) });
+        self.retire(&old.unwrap_or_default()); Ok(())
     }
     /// Membuang berkas karakter yang tidak dipakai siapa pun lagi.
     fn retire(&self, file: &str) {
@@ -525,7 +539,7 @@ impl Company {
     /// Karakter yang belum sempat dikenali saat diunggah, misalnya karena AI sedang penuh.
     fn meet(&self) {
         for f in self.store.update(|s| std::mem::take(&mut s.stale)) { let _ = std::fs::remove_file(f); }
-        let new: Vec<String> = self.s().figures.iter().filter(|(_, f)| f.persona.name.is_empty() && !f.limbs.is_empty() && f.asked < 3).map(|x| x.0.clone()).collect();
+        let new: Vec<String> = self.s().figures.iter().filter(|(_, f)| !f.draft && f.persona.name.is_empty() && !f.limbs.is_empty() && f.asked < 3).map(|x| x.0.clone()).collect();
         for f in new { let _ = self.recognize(&f, ""); }
     }
     /// Kemampuan pemandu video channel ini, untuk sutradara; kosong bila memakai robot bawaan.
@@ -1355,7 +1369,6 @@ fn tidy(title: String, caption: String, hashtags: Vec<String>, lines: Vec<String
 
 /// Memeriksa model unggahan. USDZ diubah menjadi GLB, lalu model bertubuh orang diberi gerak; berkas yang tidak bisa dipakai langsung dibuang.
 fn own_model(file: &str, title: &str) -> Res<(String, Figure)> {
-    if file.is_empty() { return Ok(Default::default()) }
     let from = Path::new(file).to_path_buf(); let (base, to) = (from.with_extension("dasar"), from.with_extension("glb"));
     let made = (|| {
         ensure(std::fs::metadata(&from)?.len() <= MODEL_LIMIT, "Berkas ini lebih dari 50 MB")?;
@@ -1365,7 +1378,7 @@ fn own_model(file: &str, title: &str) -> Res<(String, Figure)> {
         ensure(crate::mesh::sound(&std::fs::read(&base)?), "Berkas ini bukan model yang bisa dipakai. Pakai .usdz atau .glb berukuran paling besar 50 MB")?;
         animate(&base, &to, &Persona::default())
     })();
-    let _ = std::fs::remove_file(&from);
+    if from != to { let _ = std::fs::remove_file(&from); }
     match made {
         Ok(limbs) => Ok((to.to_string_lossy().into(), Figure { limbs, base: base.to_string_lossy().into(), title: take(title.trim(), 80), ..Figure::default() })),
         Err(e) => { let _ = std::fs::remove_file(&base); let _ = std::fs::remove_file(&to); Err(e) }
@@ -1382,4 +1395,7 @@ fn animate(base: &Path, to: &Path, who: &Persona) -> Res<String> {
     }), "Model ini tidak bisa dibaca")?;
     std::fs::write(&part, glb)?; std::fs::rename(&part, to)?; Ok(limbs)
 }
+/// Batas tinggi karakter terhadap robot bawaan; lebih dari ini kepalanya keluar dari bingkai video.
+const SMALLEST: f64 = 0.4;
+const LARGEST: f64 = 1.6;
 const MODEL_LIMIT: u64 = 50 << 20;

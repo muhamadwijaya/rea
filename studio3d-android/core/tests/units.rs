@@ -141,7 +141,7 @@ fn halaman_web_dibaca_isinya_saja() {
 
 #[test]
 fn semua_model_bawaan_berupa_glb_sah() {
-    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain(Power::ALL.iter().map(|p| mesh::ray(p.name(), 0x66CCFF))).chain([mesh::ray("JET", 1)]).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true), studio::office::Office::new(10, 1).room(0xEC4647, false)]);
+    let all = Prop::ALL.iter().map(|p| mesh::prop(*p)).chain(Effect::ALL.iter().map(|e| mesh::bit(*e))).chain(mesh::assembled(&bricks())).chain(Power::ALL.iter().map(|p| mesh::ray(p.name(), 0x66CCFF))).chain([mesh::ray("JET", 1)]).chain([mesh::ground(1), mesh::stage(1, 2), mesh::textured(true)]).chain((0..=12).map(|n| studio::office::Office::new(10, 1).part(n, 0xEC4647))).chain([studio::ship::fitting(true, 1), studio::ship::fitting(false, 1)]);
     for b in all {
         let at = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
         assert_eq!(at(0), 0x46546C67); assert_eq!(at(8), b.len());

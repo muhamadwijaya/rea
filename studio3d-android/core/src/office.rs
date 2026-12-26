@@ -1,20 +1,19 @@
 //! Simulasi kantor 3D: denah, perabot, dan karyawan yang bekerja, berjalan, dan saling mendatangi untuk bicara.
 //! Isi percakapan bukan urusan simulasi; ia hanya tahu siapa bicara kepada siapa dan berapa lama.
 use crate::audio::Dice;
-use crate::mesh::{glow, Mesh};
 use std::f32::consts::PI;
 
 pub const CLIPS: [&str; 7] = ["Idle", "Walking", "Sitting", "Wave", "ThumbsUp", "Yes", "No"];
 const COLS: usize = 4;
 const GAP_X: f32 = 2.5;
-const GAP_Z: f32 = 2.7;
+pub(crate) const GAP_Z: f32 = 2.7;
 /// Jarak lorong di belakang kursi.
 const AISLE: f32 = 0.85;
 /// Masuk ke kursi dari satu sisi, tamu berdiri di sisi lainnya.
 const ENTER: f32 = 0.62;
 const GUEST: f32 = 0.92;
 /// Geseran monitor dari tengah meja, supaya wajah pemakainya tidak tertutup.
-const MONITOR: f32 = 0.4;
+pub(crate) const MONITOR: f32 = 0.4;
 /// Kecepatan jalan yang pas dengan langkah pada animasinya.
 const PACE: f32 = 1.15;
 /// Waktu yang disusulkan saat ruangan dibuka lagi, supaya semua orang sudah berpindah sewajarnya.
@@ -35,14 +34,14 @@ struct Agent {
 struct Talk { id: i32, from: usize, to: usize, say: f32, reply: f32, scold: bool, phase: u8, t: f32, beat: f32 }
 struct Spot { at: P, yaw: f32, guest: P }
 
-pub struct Office { desks: Vec<P>, spots: Vec<Spot>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32 }
+pub struct Office { pub(crate) desks: Vec<P>, spots: Vec<Spot>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32 }
 
 fn turn(from: f32, to: f32) -> f32 { (to - from + PI).rem_euclid(2.0 * PI) - PI }
 /// Badan berputar halus dengan kecepatan yang wajar untuk orang.
 fn face(yaw: f32, to: f32, rate: f32, dt: f32) -> f32 { yaw + (turn(yaw, to) * (1.0 - (-rate * dt).exp())).clamp(-5.0 * dt, 5.0 * dt) }
 fn gap(a: P, b: P) -> f32 { ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() }
 /// Baris ganjil menghadap baris sebelumnya, seperti meja kerja yang saling berhadapan.
-fn dir(i: usize) -> f32 { if i / COLS % 2 == 1 { -1.0 } else { 1.0 } }
+pub(crate) fn dir(i: usize) -> f32 { if i / COLS % 2 == 1 { -1.0 } else { 1.0 } }
 
 /// Belokan dibulatkan supaya orang tidak berputar di tempat.
 fn rounded(path: Vec<P>, from: P) -> Vec<P> {
@@ -291,95 +290,6 @@ impl Office {
         let mut v = vec![0.0, 1.72, -d + 0.115, 0.0, 3.7, 1.75, -w + 0.145, 1.78, -d * 0.12, 90.0, 3.0, 1.69];
         for (i, (x, z)) in self.desks.iter().enumerate() { let s = dir(i); v.extend([x - MONITOR * s, 1.02, z + 0.645 * s, if s > 0.0 { 180.0 } else { 0.0 }, 0.76, 0.46]) }
         v
-    }
-
-    /// Lantai, dinding, dan semua perabot dalam satu model.
-    pub fn room(&self, accent: u32, night: bool) -> Vec<u8> {
-        let (w, d) = self.half; let mut mesh = Mesh::new(); let m = &mut mesh;
-        let (wall, trim, wood, dark) = (0xEFEAE0, 0xFFFFFF, 0xC98F5A, 0x7A4B2A);
-        m.at(0.0, -0.06, 0.0).boxy(0xD8BE9C, w * 2.0, 0.12, d * 2.0);
-        let mut x = -w + 0.5; while x < w { m.at(x, 0.002, 0.0).boxy(0xC9AC87, 0.025, 0.008, d * 2.0); x += 0.5 }
-        // Dinding belakang dan kiri; dua sisi lain terbuka untuk kamera.
-        m.at(0.0, 1.5, -d - 0.06).boxy(wall, w * 2.0 + 0.24, 3.0, 0.12).at(-w - 0.06, 1.5, 0.0).boxy(wall, 0.12, 3.0, d * 2.0);
-        m.at(0.0, 0.08, -d + 0.02).boxy(trim, w * 2.0, 0.16, 0.04).at(-w + 0.02, 0.08, 0.0).boxy(trim, 0.04, 0.16, d * 2.0);
-        m.at(0.0, 2.72, -d + 0.02).boxy(accent, w * 2.0, 0.14, 0.05);
-        let sky = glow(if night { 0x1B2350 } else { 0x9AD8FF });
-        // Jendela dengan pemandangan kota.
-        for x in [-w * 0.65, w * 0.65] {
-            m.at(x, 1.75, -d + 0.02).boxy(trim, 2.1, 1.45, 0.08).at(x, 1.75, -d + 0.05).boxy(sky, 1.9, 1.25, 0.05);
-            for (i, h) in [0.5, 0.85, 0.62, 1.0, 0.4, 0.72].into_iter().enumerate() {
-                let bx = x - 0.78 + i as f32 * 0.31;
-                m.at(bx, 1.125 + h / 2.0, -d + 0.08).boxy(if night { 0x2E3868 } else { 0x7FB2D6 }, 0.27, h, 0.02);
-                for k in 0..(h / 0.2) as usize { m.at(bx + if (i + k) % 2 == 0 { 0.06 } else { -0.06 }, 1.22 + k as f32 * 0.2, -d + 0.092).boxy(glow(if night { 0xFFD97A } else { 0xEAF6FF }), 0.05, 0.07, 0.01); }
-            }
-            m.at(x, 1.75, -d + 0.11).boxy(trim, 0.06, 1.25, 0.04).boxy(trim, 1.9, 0.06, 0.04).at(x, 1.0, -d + 0.14).boxy(trim, 2.2, 0.06, 0.26);
-            // Lemari rendah berisi buku dan piala di bawah jendela.
-            m.at(x, 0.4, -d + 0.3).boxy(wood, 1.9, 0.76, 0.42).at(x, 0.8, -d + 0.3).boxy(dark, 1.98, 0.05, 0.48);
-            for k in 0..3 { m.at(x - 0.62 + k as f32 * 0.62, 0.4, -d + 0.52).boxy(0xE2B07C, 0.56, 0.62, 0.02).at(x - 0.62 + k as f32 * 0.62, 0.55, -d + 0.54).boxy(dark, 0.16, 0.03, 0.03); }
-            for (k, c) in [0xE8583F, 0x2F7DD1, 0xF2B01E, 0x2BA876, 0x7B4DE0].into_iter().enumerate() { m.at(x - 0.8 + k as f32 * 0.09, 0.96 + (k % 2) as f32 * 0.02, -d + 0.3).boxy(c, 0.075, 0.27 + (k % 2) as f32 * 0.04, 0.2); }
-            m.at(x + 0.1, 0.86, -d + 0.3).cylinder(dark, 0.09, 0.07).at(x + 0.1, 0.96, -d + 0.3).cylinder(0xF2B01E, 0.025, 0.14).at(x + 0.1, 1.08, -d + 0.3).cone(0xFFC83D, 0.05, 0.14, 0.11, 14)
-                .at(x + 0.65, 0.9, -d + 0.3).cone(0xFFFFFF, 0.08, 0.15, 0.11, 14).at(x + 0.65, 1.06, -d + 0.3).sphere(0x4DB560, 0.15);
-        }
-        // Rangka papan tulis dengan baki spidol; isinya digambar Kotlin.
-        m.at(0.0, 1.72, -d + 0.04).boxy(0x8A93A3, 3.86, 1.91, 0.08).at(0.0, 1.72, -d + 0.085).boxy(0xFFFFFF, 3.72, 1.77, 0.03).at(0.0, 0.78, -d + 0.13).boxy(0x8A93A3, 2.2, 0.04, 0.14);
-        for (i, c) in [0x1B2130, 0xE8423F, 0x2F7DD1, 0x2BA876].into_iter().enumerate() { m.at(-0.3 + i as f32 * 0.2, 0.82, -d + 0.14).boxy(c, 0.15, 0.03, 0.03); }
-        // TV dinding.
-        m.at(-w + 0.05, 1.78, -d * 0.12).boxy(0x14171E, 0.1, 1.83, 3.14).at(-w + 0.11, 1.78, -d * 0.12).boxy(0x05070A, 0.05, 1.73, 3.04);
-        for (z, c) in [(-d * 0.12 - 2.2, accent), (-d * 0.12 + 2.2, 0x3BA7A0)] { m.at(-w + 0.03, 1.75, z).boxy(dark, 0.05, 1.1, 0.82).at(-w + 0.05, 1.75, z).boxy(c, 0.04, 0.98, 0.7).at(-w + 0.08, 1.8, z).turn(90.0).prism(0xFFFFFF, &[(-0.13, -0.17), (0.19, 0.0), (-0.13, 0.17)], 0.02); }
-        // Lampu garis di sepanjang dinding.
-        m.at(0.0, 2.9, -d + 0.05).boxy(glow(accent), w * 2.0 - 0.2, 0.035, 0.03).at(-w + 0.05, 2.9, 0.0).boxy(glow(accent), 0.03, 0.035, d * 2.0 - 0.2);
-
-        for (i, (x, z)) in self.desks.iter().enumerate() {
-            let (x, s) = (*x, dir(i)); let z = *z + 0.62 * s;
-            // Meja baris ganjil diputar setengah lingkaran.
-            let px = |a: f32| x + a * s; let pz = |a: f32| z + a * s;
-            m.at(x, 0.62, z).boxy(wood, 1.6, 0.07, 0.72).at(x, 0.36, pz(0.3)).boxy(0xE9DCC8, 1.5, 0.45, 0.04);
-            for (a, b) in [(-0.73, -0.3), (0.73, -0.3), (-0.73, 0.3), (0.73, 0.3)] { m.at(x + a, 0.3, z + b).boxy(dark, 0.07, 0.6, 0.07); }
-            m.at(px(-MONITOR), 0.67, pz(0.08)).boxy(0x5B6470, 0.28, 0.03, 0.2).at(px(-MONITOR), 0.76, pz(0.09)).boxy(0x5B6470, 0.05, 0.2, 0.04).at(px(-MONITOR), 1.02, pz(0.065)).boxy(0x20242E, 0.82, 0.52, 0.05).at(px(-MONITOR), 1.02, pz(0.1)).disc(accent, 0.05, 0.02, 14);
-            m.at(x, 0.67, pz(-0.2)).boxy(0xF5F5F5, 0.44, 0.02, 0.15);
-            for r in 0..3 { m.at(x, 0.684, pz(-0.2) + (r as f32 - 1.0) * 0.042).boxy(0xB9C0CB, 0.4, 0.01, 0.026); }
-            m.at(px(0.32), 0.675, pz(-0.2)).boxy(0x2B3140, 0.07, 0.03, 0.1);
-            match i % 4 {
-                0 => { m.at(px(0.58), 0.72, z).cylinder(accent, 0.05, 0.12).at(px(0.62), 0.67, pz(0.2)).boxy(0xFFD84A, 0.14, 0.02, 0.14); }
-                1 => { m.at(px(0.55), 0.69, pz(0.05)).boxy(0x2F7DD1, 0.26, 0.05, 0.18).at(px(0.56), 0.74, pz(0.05)).boxy(0xE8583F, 0.24, 0.05, 0.17); }
-                2 => { m.at(px(0.58), 0.71, pz(0.08)).cylinder(0xFFFFFF, 0.07, 0.1).at(px(0.58), 0.84, pz(0.08)).sphere(0x4DB560, 0.1); }
-                _ => { m.at(px(0.58), 0.67, pz(0.05)).cylinder(0x2B3140, 0.08, 0.03).at(px(0.58), 0.83, pz(0.05)).cylinder(0x2B3140, 0.015, 0.3).at(px(0.52), 0.99, pz(0.05)).cone(glow(0xFFE08A), 0.1, 0.1, 0.04, 14); }
-            }
-            // Kursi.
-            let z = pz(-0.72);
-            m.at(x, 0.3, z).boxy(0x3A4152, 0.5, 0.07, 0.42).at(x, 0.62, z - 0.24 * s).boxy(accent, 0.48, 0.5, 0.06).at(x, 0.15, z).cylinder(0x5B6470, 0.04, 0.26).at(x, 0.03, z).cylinder(0x2B3140, 0.24, 0.05);
-            // Rak tanaman di antara dua meja yang berhadapan.
-            if s < 0.0 {
-                let mid = self.desks[i].1 - GAP_Z / 2.0;
-                m.at(x, 0.3, mid).boxy(0xFFFFFF, 1.5, 0.6, 0.26).at(x, 0.61, mid).boxy(wood, 1.56, 0.04, 0.3);
-                for k in 0..3 { m.at(x - 0.5 + k as f32 * 0.5, 0.69, mid).cone(if k == 1 { accent } else { 0xE07A4F }, 0.07, 0.12, 0.09, 12).at(x - 0.5 + k as f32 * 0.5, 0.83, mid).sphere(if k == 1 { 0x6CC777 } else { 0x4DB560 }, 0.11); }
-            }
-        }
-        // Rak server dengan lampu indikator.
-        let (rx, rz) = (w - 0.5, -d + 0.5);
-        m.at(rx, 1.0, rz).boxy(0x232833, 0.75, 2.0, 0.7);
-        for k in 0..8 { m.at(rx, 0.25 + k as f32 * 0.22, rz + 0.36).boxy(0x3A4152, 0.64, 0.16, 0.02); for (j, c) in [0x34E07B, 0x4AA8FF, 0xFFB02E].into_iter().enumerate() { if (k + j) % 3 != 2 { m.at(rx - 0.24 + j as f32 * 0.07, 0.25 + k as f32 * 0.22, rz + 0.375).boxy(glow(c), 0.035, 0.035, 0.01); } } }
-        // Pojok syuting: kamera di tripod dan lampu lembut.
-        let (cx, cz) = (-w + 3.1, d - 0.55);
-        for a in [0.0f32, 2.1, 4.2] { m.at(cx + a.cos() * 0.14, 0.45, cz + a.sin() * 0.14).cylinder(0x2B3140, 0.02, 0.9); }
-        m.at(cx, 1.0, cz).boxy(0x20242E, 0.2, 0.18, 0.3).at(cx + 0.14, 1.0, cz).tilt(90.0).cylinder(0x5B6470, 0.07, 0.12).at(cx, 1.13, cz + 0.05).boxy(accent, 0.05, 0.06, 0.16);
-        m.at(cx + 0.8, 0.7, cz + 0.1).cylinder(0x2B3140, 0.025, 1.4).at(cx + 0.8, 1.5, cz + 0.1).boxy(0x2B3140, 0.12, 0.5, 0.6).at(cx + 0.87, 1.5, cz + 0.1).boxy(glow(0xFFF3D6), 0.03, 0.44, 0.54);
-        // Lampu lantai dan meja kecil di samping sofa.
-        m.at(-w + 0.35, 0.02, d - 3.0).cylinder(0x2B3140, 0.16, 0.04).at(-w + 0.35, 0.75, d - 3.0).cylinder(0x2B3140, 0.02, 1.5).at(-w + 0.35, 1.5, d - 3.0).cone(glow(0xFFE2A8), 0.2, 0.26, 0.12, 16);
-        for (s, c) in [(-0.5, accent), (0.45, 0xFFD84A)] { m.at(-w + 0.42, 0.52, d - 1.7 + s).tilt(-18.0).boxy(c, 0.12, 0.34, 0.36); }
-        // Ruang santai: karpet, sofa, pojok kopi, meja kecil, tanaman.
-        let z = d - 1.45;
-        m.at(0.0, 0.012, z).cone(accent, 1.75, 0.02, 1.75, 40).at(0.0, 0.022, z).cone(0xFFF4E0, 1.5, 0.02, 1.5, 40);
-        m.at(-w + 0.5, 0.22, d - 1.7).boxy(0x3BA7A0, 0.85, 0.3, 1.9).at(-w + 0.17, 0.52, d - 1.7).boxy(0x33938D, 0.22, 0.6, 1.9);
-        for s in [-1.0, 1.0] { m.at(-w + 0.5, 0.36, d - 1.7 + s * 0.98).boxy(0x33938D, 0.85, 0.5, 0.18); }
-        m.at(w - 0.45, 0.45, d - 1.65).boxy(0xFFFFFF, 0.6, 0.9, 1.9).at(w - 0.45, 0.92, d - 1.65).boxy(wood, 0.68, 0.06, 2.0)
-            .at(w - 0.4, 1.17, d - 2.1).boxy(0xC0392B, 0.36, 0.44, 0.36).at(w - 0.6, 1.08, d - 2.1).boxy(0x2B3140, 0.1, 0.22, 0.24).at(w - 0.6, 0.99, d - 2.1).cylinder(0xFFFFFF, 0.04, 0.08)
-            .at(w - 0.42, 1.0, d - 1.3).cylinder(0x8FD3F4, 0.09, 0.1).at(w - 0.42, 1.0, d - 1.0).cylinder(0xFFD84A, 0.07, 0.12);
-        for (x, z) in [(-w + 0.45, -d + 0.45), (w - 0.4, d - 0.3), (-w + 0.4, d - 0.35)] {
-            m.at(x, 0.2, z).cone(0xE07A4F, 0.17, 0.4, 0.23, 14).at(x, 0.62, z).cylinder(0x6B8E4E, 0.03, 0.5);
-            for (dx, h, dz) in [(0.0, 1.0, 0.0), (0.17, 0.82, 0.05), (-0.16, 0.86, -0.05), (0.03, 0.78, 0.17)] { m.at(x + dx, h, z + dz).sphere(0x4DB560, 0.19); }
-        }
-        mesh.glb()
     }
 
     pub fn desk(&self, i: usize) -> P { self.desks[i] }

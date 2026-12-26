@@ -120,8 +120,8 @@ data! {
         done: i64 = 0, faults: i64 = 0,
     }
     /// Berkas karakter unggahan. base: berkas sebelum diberi gerak, title: nama berkas aslinya, limbs: sendi yang bekerja (kosong
-    /// bila modelnya bukan bertubuh orang), asked: berapa kali AI ditanya.
-    Figure { persona: Persona = Persona::default(), limbs: String = String::new(), base: String = String::new(), title: String = String::new(), asked: i64 = 0 }
+    /// bila modelnya bukan bertubuh orang), asked: berapa kali AI ditanya, size: tingginya terhadap robot bawaan, draft: masih diukur pemilik.
+    Figure { persona: Persona = Persona::default(), limbs: String = String::new(), base: String = String::new(), title: String = String::new(), asked: i64 = 0, size: f64 = 1.0, draft: bool = false }
     /// Hasil kerja nyata terakhir seorang karyawan: jawaban AI-nya, atau halaman yang ia baca.
     Desk { at: i64 = 0, task: String = String::new(), text: String = String::new(), url: String = String::new() }
     /// Uang masuk yang dicatat pemilik; API platform yang dipakai aplikasi ini tidak memberi angka pendapatan.
@@ -264,6 +264,7 @@ impl Stage {
     pub fn thinking(self) -> bool { matches!(self, Stage::IDEA | Stage::SCRIPT | Stage::STORYBOARD | Stage::QC) }
 }
 impl AppState {
+    pub fn size(&self, file: Option<&String>) -> f64 { file.and_then(|f| self.figures.get(f)).map_or(1.0, |f| f.size) }
     pub fn mascot(&self, p: Platform) -> Option<&String> { self.mascots.get(&format!("{p:?}")).or_else(|| self.mascots.get("")).filter(|f| std::path::Path::new(f).exists()) }
 }
 impl CompanySettings {

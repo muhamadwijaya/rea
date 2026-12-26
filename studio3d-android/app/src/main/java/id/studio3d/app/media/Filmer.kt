@@ -29,11 +29,11 @@ private const val SAMPLE_RATE = 48_000
 @Serializable
 class Film(
     val shots: List<FilmShot>, val talk: List<Float>, val sound: String, val fps: Int, val width: Int, val height: Int, val bitrate: Int,
-    val accent: Int, val mascot: String? = null, val photo: String? = null, val out: String,
+    val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val out: String,
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
-    val shots: List<FilmShot>, val accent: Int, val mascot: String? = null, val photo: String? = null, val dir: String,
+    val shots: List<FilmShot>, val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val dir: String,
     /** Hanya pemandunya yang tampil, menghadap kamera; untuk mengenali siapa dia. */
     val alone: Boolean = false,
 )
@@ -62,7 +62,7 @@ class Filmer(private val context: Context) {
         val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
         val files = mutableListOf<JsonPrimitive>()
         try {
-            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read))
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size)
             try {
                 stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
                 for ((i, s) in plan.shots.withIndex()) {
@@ -113,7 +113,7 @@ class Filmer(private val context: Context) {
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
-            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read))
+            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size)
             try {
                 val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24))
                 var index = -1

@@ -1,6 +1,6 @@
 package id.studio3d.app
 
-import android.app.Activity
+import androidx.activity.compose.setContent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -34,7 +34,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /** Hanya di build debug, dijalankan lewat adb: render semua adegan, potong klip, atau coba bengkel terhadap server tiruan. */
-class RenderTestActivity : Activity() {
+class RenderTestActivity : androidx.activity.ComponentActivity() {
     private val app get() = application as StudioApp
     private val dir get() = getExternalFilesDir(null)!!
 
@@ -58,6 +58,13 @@ class RenderTestActivity : Activity() {
                     "gudang" -> shelf()
                     "tokoh" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { figures() } }
                     "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }
+                    "kapal" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { ship() } }
+                    "ukuran" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { sizes() } }
+                    "dialog" -> kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        val files = File(dir, "tokoh").listFiles()!!.sorted().map { it.path }; val office = intent.getStringExtra("kantor") != "0"
+                        val others = listOf(id.studio3d.app.media.Peer("Dina", "", 1f), id.studio3d.app.media.Peer("Raka", files[1], 0.9f))
+                        setContent { id.studio3d.app.ui.StudioTheme { id.studio3d.app.ui.SizeDialog(office, 0xEC4647, id.studio3d.app.media.Peer("Karakter ini", files[0], 1.25f), others, true, {}, {}) } }; delay(40_000)
+                    }
                     "contoh" -> app.core.call("sample", args("out" to File(dir, "uji.mp4").path))
                     else -> shoot(scenes())
                 }
@@ -89,7 +96,7 @@ class RenderTestActivity : Activity() {
             Log.i("UJI", "adegan ${f.name}")
         }
         val w = 540; val h = 420; val n = 12; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
-        val sim = id.studio3d.app.core.Native.officeOpen(n, 3); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647, false)
+        val sim = id.studio3d.app.core.Native.officeOpen(n, 3); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647)
         o.surface(reader.surface); o.resize(w, h)
         for ((i, f) in files.withIndex()) Log.i("UJI", "kantor ${f.name} ${o.character(i, f.path)}")
         o.mood(0, true, false); o.mood(11, false, true); o.focus = 0
@@ -113,7 +120,7 @@ class RenderTestActivity : Activity() {
     /** Kantor dari dekat dan jauh, dengan satu karakter unggahan. */
     private suspend fun room() {
         val w = 540; val h = 420; val n = 14; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
-        val o = id.studio3d.app.media.Office3D(this, id.studio3d.app.core.Native.officeOpen(n, 1), n, 0xEC4647, false)
+        val o = id.studio3d.app.media.Office3D(this, id.studio3d.app.core.Native.officeOpen(n, 1), n, 0xEC4647)
         o.surface(reader.surface); o.resize(w, h)
         val own = File(filesDir, "uji-karakter.glb").apply { writeBytes(id.studio3d.app.core.Native.mesh("KUCING", 0, 0)) }
         Log.i("UJI", "karakter ${o.character(2, own.path)}, berkas rusak ${o.character(3, "/tidak/ada")}")
@@ -137,16 +144,54 @@ class RenderTestActivity : Activity() {
         o.close()
     }
 
+    private fun engineOf(o: Any) = o.javaClass.getDeclaredField("engine").apply { isAccessible = true }.get(o) as com.google.android.filament.Engine
+    private suspend fun snap(reader: android.media.ImageReader, to: Canvas, x: Int, y: Int, e: com.google.android.filament.Engine) {
+        e.flushAndWait(); delay(1_500)
+        reader.acquireLatestImage()?.use { img -> val p = img.planes[0]; to.drawBitmap(Bitmap.createBitmap(p.rowStride / 4, img.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }, x * 1f, y * 1f, null) } ?: Log.i("UJI", "gambar kosong di $x,$y")
+    }
+
+    /** Kapal dari segala arah, dari dalam dan dari luar. Karakter dari folder tokoh dipakai dengan ukuran berbeda. */
+    private suspend fun ship() {
+        val w = 540; val h = 560; val n = intent.getStringExtra("orang")?.toInt() ?: 12; val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
+        val o = id.studio3d.app.media.Office3D(this, id.studio3d.app.core.Native.officeOpen(n, 1), n, 0xEC4647); val e = engineOf(o)
+        o.surface(reader.surface); o.resize(w, h)
+        File(dir, "tokoh").listFiles()?.sorted()?.forEachIndexed { i, f -> Log.i("UJI", "karakter ${f.name} ${o.character(i, f.path, listOf(1.3f, 0.7f, 1f, 1.5f)[i % 4])}") }
+        val board = Bitmap.createBitmap(640, 303, Bitmap.Config.ARGB_8888).apply { eraseColor(-1); Canvas(this).drawText("Papan tulis", 60f, 160f, android.graphics.Paint().apply { textSize = 80f }) }
+        for (i in 0..1) o.picture(i, id.studio3d.app.media.Sheet("uji", board, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888), 1f))
+        for (i in 0 until n) o.paint(i, 0xEC4647)
+        val views = listOf(Triple(32f, 33f, 1.15f), Triple(122f, 33f, 1.15f), Triple(212f, 33f, 1.15f), Triple(302f, 33f, 1.15f), Triple(32f, 25f, 2.5f), Triple(150f, 25f, 2.5f), Triple(215f, 18f, 2.5f), Triple(32f, 12f, 0.6f))
+        val sheet = Bitmap.createBitmap(w * 4, h * 2, Bitmap.Config.ARGB_8888); val c = Canvas(sheet)
+        for ((k, v) in views.withIndex()) {
+            o.turn = v.first; o.tilt = v.second; o.zoom = v.third
+            for (s in 1..60) { o.step(0.05f, BooleanArray(n) { it % 2 == 0 }); if (s % 5 == 0) e.flushAndWait() }
+            o.render(System.nanoTime()); snap(reader, c, (k % 4) * w, (k / 4) * h, e); Log.i("UJI", "sudut $k")
+        }
+        File(dir, "kapal.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }; o.close()
+    }
+
+    /** Pembanding ukuran di kantor dan di video. */
+    private suspend fun sizes() {
+        val files = File(dir, "tokoh").listFiles()!!.sorted().map { it.path }; val sheet = Bitmap.createBitmap(540 * 2 + 360 * 2, 640, Bitmap.Config.ARGB_8888); val c = Canvas(sheet)
+        for ((k, s) in listOf(1f, 1.4f, 1f, 1.4f).withIndex()) {
+            val office = k < 2; val w = if (office) 540 else 360; val h = if (office) 500 else 640
+            val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 3)
+            val f = id.studio3d.app.media.Fitting3D(this, office, 0xEC4647, listOf(id.studio3d.app.media.Peer("baru", files[0], 1f), id.studio3d.app.media.Peer("robot", "", 1f), id.studio3d.app.media.Peer("lain", files[1], 0.8f)))
+            f.surface(reader.surface); f.resize(w, h); f.size = s; f.spin = if (k == 1) 40f else 0f
+            f.frame(0.03f, System.nanoTime()); snap(reader, c, if (office) k * 540 else 1080 + (k - 2) * 360, 0, engineOf(f)); f.close(); Log.i("UJI", "ukuran $k")
+        }
+        File(dir, "ukuran.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     /** Kantor yang belum punya layar tidak boleh menumpuk perintah gambar. */
     private fun hiddenOffice() {
-        val sim = id.studio3d.app.core.Native.officeOpen(16, 1); val o = id.studio3d.app.media.Office3D(this, sim, 16, 0xEC4647, false)
+        val sim = id.studio3d.app.core.Native.officeOpen(16, 1); val o = id.studio3d.app.media.Office3D(this, sim, 16, 0xEC4647)
         repeat(600) { o.step(0.033f, BooleanArray(16)); o.render(System.nanoTime()) }
         o.close(); o.step(0.033f, BooleanArray(16)); Log.i("UJI", "KANTOR 600 langkah tanpa layar aman")
     }
 
     /** Ukuran tulang tiap 100 langkah; tanpa [rest] sebagai pembanding (cara v3.1). */
     private suspend fun bones(rest: Boolean) {
-        val n = 3; val sim = id.studio3d.app.core.Native.officeOpen(n, 1); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647, false)
+        val n = 3; val sim = id.studio3d.app.core.Native.officeOpen(n, 1); val o = id.studio3d.app.media.Office3D(this, sim, n, 0xEC4647)
         fun <T> peek(name: String): T { @Suppress("UNCHECKED_CAST") return o.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(o) as T }
         val e = peek<com.google.android.filament.Engine>("engine"); val robots = peek<Array<com.google.android.filament.gltfio.FilamentInstance>>("robots"); val team = peek<com.google.android.filament.gltfio.FilamentAsset>("team"); val m = FloatArray(16)
         o.surface(android.view.Surface(android.graphics.SurfaceTexture(false))); o.resize(64, 64)

@@ -185,6 +185,22 @@ class ScreensTest {
         rule.onNodeWithText("Menggantikan ${old.name}", substring = true).assertExists()
     }
 
+    @Test fun `ukuran karakter dibandingkan dulu sebelum dipakai`() {
+        val id = "YOUTUBE-WRITER"; val raw = File(app.filesDir, "uji.unggahan").apply { writeBytes(Native.mesh("KUCING", 0, 0)) }
+        fun me() = app.core.state.value.staff.first { it.id == id }
+        val file = kotlinx.coroutines.runBlocking { (app.core.call("prepare", args("file" to raw.path, "title" to "kucing.glb")) as kotlinx.serialization.json.JsonObject).getValue("file").let { (it as kotlinx.serialization.json.JsonPrimitive).content } }
+        assertEquals("belum dipakai siapa pun", "", me().character)
+        app.core.send("character", args("id" to id, "file" to file, "size" to 0.8)); rule.waitUntil(10_000) { me().character == file && app.core.state.value.figures[file]?.size == 0.8f }
+        val peers = colleagues(app.core.state.value, me()); assertTrue(peers.first().file.isEmpty() && peers.none { it.file == file })
+        assertTrue(compare(1.4f, peers.first(), true).startsWith("40% lebih tinggi daripada ${peers.first().name}"))
+        assertEquals(listOf("Robot bawaan"), guides(app.core.state.value, Platform.YOUTUBE).map { it.name })
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { val e = s.staff.first { it.id == id }; EmployeeCard(app, e, null, s.figures[e.character]) } }
+        rule.onNodeWithText("Ubah").performClick(); rule.onNodeWithText("Ubah ukuran").performScrollTo().performClick()
+        rule.onNodeWithText("Tinggi 112 cm").assertExists(); rule.onNodeWithText("Besar").performScrollTo().performClick(); rule.onNodeWithText("Tinggi 182 cm").assertExists()
+        assertEquals("menggeser saja belum mengubah apa pun", 0.8f, app.core.state.value.figures[file]!!.size, 0f)
+        rule.onNodeWithText("Simpan ukuran").performScrollTo().performClick(); rule.waitUntil(10_000) { app.core.state.value.figures[file]?.size == 1.3f }
+    }
+
     @Test fun `layar monitor berisi hasil kerja dan hanya dibuat ulang bila berubah`() {
         val s = sample(); val screens = id.studio3d.app.media.Screens { 0 }; val e = staff.first { it.id == "YOUTUBE-WRITER" }
         val a = screens.monitor(e, null, s, true, { null }, null)

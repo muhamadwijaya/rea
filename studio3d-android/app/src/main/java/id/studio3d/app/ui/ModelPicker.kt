@@ -4,7 +4,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -19,8 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
+import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Figure
 import id.studio3d.app.core.args
+import id.studio3d.app.media.Peer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,9 +35,16 @@ import java.io.File
 
 private const val LIMIT = 50L * 1024 * 1024
 
-/** Karakter 3D sendiri: berkasnya disalin ke [folder], lalu diperiksa dan bila perlu diubah inti lewat perintah [command]. */
+/** Model yang ukurannya sedang ditimbang. [fresh] bila baru diunggah dan belum dipakai. */
+private class Fit(val file: String, val title: String, val limbs: String, val size: Float, val fresh: Boolean)
+
+/**
+ * Karakter 3D sendiri: berkasnya disalin ke [folder] dan disiapkan inti, lalu ditimbang ukurannya di sebelah [peers], dan baru dipakai
+ * lewat perintah [command] setelah pemilik setuju. [office] untuk karyawan, selain itu pemandu video.
+ */
 @Composable
-fun ModelPicker(app: StudioApp, folder: String, key: String, current: String, figure: Figure?, command: String, target: JsonObject) {
+fun ModelPicker(app: StudioApp, folder: String, key: String, current: String, figure: Figure?, command: String, target: JsonObject, office: Boolean, accent: Int, peers: (AppState) -> List<Peer>) {
+    var fit by remember(key) { mutableStateOf<Fit?>(null) }
     val scope = rememberCoroutineScope()
     var message by remember(key) { mutableStateOf<String?>(null) }
     var busy by remember(key) { mutableStateOf(false) }
@@ -61,13 +70,28 @@ fun ModelPicker(app: StudioApp, folder: String, key: String, current: String, fi
                     to
                 }
                 val title = runCatching { app.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull().orEmpty()
-                val got = app.core.call(command, JsonObject(target + ("file" to JsonPrimitive(file.path)) + ("title" to JsonPrimitive(title)))).jsonObject
-                meet(got.getValue("file").jsonPrimitive.content, "", got.getValue("limbs").jsonPrimitive.content)
+                val got = app.core.call("prepare", args("file" to file.path, "title" to title)).jsonObject
+                fit = Fit(got.getValue("file").jsonPrimitive.content, title, got.getValue("limbs").jsonPrimitive.content, 1f, true)
+                "Atur ukurannya dulu. Karakter baru dipakai setelah kamu menekan Pakai ukuran ini."
             } catch (x: CancellationException) { throw x } catch (x: Exception) { x.message } finally { busy = false }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    fit?.let { f ->
+        val others = remember(f) { peers(app.core.state.value).filter { it.file != f.file } }
+        SizeDialog(office, accent, Peer("Karakter ini", f.file, f.size), others, f.fresh, { fit = null; message = if (f.fresh) "Batal dipakai." else null; if (f.fresh) app.core.send("forget", args("file" to f.file)) }) { size ->
+            fit = null
+            scope.launch {
+                busy = true
+                message = try {
+                    app.core.call(command, JsonObject(target + ("file" to JsonPrimitive(f.file)) + ("size" to JsonPrimitive(size))))
+                    if (f.fresh) meet(f.file, "", f.limbs) else null
+                } catch (x: CancellationException) { throw x } catch (x: Exception) { x.message } finally { busy = false }
+            }
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text(if (current.isEmpty()) "Unggah karakter 3D" else "Ganti karakter 3D") }
+        if (current.isNotEmpty() && figure != null) OutlinedButton({ message = null; fit = Fit(current, figure.title, figure.limbs, figure.size, false) }, enabled = !busy) { Text("Ubah ukuran") }
         if (current.isNotEmpty()) TextButton({ message = null; app.core.send(command, JsonObject(target + ("file" to JsonPrimitive("")))) }, enabled = !busy) { Text("Pakai bawaan") }
     }
     val who = figure?.persona?.takeIf { it.name.isNotEmpty() }

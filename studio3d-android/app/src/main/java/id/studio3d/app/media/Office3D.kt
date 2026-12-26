@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.Matrix
 import android.view.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import com.google.android.filament.Camera
 import com.google.android.filament.ColorGrading
 import com.google.android.filament.Engine
@@ -44,7 +47,7 @@ import kotlin.math.tan
  * Kantor 3D langsung di layar. Inti Rust memutuskan siapa berjalan ke mana; kelas ini hanya menggambarnya.
  * Semua fungsi dipanggil dari thread utama.
  */
-class Office3D(context: Context, private val sim: Long, private val people: Int, accent: Int, night: Boolean) {
+class Office3D(context: Context, private val sim: Long, private val people: Int, accent: Int) {
     // Tiap gambar mengirim 1.376 matriks tulang; antrean bawaan 1 MB penuh bila GPU sempat tertinggal.
     private val engine = Engine.Builder().config(Engine.Config().apply { minCommandBufferSizeMB = 2; commandBufferSizeMB = 6 }).build()
     private val entities = EntityManager.get()
@@ -60,7 +63,11 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private val sun = entities.create()
     private val light: IndirectLight
     private val grading = ColorGrading.Builder().saturation(1.25f).contrast(1.08f).build(engine)
-    private val room = checkNotNull(loader.createAsset(direct(Native.officeRoom(sim, accent, if (night) 1 else 0)))) { "Ruangan tidak bisa dimuat" }
+    /** Bagian kapal menurut nomornya di core/src/ship.rs. */
+    private val ship = List(PARTS) { checkNotNull(loader.createAsset(direct(Native.officePart(sim, it, accent)))) { "Kapal tidak bisa dimuat" } }
+    /** 0..1 seberapa terbuka dinding dan atapnya; yang menghalangi kamera menyusut lalu dikeluarkan dari adegan. */
+    private val open = FloatArray(PARTS) { if (it == ROOF) 0f else 1f }
+    private val inScene = BooleanArray(PARTS)
     private val robots = arrayOfNulls<FilamentInstance>(people)
     private val team = checkNotNull(loader.createInstancedAsset(direct(plain(context.assets.open("robot.glb").use { it.readBytes() })), robots)) { "Robot tidak bisa dimuat" }
     private val bodies: List<Body>
@@ -75,6 +82,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private val pictures = arrayOfNulls<Texture>(panes.size * 2)
     private val sheets = arrayOfNulls<Sheet>(panes.size)
     private val characters = arrayOfNulls<Character>(people)
+    private val sizes = FloatArray(people) { 1f }
     private var closed = false
     private val scale: Float
     private var swapChain: SwapChain? = null
@@ -92,9 +100,14 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
 
     /** Sudut pandang dalam derajat dan jarak relatif; diubah lewat geseran dan cubitan. */
     var turn = 32f
-        set(v) { field = v.coerceIn(-12f, 88f) }
-    var zoom = 1f
-        set(v) { field = v.coerceIn(0.45f, 1.25f) }
+    var tilt = 33f
+        set(v) { field = v.coerceIn(8f, 78f) }
+    private var reach by mutableFloatStateOf(HOME)
+    var zoom
+        get() = reach
+        set(v) { reach = v.coerceIn(0.45f, 3f) }
+    /** Dilihat dari luar angkasa: atapnya menutup dan orangnya tidak kelihatan. */
+    val outside get() = focus == null && zoom >= OUT
     /** Yang sedang didekati kamera: nomor karyawan, [BOARD], [TV], atau null untuk seluruh ruangan. */
     var focus: Int? = null
     private val eye = FloatArray(3) { Float.NaN }
@@ -102,36 +115,66 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private var fov = FOV
 
     init {
-        resources.loadResources(room); room.releaseSourceData()
+        for ((n, p) in ship.withIndex()) {
+            resources.loadResources(p); p.releaseSourceData()
+            // Langit dan planet jauh sekali; ikut dibayangi, bayangan di kantor jadi kasar.
+            if (n >= FLAME) engine.renderableManager.run { for (e in p.renderableEntities) getInstance(e).let { setCastShadows(it, false); if (n >= SKY) { setReceiveShadows(it, false); setCulling(it, false) } } }
+        }
         resources.loadResources(team)
         val first = robots[0]!!.animator
         val names = (0 until first.animationCount).associateBy(first::getAnimationName)
         clips = CLIPS.map(names::getValue)
         bodies = robots.map { Body(it!!) }
         resources.loadResources(glass); glass.releaseSourceData(); resources.loadResources(film); film.releaseSourceData()
-        for (i in panes.indices) {
-            val o = i * 6
-            Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, places[o], places[o + 1], places[o + 2]); Matrix.rotateM(m, 0, places[o + 3], 0f, 1f, 0f)
-            Matrix.scaleM(m, 0, places[o + 4] / 2, places[o + 5] / 2, 1f)
-            engine.transformManager.run { setTransform(getInstance(panes[i]!!.root), m) }
-            Matrix.translateM(m, 0, 0f, 0f, 0.006f)
-            engine.transformManager.run { setTransform(getInstance(covers[i]!!.root), m) }
-        }
+        for (i in panes.indices) hang(i, 1f)
         scale = HEIGHT / (team.boundingBox.halfExtent[1] * 2)
-        scene.addEntities(room.entities); scene.addEntities(team.entities); scene.addEntities(glass.entities); scene.addEntities(film.entities)
-        val night1 = if (night) 0.62f else 1f
-        val c = linear(if (night) 0xFFE2BD else 0xFFF3DD)
-        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(c[0], c[1], c[2]).intensity(62_000f * night1).direction(-0.55f, -1f, -0.35f).castShadows(true).build(engine, sun)
+        for (n in ship.indices) show(n, open[n] > 0f)
+        scene.addEntities(team.entities); scene.addEntities(glass.entities); scene.addEntities(film.entities)
+        val c = linear(0xFFF3DD)
+        LightManager.Builder(LightManager.Type.DIRECTIONAL).color(c[0], c[1], c[2]).intensity(62_000f).direction(-0.55f, -1f, -0.35f).castShadows(true).shadowOptions(LightManager.ShadowOptions().apply { mapSize = 2048 }).build(engine, sun)
         scene.addEntity(sun)
-        light = IndirectLight.Builder().irradiance(2, floatArrayOf(0.86f, 0.88f, 0.94f, 0.16f, 0.17f, 0.2f, 0.05f, 0.05f, 0.05f, 0.08f, 0.07f, 0.05f)).intensity(21_000f * night1).build(engine)
+        light = IndirectLight.Builder().irradiance(2, floatArrayOf(0.86f, 0.88f, 0.94f, 0.16f, 0.17f, 0.2f, 0.05f, 0.05f, 0.05f, 0.08f, 0.07f, 0.05f)).intensity(21_000f).build(engine)
         scene.indirectLight = light
         view.scene = scene; view.camera = camera
-        view.blendMode = View.BlendMode.TRANSLUCENT
         view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = true; sampleCount = 4 }
         view.antiAliasing = View.AntiAliasing.NONE
-        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = true; radius = 0.35f; intensity = 1f }
+        // Dengan langit sejauh ini, nilai bawaan [bias] menimbulkan bintik di dinding.
+        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = true; radius = 0.35f; intensity = 1f; bias = 0.02f }
         view.colorGrading = grading
-        renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = FloatArray(4) }
+        renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = floatArrayOf(0f, 0f, 0f, 1f) }
+    }
+
+    private fun show(n: Int, on: Boolean) { if (inScene[n] != on) { inScene[n] = on; if (on) scene.addEntities(ship[n].entities) else scene.removeEntities(ship[n].entities) } }
+
+    /** Dinding yang membelakangi kamera turun, atap menutup saat kamera menjauh, kipas berputar, dan langit selalu mengelilingi kamera. */
+    private fun fly(dt: Float) {
+        val tm = engine.transformManager
+        for (n in STERN..ROOF) {
+            val c = ship[n].boundingBox.center
+            val want = if (n == ROOF) outside else outside || (eye[0] - c[0]) * c[0] + (eye[2] - c[2]) * c[2] < 0f
+            open[n] = (open[n] + if (want) dt / FOLD else -dt / FOLD).coerceIn(0f, 1f)
+            val k = ease(open[n]).coerceAtLeast(0.001f)
+            Matrix.setIdentityM(m, 0); if (n == ROOF) Matrix.scaleM(m, 0, k, 1f, 1f) else Matrix.scaleM(m, 0, 1f, k, 1f)
+            tm.setTransform(tm.getInstance(ship[n].root), m); show(n, open[n] > 0f)
+        }
+        // Papan tulis dan TV menempel di dindingnya.
+        for (i in 0..1) hang(i, ease(open[if (i == 0) STERN else PORT]))
+        val glow = 0.88f + 0.12f * sin(clock * 37f) * sin(clock * 23f); val end = ship[FLAME].boundingBox.run { center[2] + halfExtent[2] }
+        Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, 0f, end); Matrix.scaleM(m, 0, 1f, 1f, glow); Matrix.translateM(m, 0, 0f, 0f, -end); tm.setTransform(tm.getInstance(ship[FLAME].root), m)
+        for (n in FLAME + 1 until SKY) { val c = ship[n].boundingBox.center; Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, c[0], c[1], c[2]); Matrix.rotateM(m, 0, (clock * 260f) % 360f, 0f, 1f, 0f); Matrix.translateM(m, 0, -c[0], -c[1], -c[2]); tm.setTransform(tm.getInstance(ship[n].root), m) }
+        for (n in SKY until PARTS) { Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, eye[0], eye[1], eye[2]); tm.setTransform(tm.getInstance(ship[n].root), m) }
+    }
+
+    private fun ease(x: Float) = x * x * (3 - 2 * x)
+
+    /** Menaruh layar [i] di tempatnya; [k] tinggi dinding yang membawanya. */
+    private fun hang(i: Int, k: Float) {
+        val o = i * 6
+        Matrix.setIdentityM(m, 0); Matrix.scaleM(m, 0, 1f, k.coerceAtLeast(0.001f), 1f); Matrix.translateM(m, 0, places[o], if (k > 0f) places[o + 1] else -90_000f, places[o + 2]); Matrix.rotateM(m, 0, places[o + 3], 0f, 1f, 0f)
+        Matrix.scaleM(m, 0, places[o + 4] / 2, places[o + 5] / 2, 1f)
+        engine.transformManager.run { setTransform(getInstance(panes[i]!!.root), m) }
+        Matrix.translateM(m, 0, 0f, 0f, 0.006f)
+        engine.transformManager.run { setTransform(getInstance(covers[i]!!.root), m) }
     }
 
     private fun direct(b: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(b.size).order(ByteOrder.nativeOrder()).put(b).apply { flip() }
@@ -164,8 +207,9 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         for (x in panes[i]!!.materialInstances) x.setParameter("baseColorUvMatrix", MaterialInstance.FloatElement.MAT3, uv, 0, 1)
     }
 
-    /** Memakai karakter 3D pilihan pemilik di kursi [i], atau kembali ke robot bila [file] kosong. false bila modelnya tidak bisa dibuka. */
-    fun character(i: Int, file: String): Boolean {
+    /** Memakai karakter 3D pilihan pemilik di kursi [i] setinggi [size] kali robot, atau kembali ke robot bila [file] kosong. false bila modelnya tidak bisa dibuka. */
+    fun character(i: Int, file: String, size: Float = 1f): Boolean {
+        sizes[i] = if (file.isEmpty()) 1f else size
         if (closed || (characters[i]?.file ?: "") == file) return true
         characters[i]?.let { it.puppet?.destroy(); scene.removeEntities(it.asset.entities); loader.destroyAsset(it.asset) }
         characters[i] = null
@@ -180,7 +224,6 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         val puppet = Puppet.of(engine, loader, resources, scene, asset)
         private val motions = Motions(asset)
         private val own = motions.run { listOf(idle, walk, sit, wave, cheer, nod, shake) }
-        private val size = HEIGHT / motions.tall
 
         /** Gerak dipilih menurut keadaannya: mengetik saat bertugas, terbang di jalan jauh, dan mengeluarkan jurus saat menegur. */
         private fun live(who: Puppet, i: Int, o: Int, clip: Int, t: Float, busy: Boolean) {
@@ -196,9 +239,9 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
             }
             val loops = name in setOf("Talking", "Idle", "Working", "Seated", "Flying")
             val mouth = if (says == 0f || rage) 0f else (0.5f + 0.5f * sin(time * 17f)) * (0.55f + 0.45f * sin(time * 5.3f)).coerceAtLeast(0.1f)
-            val k = HEIGHT / who.tall
+            val k = HEIGHT * sizes[i] / who.tall
             Matrix.setIdentityM(m, 0)
-            Matrix.translateM(m, 0, at[o], LIFT * air + 0.03f * air * sin(time * 2.4f), at[o + 1])
+            Matrix.translateM(m, 0, at[o], LIFT * air + 0.03f * air * sin(time * 2.4f) - (sizes[i] - 1) * CHAIR * at[o + 5], at[o + 1])
             Matrix.rotateM(m, 0, Math.toDegrees(at[o + 2].toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.scaleM(m, 0, k, k, k)
             who.show(m, name, if (loops) time else t, time, mouth, if (rage) 0f else at[o + 6], air)
@@ -214,7 +257,8 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
             Matrix.translateM(m, 0, at[o], SEAT * at[o + 5] + hop, at[o + 1])
             Matrix.rotateM(m, 0, Math.toDegrees(at[o + 2].toDouble()).toFloat(), 0f, 1f, 0f)
             Matrix.rotateM(m, 0, lean, 0f, 0f, 1f)
-            Matrix.scaleM(m, 0, size, size, size)
+            val k = HEIGHT * sizes[i] / motions.tall
+            Matrix.scaleM(m, 0, k, k, k)
             motions.run { Matrix.translateM(m, 0, -center[0], half[1] - center[1], -center[2]) }
             engine.transformManager.run { setTransform(getInstance(asset.root), m) }
         }
@@ -223,7 +267,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     fun surface(s: Surface?) {
         if (closed) return
         swapChain?.let { engine.destroySwapChain(it); engine.flushAndWait() }
-        swapChain = s?.let { engine.createSwapChain(it, SwapChainFlags.CONFIG_TRANSPARENT) }
+        swapChain = s?.let { engine.createSwapChain(it, SwapChainFlags.CONFIG_DEFAULT) }
     }
 
     fun resize(w: Int, h: Int) { width = w.coerceAtLeast(1); height = h.coerceAtLeast(1); if (!closed) view.viewport = Viewport(0, 0, width, height) }
@@ -241,7 +285,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         if (swapChain == null) return
         for (i in 0 until people) pose(i, busy.getOrElse(i) { false })
         for (i in sheets.indices) scroll(i)
-        aim(dt)
+        aim(dt); fly(dt)
     }
 
     /** Nomor percakapan yang sedang diucapkan karyawan [i]; negatif bila menjawab, 0 bila diam. */
@@ -342,12 +386,12 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         if (k == 1f) e.copyInto(eye)
         for (n in 0..2) { eye[n] += (e[n] - eye[n]) * k; target[n] += (t[n] - target[n]) * k }
         fov += (f - fov) * k
-        camera.setProjection(fov, aspect.toDouble(), 0.1, 120.0, Camera.Fov.VERTICAL)
+        camera.setProjection(fov, aspect.toDouble(), 0.1, SIGHT.toDouble(), Camera.Fov.VERTICAL)
         camera.lookAt(eye[0].toDouble(), eye[1].toDouble(), eye[2].toDouble(), target[0].toDouble(), target[1].toDouble(), target[2].toDouble(), 0.0, 1.0, 0.0)
         camera.setExposure(16f, 1f / 125f, 100f)
         val v = FloatArray(16); val p = FloatArray(16)
         Matrix.setLookAtM(v, 0, eye[0], eye[1], eye[2], target[0], target[1], target[2], 0f, 1f, 0f)
-        Matrix.perspectiveM(p, 0, fov.toFloat(), aspect, 0.1f, 120f)
+        Matrix.perspectiveM(p, 0, fov.toFloat(), aspect, 0.1f, SIGHT)
         Matrix.multiplyMM(project, 0, p, 0, v, 0)
     }
 
@@ -377,7 +421,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         val half = Math.toRadians(FOV / 2.0).toFloat()
         val narrow = if (aspect < 1) kotlin.math.atan(tan(half) * aspect) else half
         val far = radius / sin(narrow) * zoom
-        val yaw = Math.toRadians(turn.toDouble()).toFloat(); val pitch = Math.toRadians(33.0).toFloat()
+        val yaw = Math.toRadians(turn.toDouble()).toFloat(); val pitch = Math.toRadians(tilt.toDouble()).toFloat()
         val ty = 0.55f
         return Triple(floatArrayOf(sin(yaw) * cos(pitch) * far, ty + sin(pitch) * far, cos(yaw) * cos(pitch) * far), floatArrayOf(0f, ty, 0f), FOV)
     }
@@ -385,11 +429,15 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     /** Titik di atas kepala karyawan [i]: x dan y dalam 0..1 layar, lalu jaraknya dari kamera. */
     fun head(i: Int, out: FloatArray) {
         val o = 2 + i * STRIDE
-        point(at[o], HEIGHT + 0.12f + (SEAT - HEIGHT * 0.08f) * at[o + 5] + LIFT * at[o + 8], at[o + 1], out)
+        val seat = if (characters[i]?.puppet != null) (SEAT - HEIGHT * 0.08f) - (sizes[i] - 1) * CHAIR else SEAT - HEIGHT * 0.08f
+        point(at[o], HEIGHT * sizes[i] + 0.12f + seat * at[o + 5] + LIFT * at[o + 8], at[o + 1], out)
     }
 
     /** Pusat papan tulis atau TV di layar. */
-    fun pane(which: Int, out: FloatArray) { val o = if (which == BOARD) 0 else 6; point(places[o], places[o + 1], places[o + 2], out) }
+    fun pane(which: Int, out: FloatArray) {
+        if (open[if (which == BOARD) STERN else PORT] < 0.5f) { out.fill(-9f); return }
+        val o = if (which == BOARD) 0 else 6; point(places[o], places[o + 1], places[o + 2], out)
+    }
 
     private fun point(x: Float, y: Float, z: Float, out: FloatArray) {
         val p = floatArrayOf(x, y, z, 1f); val r = FloatArray(4)
@@ -406,7 +454,7 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     fun close() {
         if (closed) return
         surface(null); closed = true
-        loader.destroyAsset(room); loader.destroyAsset(team); loader.destroyAsset(glass); loader.destroyAsset(film)
+        ship.forEach(loader::destroyAsset); loader.destroyAsset(team); loader.destroyAsset(glass); loader.destroyAsset(film)
         characters.filterNotNull().forEach { it.puppet?.destroy(); loader.destroyAsset(it.asset) }
         pictures.filterNotNull().forEach(engine::destroyTexture)
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
@@ -420,6 +468,21 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     companion object {
         init { Filament.init(); Gltfio.init() }
 
+        /** Nomor bagian kapal: buritan, dinding kiri, atap, semburan mesin, dan awal langit. */
+        private const val STERN = 1
+        private const val PORT = 2
+        private const val ROOF = 6
+        private const val FLAME = 7
+        private const val SKY = 10
+        private const val PARTS = 13
+        /** Lama dinding terbuka atau tertutup, dalam detik. */
+        private const val FOLD = 0.35f
+        /** Langitnya berjarak 150 dari kamera. */
+        private const val SIGHT = 400f
+        /** Jarak pandang awal, jarak saat atapnya menutup, dan jarak untuk melihat seluruh kapal. */
+        const val HOME = 1.15f
+        const val OUT = 1.8f
+        const val AFAR = 2.5f
         const val BOARD = -1
         const val TV = -2
         private const val STRIDE = 9
@@ -429,6 +492,8 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         const val FOV = 30.0
         const val HEIGHT = 1.4f
         const val SEAT = 0.2f
+        /** Tinggi dudukan kursi, sama dengan CHAIR di core/src/rig.rs. */
+        private const val CHAIR = 0.335f
         const val BLEND = 0.35f
         /** Urutannya sama dengan CLIPS di core/src/office.rs. */
         val CLIPS = listOf("Idle", "Walking", "Sitting", "Wave", "ThumbsUp", "Yes", "No")

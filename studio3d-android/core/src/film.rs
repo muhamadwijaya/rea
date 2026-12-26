@@ -70,7 +70,8 @@ impl Studio {
         std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(board.music, voice.len(), seed))))?;
         let (w, h, bitrate) = self.size();
         let began = std::time::Instant::now();
-        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": self.store.get().mascot(p), "photo": photo, "out": out}));
+        let s = self.store.get(); let guide = s.mascot(p);
+        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": guide, "size": s.size(guide), "photo": photo, "out": out}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
         self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
@@ -188,7 +189,8 @@ impl Crew for Studio {
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
         let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists())})).collect();
         let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };
-        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "mascot": self.store.get().mascot(job.platform), "photo": photo, "dir": dir}));
+        let guide = s.mascot(job.platform);
+        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "mascot": guide, "size": s.size(guide), "photo": photo, "dir": dir}));
         let all = match done { Ok(v) => v.items().iter().filter_map(|f| std::fs::read(f.text()?).ok()).collect(), Err(e) => { self.store.log(format!("Pratinjau adegan gagal: {e}"), None, Some(job.platform), true); vec![] } };
         let _ = std::fs::remove_dir_all(dir);
         all
