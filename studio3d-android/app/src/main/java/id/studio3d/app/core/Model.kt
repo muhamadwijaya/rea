@@ -285,7 +285,10 @@ data class Channel(
 @Serializable data class LogEntry(val at: Long, val employeeId: String?, val platform: Platform?, val text: String, val isError: Boolean = false)
 
 /** Ucapan antar karyawan: pesan AI saat menyerahkan pekerjaan, atau teguran atasan dengan fakta pekerjaan. */
-@Serializable data class Talk(val at: Long, val from: String, val to: String, val text: String, val reply: String = "", val scold: Boolean = false)
+@Serializable data class Talk(val at: Long, val from: String, val to: String, val text: String, val reply: String = "", val scold: Boolean = false, val more: List<String> = emptyList(), val agreed: String = "") {
+    /** Semua ucapannya berurutan, bergantian mulai dari [from]. */
+    val lines get() = if (reply.isEmpty()) listOf(text) else listOf(text, reply) + more
+}
 
 @Serializable data class DailyReport(val at: Long, val headline: String, val points: List<String>, val nextFocus: String)
 

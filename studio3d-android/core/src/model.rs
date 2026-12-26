@@ -190,7 +190,11 @@ data! {
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
     /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
-    Talk { at: i64 = 0, from: String = String::new(), to: String = String::new(), text: String = String::new(), reply: String = String::new(), scold: bool = false }
+    /// more: tanggapan berikutnya, bergantian mulai dari [from]. agreed: kesepakatan yang dipegang [to] saat bekerja.
+    Talk {
+        at: i64 = 0, from: String = String::new(), to: String = String::new(), text: String = String::new(), reply: String = String::new(), scold: bool = false,
+        more: Vec<String> = vec![], agreed: String = String::new(),
+    }
     DailyReport { at: i64 = 0, headline: String = String::new(), points: Vec<String> = vec![], next_focus: String = String::new() }
     CompanySettings {
         claude_research: bool = true,

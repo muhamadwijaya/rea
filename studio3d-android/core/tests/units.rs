@@ -225,7 +225,7 @@ fn usdz_menjadi_glb() {
 
 #[test]
 fn yang_bisa_terbang_terbang_di_jalan_jauh() {
-    let mut o = studio::office::Office::new(12, 5); o.wings(0, true); o.talk(0, 11, 2.0, 1.0, true);
+    let mut o = studio::office::Office::new(12, 5); o.wings(0, true); o.talk(0, 11, &[2.0, 1.0], true);
     let (mut high, mut other) = (0f32, 0f32);
     for _ in 0..600 { o.step(0.05, &[false; 12]); let v = o.frame(); assert_eq!(v.len(), 12 * 9); high = high.max(v[8]); other = other.max(v[17]); }
     assert!(high > 0.95 && other == 0.0, "{high} {other}");

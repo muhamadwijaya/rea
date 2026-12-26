@@ -22,6 +22,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import id.studio3d.app.core.*
+import id.studio3d.app.media.Cinema
+import id.studio3d.app.media.Page
+import id.studio3d.app.media.Show
 import id.studio3d.app.ui.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -209,6 +212,27 @@ class ScreensTest {
         val b = screens.monitor(e, Working("Menulis naskah", now), s, true, { null }, a); assertTrue(a !== b)
         for ((n, x) in listOf("monitor" to a.page, "papan" to screens.board(null, "Papan Produksi Kantor", "Catatan", s, null).page, "papan-yt" to screens.board(Platform.YOUTUBE, "Papan Produksi YouTube", "", s, null).page))
             File("build/screens").apply { mkdirs() }.resolve("$n.png").outputStream().use { x.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun `layar besar memilih isinya dan tidak mencampur tim`() {
+        val s = sample(); val screens = id.studio3d.app.media.Screens { 0 }; val min = 60_000L; val yt = Platform.YOUTUBE
+        assertEquals(Show.SURVEI, screens.show(true, true, null, 9 * min)); assertEquals(Show.FILM, screens.show(false, true, null, 9 * min)); assertEquals(Show.INFO, screens.show(false, true, null, 2 * min))
+        assertEquals("tanpa film tetap ada isinya", Show.INFO, screens.show(false, false, Show.FILM)); assertEquals(Show.FILM, screens.show(true, true, Show.FILM))
+        for (p in Platform.entries) assertEquals(setOf(p), screens.news(p, s).map { it.first }.toSet())
+        assertEquals(Platform.entries.take(3).toSet(), screens.news(null, s).map { it.first }.toSet())
+        val live = mapOf("YOUTUBE-TREND" to Working("Meriset tren dan ide konten", now - 75_000), "YOUTUBE-WRITER" to Working("Menulis naskah", now - 12_000), "TIKTOK-WRITER" to Working("Menulis naskah", now))
+        val page = Page(screens.address(staff.first { it.id == "YOUTUBE-TREND" }, s)!!, Bitmap.createBitmap(206, 550, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF88AACC.toInt()) }, now)
+        val team = staff.filter { it.platform == yt }
+        val survey = screens.tv(Show.SURVEI, yt, team, live, null, s, { u -> page.takeIf { it.url == u } }, null)
+        val all = screens.tv(Show.SURVEI, null, staff, live, null, s, { null }, null)
+        val film = screens.tv(Show.FILM, yt, team, live, Cinema.FILMS[0], s, { null }, null)
+        assertTrue(survey.key.startsWith("survei") && film.key.startsWith("film")); assertEquals(Cinema.WIDE, film.page.width)
+        for ((n, x) in listOf("tv-survei" to survey.page, "tv-kantor" to all.page, "tv-film" to film.cover, "tv-info" to screens.tv(Show.INFO, yt, team, live, null, s, { null }, null).page))
+            File("build/screens").apply { mkdirs() }.resolve("$n.png").outputStream().use { x.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun `percakapan dibaca bergantian`() {
+        val t = Talk(now, "a", "b", "satu", "dua", true, listOf("tiga", "empat")); assertEquals(listOf("satu", "dua", "tiga", "empat"), t.lines); assertEquals(listOf("satu"), t.copy(reply = "", more = emptyList()).lines)
     }
 
     @Test fun `karyawan yang bekerja selalu mendapat meja`() {

@@ -15,7 +15,9 @@ object Native {
     /** Enam angka tiap bidang: x, y, z, arah (derajat), lebar, tinggi. Urutannya papan tulis, TV, lalu monitor tiap meja. */
     @JvmStatic external fun officeScreens(id: Long): FloatArray
     /** Nomor percakapan, atau 0 bila salah satunya masih bicara dengan orang lain. */
-    @JvmStatic external fun officeTalk(id: Long, from: Int, to: Int, say: Float, reply: Float, scold: Boolean): Int
+    @JvmStatic external fun officeTalk(id: Long, from: Int, to: Int, lines: FloatArray, scold: Boolean): Int
+    /** Ada tontonan di layar besar, jadi yang luang berkumpul menonton. */
+    @JvmStatic external fun officeFilm(id: Long, on: Boolean)
     /** Karyawan yang bisa terbang menempuh jalan jauh di udara. */
     @JvmStatic external fun officeWings(id: Long, who: Int, on: Boolean)
     @JvmStatic external fun officeClose(id: Long)

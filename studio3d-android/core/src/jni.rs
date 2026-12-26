@@ -5,7 +5,7 @@ use crate::film::Host;
 use crate::mesh;
 use crate::model::{Effect, Prop};
 use crate::office::Office;
-use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
@@ -124,8 +124,16 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_officeScreens(mut env: J
 }
 
 #[no_mangle]
-pub extern "system" fn Java_id_studio3d_app_core_Native_officeTalk(_: JNIEnv, _: JClass, id: jlong, from: jint, to: jint, say: jfloat, reply: jfloat, scold: jni::sys::jboolean) -> jint {
-    OFFICES.get(id).filter(|_| from >= 0 && to >= 0).map_or(0, |o| o.lock().unwrap().talk(from as usize, to as usize, say, reply, scold != 0))
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeTalk(env: JNIEnv, _: JClass, id: jlong, from: jint, to: jint, lines: JFloatArray, scold: jni::sys::jboolean) -> jint {
+    let mut long = vec![0f32; env.get_array_length(&lines).unwrap_or(0) as usize];
+    if env.get_float_array_region(&lines, 0, &mut long).is_err() { return 0 }
+    OFFICES.get(id).filter(|_| from >= 0 && to >= 0).map_or(0, |o| o.lock().unwrap().talk(from as usize, to as usize, &long, scold != 0))
+}
+
+/// Ada tontonan di layar besar.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_officeFilm(_: JNIEnv, _: JClass, id: jlong, on: jni::sys::jboolean) {
+    if let Some(o) = OFFICES.get(id) { o.lock().unwrap().film = on != 0 }
 }
 
 #[no_mangle]

@@ -288,7 +288,11 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     Button({ work { try { val c = app.core.call("youtubeStart"); code = AppJson.decodeFromJsonElement(c); connect("youtubeWait", c) } finally { code = null } } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan YouTube") }
                 }
                 Platform.TIKTOK -> {
-                    Body("Buat aplikasi di developers.tiktok.com dengan Login Kit (Desktop) dan Content Posting API (Direct Post). Daftarkan redirect URI: http://127.0.0.1:3455/callback/", color = Muted)
+                    Body(
+                        "Di developers.tiktok.com pilih Sandbox, tidak perlu Submit for review. Tambahkan Login Kit (Desktop) dan Content Posting API (nyalakan Direct Post), lalu tambahkan akun TikTok-mu di Target users. " +
+                            "Alamat http://127.0.0.1:3455/callback/ diisi di Login Kit, bagian Redirect URI, bukan di Web/Desktop URL. Akun TikTok-nya harus privat dan privasi channel ini \"Pribadi\" selama belum lolos audit.",
+                        color = Muted,
+                    )
                     secret("Client key", SecretKeys.TT_KEY, false); secret("Client secret", SecretKeys.TT_SECRET)
                     Button({ work { connect("tiktokLogin") } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan TikTok") }
                 }

@@ -30,11 +30,18 @@ struct Agent {
     /// wings: bisa terbang. soar: perjalanan ini cukup jauh. air: ketinggian 0..1.
     wings: bool, soar: bool, air: f32,
 }
-/// Percakapan: mendatangi (0), bicara (1), dijawab (2).
-struct Talk { id: i32, from: usize, to: usize, say: f32, reply: f32, scold: bool, phase: u8, t: f32, beat: f32 }
+/// Percakapan: mendatangi (0), lalu ucapan ke-1, 2, dan seterusnya bergantian mulai dari penyapa, sampai [DONE]. [lines] lama tiap ucapan.
+struct Talk { id: i32, from: usize, to: usize, lines: Vec<f32>, scold: bool, phase: usize, t: f32, beat: f32 }
+const DONE: usize = usize::MAX;
+/// Ucapan terbanyak dalam satu percakapan; nomor yang dilaporkan [Office::frame] adalah nomor percakapan kali ini ditambah nomor ucapannya.
+pub const LINES: usize = 8;
+/// Layar bioskop di atas dinding belakang: lebar, tinggi, dan titik tengahnya dari lantai.
+pub(crate) const CINEMA: (f32, f32, f32) = (7.0, 3.94, 5.35);
 struct Spot { at: P, yaw: f32, guest: P }
 
-pub struct Office { pub(crate) desks: Vec<P>, spots: Vec<Spot>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32 }
+pub struct Office { pub(crate) desks: Vec<P>, spots: Vec<Spot>, agents: Vec<Agent>, talks: Vec<Talk>, last: i32, dice: Dice, pub half: P, front: f32,
+    /// Ada tontonan di layar besar: yang luang berkumpul dan menghadap ke sana.
+    pub film: bool }
 
 fn turn(from: f32, to: f32) -> f32 { (to - from + PI).rem_euclid(2.0 * PI) - PI }
 /// Badan berputar halus dengan kecepatan yang wajar untuk orang.
@@ -80,7 +87,7 @@ impl Office {
             at: *d, yaw: if dir(i) > 0.0 { 0.0 } else { PI }, path: vec![], plan: Plan::Desk, seated: true, sit: 1.0, wait: 2.0 + dice.unit() as f32 * 14.0, clip: 2, since: 9.0,
             lane: dice.unit() as f32 * 0.4 - 0.2, pace: 0.9 + dice.unit() as f32 * 0.35, speed: 0.0, look: 0.0, glance: 0.0, blink: 0.0, shove: (0.0, 0.0), wings: false, soar: false, air: 0.0,
         }).collect();
-        Office { desks, spots, agents, talks: vec![], last: 0, dice, half, front }
+        Office { desks, spots, agents, talks: vec![], last: 0, dice, half, front, film: false }
     }
 
     fn lane(&self, desk: usize, own: f32) -> f32 { self.desks[desk].1 - (AISLE + own * 0.5) * dir(desk) }
@@ -128,12 +135,12 @@ impl Office {
 
     fn engaged(&self, i: usize) -> bool { self.talks.iter().any(|t| t.from == i || t.to == i) }
 
-    /// Meminta [from] mendatangi [to] lalu bicara selama [say] detik dan dijawab [reply] detik.
+    /// Meminta [from] mendatangi [to] lalu bergantian bicara; [lines] lama tiap ucapan dalam detik.
     /// Mengembalikan nomor percakapan, atau 0 bila salah satunya masih bicara dengan orang lain.
-    pub fn talk(&mut self, from: usize, to: usize, say: f32, reply: f32, scold: bool) -> i32 {
-        if from.max(to) >= self.agents.len() || self.engaged(from) || self.engaged(to) { return 0 }
+    pub fn talk(&mut self, from: usize, to: usize, lines: &[f32], scold: bool) -> i32 {
+        if lines.is_empty() || from.max(to) >= self.agents.len() || self.engaged(from) || self.engaged(to) { return 0 }
         self.last += 1;
-        self.talks.push(Talk { id: self.last, from, to, say, reply: if from == to { 0.0 } else { reply }, scold, phase: (from == to) as u8, t: 0.0, beat: 0.0 });
+        self.talks.push(Talk { id: self.last, from, to, lines: lines[..lines.len().min(if from == to { 1 } else { LINES })].into(), scold, phase: (from == to) as usize, t: 0.0, beat: 0.0 });
         self.last
     }
 
@@ -165,19 +172,19 @@ impl Office {
     fn wander(&mut self, i: usize) {
         let roll = self.dice.unit();
         if self.agents[i].plan != Plan::Desk {
-            if roll < 0.35 && matches!(self.agents[i].plan, Plan::Spot(_)) { let wait = 6.0 + self.dice.unit() as f32 * 10.0; let clip = [0, 5, 4][self.dice.pick(3)]; let a = &mut self.agents[i]; set(a, clip); a.wait = wait; return }
+            if roll < if self.film { 0.85 } else { 0.35 } && matches!(self.agents[i].plan, Plan::Spot(_)) { let wait = 6.0 + self.dice.unit() as f32 * 10.0; let clip = [0, 5, 4][self.dice.pick(3)]; let a = &mut self.agents[i]; set(a, clip); a.wait = wait; return }
             self.go(i, Plan::Desk); return
         }
         let free: Vec<usize> = (0..self.spots.len()).filter(|s| !self.agents.iter().any(|a| a.plan == Plan::Spot(*s) || matches!(a.plan, Plan::Guest(_, Some(x)) if x == *s))).collect();
         // Paling banyak setengah tim yang bersantai, supaya kantornya tetap terasa bekerja.
         let out = self.agents.iter().filter(|a| a.plan != Plan::Desk).count();
-        if free.is_empty() || out * 2 >= self.agents.len() + 1 || roll < 0.3 { self.agents[i].wait = 5.0 + roll as f32 * 10.0 }
+        if free.is_empty() || out * 2 >= self.agents.len() + 1 || roll < if self.film { 0.05 } else { 0.3 } { self.agents[i].wait = 5.0 + roll as f32 * 10.0 }
         else { let s = free[self.dice.pick(free.len())]; self.go(i, Plan::Spot(s)) }
     }
 
     /// Berputar ke arah yang benar lebih dulu, baru duduk atau berdiri santai.
     fn settle(&mut self, i: usize, dt: f32) {
-        let want = match self.agents[i].plan { Plan::Desk => if dir(i) > 0.0 { 0.0 } else { PI }, Plan::Spot(s) => self.spots[s].yaw, Plan::Guest(..) => self.agents[i].yaw };
+        let want = match self.agents[i].plan { Plan::Desk => if dir(i) > 0.0 { 0.0 } else { PI }, Plan::Spot(_) if self.film => PI, Plan::Spot(s) => self.spots[s].yaw, Plan::Guest(..) => self.agents[i].yaw };
         let fresh = 18.0 + self.dice.unit() as f32 * 26.0;
         let a = &mut self.agents[i];
         a.yaw = face(a.yaw, want, 6.0, dt); let off = turn(a.yaw, want);
@@ -192,13 +199,14 @@ impl Office {
     fn gaze(&mut self, i: usize, dt: f32, work: bool, talking: bool) {
         let partner = self.talks.iter().find(|t| talking && t.from != t.to && (t.from == i || t.to == i)).map(|t| self.agents[if t.from == i { t.to } else { t.from }].at);
         let (next, wide) = (1.4 + self.dice.unit() as f32 * 3.6, self.dice.unit() as f32 * 1.6 - 0.8);
+        let film = self.film && matches!(self.agents[i].plan, Plan::Spot(_));
         let a = &mut self.agents[i];
         a.blink -= dt;
         if let Some(p) = partner {
             let want = (p.0 - a.at.0).atan2(p.1 - a.at.1);
             if a.seated { a.glance = turn(a.yaw, want).clamp(-1.25, 1.25) } else { a.yaw = face(a.yaw, want, 6.0, dt); a.glance = 0.0 }
         } else if !a.path.is_empty() { a.glance = 0.0 }
-        else if a.blink <= 0.0 { a.blink = next; a.glance = if work { if wide > -0.4 { -0.42 } else { 0.0 } } else { wide } }
+        else if a.blink <= 0.0 { a.blink = next; a.glance = if film { 0.0 } else if work { if wide > -0.4 { -0.42 } else { 0.0 } } else { wide } }
         a.look += (a.glance - a.look) * (1.0 - (-5.0 * dt).exp());
     }
 
@@ -216,27 +224,26 @@ impl Office {
                         Some(n) => self.go(from, n),
                     }
                 }
-                if self.talks[k].t > 60.0 { self.talks[k].phase = 3 }
+                if self.talks[k].t > 60.0 { self.talks[k].phase = DONE }
                 continue;
             }
             let t = &mut self.talks[k];
             t.beat -= dt;
             let beat = t.beat <= 0.0; if beat { t.beat = 2.8 }
             let (scold, first) = (t.scold, t.t <= dt * 1.5);
-            if phase == 1 && t.t >= t.say { t.phase = if t.reply > 0.0 { 2 } else { 3 }; t.t = 0.0; t.beat = 0.0 }
-            else if phase == 2 && t.t >= t.reply { t.phase = 3 }
+            if t.t >= t.lines[phase - 1] { t.phase = if phase < t.lines.len() { phase + 1 } else { DONE }; t.t = 0.0; t.beat = 0.0 }
             if !beat { continue }
-            let (speaker, listener) = if phase == 1 { (from, to) } else { (to, from) };
-            let clip = if phase == 2 { 5 } else if scold && (first || self.dice.unit() < 0.5) { 6 } else { [0, 5, 4][self.dice.pick(3)] };
+            let (speaker, listener) = if phase % 2 == 1 { (from, to) } else { (to, from) };
+            let clip = if phase == 2 { 5 } else if scold && phase % 2 == 1 && (first || self.dice.unit() < 0.4) { 6 } else { [0, 5, 4][self.dice.pick(3)] };
             for (who, clip) in [(speaker, clip), (listener, 0)] { let a = &mut self.agents[who]; if !a.seated && a.path.is_empty() && (a.clip != clip || clip != 0) { set(a, clip) } }
         }
-        for t in self.talks.iter().filter(|t| t.phase == 3) {
+        for t in self.talks.iter().filter(|t| t.phase == DONE) {
             self.agents[t.from].wait = 0.8;
             // Yang ditegur kembali ke meja dan bertahan di sana.
             self.agents[t.to].wait = if t.scold && self.agents[t.to].plan == Plan::Desk { 90.0 } else { 0.6 };
         }
-        let back: Vec<usize> = self.talks.iter().filter(|t| t.phase == 3).flat_map(|t| [Some(t.from).filter(|_| t.from != t.to), Some(t.to).filter(|_| t.scold)]).flatten().collect();
-        self.talks.retain(|t| t.phase != 3);
+        let back: Vec<usize> = self.talks.iter().filter(|t| t.phase == DONE).flat_map(|t| [Some(t.from).filter(|_| t.from != t.to), Some(t.to).filter(|_| t.scold)]).flatten().collect();
+        self.talks.retain(|t| t.phase != DONE);
         for i in back { self.go(i, Plan::Desk) }
     }
 
@@ -274,10 +281,10 @@ impl Office {
     }
 
     /// Sembilan angka per karyawan: x, z, arah (radian), nomor gerak, detik gerak itu, duduk 0..1, arah kepala, 
-    /// nomor percakapan yang sedang ia ucapkan (negatif bila sedang menjawab, 0 bila diam), dan ketinggian terbangnya 0..1.
+    /// ucapan yang sedang ia katakan (nomor percakapan × [LINES] + urutannya, negatif bila ia yang didatangi, 0 bila diam), dan ketinggian terbangnya 0..1.
     pub fn frame(&self) -> Vec<f32> {
         self.agents.iter().enumerate().flat_map(|(i, a)| {
-            let says = self.talks.iter().find_map(|t| match t.phase { 1 if t.from == i => Some(t.id), 2 if t.to == i => Some(-t.id), _ => None }).unwrap_or(0);
+            let says = self.talks.iter().find_map(|t| match t.phase { 0 | DONE => None, n if t.from == i && n % 2 == 1 => Some(t.id * LINES as i32 + n as i32 - 1), n if t.to == i && n % 2 == 0 => Some(-(t.id * LINES as i32 + n as i32 - 1)), _ => None }).unwrap_or(0);
             let s = a.sit * a.sit * (3.0 - 2.0 * a.sit);
             [a.at.0 + a.shove.0, a.at.1 + a.shove.1, a.yaw, a.clip as f32, a.since, s, a.look, says as f32, a.air * a.air * (3.0 - 2.0 * a.air)]
         }).collect()
@@ -286,8 +293,8 @@ impl Office {
     /// Bidang yang isinya digambar Kotlin, enam angka tiap bidang: x, y, z, arah (derajat), lebar, tinggi.
     /// Urutannya papan tulis, TV, lalu monitor tiap meja.
     pub fn screens(&self) -> Vec<f32> {
-        let (w, d) = self.half;
-        let mut v = vec![0.0, 1.72, -d + 0.115, 0.0, 3.7, 1.75, -w + 0.145, 1.78, -d * 0.12, 90.0, 3.0, 1.69];
+        let d = self.half.1;
+        let mut v = vec![0.0, 1.72, -d + 0.115, 0.0, 3.7, 1.75, 0.0, CINEMA.2, -d - 0.3, 0.0, CINEMA.0, CINEMA.1];
         for (i, (x, z)) in self.desks.iter().enumerate() { let s = dir(i); v.extend([x - MONITOR * s, 1.02, z + 0.645 * s, if s > 0.0 { 180.0 } else { 0.0 }, 0.76, 0.46]) }
         v
     }
@@ -312,7 +319,7 @@ mod tests {
             let mut o = Office::new(people, 7);
             let (mut left, mut spots) = (vec![false; people], 0);
             for n in 0..30 * 300 {
-                if n % 400 == 0 { o.talk(n / 400 % people, (n / 400 * 3 + 1) % people, 3.0, 2.0, n % 800 == 0); }
+                if n % 400 == 0 { o.talk(n / 400 % people, (n / 400 * 3 + 1) % people, &[3.0, 2.0], n % 800 == 0); }
                 let old = o.frame(); o.step(DT, &[]);
                 for (i, f) in o.frame().chunks(9).enumerate() {
                     left[i] |= o.agents[i].plan != Plan::Desk;
@@ -337,15 +344,17 @@ mod tests {
     fn penegur_mendatangi_lalu_bicara_dan_dijawab() {
         let mut o = Office::new(10, 3); let busy = vec![false; 10];
         for (from, to) in [(0, 9), (5, 2), (4, 4)] {
-            let id = o.talk(from, to, 3.0, 2.0, true) as f32;
-            assert!(id > 0.0); assert_eq!(o.talk(from, 7, 1.0, 1.0, false), 0, "satu orang satu percakapan");
-            let (mut said, mut replied) = (0.0, 0.0);
+            let id = o.talk(from, to, &[3.0, 2.0, 1.0], true) as f32 * LINES as f32;
+            assert!(id > 0.0); assert_eq!(o.talk(from, 7, &[1.0], false), 0, "satu orang satu percakapan");
+            let (mut said, mut replied, mut closed) = (0.0, 0.0, 0.0f32);
             for _ in 0..30 * 90 {
                 o.step(DT, &busy); let f = o.frame();
                 if f[from * 9 + 7] == id { said += DT; if from != to { let g = gap(seen(&o, from), seen(&o, to)); assert!((0.5..1.6).contains(&g), "berdiri dekat, jarak {g}") } }
-                if f[to * 9 + 7] == -id { replied += DT }
+                if f[to * 9 + 7] == -id - 1.0 { replied += DT }
+                if f[from * 9 + 7] == id + 2.0 { closed += DT }
             }
             assert!((said - 3.0f32).abs() < 0.2, "bicara {said} detik"); assert!((replied - if from == to { 0.0 } else { 2.0f32 }).abs() < 0.2);
+            assert!((closed - if from == to { 0.0 } else { 1.0 }).abs() < 0.2, "penegur menanggapi jawabannya");
             assert!(!o.engaged(from));
         }
     }
@@ -355,5 +364,16 @@ mod tests {
         let mut o = Office::new(10, 5); o.step(600.0, &[]);
         assert!(o.agents.iter().any(|a| a.plan != Plan::Desk), "tidak semua kembali ke meja");
         assert_eq!(o.screens().len(), 6 * 12);
+    }
+
+    #[test]
+    fn yang_luang_berkumpul_menonton_layar_besar() {
+        let mut o = Office::new(10, 9); o.film = true; let mut most = 0;
+        for _ in 0..30 * 240 {
+            o.step(DT, &[true, true]);
+            let there: Vec<&Agent> = o.agents.iter().filter(|a| matches!(a.plan, Plan::Spot(_)) && a.path.is_empty() && a.clip != 1 && a.since > 1.5).collect();
+            assert!(there.iter().all(|a| turn(a.yaw, PI).abs() < 0.1), "penonton menghadap layar"); most = most.max(there.len());
+        }
+        assert!(most >= 3, "hanya {most} yang menonton"); assert!(o.agents[..2].iter().all(|a| a.plan == Plan::Desk), "yang bekerja tetap bekerja");
     }
 }

@@ -36,6 +36,16 @@ fn skill(p: Option<Platform>, r: Role) -> &'static str {
     }
 }
 
+/// Arah tiap tim, supaya empat channel tidak menjadi salinan satu sama lain.
+pub fn direction(p: Platform) -> &'static str {
+    match p {
+        Platform::YOUTUBE => "penjelasan yang dicari orang: satu pertanyaan jelas, jawaban tuntas, judul yang mudah ditemukan di pencarian, dan akhir yang menyambung ke awal supaya ditonton ulang.",
+        Platform::TIKTOK => "ikut percakapan yang sedang ramai: kejutan di detik pertama, tempo cepat, humor, dan ajakan membalas lewat komentar.",
+        Platform::INSTAGRAM => "indah dan layak dibagikan: visual paling rapi, satu gagasan yang enak disimpan atau dikirim ke teman, teks sedikit.",
+        Platform::FACEBOOK => "hangat untuk keluarga dan penonton lebih dewasa: hal sehari-hari yang berguna, tempo lebih tenang, dan pertanyaan yang memancing cerita pengalaman.",
+    }
+}
+
 const NAMES: [[&str; 10]; 4] = [
     ["Raka", "Sinta", "Bimo", "Laras", "Damar", "Wulan", "Jaya", "Putri", "Galih", "Seno"],
     ["Nadia", "Fajar", "Kirana", "Reza", "Ayu", "Tegar", "Mira", "Bagas", "Citra", "Aldo"],

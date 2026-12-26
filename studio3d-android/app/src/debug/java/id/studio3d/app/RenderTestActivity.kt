@@ -65,6 +65,8 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                         val others = listOf(id.studio3d.app.media.Peer("Dina", "", 1f), id.studio3d.app.media.Peer("Raka", files[1], 0.9f))
                         setContent { id.studio3d.app.ui.StudioTheme { id.studio3d.app.ui.SizeDialog(office, 0xEC4647, id.studio3d.app.media.Peer("Karakter ini", files[0], 1.25f), others, true, {}, {}) } }; delay(40_000)
                     }
+                    "bioskop" -> kotlinx.coroutines.withContext(Dispatchers.Main) { movie() }
+                    "lantai" -> kotlinx.coroutines.withContext(Dispatchers.Main) { floor() }
                     "contoh" -> app.core.call("sample", args("out" to File(dir, "uji.mp4").path))
                     else -> shoot(scenes())
                 }
@@ -109,7 +111,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         // Di aplikasi tiap langkah diikuti satu gambar yang mengosongkan antrean; di sini antreannya dikosongkan sendiri.
         fun run(s: Float) { var t = 0f; var n = 0; while (t < s) { o.step(0.05f, busy); t += 0.05f; if (++n % 5 == 0 || s < 0.1f) engine.flushAndWait() } }
         run(6f); snap(); o.focus = 1; run(2f); snap()
-        busy[0] = false; o.focus = 0; id.studio3d.app.core.Native.officeTalk(sim, 0, 11, 9f, 2f, true)
+        busy[0] = false; o.focus = 0; id.studio3d.app.core.Native.officeTalk(sim, 0, 11, floatArrayOf(9f, 2f), true)
         val at = o.javaClass.getDeclaredField("at").apply { isAccessible = true }; fun of(x: Int) = (at.get(o) as FloatArray)[2 + x]
         var guard = 0; while (of(8) < 0.95f && guard++ < 400) run(0.05f); run(0.4f); snap(); o.focus = null; snap(); o.focus = 0
         guard = 0; while (of(7) <= 0f && guard++ < 900) run(0.05f); run(1.0f); snap(); run(0.4f); snap(); run(1.6f); snap(); o.focus = null; run(1f); snap(); o.focus = 2; run(1f); snap()
@@ -157,7 +159,10 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         o.surface(reader.surface); o.resize(w, h)
         File(dir, "tokoh").listFiles()?.sorted()?.forEachIndexed { i, f -> Log.i("UJI", "karakter ${f.name} ${o.character(i, f.path, listOf(1.3f, 0.7f, 1f, 1.5f)[i % 4])}") }
         val board = Bitmap.createBitmap(640, 303, Bitmap.Config.ARGB_8888).apply { eraseColor(-1); Canvas(this).drawText("Papan tulis", 60f, 160f, android.graphics.Paint().apply { textSize = 80f }) }
-        for (i in 0..1) o.picture(i, id.studio3d.app.media.Sheet("uji", board, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888), 1f))
+        o.picture(0, id.studio3d.app.media.Sheet("uji", board, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888), 1f))
+        val state = app.core.state.value; val team = state.staff.filter { it.platform == id.studio3d.app.core.Platform.YOUTUBE }; val now = System.currentTimeMillis()
+        val jobs = listOf("Meriset tren dan ide konten", "Meriset jam FYP", "Menulis naskah", "Menyusun adegan").mapIndexed { i, t -> team[i + 1].id to id.studio3d.app.core.Working(t, now - 40_000L * i) }.toMap()
+        o.picture(1, id.studio3d.app.media.Screens { 0 }.tv(id.studio3d.app.media.Show.SURVEI, id.studio3d.app.core.Platform.YOUTUBE, team, jobs, null, state, { null }, null))
         for (i in 0 until n) o.paint(i, 0xEC4647)
         val views = listOf(Triple(32f, 33f, 1.15f), Triple(122f, 33f, 1.15f), Triple(212f, 33f, 1.15f), Triple(302f, 33f, 1.15f), Triple(32f, 25f, 2.5f), Triple(150f, 25f, 2.5f), Triple(215f, 18f, 2.5f), Triple(32f, 12f, 0.6f))
         val sheet = Bitmap.createBitmap(w * 4, h * 2, Bitmap.Config.ARGB_8888); val c = Canvas(sheet)
@@ -206,16 +211,34 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         o.close()
     }
 
+    /** Film sungguhan di pemutar layar besar: tiga gambar berjarak dua detik. */
+    private suspend fun movie() {
+        val x = id.studio3d.app.media.Cinema(this); setContentView(android.widget.FrameLayout(this).apply { addView(x.view, 640, 360) }); delay(3_000)
+        val local = File(dir, "film.mp4"); val reels = if (local.exists()) listOf(id.studio3d.app.media.Reel("lokal", local.path, "uji")) else id.studio3d.app.media.Cinema.FILMS
+        val sheet = Bitmap.createBitmap(640 * 3, 360, Bitmap.Config.ARGB_8888); var n = 0
+        for (i in 1..60) { x.play(reels, false); delay(1_000); if (i % 3 == 0) x.frame()?.let { Canvas(sheet).drawBitmap(it, n++ * 640f, 0f, null) }; Log.i("UJI", "detik $i ${x.now?.title} gambar $n"); if (n == 3) break }
+        File(dir, "bioskop.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }; x.close()
+    }
+
+    /** Ruang kantor seperti di aplikasinya, dengan pekerjaan dan percakapan contoh. */
+    private suspend fun floor() {
+        val s = app.core.state.value; val yt = id.studio3d.app.core.Platform.YOUTUBE; val team = s.staff.filter { it.platform == yt }; val now = System.currentTimeMillis()
+        val jobs = listOf("Meriset tren dan ide konten", "Meriset jam FYP", "Menulis naskah").mapIndexed { i, t -> team[i + 1].id to id.studio3d.app.core.Working(t, now - 40_000L * i) }.toMap()
+        val state = s.copy(talks = listOf(id.studio3d.app.core.Talk(now, team[0].id, team[5].id, "Catatanmu soal Venus kemarin bagus, tapi kok mejamu sepi?", "Saya menunggu naskah barunya. Boleh saya bantu cek faktanya dulu?", true, listOf("Boleh, mulai dari angka suhunya.", "Oke, saya cocokkan dengan sumbernya."))))
+        setContent { id.studio3d.app.ui.StudioTheme { val room = id.studio3d.app.ui.rememberRoom("uji", yt, team, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, yt.accent, state); id.studio3d.app.ui.OfficeView(room, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, state, "Catatan uji") } }
+        delay(100_000)
+    }
+
     /** Halaman sungguhan yang tampil di TV dan monitor kantor. */
     private suspend fun screens() {
         val b = id.studio3d.app.media.Browser(this); val d = resources.displayMetrics.density
         setContentView(android.widget.FrameLayout(this).apply { addView(b.view, (412 * d).toInt(), (1100 * d).toInt()) }); delay(3_000)
         val s = id.studio3d.app.media.Screens { 0 }; val state = app.core.state.value; val yt = id.studio3d.app.core.Platform.YOUTUBE
         fun save(name: String, x: Bitmap) = File(dir, "$name.png").outputStream().use { x.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        for ((name, url) in listOf("youtube" to s.tvAddress(yt, state)) + state.staff.filter { it.platform == yt }.mapNotNull { e -> s.address(e, state)?.let { e.role.name to it } }.distinctBy { it.second }) {
+        for ((name, url) in s.news(yt, state).mapIndexed { i, x -> "info$i" to x.second } + state.staff.filter { it.platform == yt }.mapNotNull { e -> s.address(e, state)?.let { e.role.name to it } }.distinctBy { it.second }) {
             b.visit(listOf(url)); val page = b.page(url); Log.i("UJI", "$name ${if (page == null) "kosong" else "terisi"} $url"); page?.let { save(name, it.image) }
         }
-        s.tv(yt, state, b::page, null).let { save("tv", it.page); save("tv-depan", it.cover) }; b.close()
+        s.tv(id.studio3d.app.media.Show.INFO, yt, state.staff, emptyMap(), null, state, b::page, null).let { save("tv", it.page); save("tv-depan", it.cover) }; b.close()
     }
 
     /** Beberapa saat dari tiap adegan sebagai gambar kecil; jauh lebih cepat daripada merekam video di emulator. */

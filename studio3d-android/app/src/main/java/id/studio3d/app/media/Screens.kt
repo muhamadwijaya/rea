@@ -15,6 +15,7 @@ import id.studio3d.app.core.Desk
 import id.studio3d.app.core.Employee
 import id.studio3d.app.core.Job
 import id.studio3d.app.core.JobKind
+import id.studio3d.app.core.LogEntry
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
 import id.studio3d.app.core.Stage
@@ -41,6 +42,9 @@ class Sheet(val key: String, val page: Bitmap, val cover: Bitmap, aspect: Float)
     }
 }
 
+/** Yang tampil di layar besar: pekerjaan tim saat ini, info terbaru untuk tim itu, atau tontonan. */
+enum class Show(val label: String) { SURVEI("Aktivitas tim"), INFO("Info terbaru"), FILM("Film") }
+
 /** Menggambar isi papan tulis, TV, dan monitor dari data perusahaan yang sebenarnya dan halaman web yang benar-benar dibuka. */
 class Screens(private val progress: () -> Int) {
     private val p = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -64,10 +68,34 @@ class Screens(private val progress: () -> Int) {
         }
     }
 
-    fun tvAddress(platform: Platform?, s: AppState): String {
-        val ch = platform?.let(s::channel) ?: s.channels.firstOrNull { it.settings.enabled } ?: s.channels.first()
-        return youtube((ch.ideas.firstOrNull()?.title ?: ch.settings.niche) + " shorts")
+    /**
+     * Sumber info terbaru untuk layar besar beserta tim yang membacanya. Tiap tim hanya membuka sumber untuk platform dan niche-nya
+     * sendiri; di kantor pusat keempatnya bergiliran.
+     */
+    fun news(platform: Platform?, s: AppState): List<Pair<Platform, String>> {
+        val channels = s.channels.filter { if (platform == null) it.settings.enabled else it.platform == platform }.ifEmpty { s.channels.take(1) }
+        val each = channels.map { ch ->
+            val topic = ch.ideas.firstOrNull()?.title ?: ch.settings.niche; val c = s.company.country
+            val own = when (ch.platform) {
+                Platform.YOUTUBE -> youtube("$topic shorts")
+                Platform.TIKTOK -> "https://www.tiktok.com/tag/${Uri.encode(ch.settings.niche.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 3 }.take(1).joinToString("").ifEmpty { "faktaunik" })}"
+                Platform.INSTAGRAM -> google("tren reels instagram $topic")
+                Platform.FACEBOOK -> google("reels facebook viral $topic")
+            }
+            listOf(own, "https://news.google.com/search?q=${Uri.encode(ch.settings.niche)}&hl=id&gl=$c&ceid=$c:id", "https://trends.google.com/trending?geo=$c").map { ch.platform to it }
+        }
+        return (0..2).flatMap { i -> each.map { it[i] } }.distinctBy { it.second }
     }
+    private fun google(q: String) = "https://www.google.com/search?q=${Uri.encode(q)}"
+
+    /** Yang pantas tampil di layar besar: pekerjaan yang sedang berjalan, lalu bergantian info terbaru dan tontonan. */
+    fun show(busy: Boolean, reels: Boolean, wish: Show?, now: Long = System.currentTimeMillis()): Show = when {
+        wish != null -> if (wish == Show.FILM && !reels) Show.INFO else wish
+        busy -> Show.SURVEI
+        reels && now / 60_000 % 20 >= 5 -> Show.FILM
+        else -> Show.INFO
+    }
+
     private fun youtube(q: String) = "https://m.youtube.com/results?search_query=${Uri.encode(q)}"
     private fun current(platform: Platform?, s: AppState): Job? = s.jobs.filter { (platform == null || it.platform == platform) && it.stage !in setOf(Stage.LIVE, Stage.SHARE) && it.kind != JobKind.CLIP }.minByOrNull { it.slotAt }
 
@@ -93,15 +121,51 @@ class Screens(private val progress: () -> Int) {
         return Sheet(key, body, draw(576, 348) { c -> if (here) { if (page != null) bar(c, page.url, w, 38f) else top(c); status(c) } }, w / h)
     }
 
-    fun tv(platform: Platform?, s: AppState, web: (String) -> Page?, old: Sheet?): Sheet {
-        val page = web(tvAddress(platform, s)); val feed = s.log.filter { platform == null || it.platform == platform }.take(14)
-        val key = if (page != null) "web ${page.url} ${page.at}" else "log ${feed.firstOrNull()?.at} ${s.company.liveScreens}"
+    /** Layar besar. [staff] orang-orang yang pekerjaannya ditampilkan, [reel] tontonan yang sedang diputar. */
+    fun tv(show: Show, platform: Platform?, staff: List<Employee>, working: Map<String, Working>, reel: Reel?, s: AppState, web: (String) -> Page?, old: Sheet?): Sheet {
+        val now = System.currentTimeMillis(); val busy = staff.filter { it.id in working }.sortedBy { working.getValue(it.id).since }
+        val ids = staff.map { it.id }.toSet(); val feed = s.log.filter { if (platform == null) it.employeeId == null || it.employeeId in ids else it.platform == platform }
+        val news = if (show == Show.INFO) news(platform, s) else emptyList()
+        // Halaman berganti tiap tiga menit; yang belum terbuka dilewati.
+        val page = if (news.isEmpty()) null else (now / 180_000).toInt().let { n -> news.indices.firstNotNullOfOrNull { web(news[(n + it) % news.size].second) } }
+        val survey = show == Show.SURVEI && busy.isNotEmpty(); val film = show == Show.FILM && reel != null
+        val key = when { film -> "film ${reel!!.source}"; survey -> "survei ${now / 1500}"; page != null -> "web ${page.url} ${page.at}"; else -> "log $show ${feed.firstOrNull()?.at} ${s.company.liveScreens}" }
         if (key == old?.key) return old
-        val body = if (page != null) tall(page, 960f, 540f, 60f, 0f) else draw(960, 540 + feed.size * 44) { c ->
-            c.drawColor(INK); line(c, if (s.company.liveScreens) "Menyambung ke YouTube…" else "Aktivitas tim", 48f, 100f, 46f, WHITE, bold, 860f)
-            text(c, feed.joinToString("\n") { "${clock(it.at)}  ${it.text}" }, 48f, 150f, 860f, 30f, 0xFFD5DBE6.toInt(), sans, 24)
+        val w = 960f; val h = 540f
+        return when {
+            film -> Sheet(key, draw(Cinema.WIDE, Cinema.HIGH) { c -> c.drawColor(0xFF000000.toInt()) }, draw(960, 540) { c -> box(c, 0f, h - 40, w, 40f, 0x99000000.toInt()); line(c, "▶ ${reel!!.title}  ·  ${reel.credit}", 18f, h - 13, 22f, WHITE, sans, w - 36) }, w / h)
+            survey -> Sheet(key, survey(platform, busy, working, feed, s, web, now), EMPTY, w / h)
+            page != null -> Sheet(key, tall(page, w, h, 60f, 0f), draw(960, 540) { c -> bar(c, page.url, w, 60f) }, w / h)
+            else -> Sheet(key, draw(960, 540 + feed.take(14).size * 44) { c ->
+                c.drawColor(INK); line(c, if (show == Show.INFO && s.company.liveScreens) "Membuka info terbaru…" else "Aktivitas terakhir ${platform?.label?.let { "tim $it" } ?: "kantor"}", 48f, 100f, 46f, WHITE, bold, 860f)
+                text(c, feed.take(14).joinToString("\n") { "${clock(it.at)}  ${it.text}" }.ifEmpty { "Belum ada kegiatan." }, 48f, 150f, 860f, 30f, 0xFFD5DBE6.toInt(), sans, 24)
+            }, EMPTY, w / h)
         }
-        return Sheet(key, body, draw(960, 540) { c -> if (page != null) bar(c, page.url, 960f, 60f) }, 960f / 540)
+    }
+
+    /** Dinding pantau: satu kotak untuk tiap orang yang sedang bekerja, berisi halaman yang ia baca atau hasil yang ia tulis. */
+    private fun survey(platform: Platform?, busy: List<Employee>, working: Map<String, Working>, feed: List<LogEntry>, s: AppState, web: (String) -> Page?, now: Long) = draw(960, 540) { c ->
+        c.drawColor(0xFF0D1220.toInt())
+        p.color = if (now / 1500 % 2 == 0L) 0xFFFF4B3E.toInt() else 0xFF8E2A24.toInt(); c.drawCircle(30f, 30f, 9f, p)
+        line(c, "LANGSUNG  ${platform?.label?.let { "Tim $it" } ?: "Semua tim"}, ${busy.size} orang bekerja", 50f, 40f, 27f, WHITE, bold, 760f); line(c, day(now, "HH.mm.ss"), 850f, 39f, 24f, 0xFFB8C2D6.toInt(), sans, 100f)
+        val some = busy.take(6); val cols = if (some.size == 1) 1 else if (some.size <= 4) 2 else 3; val rows = (some.size + cols - 1) / cols
+        val bw = (960f - 12f * (cols + 1)) / cols; val bh = (430f - 12f * (rows - 1)) / rows
+        for ((i, e) in some.withIndex()) {
+            val x = 12f + (i % cols) * (bw + 12); val y = 56f + (i / cols) * (bh + 12); val work = working.getValue(e.id); val page = address(e, s)?.let(web); val desk = s.desks[e.id]
+            c.save(); c.clipRect(x, y, x + bw, y + bh); box(c, x, y, bw, bh, 0xFFF7F8FB.toInt())
+            val high = bh - 58
+            if (page != null) {
+                // Halamannya ikut bergulir seperti di meja orangnya.
+                val seen = (high / bw * page.image.width).coerceAtMost(page.image.height.toFloat()); val rest = page.image.height - seen
+                val at = rest * (0.5f - 0.5f * kotlin.math.cos((now - work.since) / 45_000f))
+                c.drawBitmap(page.image, android.graphics.Rect(0, at.toInt(), page.image.width, (at + seen).toInt()), RectF(x, y + 58, x + bw, y + bh), smooth)
+            } else text(c, desk?.takeIf { it.text.isNotBlank() }?.let { "Hasil terakhir ${clock(it.at)}: ${it.text}" } ?: "Tugasnya: ${e.jobDesk}", x + 14, y + 68, bw - 28, if (cols == 3) 17f else 21f, 0xFF3A4457.toInt(), sans, (high / if (cols == 3) 21 else 26).toInt().coerceAtLeast(1))
+            box(c, x, y, bw, 58f, 0xFF shl 24 or (e.platform?.accent ?: 0x3B4A6B))
+            val sec = (now - work.since).coerceAtLeast(0) / 1000; line(c, "%d:%02d".format(sec / 60, sec % 60), x + bw - 66, y + 24, 19f, WHITE, bold, 60f)
+            line(c, "${e.name}, ${e.title}${if (platform == null) e.platform?.let { " ${it.label}" }.orEmpty() else ""}", x + 12, y + 24, 20f, WHITE, bold, bw - 84); line(c, work.task, x + 12, y + 48, 18f, 0xFFFFF1C4.toInt(), sans, bw - 24)
+            c.restore()
+        }
+        feed.firstOrNull()?.let { line(c, "${clock(it.at)}  ${it.text}", 14f, 522f, 22f, SUN, sans, 930f) }
     }
 
     /** Foto halaman web utuh, dengan ruang di atas untuk bilah alamat dan di bawah untuk bilah tugas. */

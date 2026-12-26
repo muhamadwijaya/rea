@@ -10,6 +10,7 @@ use studio::brain::Brain;
 use studio::company::{Company, Crew, Socials};
 use studio::gemini::SpokenWord;
 use studio::model::*;
+use studio::roster::direction;
 use studio::shelf::Find;
 use studio::social::*;
 use studio::store::Store;
@@ -18,7 +19,7 @@ const YT: Platform = Platform::YOUTUBE;
 type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
-struct World {
+struct World { chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
@@ -54,6 +55,7 @@ impl Brain for Mind {
             else if has("understood") { json!({"title": "Laut asin", "angle": "", "hook": "", "understood": "Penjelasan kenapa laut asin", "brief": "Jelaskan garamnya", "topic": "air laut"}) }
             else if has("lessons") { json!({"lessons": [{"role": "WRITER", "platform": "YOUTUBE", "text": "Pakai kalimat pendek"}, {"role": "", "platform": "", "text": "Cek angka dua kali"}]}) }
             else if has("items") { let part = |y: i64| json!({"form": "BOLA", "color": "FF0000", "x": 0, "y": y, "z": 0, "w": 50, "h": 50, "d": 50, "tilt": 0, "turn": 0, "glow": false}); json!({"items": [{"number": 1, "parts": [part(10), part(30), part(50), part(70)]}]}) }
+            else if has("chats") { let mut l = self.0.chats.lock().unwrap(); if l.is_empty() { return Err(fail("tidak ada")) } let v = l.remove(0); json!({"chats": v}) }
             else if has("suggestions") { json!({"suggestions": ["pakai meme"]}) }
             else if has("clips") { json!({"clips": [moment(1, 3, "Lemah", 40), moment(5, 7, "Kuat", 90), moment(6, 8, "Tumpang tindih", 80)]}) }
             else { json!({"headline": "Baik", "points": ["a"], "nextFocus": "b"}) };
@@ -100,7 +102,7 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World {
+        let w = Arc::new(World { chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
@@ -456,4 +458,48 @@ fn percakapan_berasal_dari_pesan_ai_dan_keadaan_pekerjaan() {
     assert!(!p.c.supervise(Some(Platform::TIKTOK))); assert!(p.s().talks[0].reply.contains("dimatikan pemilik"));
     for _ in 0..6 { p.c.supervise(None); }
     assert!(p.s().talks.iter().any(|t| t.from == "ceo" && t.to == "YOUTUBE-CHANNEL_HEAD"));
+}
+
+#[test]
+fn teguran_ditulis_ai_dari_fakta_lalu_janjinya_dipegang() {
+    let p = Play::new(); p.enable(); p.c.tick(); p.at(p.w.now() + HOUR); p.c.store.update(|s| s.talks.clear());
+    let good = |to: &str, x: &str| json!({"to": format!("YOUTUBE-{to}"), "lines": [format!("{x}, unggahannya aman?"), "Aman, tinggal menunggu jamnya", "Bagus, jangan lupa cek judulnya"], "agreed": "Memeriksa judul sebelum mengunggah"});
+    p.w.chats.lock().unwrap().push(json!([
+        good("PUBLISHER", "Bagas"),
+        {"to": "YOUTUBE-WRITER", "lines": ["Naskahmu ditonton 98765 orang?", "Iya", "Hebat"], "agreed": ""},
+        {"to": "YOUTUBE-TREND", "lines": ["Tim TikTok sudah jalan, kamu?", "Belum", "Ayo"], "agreed": ""},
+        {"to": "TIKTOK-WRITER", "lines": ["Halo", "Ya", "Oke"], "agreed": ""},
+    ]));
+    p.c.supervise(Some(YT));
+    let s = p.s(); let t = &s.talks[0];
+    assert_eq!((s.talks.len(), t.to.as_str(), t.more.len(), t.agreed.as_str()), (1, "YOUTUBE-PUBLISHER", 1, "Memeriksa judul sebelum mengunggah"), "yang mengarang angka atau membawa tim lain dibuang");
+    let calls = || p.w.prompts.lock().unwrap().iter().filter(|x| x.contains("mendatangi beberapa anggota")).count();
+    assert_eq!(calls(), 1); for _ in 0..5 { p.c.supervise(Some(YT)); }
+    assert_eq!((calls(), p.s().talks.len()), (1, 1), "hemat jatah: diam sampai waktunya menulis lagi");
+    // Pertemuan berikutnya tahu janji sebelumnya, dan janjinya ikut di tugas orang itu.
+    p.at(p.w.now() + 20 * MINUTE); p.w.chats.lock().unwrap().push(json!([good("PUBLISHER", "Bagas lagi")])); p.c.supervise(Some(YT));
+    assert!(p.w.asked(&["Janjinya waktu itu: Memeriksa judul sebelum mengunggah", "Jangan", "Bagas, unggahannya aman?"]));
+    p.c.store.update(|s| { let mut t = s.talks[0].clone(); t.to = "YOUTUBE-WRITER".into(); t.agreed = "Pembuka lebih singkat".into(); s.talks.insert(0, t) });
+    p.order(); assert!(p.w.asked(&["Tulis naskah yang diucapkan", "tepati bila berkaitan dengan tugas ini: Pembuka lebih singkat"]));
+}
+
+#[test]
+fn tanpa_ai_teguran_tetap_berganti_dan_ditanggapi() {
+    let p = Play::new(); p.enable(); p.c.tick(); p.w.spent.store(true, Ordering::SeqCst); p.c.store.update(|s| s.talks.clear());
+    for _ in 0..12 { p.at(p.w.now() + 16 * MINUTE); p.c.supervise(Some(YT)); }
+    let s = p.s(); assert_eq!(s.talks.len(), 12); assert!(s.talks.iter().all(|t| !t.more.is_empty()), "teguran selalu dua arah");
+    for w in s.talks.windows(2) { assert_ne!(w[0].more[0], w[1].more[0]); assert_ne!(w[0].text, w[1].text) }
+}
+
+#[test]
+fn tiap_tim_punya_arah_sendiri() {
+    let p = Play::new(); let tt = Platform::TIKTOK;
+    p.c.store.update(|s| for (x, niche) in [(YT, "rahasia planet"), (tt, "resep sambal")] { let c = &mut s.channel_mut(x).settings; c.enabled = true; c.niche = niche.into() });
+    p.c.tick();
+    let all = p.w.prompts.lock().unwrap();
+    let of = |label: &str| all.iter().filter(|x| x.contains(&format!("hanya bekerja untuk tim {label} "))).collect::<Vec<_>>();
+    let (yt, tk) = (of("YouTube"), of("TikTok")); assert!(yt.len() > 3 && tk.len() > 3);
+    assert!(yt.iter().all(|x| !x.contains("resep sambal") && !x.contains(direction(tt)))); assert!(tk.iter().all(|x| !x.contains("rahasia planet") && !x.contains(direction(YT))));
+    drop(all);
+    for t in &p.s().talks { let team = |id: &str| id.split('-').next().unwrap().to_string(); assert_eq!(team(&t.from), team(&t.to), "obrolan tidak menyeberang tim") }
 }

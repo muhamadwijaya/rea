@@ -53,13 +53,28 @@ ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu
 - Pandangannya berputar 360 derajat. Dinding yang menghalangi kamera turun sendiri. Bila kamera menjauh, atapnya menutup dan
   seluruh kapal terlihat dari luar.
 - Posisi karyawan bertahan selama aplikasi hidup; saat tab dibuka lagi, waktu yang terlewat disusulkan.
-- Balon ucapan berisi pesan yang ditulis agen saat menyerahkan pekerjaan, atau teguran atasan yang disusun dari
-  keadaan pekerjaan sebenarnya. Tidak ada percakapan acak.
+- Percakapan di balon ucapan bolak-balik 3 sampai 6 kalimat. AI menulisnya dari keadaan saat itu: judul dan tahap video, hasil
+  kerja terakhir, catatan editor, kendala, dan janji pada teguran sebelumnya. Dialog yang memuat angka di luar data atau
+  menyebut tim lain dibuang. Satu panggilan AI menulis hingga empat dialog, hanya selama ruangannya dilihat. Tanpa AI, dialognya
+  disusun dari fakta yang sama dengan kalimat yang bergantian.
+- Hal yang disepakati saat ditegur ikut masuk ke tugas orang itu selama sehari.
 - Papan tulis menampilkan target, antrean, jam FYP, dan catatan pemilik. Catatan itu ikut masuk ke tugas setiap agen.
 - Monitor menampilkan hasil kerja terakhir karyawannya: naskah, storyboard, catatan pemeriksaan, atau halaman yang ia baca.
-- TV dan monitor periset menampilkan foto halaman web sungguhan (YouTube, Google Trends) yang diperbarui berkala; teks
-  di TV ikut dibaca Periset Tren. Halamannya digulir GPU mengikuti kecepatan layar.
-  Bisa dimatikan di Pengaturan untuk menghemat kuota.
+- Layar besar 7 meter selalu berada di seberang kamera, jadi terlihat dari semua sudut. Saat ada yang bekerja, layarnya memantau
+  langsung: siapa, tugas apa, sudah berapa lama, dan halaman atau hasil terakhirnya. Saat luang, bergantian menampilkan info
+  terbaru untuk tim itu dan tontonan, dan yang menganggur berkumpul menonton. Pemilik bisa memilih isinya sendiri.
+- Tontonannya video buatan tim yang masih ada di ponsel dan film terbuka Blender Foundation (CC BY, dari archive.org). Film dari
+  internet hanya diputar lewat Wi-Fi. Suaranya menyala saat layar besarnya didekati.
+- Info di layar besar dan monitor periset berupa foto halaman web sungguhan yang diperbarui berkala. Teksnya dibaca Periset Tren
+  tim yang bersangkutan saja. Bisa dimatikan di Pengaturan untuk menghemat kuota.
+- Ruang kantor pusat berisi direktur utama, keempat direktur channel, dan staf umum. Anggota tim ada di ruang channel-nya.
+
+## Pemisahan tim
+
+Tiap channel punya direktur, arah khas (`roster::direction`), niche, ide, playbook, dan pelajaran sendiri. Setiap tugas AI menyebut
+tim mana yang dilayani dan melarang memakai ide atau angka channel lain. Judul yang sedang digarap tim lain tidak boleh diambil.
+Yang melintasi tim hanya arahan direktur utama, permintaan pemilik untuk beberapa channel sekaligus, dan spesialis yang sengaja
+direkrut pemilik untuk semua tim.
 
 ## Alur produksi
 
@@ -124,7 +139,7 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 | Platform | Yang dibutuhkan | Batasan dari platform |
 |---|---|---|
 | YouTube | OAuth Client "TVs and Limited Input devices", YouTube Data API v3 aktif | Proyek API yang belum diaudit bisa membuat video terkunci privat; aplikasi mencatatnya bila terjadi |
-| TikTok | Login Kit (Desktop) + Content Posting API, redirect `http://127.0.0.1:3455/callback/`, scope `user.info.basic,user.info.stats,video.list,video.publish` | Sebelum lolos audit hanya bisa memposting privat |
+| TikTok | Login Kit (Desktop) + Content Posting API, redirect `http://127.0.0.1:3455/callback/`, scope `user.info.basic,user.info.stats,video.list,video.publish` | Pakai Sandbox dengan akunmu sebagai Target user. Alamat 127.0.0.1 diisi di Redirect URI milik Login Kit; Web/Desktop URL harus situs https. Sebelum lolos audit hanya bisa memposting privat, dari akun yang privat |
 | Instagram | Akun profesional yang tertaut ke Halaman Facebook, user access token Meta | Selalu publik; tidak ada opsi privat |
 | Facebook | Halaman (bukan profil), user access token Meta | Maksimal 30 Reels per 24 jam |
 

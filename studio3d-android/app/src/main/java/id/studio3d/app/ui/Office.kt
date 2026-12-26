@@ -42,6 +42,7 @@ import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Job
 import id.studio3d.app.core.LogEntry
 import id.studio3d.app.core.Platform
+import id.studio3d.app.core.Role
 import id.studio3d.app.core.SecretKeys
 import id.studio3d.app.core.Stage
 import id.studio3d.app.core.Working
@@ -58,7 +59,7 @@ fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
 
 @Composable
 fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit) {
-    val room = rememberRoom("kantor", null, state.staff, working, 0x3B4A6B, state)
+    val room = rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
@@ -83,7 +84,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
                         Text(r.headline, color = Color.White, style = MaterialTheme.typography.titleLarge)
                         for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
                         Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
-                        Note("${state.employee(null, id.studio3d.app.core.Role.DIRECTOR_GENERAL)?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}", color = Color(0xFFA9B2C3))
+                        Note("${state.employee(null, Role.DIRECTOR_GENERAL)?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}", color = Color(0xFFA9B2C3))
                     }
                 }
             }

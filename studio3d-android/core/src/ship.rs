@@ -1,8 +1,7 @@
 //! Kantor berbentuk jet tempur di luar angkasa. Kapalnya dibagi menjadi beberapa model supaya dinding yang membelakangi kamera bisa
 //! diturunkan saat pandangan diputar 360 derajat, dan atapnya menutup saat dilihat dari luar.
 use crate::mesh::{glass, glow, Mesh, V};
-use crate::office::{dir, Office, GAP_Z, MONITOR};
-
+use crate::office::{dir, Office, CINEMA, GAP_Z, MONITOR};
 
 type P = (f32, f32);
 const HULL: u32 = 0x5C6A80;
@@ -23,7 +22,7 @@ fn ring(plan: &[P], y: f32, kx: f32, kz: f32) -> Vec<V> { plan.iter().map(|p| [p
 
 impl Office {
     /// Bagian kapal: 0 badan dan perabot, 1 dinding belakang dan ekor, 2 dinding kiri, 3 dinding kanan, 4 dan 5 hidung kaca kanan dan
-    /// kiri, 6 atap, 7 semburan mesin, 8 dan 9 kipas sayap, 10 langit, 11 bintang dan planet, 12 Bumi.
+    /// kiri, 6 atap, 7 semburan mesin, 8 dan 9 kipas sayap, 10 langit, 11 bintang dan planet, 12 Bumi, 13 rangka layar besar.
     pub fn part(&self, n: i32, accent: u32) -> Vec<u8> {
         let mut mesh = Mesh::new(); let m = &mut mesh;
         match n {
@@ -36,7 +35,8 @@ impl Office {
             8 | 9 => { let (x, z) = self.fan(); for k in 0..4 { m.at(if n == 8 { x } else { -x }, -0.14, z).turn(k as f32 * 45.0).boxy(0xB9C4D4, 2.3, 0.05, 0.2); } m.at(if n == 8 { x } else { -x }, -0.12, z).cylinder(DARK, 0.26, 0.12); }
             10 => return crate::space::sky(),
             11 => return crate::space::stars(),
-            _ => return crate::space::earth(),
+            12 => return crate::space::earth(),
+            _ => cinema(m, accent),
         }
         mesh.glb()
     }
@@ -105,12 +105,11 @@ impl Office {
         }
     }
 
-    /// Dinding samping dengan jendela kaca ke luar angkasa; yang kiri membawa TV.
+    /// Dinding samping dengan jendela kaca ke luar angkasa.
     fn side(&self, m: &mut Mesh, accent: u32, s: f32) {
-        let (w, d) = self.half; let x = s * (w + 0.06); let inner = s * (w - 0.02); let tv = -d * 0.12;
-        let spans: Vec<P> = if s < 0.0 { vec![(-d + 0.9, tv - 2.8), (tv + 2.8, d - 0.4)] } else { vec![(-d + 1.2, d - 0.4)] };
-        let mut panes: Vec<P> = vec![];
-        for (a, b) in spans { let n = ((b - a) / 1.9).floor() as usize; for k in 0..n { let l = (b - a) / n as f32; panes.push((a + k as f32 * l + 0.12, a + (k + 1) as f32 * l - 0.12)) } }
+        let (w, d) = self.half; let x = s * (w + 0.06); let inner = s * (w - 0.02);
+        let (a, b) = (-d + 1.2, d - 0.4); let n = ((b - a) / 1.9).floor(); let l = (b - a) / n;
+        let panes: Vec<P> = (0..n as usize).map(|k| (a + k as f32 * l + 0.12, a + (k + 1) as f32 * l - 0.12)).collect();
         m.at(x, SILL / 2.0, 0.0).boxy(WALL, 0.12, SILL, d * 2.0).at(x, (LINTEL + HIGH) / 2.0, 0.0).boxy(WALL, 0.12, HIGH - LINTEL, d * 2.0);
         let mut from = -d;
         for (a, b) in panes.iter().copied().chain([(d, d)]) {
@@ -123,9 +122,6 @@ impl Office {
         let (a, b) = (s * (w + 0.12), s * (w * 1.05 + 0.05));
         let armour = |z: f32| vec![[a, 0.0, z], [b, 0.0, z], [b, 0.5, z], [a, SILL - 0.05, z]];
         m.at(0.0, 0.0, 0.0).solid(HULL, &[armour(-d), armour(d)]); m.at(s * (w + 0.14), (LINTEL + HIGH) / 2.0 + 0.05, 0.0).boxy(HULL, 0.06, HIGH - LINTEL, d * 2.0);
-        if s > 0.0 { return }
-        m.at(-w + 0.05, 1.78, tv).boxy(0x14171E, 0.1, 1.83, 3.14).at(-w + 0.11, 1.78, tv).boxy(0x05070A, 0.05, 1.73, 3.04);
-        for (z, c) in [(tv - 2.2, accent), (tv + 2.2, 0x3BA7A0)] { m.at(-w + 0.03, 1.75, z).boxy(DARK, 0.05, 1.1, 0.82).at(-w + 0.05, 1.75, z).boxy(c, 0.04, 0.98, 0.7).at(-w + 0.08, 1.8, z).turn(90.0).prism(0xFFFFFF, &[(-0.13, -0.17), (0.19, 0.0), (-0.13, 0.17)], 0.02); }
     }
 
     /// Setengah hidung kapal: dinding rendah, lalu kaca kokpit yang rebah ke belakang.
@@ -218,6 +214,18 @@ fn desk(m: &mut Mesh, at: P, s: f32, i: usize, accent: u32) {
     m.at(x, 0.3, z).boxy(0x3A4152, 0.5, 0.07, 0.42).at(x, 0.62, z - 0.24 * s).boxy(accent, 0.48, 0.5, 0.06).at(x, 0.15, z).cylinder(0x5B6470, 0.04, 0.26).at(x, 0.03, z).cylinder(0x2B3140, 0.24, 0.05);
 }
 
+/// Layar bioskop dengan rangka, pengeras suara, dan tiang putarnya; pusat layarnya di titik nol dan menghadap +Z.
+fn cinema(m: &mut Mesh, accent: u32) {
+    let (w, h, _) = CINEMA;
+    m.at(0.0, 0.0, -0.1).boxy(0x14171E, w + 0.3, h + 0.3, 0.16).at(0.0, 0.0, -0.21).boxy(PLATE, w * 0.8, h * 0.7, 0.08);
+    for s in [-1.0, 1.0] {
+        m.at(0.0, s * (h / 2.0 + 0.11), -0.01).boxy(glow(accent), w + 0.3, 0.035, 0.03).at(s * (w / 2.0 + 0.11), 0.0, -0.01).boxy(glow(accent), 0.035, h + 0.26, 0.03);
+        m.at(s * (w / 2.0 + 0.36), 0.0, -0.1).boxy(DARK, 0.4, h * 0.82, 0.22);
+        for k in [-1.0, 0.0, 1.0] { m.at(s * (w / 2.0 + 0.36), k * h * 0.25, 0.02).tilt(0.0).boxy(0x20242E, 0.3, 0.3, 0.02).at(s * (w / 2.0 + 0.36), k * h * 0.25, 0.035).boxy(RIB, 0.12, 0.12, 0.02); }
+    }
+    m.at(0.0, -h / 2.0 - 0.3, -0.16).cylinder(RIB, 0.16, 0.6).at(0.0, -h / 2.0 - 0.2, -0.16).cylinder(DARK, 0.26, 0.1);
+}
+
 /// Tempat mengukur karakter: lantai kantor dengan meja kerja, atau panggung videonya. Tiang ukurnya bergaris tiap 20 cm.
 pub fn fitting(office: bool, accent: u32) -> Vec<u8> {
     let mut mesh = Mesh::new(); let m = &mut mesh;
@@ -242,7 +250,7 @@ mod tests {
             let o = Office::new(n, 1); let (w, d) = o.half; let plan = o.plan(false);
             for (x, z) in [(w, d), (-w, d), (w, -d), (-w, -d)] { assert!(inside(&plan, x * 0.999, z * 0.999), "{n} orang, sudut {x} {z}") }
             assert!(inside(&plan, 0.0, d + 3.0) && !inside(&plan, w, d + 3.0), "hidungnya meruncing");
-            for part in 0..=12 { assert!(crate::mesh::sound(&o.part(part, 0xEC4647)), "bagian {part}") }
+            for part in 0..=13 { assert!(crate::mesh::sound(&o.part(part, 0xEC4647)), "bagian {part}") }
         }
     }
     fn inside(p: &[P], x: f32, z: f32) -> bool { (0..p.len()).filter(|i| { let (a, b) = (p[*i], p[(i + 1) % p.len()]); (a.1 > z) != (b.1 > z) && x < (b.0 - a.0) * (z - a.1) / (b.1 - a.1) + a.0 }).count() % 2 == 1 }
