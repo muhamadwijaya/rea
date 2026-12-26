@@ -238,15 +238,16 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
         if (scene == null) Body("Kantor 3D tidak bisa dibuka di ponsel ini.", Modifier.align(Alignment.Center), color = Color.White)
         // Tab media sosial memakai tempat yang sama di layar; tanpa kunci ini ruangan baru mewarisi permukaan gambar milik ruangan lama.
         else key(room) { Scene(room, scene, working, state, note) }
-        if (scene != null) Row(Modifier.align(Alignment.BottomStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (scene != null) Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val far = scene.zoom >= Office3D.OUT
             @Composable fun look(label: String, on: Boolean, go: () -> Unit) = Text(
                 label, Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) Sun else Color.White.copy(alpha = 0.92f)).clickable(onClick = go).padding(horizontal = 12.dp, vertical = 7.dp),
-                color = Ink, style = MaterialTheme.typography.labelLarge,
+                color = Ink, style = MaterialTheme.typography.labelLarge, maxLines = 1,
             )
             look("Ruangan", room.picked == null && !far) { room.picked = null; scene.zoom = Office3D.HOME }
+            look("TV besar", room.picked == SCREEN) { room.picked = SCREEN }
             look("Dari luar", room.picked == null && far) { room.picked = null; scene.zoom = Office3D.AFAR }
-            look("Papan tulis", room.picked == BOARD) { room.picked = BOARD }; look("TV besar", room.picked == SCREEN) { room.picked = SCREEN }
+            look("Papan", room.picked == BOARD) { room.picked = BOARD }
         }
     }
     if (room.picked == SCREEN) Panel(Modifier.padding(top = 10.dp)) {
