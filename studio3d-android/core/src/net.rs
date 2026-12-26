@@ -94,6 +94,12 @@ impl Net {
         Ok(Reply { code: a.status().as_u16(), headers: a.headers().clone(), json: serde_json::from_str(&body).unwrap_or(Value::Null), body })
     }
 
+    /// Isi yang dibaca sambil diunduh, tanpa menampung semuanya di memori.
+    pub fn stream(&self, url: &str) -> Res<(u16, impl Read)> {
+        let a = self.open(&Req::get(url).header("Accept-Encoding", "identity"))?;
+        Ok((a.status().as_u16(), a.into_body().into_with_config().limit(u64::MAX).reader()))
+    }
+
     /// Jawaban sukses saja; galat dari server menjadi Fail beserta kodenya.
     pub fn send(&self, r: Req) -> Res<Reply> {
         let host = r.host();

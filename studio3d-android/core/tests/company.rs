@@ -80,7 +80,7 @@ impl Crew for Hands {
     fn read(&self, url: &str) -> Res<(String, String)> { if url.contains("rusak") { Err(fail("tidak terbaca")) } else { Ok(("Kenapa laut asin".into(), "Garam dari batuan terbawa hujan".into())) } }
     fn keep(&self, j: &Job, n: i64, glb: &[u8]) -> Res<String> { assert_eq!(&glb[..4], b"glTF"); Ok(format!("/x/{}-{n}.glb", j.id)) }
     fn find_skills(&self, _: &str) -> Res<Vec<Repo>> { Ok(self.0.hub.lock().unwrap().clone()) }
-    fn open_skill(&self, link: &str) -> Res<Skill> { let id = link.trim_start_matches("https://github.com/").to_string(); Ok(Skill { title: id.clone(), id, files: vec!["skills/a/SKILL.md".into(); 4], ..Default::default() }) }
+    fn open_skill(&self, link: &str) -> Res<Skill> { let id = link.trim_start_matches("https://github.com/").to_string(); Ok(Skill { license: "MIT".into(), title: id.clone(), id, files: vec!["skills/a/SKILL.md".into(); 4], ..Default::default() }) }
     fn read_skill(&self, s: &Skill, _: &[String]) -> Res<String> { if s.id.contains("mati") { Err(fail("hilang")) } else { Ok("isi panduan".into()) } }
     fn model(&self, _: &Job, _: &Employee) -> BTreeMap<i64, String> { self.0.built.lock().unwrap().clone() }
     fn shelf(&self, want: &str) -> Vec<Find> { self.0.shelf.lock().unwrap().get(want).cloned().unwrap_or_default() }
@@ -529,7 +529,7 @@ fn video_menunggu_suara_ai_lalu_bisa_direkam_ulang() {
 // ---------------------------------------------------------------- Otak dan keahlian pilihan
 
 fn seat(p: &Play, at: Platform, role: Role) -> Employee { p.s().staff.iter().find(|e| e.platform == Some(at) && e.role == role).unwrap().clone() }
-fn repo(id: &str, license: &str, stars: i64) -> Repo { Repo { id: id.into(), about: "panduan".into(), url: format!("https://github.com/{id}"), license: license.into(), stars } }
+fn repo(id: &str, license: &str, stars: i64) -> Repo { Repo { id: id.into(), about: "panduan".into(), url: format!("https://github.com/{id}"), license: license.into(), stars, installs: 0 } }
 
 #[test]
 fn otak_pilihan_pemilik_dipakai_dan_penggantinya_terlihat() {

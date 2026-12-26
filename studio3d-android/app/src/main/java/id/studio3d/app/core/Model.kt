@@ -342,7 +342,7 @@ data class Skill(
 )
 @Serializable data class Study(val text: String = "", val error: String = "", val tries: Int = 0)
 /** Hasil pencarian di GitHub. */
-@Serializable data class Repo(val id: String, val about: String = "", val url: String = "", val license: String = "", val stars: Int = 0)
+@Serializable data class Repo(val id: String, val about: String = "", val url: String = "", val license: String = "", val stars: Int = 0, val installs: Int = 0)
 
 @Serializable data class Income(val id: String = "", val at: Long = 0, val platform: Platform? = null, val amount: Long = 0, val note: String = "")
 

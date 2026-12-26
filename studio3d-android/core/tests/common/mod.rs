@@ -26,8 +26,8 @@ pub fn keys(pairs: &[(&str, &str)]) -> (Keys, Arc<Mutex<HashMap<String, String>>
 #[derive(Clone, Debug)]
 pub struct Seen { pub method: String, pub path: String, pub headers: HashMap<String, String>, pub body: String }
 impl Seen { pub fn json(&self) -> Value { serde_json::from_str(&self.body).unwrap() } }
-pub struct Reply { pub code: u16, pub headers: Vec<(String, String)>, pub body: String }
-pub fn ok(body: impl Into<String>) -> Reply { Reply { code: 200, headers: vec![], body: body.into() } }
+pub struct Reply { pub code: u16, pub headers: Vec<(String, String)>, pub body: Vec<u8> }
+pub fn ok(body: impl Into<Vec<u8>>) -> Reply { Reply { code: 200, headers: vec![], body: body.into() } }
 impl Reply { pub fn code(mut self, c: u16) -> Reply { self.code = c; self } pub fn with(mut self, k: &str, v: String) -> Reply { self.headers.push((k.into(), v)); self } }
 
 /// Server HTTP kecil yang mencatat permintaan yang benar-benar terkirim.
@@ -51,7 +51,7 @@ impl Server {
                 all.lock().unwrap().push(q.clone());
                 let a = reply(&base, &q);
                 let extra: String = a.headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-                let mut s = s; let _ = write!(s, "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{}", a.code, a.body.len(), a.body);
+                let mut s = s; let _ = write!(s, "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n", a.code, a.body.len()); let _ = s.write_all(&a.body);
             });
         });
         Server { url, seen }

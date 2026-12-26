@@ -115,7 +115,9 @@ Di tab **Tim**, tekan **Ubah** pada karyawan.
   dibaca, lalu diringkas AI menjadi paling banyak 14 teknik per jabatan. Skrip di repositori tidak diunduh atau dijalankan, dan
   teknik yang memuat alamat, perintah terminal, atau akses berkas dibuang. Satu orang memegang paling banyak empat repositori.
 - **Otomatis**: tim hanya mengambil sendiri repositori berlisensi bebas dengan minimal lima bintang, paling banyak dua per tautan.
-- GitHub tanpa akun membatasi sekitar 10 pencarian per menit dan 60 permintaan lain per jam per alamat internet.
+- Tidak butuh akun GitHub. Bila API GitHub membatasi (60 permintaan per jam per alamat internet, sering habis di jaringan seluler),
+  arsip repositorinya diunduh langsung dan hanya berkas `.md`-nya yang disimpan; paling banyak 80 MB dibaca. Pencarian juga memakai
+  katalog skills.sh lewat alamat yang tidak didokumentasikan resmi, jadi bisa berubah sewaktu-waktu.
 
 ## Karakter sendiri
 

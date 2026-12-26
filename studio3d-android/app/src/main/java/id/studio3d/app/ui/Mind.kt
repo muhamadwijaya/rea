@@ -142,14 +142,15 @@ fun Mind(app: StudioApp, e: Employee) {
         try { done(app.core.call(cmd, arg)) } catch (x: CancellationException) { throw x } catch (x: Exception) { message = x.message } finally { busy = false }
     }
     fun learn(from: String) = ask("learnSkill", args("id" to e.id, "link" to from, "want" to want, "all" to all)) { message = it.jsonPrimitive.content; CompanyWorker.runNow(app) }
-    Field("Cari skill di GitHub", "", "Kata bahasa Inggris paling banyak hasilnya, misalnya: blender animation") { want = it }
+    Field("Cari skill", "", "Kata bahasa Inggris paling banyak hasilnya, misalnya: blender animation") { want = it }
     Button({ ask("findSkills", args("query" to want)) { found = AppJson.decodeFromJsonElement(it); if (found.isEmpty()) message = "Tidak ada yang cocok. Coba kata lain." } }, enabled = !busy && want.isNotBlank()) { Text(if (busy) "Tunggu" else "Cari") }
     for (r in found) Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(r.id, style = MaterialTheme.typography.titleMedium)
-            Note("${r.stars.toLong().compact()} bintang, lisensi ${r.license.ifEmpty { "tidak disebutkan" }}. ${r.about}")
+            Note(if (r.installs > 0) "${r.installs.toLong().compact()} kali dipasang menurut skills.sh" else "${r.stars.toLong().compact()} bintang, lisensi ${r.license.ifEmpty { "tidak disebutkan" }}. ${r.about}")
         }
-        if (r.id in e.skills) Note("Terpasang") else OutlinedButton({ learn(r.url) }, enabled = !busy) { Text("Pasang") }
+        val home = r.id.split('/').take(2).joinToString("/")
+        if (e.skills.any { it == r.id || r.installs > 0 && it.startsWith("$home/") && it.endsWith("/" + r.id.substringAfterLast('/')) }) Note("Terpasang") else OutlinedButton({ learn(r.url) }, enabled = !busy) { Text("Pasang") }
     }
     Field("Atau tempel tautan repo", "", "https://github.com/pemilik/nama, atau langsung ke satu foldernya") { link = it }
     OutlinedButton({ learn(link) }, enabled = !busy && link.isNotBlank()) { Text("Tambahkan repo") }

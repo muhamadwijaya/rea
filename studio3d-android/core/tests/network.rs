@@ -287,13 +287,33 @@ fn perpustakaan_membaca_panduan_dari_github() {
         "/repos/a/batas" => ok("{}").code(403),
         _ => ok("{}").code(404),
     });
-    let l = Library { net: studio::net::Net::new(1), api: s.url.clone(), raw: s.url.clone() };
+    let l = Library { net: studio::net::Net::new(1), api: s.url.clone(), raw: s.url.clone(), pack: s.url.clone(), index: s.url.clone() };
     let found = l.search("animasi \"3D\" stars:>1").unwrap(); assert_eq!((found.len(), found[0].license.as_str()), (1, "")); assert!(!s.all()[0].path.contains("%3A%3E"), "{}", s.all()[0].path);
     assert_eq!(l.open("https://github.com/a/b").unwrap().files.len(), 2, "hanya SKILL.md yang wajar ukurannya");
     let k = l.open("https://github.com/a/b/tree/main/skills/gerak%20cepat").unwrap(); assert_eq!((k.branch.as_str(), k.title.as_str(), k.license.as_str(), k.files.len()), ("main", "gerak cepat", "MIT", 1));
     let t = l.read(&k, &k.files).unwrap(); assert!(t.contains("Isi") && t.contains("Rujukan")); assert!(!s.all().iter().any(|q| q.path.ends_with("k.md") || q.path.contains("x.id")));
-    assert!(l.open("a/tidakada").unwrap_err().text.contains("tidak ditemukan")); assert!(l.open("a/batas").unwrap_err().text.contains("membatasi"));
+    assert!(l.open("a/tidakada").unwrap_err().text.contains("tidak ditemukan")); 
     for bad in ["https://gitlab.com/a/b", "a", "../x", "https://github.com/a/..", "https://github.com.jahat.id/a/b"] { assert!(place(bad).is_err(), "{bad}") }
+}
+
+#[test]
+fn repositori_tetap_terpasang_saat_jatah_api_github_habis() {
+    use studio::library::*;
+    let pack = |files: &[(&str, &str)]| { let mut t = tar::Builder::new(flate2::write::GzEncoder::new(vec![], Default::default())); for (p, x) in files { let mut h = tar::Header::new_gnu(); h.set_size(x.len() as u64); h.set_mode(0o644); t.append_data(&mut h, format!("b-123/{p}"), x.as_bytes()).unwrap(); } t.into_inner().unwrap().finish().unwrap() };
+    let full = pack(&[("LICENSE", "MIT License\n\nPermission is hereby granted, free\nof charge, to any person"), ("README.md", "Halo"), ("run.sh", "rm"), ("skills/gerak/SKILL.md", "Isi [r](r.md)"), ("skills/gerak/r.md", "Rujukan"), ("skills/lain/SKILL.md", "Lain")]);
+    let cut = full[..full.len() / 2].to_vec();
+    let s = Server::new(move |_, q| match q.path.split('?').next().unwrap() {
+        "/api/search" => ok(r#"{"skills":[{"source":"a/b","skillId":"gerak","installs":900},{"source":"situs.id","skillId":"x"}]}"#),
+        "/a/b/tar.gz/HEAD" => ok(full.clone()), "/a/putus/tar.gz/HEAD" => ok(cut.clone()), "/a/hilang/tar.gz/HEAD" => ok("").code(404),
+        _ => ok(r#"{"message":"API rate limit exceeded"}"#).code(403),
+    });
+    let l = Library { net: studio::net::Net::new(1), api: s.url.clone(), raw: s.url.clone(), pack: s.url.clone(), index: s.url.clone() };
+    let found = l.search("gerak").unwrap(); assert_eq!((found.len(), found[0].installs), (1, 900));
+    let k = l.open(&found[0].url).unwrap(); assert_eq!((k.id.as_str(), k.license.as_str(), k.files.clone()), ("a/b/skills/gerak", "MIT", vec!["skills/gerak/SKILL.md".to_string()]));
+    let t = l.read(&k, &k.files).unwrap(); assert!(t.contains("Isi") && t.contains("Rujukan") && !t.contains("Lain"), "{t}");
+    assert_eq!(s.all().iter().filter(|q| q.path.contains("tar.gz")).count(), 2, "sekali untuk daftar, sekali untuk isinya");
+    assert_eq!(l.open("https://github.com/a/b?hl=id-ID").unwrap().files.len(), 2);
+    assert!(l.open("a/putus").unwrap_err().text.contains("terputus")); assert!(l.open("a/hilang").unwrap_err().text.contains("tidak ditemukan"));
 }
 
 #[test]
