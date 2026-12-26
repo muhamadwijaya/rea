@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use studio::base::*;
-use studio::brain::{decide, free_models, Brain, Claude, FreeBrain, Mate, Tired};
+use studio::brain::{decide, free_models, Brain, Choice, Claude, FreeBrain, Mate, Said, Tired};
 use studio::company::Brief;
 use studio::gemini::{Gemini, SpokenWord};
 use studio::model::{Script, VoiceEngine};
@@ -130,9 +130,9 @@ fn answer(t: &str) -> Reply { ok(json!({"choices": [{"message": {"content": t}, 
 /// Claude tiruan: jawaban kosong berarti belum masuk.
 struct Boss(Vec<&'static str>, std::sync::Mutex<usize>);
 impl Claude for Boss {
-    fn ready(&self) -> bool { !self.0.is_empty() }
-    fn research(&self, _: &str, _: &str) -> Option<String> { None }
-    fn answer(&self, _: &str, _: &str) -> Option<(String, i64)> { let mut n = self.1.lock().unwrap(); *n += 1; self.0.get(*n - 1).map(|t| (t.to_string(), 900)) }
+    fn ready(&self, _: &str) -> bool { !self.0.is_empty() }
+    fn research(&self, _: &str, _: &str, _: &str) -> Option<String> { None }
+    fn answer(&self, _: &str, _: &str, _: &str) -> Option<(String, i64)> { let mut n = self.1.lock().unwrap(); *n += 1; self.0.get(*n - 1).map(|t| (t.to_string(), 900)) }
 }
 fn boss(a: &[&'static str]) -> Arc<Boss> { Arc::new(Boss(a.to_vec(), Default::default())) }
 fn brain(s: &Server, d: &Dir) -> FreeBrain {
@@ -140,7 +140,8 @@ fn brain(s: &Server, d: &Dir) -> FreeBrain {
     FreeBrain::new(keys(&[("openrouter.key", "sk-or")]).0.get, store, &s.url, boss(&[]), None)
 }
 fn asked(s: &Server) -> Vec<String> { s.all().iter().filter(|q| q.path.contains("chat")).map(|q| q.json()["model"].as_str().unwrap().to_string()).collect() }
-fn brief(b: &FreeBrain) -> Res<Brief> { decide(b, "sys", "halo", |b: &Brief| ensure(b.idea_number > 0, "nol")) }
+fn brief(b: &FreeBrain) -> Res<Brief> { by(b, "", false).map(|s| s.value) }
+fn by(b: &FreeBrain, ai: &str, wait: bool) -> Res<Said<Brief>> { decide(b, &Choice { ai: ai.into(), wait }, "sys", "halo", |b: &Brief| ensure(b.idea_number > 0, "nol")) }
 
 #[test]
 fn hanya_yang_benar_benar_gratis_dan_pendukung_skema_didahulukan() {
@@ -258,6 +259,41 @@ fn claude_memimpin_setelah_openrouter_habis_dan_yang_gratis_tetap_membantu() {
     brief(&b).unwrap(); assert_eq!((b.store.get().ai.claude_calls, x.calls.load(Ordering::SeqCst)), (1, 0));
     // Claude tiruan hanya punya satu jawaban; berikutnya dikerjakan yang gratis.
     brief(&b).unwrap(); assert_eq!(x.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn otak_pilihan_dipakai_dan_diganti_atau_ditunggu_bila_tidak_bisa() {
+    let s = Server::new(|_, q| if q.path.contains("models") { ok(catalog().to_string()) } else if q.body.contains("b/baru") { ok(r#"{"error":{"code":503,"message":"penuh"}}"#).code(503) } else { answer(GOOD) });
+    let d = Dir::new(); let mut b = brain(&s, &d); let x = helper("OpenCode", 0, Ok(GOOD)); b.mates = vec![x.clone()];
+    // Claude yang dipilih tidak bergantung pada izin cadangan.
+    b.store.update(|s| s.company.claude_backup = false); b.claude = boss(&[GOOD]);
+    let r = by(&b, "Claude:opus", true).unwrap(); assert_eq!((r.by.as_str(), r.note.as_str()), ("Claude Opus", ""));
+    let r = by(&b, "OpenRouter:a/lama:free", false).unwrap(); assert_eq!(r.by, "a/lama:free"); assert_eq!(asked(&s), ["a/lama:free"], "hanya model pilihannya");
+    let r = by(&b, "OpenRouter:b/baru:free", false).unwrap(); assert_ne!(r.by, "b/baru:free"); assert!(r.note.starts_with("b/baru:free sedang tidak bisa"), "{}", r.note);
+    b.claude = boss(&[]); let e = by(&b, "Claude:opus", true).unwrap_err(); assert_eq!(e.kind, Kind::Paused); assert!(e.text.contains("Claude Opus"));
+    assert_eq!(by(&b, "OpenCode", true).unwrap().by, "m (OpenCode)");
+    assert!(by(&b, "Antigravity", false).unwrap().note.contains("belum dipasang")); assert!(b.available(), "satu model bermasalah tidak menghentikan yang lain");
+}
+
+#[test]
+fn perpustakaan_membaca_panduan_dari_github() {
+    use studio::library::*;
+    let s = Server::new(|_, q| match q.path.split('?').next().unwrap() {
+        "/search/repositories" => ok(json!({"items": [{"full_name": "a/b", "description": "x", "html_url": "https://github.com/a/b", "stargazers_count": 9, "license": {"spdx_id": "NOASSERTION"}}]}).to_string()),
+        "/repos/a/b" => ok(r#"{"full_name":"a/b","html_url":"https://github.com/a/b","stargazers_count":9,"license":{"spdx_id":"MIT"}}"#),
+        "/repos/a/b/git/trees/HEAD" | "/repos/a/b/git/trees/main" => ok(json!({"tree": [{"type": "blob", "path": "README.md", "size": 9}, {"type": "blob", "path": "skills/gerak cepat/SKILL.md", "size": 9}, {"type": "blob", "path": "skills/lain/SKILL.md", "size": 9}, {"type": "blob", "path": "skills/besar/SKILL.md", "size": 900_000}, {"type": "blob", "path": "x.py", "size": 9}]}).to_string()),
+        "/a/b/main/skills/gerak%20cepat/SKILL.md" => ok("Isi [r](references/r.md) [luar](https://x.id/a.md) [naik](../../../../k.md)"),
+        "/a/b/main/skills/gerak%20cepat/references/r.md" => ok("Rujukan"),
+        "/repos/a/batas" => ok("{}").code(403),
+        _ => ok("{}").code(404),
+    });
+    let l = Library { net: studio::net::Net::new(1), api: s.url.clone(), raw: s.url.clone() };
+    let found = l.search("animasi \"3D\" stars:>1").unwrap(); assert_eq!((found.len(), found[0].license.as_str()), (1, "")); assert!(!s.all()[0].path.contains("%3A%3E"), "{}", s.all()[0].path);
+    assert_eq!(l.open("https://github.com/a/b").unwrap().files.len(), 2, "hanya SKILL.md yang wajar ukurannya");
+    let k = l.open("https://github.com/a/b/tree/main/skills/gerak%20cepat").unwrap(); assert_eq!((k.branch.as_str(), k.title.as_str(), k.license.as_str(), k.files.len()), ("main", "gerak cepat", "MIT", 1));
+    let t = l.read(&k, &k.files).unwrap(); assert!(t.contains("Isi") && t.contains("Rujukan")); assert!(!s.all().iter().any(|q| q.path.ends_with("k.md") || q.path.contains("x.id")));
+    assert!(l.open("a/tidakada").unwrap_err().text.contains("tidak ditemukan")); assert!(l.open("a/batas").unwrap_err().text.contains("membatasi"));
+    for bad in ["https://gitlab.com/a/b", "a", "../x", "https://github.com/a/..", "https://github.com.jahat.id/a/b"] { assert!(place(bad).is_err(), "{bad}") }
 }
 
 #[test]

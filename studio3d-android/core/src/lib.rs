@@ -10,6 +10,7 @@ pub mod company;
 pub mod film;
 pub mod gemini;
 pub mod jni;
+pub mod library;
 pub mod live;
 pub mod mates;
 pub mod mesh;

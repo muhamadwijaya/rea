@@ -111,7 +111,9 @@ fn free_name(staff: &[Employee], than: &str) -> String { POOL.iter().find(|n| **
 /// Orang baru di kursi yang sama, dengan job desk dan keahlian resmi jabatannya.
 pub fn replace(staff: &[Employee], old: &Employee, now: i64) -> Employee {
     let seat = initial(now).into_iter().find(|e| e.id == old.id).unwrap_or_else(|| old.clone());
-    Employee { name: free_name(staff, &old.name), hired_because: format!("Menggantikan {} yang diberhentikan pemilik", old.name), done: 0, faults: 0, character: String::new(), ..seat }
+    Employee { name: free_name(staff, &old.name), hired_because: format!("Menggantikan {} yang diberhentikan pemilik", old.name), done: 0, faults: 0, character: String::new(),
+        // Otak dan bahan belajar melekat pada kursinya, supaya pilihan pemilik tidak hilang.
+        brain: old.brain.clone(), brain_only: old.brain_only, skills: old.skills.clone(), ..seat }
 }
 
 /// Merekrut dari The Agency. Nama panggilan diambil dari daftar yang belum dipakai tim itu.

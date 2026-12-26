@@ -62,6 +62,11 @@ data class Employee(
     val skill: String = "",
     /** Berkas GLB pilihan pemilik, kosong bila memakai robot bawaan. */
     val character: String = "",
+    /** AI pilihan pemilik, misalnya "Claude:opus"; kosong berarti dipilihkan. [brainOnly]: menunggu AI itu, tidak digantikan. */
+    val brain: String = "",
+    val brainOnly: Boolean = false,
+    /** Id repositori di [AppState.skills]. */
+    val skills: List<String> = emptyList(),
     val done: Int = 0,
     val faults: Int = 0,
 )
@@ -308,6 +313,8 @@ data class CompanySettings(
     val claudeResearch: Boolean = true,
     /** Alias model Claude Code untuk bengkel 3D. */
     val claudeModel: String = "sonnet",
+    /** Tim mencari dan mempelajari repositori keahlian sendiri dari tautan pemilik. */
+    val selfTaught: Boolean = true,
     val country: String = "ID",
     val language: String = "Bahasa Indonesia",
     val fullHd: Boolean = true,
@@ -325,7 +332,17 @@ data class CompanySettings(
 @Serializable enum class Period(val label: String) { MINGGU("minggu"), BULAN("bulan"), TAHUN("tahun") }
 
 /** Hasil kerja nyata terakhir seorang karyawan. */
-@Serializable data class Desk(val at: Long = 0, val task: String = "", val text: String = "", val url: String = "")
+@Serializable data class Desk(val at: Long = 0, val task: String = "", val text: String = "", val url: String = "", val by: String = "", val note: String = "")
+
+/** Repositori panduan yang dipelajari tim; [notes] catatan belajarnya menurut jabatan. */
+@Serializable
+data class Skill(
+    val id: String = "", val url: String = "", val title: String = "", val about: String = "", val license: String = "", val stars: Int = 0,
+    val files: List<String> = emptyList(), val auto: Boolean = false, val at: Long = 0, val notes: Map<String, Study> = emptyMap(),
+)
+@Serializable data class Study(val text: String = "", val error: String = "", val tries: Int = 0)
+/** Hasil pencarian di GitHub. */
+@Serializable data class Repo(val id: String, val about: String = "", val url: String = "", val license: String = "", val stars: Int = 0)
 
 @Serializable data class Income(val id: String = "", val at: Long = 0, val platform: Platform? = null, val amount: Long = 0, val note: String = "")
 
@@ -382,6 +399,7 @@ data class AppState(
     val strategy: Strategy? = null,
     val wishes: List<Wish> = emptyList(),
     val lessons: List<Lesson> = emptyList(),
+    val skills: List<Skill> = emptyList(),
     /** Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel. */
     val mascots: Map<String, String> = emptyMap(),
     /** Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya. */

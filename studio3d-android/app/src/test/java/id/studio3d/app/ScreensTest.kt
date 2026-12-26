@@ -200,6 +200,22 @@ class ScreensTest {
         rule.onNodeWithText("Menggantikan ${old.name}", substring = true).assertExists()
     }
 
+    @Test fun `otak dan skill karyawan dipilih pemilik`() {
+        val id = "YOUTUBE-DIRECTOR"; fun me() = app.core.state.value.staff.first { it.id == id }
+        fun brains() = app.core.state.value.staff.filter { it.title == me().title }.map { it.brain }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { EmployeeCard(app, s.staff.first { it.id == id }, null, null) } }
+        rule.onNodeWithText("Ubah").performClick()
+        rule.onNodeWithText("Claude Opus").performScrollTo().performClick(); rule.waitUntil(10_000) { me().brain == "Claude:opus" }
+        assertEquals("hanya dia yang berubah", 1, brains().count { it.isNotEmpty() })
+        rule.onNodeWithText("Pasang Bengkel 3D dulu", substring = true).assertExists(); shot("otak")
+        rule.onNodeWithText("Berlaku untuk semua", substring = true).assertExists(); rule.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performScrollTo().performClick()
+        rule.onNodeWithText("Claude Sonnet").performScrollTo().performClick(); rule.waitUntil(10_000) { brains().all { it == "Claude:sonnet" } }
+        rule.onNodeWithText("Tambahkan repo").performScrollTo(); shot("skill")
+        rule.onNodeWithText("Atau tempel tautan repo").performTextInput("https://gitlab.com/a/b"); rule.onNodeWithText("Tambahkan repo").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Baru tautan github.com", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Selesai").performScrollTo().performClick(); rule.onNodeWithText("Otak: Claude Sonnet").assertExists()
+    }
+
     @Test fun `ukuran karakter dibandingkan dulu sebelum dipakai`() {
         val id = "YOUTUBE-WRITER"; val raw = File(app.filesDir, "uji.unggahan").apply { writeBytes(Native.mesh("KUCING", 0, 0)) }
         fun me() = app.core.state.value.staff.first { it.id == id }

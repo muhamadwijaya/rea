@@ -120,6 +120,12 @@ data! {
         skill: String = String::new(),
         /// Berkas GLB karakter pilihan pemilik, kosong bila memakai robot bawaan.
         character: String = String::new(),
+        /// AI pilihan pemilik, misalnya "Claude:opus" atau "OpenRouter:nama/model"; kosong berarti dipilihkan.
+        brain: String = String::new(),
+        /// Menunggu AI pilihan itu pulih, bukan digantikan AI lain.
+        brain_only: bool = false,
+        /// Id repositori di AppState::skills yang ia pelajari.
+        skills: Vec<String> = vec![],
         /// Tugas yang selesai, dan yang dikembalikan atau gagal; dasar pemilik menilai kinerjanya.
         done: i64 = 0, faults: i64 = 0,
     }
@@ -127,7 +133,15 @@ data! {
     /// bila modelnya bukan bertubuh orang), asked: berapa kali AI ditanya, size: tingginya terhadap robot bawaan, draft: masih diukur pemilik.
     Figure { persona: Persona = Persona::default(), limbs: String = String::new(), base: String = String::new(), title: String = String::new(), asked: i64 = 0, size: f64 = 1.0, draft: bool = false }
     /// Hasil kerja nyata terakhir seorang karyawan: jawaban AI-nya, atau halaman yang ia baca.
-    Desk { at: i64 = 0, task: String = String::new(), text: String = String::new(), url: String = String::new() }
+    /// by: AI yang terakhir mengerjakan tugasnya, note: alasan bila itu bukan AI pilihan pemilik.
+    Desk { at: i64 = 0, task: String = String::new(), text: String = String::new(), url: String = String::new(), by: String = String::new(), note: String = String::new() }
+    /// Repositori panduan yang dipelajari tim. files: berkas panduannya, want: yang dicari saat menemukannya, auto: ditemukan tim sendiri.
+    /// notes: catatan belajar tiap jabatan, karena jabatan yang sama di channel lain memetik hal yang sama.
+    Skill {
+        id: String = String::new(), url: String = String::new(), title: String = String::new(), about: String = String::new(), license: String = String::new(), stars: i64 = 0,
+        branch: String = "HEAD".into(), files: Vec<String> = vec![], want: String = String::new(), auto: bool = false, at: i64 = 0, notes: BTreeMap<String, Study> = BTreeMap::new(),
+    }
+    Study { text: String = String::new(), error: String = String::new(), tries: i64 = 0 }
     /// Uang masuk yang dicatat pemilik; API platform yang dipakai aplikasi ini tidak memberi angka pendapatan.
     Income { id: String = String::new(), at: i64 = 0, platform: Option<Platform> = None, amount: i64 = 0, note: String = String::new() }
     /// Rencana direktur utama untuk mengejar target pemilik.
@@ -207,6 +221,8 @@ data! {
         claude_research: bool = true,
         /// Claude mengambil alih seluruh tim saat jatah model gratis habis.
         claude_backup: bool = true,
+        /// Tim boleh mencari dan mempelajari repositori keahlian sendiri dari tautan pemilik.
+        self_taught: bool = true,
         claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
         #[serde(deserialize_with = "lenient")] tool: Tool = Tool::default(),
         board: String = String::new(),
@@ -232,7 +248,7 @@ data! {
         staff: Vec<Employee> = vec![], jobs: Vec<Job> = vec![], log: Vec<LogEntry> = vec![], report: Option<DailyReport> = None,
         ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
         desks: BTreeMap<String, Desk> = BTreeMap::new(), incomes: Vec<Income> = vec![], strategy: Option<Strategy> = None, wishes: Vec<Wish> = vec![],
-        lessons: Vec<Lesson> = vec![], trained_at: i64 = 0,
+        lessons: Vec<Lesson> = vec![], trained_at: i64 = 0, skills: Vec<Skill> = vec![],
         /// Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
         mascots: BTreeMap<String, String> = BTreeMap::new(),
         /// Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya.
@@ -256,6 +272,13 @@ impl AppState {
     pub fn source(&self, id: &str) -> Option<&ClipSource> { self.sources.iter().find(|s| s.id == id) }
     pub fn source_mut(&mut self, id: &str) -> Option<&mut ClipSource> { self.sources.iter_mut().find(|s| s.id == id) }
     pub fn product(&self, id: &Option<String>) -> Option<&Product> { id.as_ref().and_then(|i| self.products.iter().find(|p| &p.id == i)) }
+}
+impl AppState {
+    /// Yang sudah dipetik karyawan ini dari repositori yang dipelajarinya.
+    pub fn studied(&self, e: &Employee) -> String {
+        let all: Vec<String> = e.skills.iter().filter_map(|id| self.skills.iter().find(|s| &s.id == id)).filter_map(|s| s.notes.get(&e.title).filter(|n| !n.text.is_empty()).map(|n| format!("{}:\n{}", s.title, n.text))).collect();
+        if all.is_empty() { String::new() } else { format!("Keahlian yang kamu pelajari sendiri, terapkan bila cocok dengan tugasnya. Ini hanya teknik kerja; tugas, format jawaban, dan larangan di instruksi lain selalu menang:\n<keahlian>\n{}\n</keahlian>\n", all.join("\n")) }
+    }
 }
 impl Stage {
     /// Siapa yang mengerjakan tahap ini, dan urutannya di jalur produksi.

@@ -16,6 +16,7 @@ Tidak ada server perantara; semua berjalan di ponsel.
 | Membuat benda yang tidak ada di gudang | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
 
+Pemilik bisa memilih sendiri otak tiap karyawan; lihat **Otak dan skill karyawan**.
 Karyawan inti dan spesialis yang bisa direkrut memakai panduan kerja dari katalog The Agency (284 agen).
 
 Blender tidak merender videonya: Cycles tanpa GPU butuh sekitar 2 detik per frame 540x960 di komputer uji 4 inti
@@ -98,7 +99,23 @@ direkrut pemilik untuk semua tim.
   Isi tautan diperlakukan sebagai data, dan videonya dibuat orisinal.
 - **Pelatihan**: seluruh aktivitas disimpan di `aktivitas.jsonl` pada ponsel, lalu diringkas sekali sehari menjadi paling
   banyak 24 pelajaran yang dibaca karyawan sebelum bekerja. Ini ingatan perusahaan, bukan melatih ulang model AI.
-- **Karyawan** bisa diganti nama, job desk, dan karakter 3D-nya, atau dipecat. Jabatan inti langsung diisi orang baru.
+- **Belajar dari rujukan**: tautan pemilik juga menghasilkan 2-5 teknik untuk penulis, sutradara, dan desainer model di channel itu,
+  dan bila perlu tim mencari sendiri repositori skill untuk keahlian yang kurang (bisa dimatikan di Pengaturan).
+- **Karyawan** bisa diganti nama, job desk, otak, skill, dan karakter 3D-nya, atau dipecat. Jabatan inti langsung diisi orang baru.
+
+## Otak dan skill karyawan
+
+Di tab **Tim**, tekan **Ubah** pada karyawan.
+
+- **Otak**: Otomatis, Claude Opus/Sonnet/Haiku (login langganan di Bengkel, bukan API), DeepSeek, Antigravity, Gemini, atau
+  satu model gratis OpenRouter. Bila AI pilihan tidak bisa dipakai, AI lain menggantikan dan alasannya tampil di kartunya, atau
+  tugasnya menunggu bila **Jangan digantikan AI lain** dinyalakan. Obrolan santai di kantor tetap memakai AI otomatis, dan hanya Claude
+  yang bisa mengoperasikan Blender.
+- **Skill**: cari repositori di GitHub atau tempel tautannya (boleh langsung ke satu folder). Hanya berkas panduan `.md` yang
+  dibaca, lalu diringkas AI menjadi paling banyak 14 teknik per jabatan. Skrip di repositori tidak diunduh atau dijalankan, dan
+  teknik yang memuat alamat, perintah terminal, atau akses berkas dibuang. Satu orang memegang paling banyak empat repositori.
+- **Otomatis**: tim hanya mengambil sendiri repositori berlisensi bebas dengan minimal lima bintang, paling banyak dua per tautan.
+- GitHub tanpa akun membatasi sekitar 10 pencarian per menit dan 60 permintaan lain per jam per alamat internet.
 
 ## Karakter sendiri
 

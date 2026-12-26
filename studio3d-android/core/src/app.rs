@@ -4,6 +4,7 @@ use crate::brain::{FreeBrain, Secret};
 use crate::company::{Company, Socials};
 use crate::film::{Host, Studio};
 use crate::gemini::Gemini;
+use crate::library::Library;
 use crate::mates::{Antigravity, OpenCode};
 use crate::model::*;
 use crate::net::Net;
@@ -24,13 +25,13 @@ use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), poll: 5000,
         }
     }
 }
@@ -69,7 +70,7 @@ impl App {
         brain.mates = vec![Arc::new(OpenCode::new(workshop.clone())), Arc::new(Antigravity(workshop.clone()))];
         let brain = Arc::new(brain);
         let shelf = Shelf { net: Net::new(1), gate: l.gate.clone(), assets: l.assets.clone(), dir: setup.files.join("gudang") };
-        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), shelf });
+        let studio = Arc::new(Studio { host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone() } });
         let socials: Socials = [
             (Platform::YOUTUBE, youtube.clone() as Arc<dyn Social>), (Platform::TIKTOK, tiktok.clone()),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -113,6 +114,10 @@ impl App {
             "mascot" => c.mascot(get(a, "platform")?, &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
             "character" => c.character(&id(), &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
             "recognize" => return Ok(json!(c.recognize(&get::<String>(a, "file")?, a["hint"].as_str().unwrap_or(""))?)),
+            "brain" => c.set_brain(&id(), &get::<String>(a, "ai")?, get(a, "only")?, get(a, "all")?)?,
+            "findSkills" => return Ok(json!(c.crew.find_skills(&get::<String>(a, "query")?)?)),
+            "learnSkill" => return Ok(json!(c.learn_skill(&id(), &get::<String>(a, "link")?, a["want"].as_str().unwrap_or(""), get(a, "all")?)?)),
+            "dropSkill" => c.drop_skill(&id(), &get::<String>(a, "skill")?),
             "train" => c.train(true)?,
             "agency" => return Ok(json!(roster::agency())),
 
@@ -188,7 +193,7 @@ impl App {
             "tryWorkshop" => {
                 *self.workshop.extra.lock().unwrap() = get::<BTreeMap<String, String>>(a, "env")?.into_iter().collect();
                 self.workshop.refresh_login();
-                return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() })));
+                return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() }, "", "")));
             }
             _ => return Err(fail(format!("Perintah {cmd} tidak dikenal"))),
         }

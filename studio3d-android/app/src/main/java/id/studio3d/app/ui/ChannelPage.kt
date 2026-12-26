@@ -248,6 +248,7 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
             Field("Job desk", e.jobDesk, lines = 3) { v ->
                 app.core.send("jobDesk", args("id" to e.id, "text" to v)) { s -> s.copy(staff = s.staff.map { if (it.id == e.id) it.copy(jobDesk = v) else it }) }
             }
+            if (e.role != Role.RENDER && e.role != Role.PUBLISHER) Mind(app, e)
             ModelPicker(app, "karakter", e.id, e.character, figure, "character", args("id" to e.id), true, e.platform?.accent ?: 0x5B6CFF) { s -> colleagues(s, e) }
             var sure by remember(e.id) { mutableStateOf(false) }
             if (!sure) TextButton({ sure = true }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Pecat ${e.name}") }
@@ -259,7 +260,7 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
                 }
             }
         }
-        else Body(e.jobDesk, color = Muted)
+        else { Body(e.jobDesk, color = Muted); MindLine(app, e) }
         if (e.role == Role.SPECIALIST || e.hiredBecause.startsWith("Menggantikan")) Note("Bergabung ${e.hiredAt.at("d MMM")}: ${e.hiredBecause}")
         else if (e.skill.isNotEmpty()) Note("Memakai panduan kerja The Agency")
     }

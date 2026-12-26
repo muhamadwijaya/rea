@@ -5,6 +5,7 @@ use crate::company::Crew;
 use crate::gemini::{Gemini, SpokenWord};
 use crate::model::*;
 use crate::net::{query, Net, Req};
+use crate::library::{Library, Repo};
 use crate::shelf::{Find, Shelf};
 use crate::social::{trends, YouTube};
 use crate::store::Store;
@@ -23,7 +24,7 @@ const FPS: usize = 30;
 
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
-    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf,
+    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub library: Library,
 }
 
 pub fn accent(p: Platform) -> u32 { match p { Platform::YOUTUBE => 0xEC4647, Platform::TIKTOK => 0x00B894, Platform::INSTAGRAM => 0x8A2F9E, Platform::FACEBOOK => 0x257DE0 } }
@@ -225,7 +226,10 @@ impl Crew for Studio {
     }
 
     fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
-    fn model(&self, job: &Job) -> BTreeMap<i64, String> { self.workshop.build(job) }
+    fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> { self.workshop.build(job, by.brain.strip_prefix("Claude:").unwrap_or(""), &self.store.get().studied(by)) }
+    fn find_skills(&self, want: &str) -> Res<Vec<Repo>> { self.library.search(want) }
+    fn open_skill(&self, link: &str) -> Res<Skill> { self.library.open(link) }
+    fn read_skill(&self, s: &Skill, files: &[String]) -> Res<String> { self.library.read(s, files) }
 
     fn shelf(&self, want: &str) -> Vec<Find> { self.shelf.search(want) }
     fn picture(&self, f: &Find) -> Option<Vec<u8>> { self.shelf.picture(f) }

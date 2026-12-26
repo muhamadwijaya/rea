@@ -155,6 +155,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Pelajaran tim") {
             Panel {
+                Toggle("Tim mencari keahlian sendiri", "Saat kamu mengirim tautan contoh, tim mencari repositori panduan di GitHub untuk keahlian yang belum dikuasai. Hanya yang lisensinya bebas dipakai", c.selfTaught) { v -> edit { it.copy(selfTaught = v) } }
                 Body(if (state.lessons.isEmpty()) "Belum ada pelajaran. Semua aktivitas disimpan di ponsel ini dan diringkas sekali sehari." else "${state.lessons.size} pelajaran dibaca tim sebelum bekerja" + if (state.trainedAt > 0) ", diringkas ${state.trainedAt.at("d MMM HH.mm")}." else ".")
                 for (l in state.lessons.take(6)) Body(l.text, color = Muted)
                 var training by remember { mutableStateOf<String?>(null) }
