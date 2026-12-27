@@ -50,6 +50,13 @@ impl Reply { pub fn header(&self, k: &str) -> Option<String> { self.headers.get(
 static EXTRA_CA: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 pub fn trust(pem: &str) { *EXTRA_CA.lock().unwrap() = Some(pem.as_bytes().to_vec()) }
 
+/// Server unggah Meta menaruh alasannya di debug_info, kadang sebagai JSON di dalam teks.
+fn debug(v: &Value) -> Option<String> {
+    let d = &v["debug_info"]; let text = d["message"].text()?;
+    let inner = serde_json::from_str::<Value>(&text).ok().and_then(|x| x["error"]["message"].text().or(x["message"].text()));
+    Some(format!("{} ({})", inner.unwrap_or(text), d["type"].text().unwrap_or_default()))
+}
+
 pub struct Net { read: Duration, agent: Mutex<Option<ureq::Agent>> }
 
 impl Net {
@@ -109,7 +116,7 @@ impl Net {
         // Google menaruh alasannya di daftar "errors"; "code"-nya hanya angka HTTP.
         let code = e["errors"][0]["reason"].text().or(e["code"].text()).or(e["type"].text()).or(e.text()).unwrap_or_default();
         if !(200..300).contains(&a.code) || (!e.is_null() && code != "ok") {
-            let why = e["message"].text().or(a.json["error_description"].text()).unwrap_or(format!("HTTP {}", a.code));
+            let why = e["message"].text().or(a.json["error_description"].text()).or(debug(&a.json)).unwrap_or(format!("HTTP {}", a.code));
             return Err(Fail { kind: if a.code < 500 { Kind::Refused(code) } else { Kind::Unknown }, text: format!("{host}: {why}") });
         }
         Ok(a)

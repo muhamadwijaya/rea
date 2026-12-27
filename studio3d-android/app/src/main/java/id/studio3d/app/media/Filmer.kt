@@ -114,6 +114,9 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             setInteger(MediaFormat.KEY_BIT_RATE, film.bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, film.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
         }
         val skipped = mutableListOf<Int>()
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
@@ -208,7 +211,7 @@ object AacEncoder {
             codec.configure(
                 MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 160_000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
                 },
                 null, null, MediaCodec.CONFIGURE_FLAG_ENCODE,
             )

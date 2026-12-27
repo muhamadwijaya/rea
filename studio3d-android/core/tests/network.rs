@@ -605,3 +605,29 @@ fn jatah_unggah_youtube_habis_berarti_menunggu() {
         match word { Some(w) => { assert!(e.kind == Kind::Later); assert!(e.text.contains(w)) } None => assert!(matches!(e.kind, Kind::Refused(_))) }
     }
 }
+
+#[test]
+fn mp4_dirapikan_untuk_reels_dan_alasan_penolakan_meta_terbaca() {
+    let make = |name: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], name, body].concat();
+    let ftyp = make(b"ftyp", b"mp42isom"); let free = make(b"free", &[0; 40]); let mdat = make(b"mdat", b"AAAABBBB");
+    let base = (ftyp.len() + free.len() + 8) as u32;
+    let stco = make(b"stco", &[0u32, 2, base, base + 4].iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<_>>());
+    let trak = make(b"trak", &[make(b"edts", &[0; 8]), make(b"mdia", &make(b"minf", &make(b"stbl", &stco)))].concat());
+    let d = Dir::new(); let f = d.file("v.mp4"); std::fs::write(&f, [ftyp, free, mdat, make(b"moov", &trak)].concat()).unwrap();
+    studio::mp4::web_ready(&f).unwrap(); let b = std::fs::read(&f).unwrap();
+    let find = |n: &[u8]| b.windows(4).position(|w| w == n);
+    assert!(find(b"moov") < find(b"mdat") && find(b"edts").is_none());
+    let at = find(b"stco").unwrap() + 12; let spot = |i: usize| u32::from_be_bytes(b[at + i * 4..at + 4 + i * 4].try_into().unwrap()) as usize;
+    assert_eq!((&b[spot(0)..spot(0) + 4], &b[spot(1)..spot(1) + 4]), (&b"AAAA"[..], &b"BBBB"[..]));
+    studio::mp4::web_ready(&f).unwrap(); assert_eq!(std::fs::read(&f).unwrap(), b, "yang sudah rapi tidak disentuh");
+    std::fs::write(&f, b"bukan video").unwrap(); studio::mp4::web_ready(&f).unwrap(); assert_eq!(std::fs::read(&f).unwrap(), b"bukan video");
+
+    let s = Server::new(|url, q| if q.path == "/rup" { ok(r#"{"debug_info":{"retriable":false,"type":"ProcessingFailedError","message":"{\"success\":false,\"error\":{\"message\":\"video ditolak\"}}"}}"#).code(400) } else { ok(format!(r#"{{"id":"c1","uri":"{url}/rup"}}"#)) });
+    let e = Instagram(meta(&s)).publish(&post(&Dir::new(), "public", false), &|| panic!("belum terbit")).err().unwrap();
+    assert!(e.text.contains("video ditolak (ProcessingFailedError)"), "{}", e.text);
+}
+
+/// Berkas nyata: MP4_IN=a.mp4 cargo test --test network -- --ignored rapikan_berkas
+#[test]
+#[ignore]
+fn rapikan_berkas() { studio::mp4::web_ready(std::env::var("MP4_IN").unwrap().as_ref()).unwrap() }

@@ -84,8 +84,8 @@ val fetchProot by tasks.registering(FetchProot::class) {
     target.set(layout.projectDirectory.dir("src/main/jniLibs"))
     packages.putAll(
         mapOf(
-            "p/proot/proot_5.1.107.105_aarch64.deb" to "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439",
-            "p/proot/proot_5.1.107.105_x86_64.deb" to "34ffe5451db21351365202c4932b0713d668628c34aad4a04046fe2dacc9e388",
+            "p/proot/proot_5.1.107.106_aarch64.deb" to "0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa",
+            "p/proot/proot_5.1.107.106_x86_64.deb" to "e7d830fac451b3af5de9b86fb1aa593d6b63cd3c31794b794342f80347e60dfc",
             "libt/libtalloc/libtalloc_2.6.0_aarch64.deb" to "9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d",
             "libt/libtalloc/libtalloc_2.6.0_x86_64.deb" to "55769ac31bb6ff4ac4ef3df9e12d4d78a48ac788047d3b45581bdcf577c93fff",
             "liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" to "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6",
@@ -156,8 +156,8 @@ android {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "4.1.2"
+        versionCode = 17
+        versionName = "4.1.3"
     }
     buildTypes {
         // Ditandatangani kunci debug supaya bisa langsung dipasang; ganti dengan keystore sendiri untuk Play Store.

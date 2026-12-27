@@ -391,6 +391,7 @@ impl Meta {
         Ok(self.net.send(Req::form(format!("{}/{path}", self.graph), form).header("Authorization", format!("Bearer {}", self.page_token()?)))?.json)
     }
     fn upload(&self, url: &str, video: &std::path::Path) -> Res<()> {
+        crate::mp4::web_ready(video)?;
         let size = std::fs::metadata(video)?.len();
         let r = self.net.send(Req::file("POST", url, video, "application/octet-stream").header("Authorization", format!("OAuth {}", self.page_token()?)).header("offset", "0").header("file_size", size.to_string()))?.json;
         if r["success"].text().as_deref() == Some("true") { Ok(()) } else { Err(refused(format!("Unggahan ke Meta gagal: {}", r["message"].text().unwrap_or_default()))) }
@@ -405,7 +406,7 @@ impl Social for Instagram {
     fn connected(&self) -> bool { (self.0.keys.get)("meta.ig_id").is_some() }
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
         let ig = self.id()?;
-        let c = self.0.post(&format!("{ig}/media"), &[("media_type", "REELS"), ("upload_type", "resumable"), ("caption", &full_caption(&post.script, 2200)), ("share_to_feed", "true")])?;
+        let c = self.0.post(&format!("{ig}/media"), &[("media_type", "REELS"), ("upload_type", "resumable"), ("caption", &full_caption(&post.script, 2200))])?;
         let id = c["id"].text().ok_or_else(|| refused("Instagram tidak memberi ID kontainer"))?;
         self.0.upload(&c["uri"].text().unwrap_or(format!("https://rupload.facebook.com/ig-api-upload/{META_VERSION}/{id}")), &post.video)?;
         for tries in 0.. {

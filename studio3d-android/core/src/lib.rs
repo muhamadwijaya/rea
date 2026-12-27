@@ -14,6 +14,7 @@ pub mod library;
 pub mod live;
 pub mod mates;
 pub mod mesh;
+pub mod mp4;
 pub mod model;
 pub mod net;
 pub mod office;
