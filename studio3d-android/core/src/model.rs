@@ -4,14 +4,25 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 names! {
-    Platform { YOUTUBE = "YouTube", TIKTOK = "TikTok", INSTAGRAM = "Instagram", FACEBOOK = "Facebook" }
+    Media { YOUTUBE = "YouTube", TIKTOK = "TikTok", INSTAGRAM = "Instagram", FACEBOOK = "Facebook" }
+    /// Untuk siapa sebuah channel dibuat. OTOMATIS: dikenali dari akunnya.
+    Viewer { OTOMATIS = "dikenali otomatis", ANAK = "anak-anak", REMAJA = "remaja", DEWASA = "orang dewasa", KELUARGA = "keluarga", UMUM = "semua umur" }
+    /// Tipe konten utama channel. OTOMATIS: dikenali dari akunnya.
+    Genre {
+        OTOMATIS = "dikenali otomatis", EDUKASI = "penjelasan edukatif", FAKTA = "fakta unik", CERITA = "cerita atau dongeng", TUTORIAL = "tutorial langkah demi langkah", TEKNOLOGI = "teknologi dan alat baru",
+        DAFTAR = "daftar peringkat", KOMEDI = "komedi", MOTIVASI = "motivasi", BISNIS = "bisnis dan keuangan", KESEHATAN = "kesehatan", MISTERI = "misteri dan sejarah", PRODUK = "rekomendasi produk"
+    }
+    /// Tampilan video. OTOMATIS: menurut jenis channel dan isinya.
+    Style { OTOMATIS = "otomatis", DUNIA = "dunia 3D cerah", NEON = "menara neon" }
+    /// Keadaan satu tautan afiliasi menurut tim.
+    LinkState { BARU = "belum dipakai", DIBACA = "mengenali produk", DIJADWALKAN = "dijadwalkan", TAYANG = "sudah tayang", LEMAH = "tidak laku", DIREKONSTRUKSI = "dicoba ke pasar baru", ISTIRAHAT = "diistirahatkan", TAK_DIKENAL = "produk tidak dikenali" }
     Role {
         DIRECTOR_GENERAL = "Direktur Utama", CHANNEL_HEAD = "Direktur Channel", TREND = "Periset Tren", TIMING = "Analis Jam FYP",
         WRITER = "Penulis Naskah", DIRECTOR = "Sutradara 3D", QC = "Editor & Kontrol Mutu", RENDER = "Teknisi Render",
         PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Model 3D",
-        CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi"
+        CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi", REBUILDER = "Tim Rekonstruksi"
     }
-    Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH }
+    Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH, MENARA_NEON }
     Move { DIAM, JALAN, LARI, JOGET, MELAMBAI, MENGANGGUK, MENGGELENG, LOMPAT, MEMUKUL, JEMPOL, JATUH, DUDUK }
     Mood { NETRAL, MARAH, KAGET, SEDIH }
     CameraMove { ORBIT, MENDEKAT, MENJAUH, RENDAH, TURUN_DARI_ATAS, CLOSE_UP, GESER_SAMPING }
@@ -27,7 +38,7 @@ names! {
         KHUSUS
     }
     /// Yang dilakukan benda utama selama adegan.
-    Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
+    Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT, RAKIT, URAI, TERBANG, TUMPUK, SPIRAL, GELINDING }
     Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN, KABUT, UAP, AURA, KUNANG_KUNANG, CIPRATAN }
     /// Isi gudang aset pemilik.
     AssetPart { MODEL = "model", MATERIAL = "material", PARTICLE = "partikel" }
@@ -90,7 +101,9 @@ shape! {
     /// potential: perkiraan 0-100 menurut agen riset, bukan data terukur.
     Idea { title: String, angle: String, hook: String, why_now: String, source: String, potential: i64 }
     /// shows: benda yang harus terlihat pada tiap baris, menurut penulisnya.
-    Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] shows: Vec<String> }
+    Script { title: String, caption: String, hashtags: Vec<String>, lines: Vec<String>, #[serde(default)] shows: Vec<String>, #[serde(default)] objects: Vec<Object> }
+    /// Satu benda yang disepakati penulis, sutradara, dan pembuat model. name: sebutannya di naskah, find: nama Inggrisnya, look: bentuk, bagian, warna, dan geraknya.
+    Object { name: String, #[serde(default)] find: String, look: String }
     /// Ukuran dalam perseratus: 100 = setinggi benda utuh. tilt dan turn dalam derajat.
     Part { form: Form, color: String, x: i64, y: i64, z: i64, w: i64, h: i64, d: i64, tilt: i64, turn: i64, glow: bool,
         /// Tembus pandang, untuk kaca, air, atau dinding yang isinya harus terlihat.
@@ -121,7 +134,38 @@ impl Persona {
     }
 }
 impl Default for Persona { fn default() -> Self { Persona { name: String::new(), known: false, gait: Gait::BIASA, flight: Flight::TIDAK_BISA, power: Power::TIDAK_ADA, color: String::new(), note: String::new() } } }
+impl Default for Viewer { fn default() -> Self { Viewer::OTOMATIS } }
+impl Default for Genre { fn default() -> Self { Genre::OTOMATIS } }
+impl Default for Style { fn default() -> Self { Style::OTOMATIS } }
+impl Default for LinkState { fn default() -> Self { LinkState::BARU } }
+
+/// Tempat tayang: satu akun di satu media, dengan tim, jadwal, dan angkanya sendiri. number 1 adalah akun pertama;
+/// YouTube boleh punya lebih banyak. Ditulis "YOUTUBE" atau "YOUTUBE_2", jadi data versi lama terbaca apa adanya.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Platform { pub media: Media, pub number: u32 }
+impl Platform {
+    pub const YOUTUBE: Platform = Platform { media: Media::YOUTUBE, number: 1 };
+    pub const TIKTOK: Platform = Platform { media: Media::TIKTOK, number: 1 };
+    pub const INSTAGRAM: Platform = Platform { media: Media::INSTAGRAM, number: 1 };
+    pub const FACEBOOK: Platform = Platform { media: Media::FACEBOOK, number: 1 };
+    /// Akun pertama tiap media; selalu ada.
+    pub const FIRST: [Platform; 4] = [Platform::YOUTUBE, Platform::TIKTOK, Platform::INSTAGRAM, Platform::FACEBOOK];
+    pub fn name(self) -> String { if self.number == 1 { self.media.name().into() } else { format!("{}_{}", self.media.name(), self.number) } }
+    pub fn parse(t: &str) -> Option<Platform> {
+        let of = |m: &str| Media::ALL.iter().copied().find(|x| x.name() == m);
+        if let Some(media) = of(t) { return Some(Platform { media, number: 1 }) }
+        let (m, n) = t.rsplit_once('_')?; let number = n.parse().ok().filter(|n| *n > 1)?;
+        of(m).filter(|m| *m == Media::YOUTUBE).map(|media| Platform { media, number })
+    }
+    pub fn label(self) -> &'static str { self.media.label() }
+}
 impl Default for Platform { fn default() -> Self { Platform::YOUTUBE } }
+impl Serialize for Platform { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(&self.name()) } }
+impl<'de> Deserialize<'de> for Platform {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> { let t = String::deserialize(d)?; Platform::parse(&t).ok_or_else(|| serde::de::Error::custom(format!("Tempat tayang {t} tidak dikenal"))) }
+}
+/// Daftarnya berubah selama aplikasi dipakai, jadi pilihannya ditulis di permintaan dan dicocokkan saat jawabannya diperiksa.
+impl crate::base::Shape for Platform { fn schema() -> serde_json::Value { serde_json::json!({"type": "string"}) } }
 
 /// Nilai enum tak dikenal (misalnya dari versi lebih baru) kembali ke bawaan, bukan menggagalkan seluruh data.
 fn lenient<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
@@ -195,6 +239,14 @@ data! {
     Product {
         id: String = String::new(), name: String = String::new(), store: AffiliateStore = AffiliateStore::LAIN, link: String = String::new(), facts: String = String::new(),
         price: String = String::new(), photo_path: Option<String> = None, platforms: Vec<Platform> = vec![], daily: bool = false, last_ordered_at: i64 = 0,
+        /// Berasal dari Google Sheet pemilik; hilang dari sheet berarti tidak dipakai lagi.
+        sheet: bool = false, added_at: i64 = 0,
+        /// Keadaan tautannya, dan alasannya dalam satu kalimat untuk pemilik.
+        #[serde(deserialize_with = "lenient")] state: LinkState = LinkState::default(), why: String = String::new(),
+        /// Jumlah terjual yang ditulis pemilik di sheet, -1 bila kolomnya tidak ada.
+        sold: i64 = -1,
+        /// Berapa kali dicoba dikenali dan direkonstruksi, kapan terakhir dinilai, dan sasaran barunya.
+        reads: i64 = 0, rounds: i64 = 0, judged_at: i64 = 0, target: String = String::new(),
     }
     Job {
         id: String = String::new(), platform: Platform = Platform::YOUTUBE, slot_at: i64 = 0, created_at: i64 = 0, stage: Stage = Stage::IDEA,
@@ -237,13 +289,20 @@ data! {
         #[serde(deserialize_with = "lenient")] voice_engine: VoiceEngine = VoiceEngine::default(), #[serde(deserialize_with = "lenient")] voice_spare: VoiceSpare = VoiceSpare::default(),
         /// Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja.
         board: String = String::new(),
+        /// Jenis penonton, tipe konten, dan tampilan videonya; OTOMATIS mengikuti yang dikenali tim dari akunnya.
+        #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
     }
+    /// Yang dikenali tim dari akunnya. kids: YouTube sendiri menandai channel ini dibuat untuk anak.
+    Nature { #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), niche: String = String::new(), why: String = String::new(), kids: bool = false, account: String = String::new(), at: i64 = 0 }
     Channel {
         platform: Platform = Platform::YOUTUBE, settings: ChannelSettings = ChannelSettings::default(), ideas: Vec<Idea> = vec![], researched_at: i64 = 0,
         hours: Vec<HourScore> = vec![], hours_note: String = String::new(), hours_at: i64 = 0, playbook: Playbook = Playbook::default(),
         snapshots: Vec<Snapshot> = vec![], metrics_at: i64 = 0, account_name: String = String::new(),
         /// Isi halaman tren yang terakhir tampil di layar kantor; ikut dibaca Periset Tren.
         seen: String = String::new(), seen_at: i64 = 0,
+        nature: Nature = Nature::default(),
+        /// Nama panggilan dari pemilik sebelum akunnya terhubung.
+        title: String = String::new(),
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
     /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
@@ -266,7 +325,13 @@ data! {
         live_screens: bool = true,
         /// Target uang dari pemilik ("GOD"), 0 bila belum diisi.
         god_amount: i64 = 0, #[serde(deserialize_with = "lenient")] god_period: Period = Period::default(),
+        /// Obrolan dan rapat antarkaryawan dibatasi supaya jatah AI dipakai untuk videonya.
+        saver: bool = true,
+        /// Google Sheet berisi tautan afiliasi, berapa tautan yang dijadwalkan tiap channel per hari, dan channel tujuannya (kosong: semua yang menyala).
+        sheet: String = String::new(), links_per_day: i64 = 1, sheet_platforms: Vec<Platform> = vec![],
     }
+    /// Hasil pembacaan sheet terakhir. at: kapan berhasil dibaca, changed_at: kapan isinya terakhir berubah.
+    SheetState { url: String = String::new(), at: i64 = 0, changed_at: i64 = 0, rows: i64 = 0, error: String = String::new(), mark: String = String::new() }
     /// Keadaan model gratis OpenRouter. blocked_until diisi saat jatah harian habis atau semua model sibuk.
     FreeAi {
         day: String = String::new(), calls: i64 = 0, switches: i64 = 0, last_model: String = String::new(), models: Vec<String> = vec![],
@@ -298,9 +363,9 @@ data! {
     AppState {
         things: Vec<Thing> = vec![],
         company: CompanySettings = CompanySettings::default(),
-        channels: Vec<Channel> = Platform::ALL.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
+        channels: Vec<Channel> = Platform::FIRST.iter().map(|p| Channel { platform: *p, ..Default::default() }).collect(),
         staff: Vec<Employee> = vec![], jobs: Vec<Job> = vec![], log: Vec<LogEntry> = vec![], report: Option<DailyReport> = None,
-        ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], talks: Vec<Talk> = vec![],
+        ai: FreeAi = FreeAi::default(), sources: Vec<ClipSource> = vec![], products: Vec<Product> = vec![], sheet: SheetState = SheetState::default(), talks: Vec<Talk> = vec![],
         desks: BTreeMap<String, Desk> = BTreeMap::new(), incomes: Vec<Income> = vec![], strategy: Option<Strategy> = None, wishes: Vec<Wish> = vec![],
         lessons: Vec<Lesson> = vec![], trained_at: i64 = 0, skills: Vec<Skill> = vec![], prayers: Vec<Prayer> = vec![], assets: Vec<Asset> = vec![],
         /// Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
@@ -318,8 +383,8 @@ impl Default for VoiceSpare { fn default() -> Self { VoiceSpare::AI } }
 impl Default for Tool { fn default() -> Self { Tool::BLENDER } }
 
 impl AppState {
-    pub fn channel(&self, p: Platform) -> &Channel { self.channels.iter().find(|c| c.platform == p).expect("empat channel selalu ada") }
-    pub fn channel_mut(&mut self, p: Platform) -> &mut Channel { self.channels.iter_mut().find(|c| c.platform == p).expect("empat channel selalu ada") }
+    pub fn channel(&self, p: Platform) -> &Channel { self.channels.iter().find(|c| c.platform == p).expect("channel ada selama masih dipakai") }
+    pub fn channel_mut(&mut self, p: Platform) -> &mut Channel { self.channels.iter_mut().find(|c| c.platform == p).expect("channel ada selama masih dipakai") }
     pub fn employee(&self, p: Option<Platform>, r: Role) -> Employee { self.staff.iter().find(|e| e.platform == p && e.role == r).cloned().expect("karyawan inti selalu ada") }
     pub fn job(&self, id: &str) -> Option<&Job> { self.jobs.iter().find(|j| j.id == id) }
     pub fn job_mut(&mut self, id: &str) -> Option<&mut Job> { self.jobs.iter_mut().find(|j| j.id == id) }
@@ -364,7 +429,7 @@ impl Stage {
 }
 impl AppState {
     pub fn size(&self, file: Option<&String>) -> f64 { file.and_then(|f| self.figures.get(f)).map_or(1.0, |f| f.size) }
-    pub fn mascot(&self, p: Platform) -> Option<&String> { self.mascots.get(&format!("{p:?}")).or_else(|| self.mascots.get("")).filter(|f| std::path::Path::new(f).exists()) }
+    pub fn mascot(&self, p: Platform) -> Option<&String> { self.mascots.get(&p.name()).or_else(|| self.mascots.get("")).filter(|f| std::path::Path::new(f).exists()) }
 }
 impl CompanySettings {
     /// Awal minggu, bulan, atau tahun berjalan menurut zona ponsel.
@@ -402,4 +467,41 @@ impl Job {
         Some(s)
     }
 }
-impl Platform { pub fn video_name(self) -> &'static str { match self { Platform::YOUTUBE => "Shorts", Platform::TIKTOK => "Video", Platform::INSTAGRAM => "Reels", Platform::FACEBOOK => "Reels" } } }
+impl Platform { pub fn video_name(self) -> &'static str { match self.media { Media::YOUTUBE => "Shorts", Media::TIKTOK => "Video", Media::INSTAGRAM | Media::FACEBOOK => "Reels" } } }
+
+impl AppState {
+    pub fn has(&self, p: Platform) -> bool { self.channels.iter().any(|c| c.platform == p) }
+    pub fn on(&self, p: Platform) -> bool { self.channels.iter().any(|c| c.platform == p && c.settings.enabled) }
+    /// Semua kantor mati: tidak ada satu pun yang boleh bekerja.
+    pub fn closed(&self) -> bool { !self.channels.iter().any(|c| c.settings.enabled) }
+    /// Sebutan channel; namanya ikut disebut hanya bila medianya punya lebih dari satu.
+    pub fn called(&self, p: Platform) -> String {
+        if self.channels.iter().filter(|c| c.platform.media == p.media).count() < 2 { return p.label().into() }
+        match self.channels.iter().find(|c| c.platform == p).map(Channel::name).filter(|n| !n.is_empty()) { Some(n) => format!("{} {n}", p.label()), None => format!("{} {}", p.label(), p.number) }
+    }
+}
+impl Channel {
+    pub fn name(&self) -> String { if self.account_name.is_empty() { self.title.clone() } else { self.account_name.clone() } }
+    /// Pilihan pemilik lebih dulu, lalu yang dikenali dari akunnya. Channel yang ditandai YouTube untuk anak selalu diperlakukan begitu.
+    pub fn viewer(&self) -> Viewer {
+        if self.settings.viewer != Viewer::OTOMATIS { self.settings.viewer } else if self.nature.kids { Viewer::ANAK } else if self.nature.viewer != Viewer::OTOMATIS { self.nature.viewer } else { Viewer::UMUM }
+    }
+    pub fn genre(&self) -> Genre { if self.settings.genre != Genre::OTOMATIS { self.settings.genre } else if self.nature.genre != Genre::OTOMATIS { self.nature.genre } else { Genre::EDUKASI } }
+    /// Niche tulisan pemilik; bila masih bawaan, dipakai yang dikenali dari akunnya.
+    pub fn niche(&self) -> &str { if self.settings.niche == ChannelSettings::default().niche && !self.nature.niche.is_empty() { &self.nature.niche } else { &self.settings.niche } }
+    /// Penonton tulisan pemilik; yang masih bawaan tidak boleh berlawanan dengan jenis channelnya.
+    pub fn audience(&self) -> &str { if self.settings.audience == ChannelSettings::default().audience && self.viewer() != Viewer::UMUM { self.viewer().label() } else { &self.settings.audience } }
+    pub fn neon(&self) -> bool {
+        match self.settings.style { Style::NEON => true, Style::DUNIA => false, Style::OTOMATIS => self.viewer() != Viewer::ANAK && self.genre() != Genre::CERITA }
+    }
+    /// Aturan isi untuk jenis penontonnya; ikut dibaca semua yang membuat videonya.
+    pub fn manner(&self) -> &'static str {
+        match self.viewer() {
+            Viewer::ANAK => "Penontonnya anak-anak: kata yang sangat sederhana, kalimat paling banyak 10 kata, nada ceria dan lembut, tokoh dan benda ramah berwarna cerah, satu hal kecil yang dipelajari. Dilarang: hal menakutkan, kekerasan, darah, sindiran, tantangan berbahaya, ajakan membeli, ajakan berkomentar atau berlangganan, dan meminta data pribadi.",
+            Viewer::REMAJA => "Penontonnya remaja: tempo cepat, contoh dari sekolah, gim, musik, dan pergaulan. Hindari rokok, alkohol, judi, dan tantangan berbahaya.",
+            Viewer::DEWASA => "Penontonnya orang dewasa: langsung ke manfaat, contoh dari pekerjaan, uang, rumah, dan kesehatan, istilah secukupnya. Jangan kekanak-kanakan; tetap patuhi aturan platform.",
+            Viewer::KELUARGA => "Ditonton bersama keluarga: hangat, aman untuk semua umur, contoh dari rumah.",
+            Viewer::UMUM | Viewer::OTOMATIS => "Penontonnya semua umur: jelas, aman, dan tidak menyinggung.",
+        }
+    }
+}

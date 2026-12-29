@@ -1,0 +1,3 @@
+HSPLid/studio3d/app/**->**(**)**
+Lid/studio3d/app/**;
+HSPLcom/google/android/filament/**->**(**)**

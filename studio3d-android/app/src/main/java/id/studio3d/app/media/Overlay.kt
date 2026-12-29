@@ -3,12 +3,14 @@ package id.studio3d.app.media
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.Typeface
 import id.studio3d.app.core.WordTime
 
 /** Menggambar teks dan headline; hanya menggambar ulang bila isinya berubah. */
-class Overlay(val width: Int, val height: Int, private val accent: Int) {
+class Overlay(val width: Int, val height: Int, private val accent: Int, private val neon: Boolean = false, private val brand: String = "", private val total: Int = 0) {
     val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
     private var last: Any? = null
@@ -18,13 +20,15 @@ class Overlay(val width: Int, val height: Int, private val accent: Int) {
         strokeJoin = Paint.Join.ROUND
     }
 
-    fun draw(words: List<WordTime>, t: Float, headline: String): Boolean {
+    fun draw(words: List<WordTime>, t: Float, headline: String, index: Int = 0): Boolean {
         val active = words.indexOfFirst { t < it.end }.let { if (it < 0) words.lastIndex else it }
-        val key = Triple(words, active, headline)
+        // Judul neon datang dalam beberapa gambar pertama; sesudahnya hanya digambar ulang saat katanya berganti.
+        val enter = if (neon) (t / 0.4f).coerceIn(0f, 1f) else 1f
+        val key = listOf(System.identityHashCode(words), active, headline, enter)
         if (key == last) return false
         last = key
         bitmap.eraseColor(0)
-        if (headline.isNotBlank()) headline(headline.uppercase())
+        if (neon) title(headline.trim().uppercase(), index, enter) else if (headline.isNotBlank()) headline(headline.uppercase())
         if (active >= 0) {
             val from = active / 3 * 3
             caption(words.subList(from, minOf(from + 3, words.size)).map { it.word }, active - from)
@@ -38,24 +42,51 @@ class Overlay(val width: Int, val height: Int, private val accent: Int) {
         if (w > max) paint.textSize = size * max / w
     }
 
-    private fun text(s: String, x: Float, y: Float, fill: Int) {
+    private fun text(s: String, x: Float, y: Float, fill: Int, shader: Shader? = null) {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = paint.textSize * 0.2f
         paint.color = Color.BLACK
         canvas.drawText(s, x, y, paint)
         paint.style = Paint.Style.FILL
-        paint.color = fill
+        paint.color = fill; paint.shader = shader
         canvas.drawText(s, x, y, paint)
+        paint.shader = null
     }
 
     /** Tinggi 70% layar: di atas tombol dan caption bawaan keempat platform. */
     private fun caption(words: List<String>, active: Int) {
         fit(words.joinToString(" "), width * 0.095f, width * 0.86f)
+        if (neon) paint.textSize = minOf(paint.textSize, width * 0.082f)
         val space = paint.measureText(" ")
         var x = (width - paint.measureText(words.joinToString(" "))) / 2
         words.forEachIndexed { i, w ->
-            text(w, x, height * 0.72f, if (i == active) 0xFFFFD84A.toInt() else Color.WHITE)
+            if (neon && i == active) {
+                paint.setShadowLayer(width * 0.03f, 0f, 0f, 0xFF1E8BFF.toInt())
+                text(w, x, height * 0.72f, Color.WHITE, LinearGradient(x, 0f, x + paint.measureText(w), 0f, 0xFF3FE0FF.toInt(), 0xFF4C7DFF.toInt(), Shader.TileMode.CLAMP)); paint.clearShadowLayer()
+            } else text(w, x, height * 0.72f, if (i == active) 0xFFFFD84A.toInt() else Color.WHITE)
             x += paint.measureText(w) + space
+        }
+    }
+
+    /** Nomor adegan, judul dua baris di kiri atas, dan nama channel di kanan atas. */
+    private fun title(s: String, index: Int, enter: Float) {
+        val left = width * 0.065f; val slide = (1 - enter) * (1 - enter) * width * 0.35f; val alpha = (enter * 2).coerceIn(0f, 1f)
+        val warm = index % 2 == 0; val hot = if (warm) 0xFFFF9A3D.toInt() else 0xFF35D6FF.toInt(); val deep = if (warm) 0xFFFF5A2E.toInt() else 0xFF3F7BFF.toInt()
+        paint.style = Paint.Style.FILL; paint.letterSpacing = 0.22f; paint.textSize = width * 0.031f; paint.color = 0xFFFF9A3D.toInt()
+        val y = height * 0.105f; canvas.drawText(if (total > 0) "%02d / %02d".format(index + 1, total) else "%02d".format(index + 1), left, y, paint); paint.letterSpacing = 0f
+        if (brand.isNotBlank()) { paint.textSize = width * 0.032f; paint.color = 0xCCFFFFFF.toInt(); val b = brand.take(24); canvas.drawText(b, width - left - paint.measureText(b), y, paint) }
+        if (s.isEmpty()) return
+        // Dibagi di jarak antarkata yang paling mendekati tengah.
+        val words = s.split(Regex("\\s+")); val cut = (1 until words.size).minByOrNull { k -> kotlin.math.abs(words.take(k).sumOf { it.length + 1 } - s.length / 2) } ?: 0
+        val lines = listOf(words.take(cut).joinToString(" "), words.drop(cut).joinToString(" ")).filter { it.isNotEmpty() }
+        var at = y
+        for ((k, line) in lines.withIndex()) {
+            fit(line, width * 0.115f, width * 0.84f); at += paint.textSize * 1.06f; val x = left - slide * if (k == 0) 1f else 1.5f
+            // Warna terbelah sekejap saat judulnya datang.
+            if (enter < 1f) { val gap = (1 - enter) * width * 0.02f; paint.color = 0xFFFF3355.toInt(); paint.alpha = (150 * alpha).toInt(); canvas.drawText(line, x - gap, at, paint); paint.color = 0xFF22E0FF.toInt(); paint.alpha = (150 * alpha).toInt(); canvas.drawText(line, x + gap, at, paint) }
+            paint.color = Color.WHITE; paint.alpha = (255 * alpha).toInt(); paint.setShadowLayer(width * 0.02f, 0f, 0f, 0xAA000000.toInt())
+            if (k == lines.lastIndex) paint.shader = LinearGradient(x, 0f, x + paint.measureText(line), 0f, hot, deep, Shader.TileMode.CLAMP)
+            canvas.drawText(line, x, at, paint); paint.shader = null; paint.clearShadowLayer(); paint.alpha = 255
         }
     }
 

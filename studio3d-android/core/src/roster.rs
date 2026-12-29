@@ -21,9 +21,10 @@ fn skill(p: Option<Platform>, r: Role) -> &'static str {
         (Role::DIRECTOR_GENERAL, _) => "specialized-chief-of-staff",
         (Role::CLIPPER, _) => "marketing-short-video-editing-coach",
         (Role::AFFILIATE, _) => "paid-media-creative-strategist",
-        (Role::CHANNEL_HEAD, Some(Platform::YOUTUBE)) => "marketing-video-optimization-specialist",
-        (Role::CHANNEL_HEAD, Some(Platform::TIKTOK)) => "marketing-tiktok-strategist",
-        (Role::CHANNEL_HEAD, Some(Platform::INSTAGRAM)) => "marketing-instagram-curator",
+        (Role::REBUILDER, _) => "marketing-growth-hacker",
+        (Role::CHANNEL_HEAD, Some(Platform { media: Media::YOUTUBE, .. })) => "marketing-video-optimization-specialist",
+        (Role::CHANNEL_HEAD, Some(Platform { media: Media::TIKTOK, .. })) => "marketing-tiktok-strategist",
+        (Role::CHANNEL_HEAD, Some(Platform { media: Media::INSTAGRAM, .. })) => "marketing-instagram-curator",
         (Role::CHANNEL_HEAD, _) => "marketing-social-media-strategist",
         (Role::TREND, _) => "product-trend-researcher",
         (Role::TIMING, _) => "project-management-experiment-tracker",
@@ -38,11 +39,11 @@ fn skill(p: Option<Platform>, r: Role) -> &'static str {
 
 /// Arah tiap tim, supaya empat channel tidak menjadi salinan satu sama lain.
 pub fn direction(p: Platform) -> &'static str {
-    match p {
-        Platform::YOUTUBE => "penjelasan yang dicari orang: satu pertanyaan jelas, jawaban tuntas, judul yang mudah ditemukan di pencarian, dan akhir yang menyambung ke awal supaya ditonton ulang.",
-        Platform::TIKTOK => "ikut percakapan yang sedang ramai: kejutan di detik pertama, tempo cepat, humor, dan ajakan membalas lewat komentar.",
-        Platform::INSTAGRAM => "indah dan layak dibagikan: visual paling rapi, satu gagasan yang enak disimpan atau dikirim ke teman, teks sedikit.",
-        Platform::FACEBOOK => "hangat untuk keluarga dan penonton lebih dewasa: hal sehari-hari yang berguna, tempo lebih tenang, dan pertanyaan yang memancing cerita pengalaman.",
+    match p.media {
+        Media::YOUTUBE => "penjelasan yang dicari orang: satu pertanyaan jelas, jawaban tuntas, judul yang mudah ditemukan di pencarian, dan akhir yang menyambung ke awal supaya ditonton ulang.",
+        Media::TIKTOK => "ikut percakapan yang sedang ramai: kejutan di detik pertama, tempo cepat, humor, dan ajakan membalas lewat komentar.",
+        Media::INSTAGRAM => "indah dan layak dibagikan: visual paling rapi, satu gagasan yang enak disimpan atau dikirim ke teman, teks sedikit.",
+        Media::FACEBOOK => "hangat untuk keluarga dan penonton lebih dewasa: hal sehari-hari yang berguna, tempo lebih tenang, dan pertanyaan yang memancing cerita pengalaman.",
     }
 }
 
@@ -69,29 +70,33 @@ fn person(id: String, platform: Option<Platform>, role: Role, name: &str, desk: 
     Employee { id, platform, role, name: name.into(), title: role.label().into(), job_desk: desk.into(), hired_at: now, skill: skill(platform, role).into(), ..Default::default() }
 }
 
-pub fn initial(now: i64) -> Vec<Employee> {
+pub fn initial(on: &[Platform], now: i64) -> Vec<Employee> {
     let mut all = vec![
-        person("ceo".into(), None, Role::DIRECTOR_GENERAL, "Ibu Maharani", "Memimpin keempat direktur channel mencapai target uang pemilik, mencari ide yang menghasilkan, melatih tim, dan menulis resume harian.", now),
+        person("ceo".into(), None, Role::DIRECTOR_GENERAL, "Ibu Maharani", "Memimpin para direktur channel mencapai target uang pemilik, mencari ide yang menghasilkan, melatih tim, dan menulis resume harian.", now),
         person("clipper".into(), None, Role::CLIPPER, "Rangga", "Mendengarkan video panjang, memilih momen paling kuat, lalu memotongnya jadi klip vertikal berteks.", now),
         person("affiliate".into(), None, Role::AFFILIATE, "Vina", "Menyusun sudut jual yang jujur untuk produk afiliasi dan membagi videonya ke tiap platform.", now),
+        person("rebuilder".into(), None, Role::REBUILDER, "Bastian", "Membedah tautan afiliasi yang tidak laku: mencari siapa pembeli sebenarnya, mengganti sudut cerita dan channel tujuannya, lalu menyerahkannya lagi ke tim.", now),
     ];
-    for (p, names) in Platform::ALL.iter().zip(NAMES) {
-        for ((role, desk), name) in TEAM.iter().zip(names) { all.push(person(format!("{}-{}", p.name(), role.name()), Some(*p), *role, name, desk, now)) }
+    for (i, p) in on.iter().enumerate() {
+        // Empat tim pertama memakai nama tetap; tim channel tambahan bergiliran dari daftar yang sama dengan nama belakang channelnya.
+        let first = Platform::FIRST.iter().position(|x| x == p); let names = NAMES[first.unwrap_or(i % 4)];
+        for ((role, desk), name) in TEAM.iter().zip(names) { all.push(person(format!("{}-{}", p.name(), role.name()), Some(*p), *role, &if first.is_some() { name.to_string() } else { format!("{name} {}", p.number) }, desk, now)) }
     }
     all
 }
 
 /// Job desk bawaan sampai versi 3.1.
-const BEFORE: [&str; 4] = [
+const BEFORE: [&str; 5] = [
     "Memilih ide terbaik dari meja riset, menulis brief produksi, dan menjaga arah channel sesuai niche dan playbook.",
     "Menerjemahkan naskah jadi adegan 3D: latar, gerak maskot, ekspresi, kamera, dan properti.",
     "Memeriksa fakta, hak cipta, aturan platform, dan daya tarik hook sebelum video dirender. Berhak menolak.",
+    "Memimpin keempat direktur channel mencapai target uang pemilik, mencari ide yang menghasilkan, melatih tim, dan menulis resume harian.",
     "Mengawasi keempat tim, membandingkan hasil antar channel, dan menulis resume harian untuk pemilik.",
 ];
 
 /// Menambah karyawan inti dan keahlian yang belum ada pada data versi lama, tanpa mengubah yang sudah disunting pemilik.
-pub fn complete(staff: &mut Vec<Employee>, now: i64) {
-    for new in initial(now) {
+pub fn complete(staff: &mut Vec<Employee>, on: &[Platform], now: i64) {
+    for new in initial(on, now) {
         match staff.iter_mut().find(|e| e.id == new.id) {
             None => staff.push(new),
             Some(old) => {
@@ -110,7 +115,7 @@ fn free_name(staff: &[Employee], than: &str) -> String { POOL.iter().find(|n| **
 
 /// Orang baru di kursi yang sama, dengan job desk dan keahlian resmi jabatannya.
 pub fn replace(staff: &[Employee], old: &Employee, now: i64) -> Employee {
-    let seat = initial(now).into_iter().find(|e| e.id == old.id).unwrap_or_else(|| old.clone());
+    let seat = initial(old.platform.as_slice(), now).into_iter().find(|e| e.id == old.id).unwrap_or_else(|| old.clone());
     Employee { name: free_name(staff, &old.name), hired_because: format!("Menggantikan {} yang diberhentikan pemilik", old.name), done: 0, faults: 0, character: String::new(),
         // Otak dan bahan belajar melekat pada kursinya, supaya pilihan pemilik tidak hilang.
         brain: old.brain.clone(), brain_only: old.brain_only, skills: old.skills.clone(), ..seat }

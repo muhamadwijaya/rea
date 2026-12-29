@@ -51,21 +51,21 @@ fn state_bertahan_dan_berkas_rusak_tidak_dibuang() {
     store(&f).update(|s| s.channel_mut(Platform::TIKTOK).account_name = "robo".into());
     assert_eq!(store(&f).get().channel(Platform::TIKTOK).account_name, "robo");
     std::fs::write(&f, "{rusak").unwrap();
-    assert_eq!(store(&f).get().staff.len(), 43);
+    assert_eq!(store(&f).get().staff.len(), 44);
     assert_eq!(std::fs::read_to_string(d.file("s.json.rusak")).unwrap(), "{rusak");
 }
 
 #[test]
 fn data_lama_mendapat_karyawan_dan_keahlian_tanpa_menimpa_suntingan() {
     let d = Dir::new(); let f = d.file("s.json");
-    let mut staff: Vec<Employee> = roster::initial(0).into_iter().filter(|e| e.role != Role::MODELER && e.platform.is_some()).collect();
+    let mut staff: Vec<Employee> = roster::initial(&Platform::FIRST, 0).into_iter().filter(|e| e.role != Role::MODELER && e.platform.is_some()).collect();
     for e in &mut staff { e.skill.clear(); if e.role == Role::WRITER { e.job_desk = "suntingan".into() } }
     let mut v = serde_json::to_value(AppState { staff, ..Default::default() }).unwrap();
     // Versi 2 belum mengenal pilihan alat, dan versi mendatang bisa membawa isian yang belum dikenal.
     v["company"].as_object_mut().unwrap().remove("tool"); v["baru"] = 1.into();
     std::fs::write(&f, v.to_string()).unwrap();
     let s = store(&f).get();
-    assert_eq!(s.staff.len(), 43); assert_eq!(s.staff.iter().filter(|e| e.job_desk == "suntingan").count(), 4);
+    assert_eq!(s.staff.len(), 44); assert_eq!(s.staff.iter().filter(|e| e.job_desk == "suntingan").count(), 4);
     assert_eq!(s.company.tool, Tool::BLENDER);
     assert!(!d.file("s.json.rusak").exists());
 }
@@ -73,7 +73,7 @@ fn data_lama_mendapat_karyawan_dan_keahlian_tanpa_menimpa_suntingan() {
 #[test]
 fn semua_keahlian_karyawan_inti_ada_di_katalog() {
     assert!(roster::agency().len() >= 280);
-    for e in roster::initial(0) { if !matches!(e.role, Role::RENDER | Role::PUBLISHER) { assert!(roster::talent(&e.skill).is_some_and(|t| t.guide.len() > 100), "{} {}", e.id, e.skill) } }
+    for e in roster::initial(&Platform::FIRST, 0) { if !matches!(e.role, Role::RENDER | Role::PUBLISHER) { assert!(roster::talent(&e.skill).is_some_and(|t| t.guide.len() > 100), "{} {}", e.id, e.skill) } }
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn nama_benda_dicocokkan_per_kata() {
 #[test]
 fn pembuat_model_disebut_di_caption_dan_tidak_terpotong() {
     use studio::model::{Job, Script};
-    let j = Job { script: Some(Script { title: "t".into(), caption: "panjang ".repeat(400), hashtags: vec!["fakta".into()], lines: vec![], shows: vec![] }), credits: [(0, "Ginjal by A".to_string()), (1, "Ginjal by A".into()), (2, "Otak by B".into())].into(), ..Default::default() };
+    let j = Job { script: Some(Script { title: "t".into(), caption: "panjang ".repeat(400), hashtags: vec!["fakta".into()], lines: vec![], shows: vec![], objects: vec![] }), credits: [(0, "Ginjal by A".to_string()), (1, "Ginjal by A".into()), (2, "Otak by B".into())].into(), ..Default::default() };
     let c = studio::social::full_caption(&j.post().unwrap(), 300); assert!(c.chars().count() <= 300); assert!(c.ends_with("Model 3D: Ginjal by A; Otak by B\n\n#fakta"), "{c}");
 }
 
@@ -261,4 +261,17 @@ fn robot_tidak_membawa_sisa_gerak_sebelumnya() {
     let all: Vec<_> = j(&out)["animations"].as_array().unwrap().iter().map(moved).collect();
     assert!(all.len() == 14 && all.windows(2).all(|w| w[0] == w[1]), "tiap gerak menulis simpul yang sama");
     assert!(j(&glb)["animations"].as_array().unwrap().iter().map(moved).any(|m| m != all[0]), "berkas aslinya memang tidak seragam");
+}
+
+#[test]
+fn sheet_dibaca_apa_adanya() {
+    use studio::sheet::{address, rows, shop};
+    let base = "https://docs.google.com"; let id = "1AbCdEfGhIjKlMnOp";
+    assert_eq!(address(base, &format!("https://docs.google.com/spreadsheets/d/{id}/edit?usp=sharing#gid=42")).unwrap(), format!("{base}/spreadsheets/d/{id}/export?format=csv&gid=42"));
+    assert!(address(base, "https://docs.google.com/spreadsheets/d/e/2PACX-abcdefghijk/pubhtml").unwrap().contains("/d/e/2PACX-abcdefghijk/pub?output=csv"));
+    for bad in ["https://jahat.id/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit", "https://docs.google.com.jahat.id/spreadsheets/d/1AbCdEfGhIjKlMnOp", "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp", ""] { assert!(address(base, bad).is_err(), "{bad}") }
+    let r = rows("\u{feff}Nama Produk,Link Affiliate,Harga,Terjual\r\n\"Botol \"\"Dingin\"\", 1 L\",https://s.shopee.co.id/x,Rp50.000,\"1.200\"\r\nkosong,,,\r\n,https://s.shopee.co.id/x,,\r\n");
+    assert_eq!(r.len(), 1, "baris tanpa tautan dan tautan kembar dilewati"); assert_eq!((r[0].name.as_str(), r[0].price.as_str(), r[0].sold), ("Botol \"Dingin\", 1 L", "Rp50.000", 1200));
+    let r = rows("https://vt.tokopedia.com/a\nTas,https://s.shopee.co.id/b"); assert_eq!((r.len(), r[1].name.as_str(), r[0].sold), (2, "Tas", -1), "tanpa judul kolom pun terbaca");
+    assert!(shop("https://s.shopee.co.id/x").is_some() && shop("https://shopee.co.id.jahat.id/x").is_none());
 }

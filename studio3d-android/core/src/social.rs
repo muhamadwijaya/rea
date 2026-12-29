@@ -17,8 +17,11 @@ pub struct Keys { pub get: Secret, pub put: PutSecret }
 pub struct Published { pub id: String, pub url: String, pub note: Option<String> }
 #[derive(Serialize)]
 pub struct Account { pub name: String, pub followers: i64 }
+/// Yang tertulis di akunnya: penjelasan dan judul videonya. kids: ditandai platformnya sebagai konten anak.
+#[derive(Default)]
+pub struct About { pub text: String, pub titles: Vec<String>, pub kids: bool }
 /// ad: konten afiliasi berbayar. ai: gambar dan suaranya buatan AI.
-pub struct Post { pub video: PathBuf, pub script: Script, pub privacy: String, pub ad: bool, pub ai: bool }
+pub struct Post { pub video: PathBuf, pub script: Script, pub privacy: String, pub ad: bool, pub ai: bool, /** Dibuat untuk anak; YouTube mewajibkannya dinyatakan. */ pub kids: bool }
 
 pub trait Social: Send + Sync {
     fn connected(&self) -> bool;
@@ -26,6 +29,8 @@ pub trait Social: Send + Sync {
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published>;
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>>;
     fn account(&self) -> Res<Account>;
+    /// Bahan untuk mengenali channel ini untuk siapa; kosong bila platformnya tidak memberi.
+    fn about(&self) -> Res<About> { Ok(About::default()) }
     /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
     fn landed(&self, _id: &str) -> Res<Option<Published>> { Ok(None) }
 }
@@ -52,10 +57,12 @@ impl Token {
 #[derive(Serialize, Deserialize, Clone)] #[serde(rename_all = "camelCase")]
 pub struct DeviceCode { pub user_code: String, pub url: String, pub device_code: String, pub interval: i64, pub expires_at: i64 }
 
-pub struct YouTube { net: Net, keys: Keys, api: String, auth: String, token: Token }
+/// [refresh]: nama kunci tempat izin akunnya disimpan; tiap channel punya sendiri.
+pub struct YouTube { net: Net, keys: Keys, api: String, auth: String, refresh: String, token: Token }
 
 impl YouTube {
-    pub fn new(keys: Keys, api: &str, auth: &str) -> YouTube { YouTube { net: Net::new(3), keys, api: api.into(), auth: auth.into(), token: Token::default() } }
+    pub fn new(keys: Keys, api: &str, auth: &str, p: Platform) -> YouTube { YouTube { net: Net::new(3), keys, api: api.into(), auth: auth.into(), refresh: YouTube::key(p), token: Token::default() } }
+    pub fn key(p: Platform) -> String { if p.number == 1 { "yt.refresh".into() } else { format!("yt.refresh.{}", p.number) } }
     fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client ID dan secret YouTube belum diisi")) }
 
     /// OAuth untuk perangkat: pemilik memasukkan kode di google.com/device, tanpa server perantara.
@@ -80,7 +87,7 @@ impl YouTube {
             match r["error"].text().as_deref() {
                 None => {
                     let t = r["refresh_token"].text().ok_or_else(|| refused("Google tidak mengirim refresh token"))?;
-                    (self.keys.put)(&[("yt.refresh", Some(t))]);
+                    (self.keys.put)(&[(&self.refresh, Some(t))]);
                     self.token.clear();
                     return Ok(());
                 }
@@ -94,7 +101,7 @@ impl YouTube {
 
     fn bearer(&self) -> Res<String> {
         if let Some(t) = self.token.fresh() { return Ok(t) }
-        let refresh = (self.keys.get)("yt.refresh").ok_or_else(|| refused("Akun YouTube belum terhubung"))?;
+        let refresh = (self.keys.get)(&self.refresh).ok_or_else(|| refused("Akun YouTube belum terhubung"))?;
         let (id, secret) = (self.need("yt.client_id")?, self.need("yt.client_secret")?);
         let r = self.net.send(Req::form(format!("{}/token", self.auth), &[("client_id", &id), ("client_secret", &secret), ("grant_type", "refresh_token"), ("refresh_token", &refresh)]))?.json;
         Ok(self.token.set(r["access_token"].text().ok_or_else(|| refused("Token YouTube tidak diterima"))?, r["expires_in"].long()))
@@ -112,14 +119,14 @@ impl YouTube {
 }
 
 impl Social for YouTube {
-    fn connected(&self) -> bool { (self.keys.get)("yt.refresh").is_some() }
+    fn connected(&self) -> bool { (self.keys.get)(&self.refresh).is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
         let s = &post.script;
         let tags: Vec<String> = s.hashtags.iter().take(12).map(|h| take(h.trim_start_matches('#'), 30)).collect();
         let mut body = json!({
             "snippet": {"title": plain(&take(&s.title, 100)), "description": plain(&full_caption(s, 4900)), "categoryId": "24", "tags": tags},
-            "status": {"privacyStatus": post.privacy, "selfDeclaredMadeForKids": false},
+            "status": {"privacyStatus": post.privacy, "selfDeclaredMadeForKids": post.kids},
         });
         if post.ad { body["paidProductPlacementDetails"] = json!({"hasPaidProductPlacement": true}) }
         let part = if post.ad { "snippet,status,paidProductPlacementDetails" } else { "snippet,status" };
@@ -128,7 +135,7 @@ impl Social for YouTube {
             Req::json(format!("{}/upload/youtube/v3/videos?uploadType=resumable&part={part}", self.api), &body)
                 .header("Authorization", self.bearer()?).header("X-Upload-Content-Type", "video/mp4").header("X-Upload-Content-Length", size.to_string()),
         ).map_err(|e| match &e.kind {
-            Kind::Refused(c) if c == "uploadLimitExceeded" => later("Jatah unggah harian channel YouTube-mu habis. Verifikasi nomor HP di youtube.com/verify supaya jatahnya bertambah"),
+            Kind::Refused(c) if c == "uploadLimitExceeded" => later("Jatah unggah harian channel YouTube-mu habis. Supaya jatahnya bertambah, buka YouTube Studio > Setelan > Channel > Kelayakan fitur, lalu aktifkan Fitur lanjutan. Verifikasi nomor HP saja tidak menambah jatah"),
             Kind::Refused(c) if c == "quotaExceeded" || c == "dailyLimitExceeded" => later("Jatah harian proyek Google Cloud-mu habis"),
             _ => e,
         })?;
@@ -159,6 +166,16 @@ impl Social for YouTube {
         let c = &r["items"][0];
         if c.is_null() { return Err(refused("Akun Google ini belum punya channel YouTube")) }
         Ok(Account { name: c["snippet"]["title"].text().unwrap_or("YouTube".into()), followers: c["statistics"]["subscriberCount"].long() })
+    }
+
+    fn about(&self) -> Res<About> {
+        let r = self.get("channels", &[("part", "snippet,status,contentDetails,brandingSettings"), ("mine", "true")])?; let c = &r["items"][0];
+        let mut out = About { text: format!("{}\n{}", c["snippet"]["description"].text().unwrap_or_default(), c["brandingSettings"]["channel"]["keywords"].text().unwrap_or_default()), titles: vec![], kids: c["status"]["madeForKids"] == true || c["status"]["selfDeclaredMadeForKids"] == true };
+        // Channel yang belum punya video tidak punya daftar unggahan; itu bukan kegagalan.
+        if let Some(list) = c["contentDetails"]["relatedPlaylists"]["uploads"].text() {
+            if let Ok(v) = self.get("playlistItems", &[("part", "snippet"), ("playlistId", &list), ("maxResults", "15")]) { out.titles = v["items"].items().iter().filter_map(|x| x["snippet"]["title"].text()).collect() }
+        }
+        Ok(out)
     }
 }
 

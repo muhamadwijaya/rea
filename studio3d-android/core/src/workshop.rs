@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 crate::names! { Need { INSTALL, LOGIN, WEB, UPDATE, OPENCODE, ANTIGRAVITY, GOOGLE } }
@@ -31,7 +31,8 @@ const CLAUDE: &str = "/opt/claude/claude";
 pub const OPENCODE: &str = "/opt/opencode/bin/opencode";
 pub const ANTIGRAVITY: &str = "/opt/antigravity/antigravity";
 const CAD: &str = "/opt/solidcraft/solidcraft-cli";
-const MAX_MODELS: usize = 2;
+/// Benda utama yang dibuat untuk satu video; sisanya dari gudang.
+const MAX_MODELS: usize = 3;
 
 /// Bengkel 3D: Claude Code (dengan akun langganan pemilik) mengoperasikan Blender atau SolidCraft lewat MCP.
 /// Aplikasi tidak pernah membaca atau menyimpan token Claude; Claude Code mengurus loginnya sendiri di dalam Linux mini.
@@ -44,11 +45,13 @@ pub struct Workshop {
     pub extra: Mutex<Vec<(String, String)>>,
     /// Dipegang tiap AI tambahan yang sedang bekerja, supaya bengkel tidak dihapus di tengah jalan.
     house: RwLock<()>,
+    /// Claude sedang bekerja, dan apakah ia dihentikan karena kantornya dimatikan.
+    busy: AtomicBool, quit: AtomicBool,
 }
 
 impl Workshop {
     pub fn new(bx: Sandbox, store: Arc<Store>, changed: Box<dyn Fn() + Send + Sync>) -> Workshop {
-        let w = Workshop { bx, store, state: Default::default(), changed, desk: Mutex::new(()), login: Mutex::new(None), rest: Default::default(), extra: Default::default(), house: RwLock::new(()) };
+        let w = Workshop { bx, store, state: Default::default(), changed, desk: Mutex::new(()), login: Mutex::new(None), rest: Default::default(), extra: Default::default(), house: RwLock::new(()), busy: AtomicBool::new(false), quit: AtomicBool::new(false) };
         w.look();
         w
     }
@@ -117,6 +120,9 @@ impl Workshop {
     }
     pub fn cancel(&self) { self.bx.stop.store(true, Ordering::Relaxed) }
 
+    /// Kantornya dimatikan: Claude yang sedang berpikir dihentikan di tengah jalan. Pemasangan bengkel tidak ikut terhenti.
+    pub fn quit(&self) { self.quit.store(true, Ordering::Relaxed); if self.busy.load(Ordering::Relaxed) { self.cancel() } }
+
     fn claude_env(&self) -> Vec<(String, String)> { self.extra.lock().unwrap().clone() }
     fn run_claude(&self, args: &[&str], minutes: i64) -> Res<crate::sandbox::Ran> {
         let env = self.claude_env();
@@ -180,7 +186,9 @@ impl Workshop {
     /// [model]: Claude pilihan pemilik untuk pembuatnya, [learned]: teknik yang ia pelajari.
     pub fn build(&self, job: &Job, model: &str, learned: &str) -> BTreeMap<i64, String> {
         let mut wanted: Vec<(usize, &Shot)> = vec![];
-        for (i, s) in job.storyboard.iter().flat_map(|b| b.shots.iter()).enumerate() { if s.needs_model() && !job.models.contains_key(&(i as i64)) && !wanted.iter().any(|w| w.1.hero == s.hero) { wanted.push((i, s)) } }
+        for (i, s) in job.storyboard.iter().flat_map(|b| b.shots.iter()).enumerate() { if s.has_hero() && !job.models.contains_key(&(i as i64)) && !wanted.iter().any(|w| w.1.hero == s.hero) { wanted.push((i, s)) } }
+        // Yang tidak punya bentuk bawaan dan penampang cara kerja lebih membutuhkannya.
+        wanted.sort_by_key(|(i, s)| (!s.needs_model(), !s.find.is_empty(), *i));
         wanted.truncate(MAX_MODELS);
         if wanted.is_empty() || !self.ready(model) { return BTreeMap::new() }
         let tool = if self.store.get().company.tool == Tool::BLENDER && self.bx.has_blender() { Tool::BLENDER } else { Tool::SOLIDCRAFT };
@@ -197,7 +205,7 @@ impl Workshop {
         std::fs::create_dir_all(&dir)?;
         // Benda dari gudang untuk adegan lain tetap tinggal di folder ini.
         for f in std::fs::read_dir(&dir)?.flatten() { if f.file_name().to_string_lossy().starts_with("model") { let _ = std::fs::remove_file(f.path()); } }
-        let list: String = wanted.iter().map(|(i, s)| format!("- model{}: {}. Dipakai saat narasi: \"{}\"\n", i + 1, s.hero, s.narration)).collect();
+        let list: String = wanted.iter().map(|(i, s)| format!("- model{}: {}. Dipakai saat narasi: \"{}\". Geraknya di layar: {}\n", i + 1, s.hero, s.narration, s.action.name())).collect();
         let (server, how) = match tool {
             Tool::BLENDER => {
                 std::fs::write(dir.join("server.py"), include_str!("blender_mcp.py"))?;
@@ -205,8 +213,9 @@ impl Workshop {
                     1. Bentuk menurut Panduan membentuk benda 3D sampai siluetnya langsung dikenali. Paling banyak 40.000 segitiga.\n\
                     2. Tinggi keseluruhan sekitar 1 satuan, berdiri di atas Z=0, bagian depan menghadap -Y.\n\
                     3. Beri material Principled BSDF berwarna cerah lewat Base Color, Roughness, Metallic, atau Emission saja; node tekstur prosedural tidak ikut terekspor.\n\
-                    4. Tambahkan animasi berulang 60-90 frame bila benda itu wajar bergerak (berputar, melayang, berdenyut), dengan frame awal dan akhir yang sama.\n\
-                    5. Lihat pratinjaunya, lalu panggil lagi sekali saja bila ada yang jelas salah.\n")
+                    4. Tiap bagian yang berbeda menjadi objek tersendiri, 4-20 objek tanpa parent, origin di tengah bagiannya, scale sudah di-apply; studio merakit dan menguraikannya di layar. Untuk RAKIT atau URAI ini wajib.\n\
+                    5. Animasikan bagian yang di dunia nyata memang bergerak saat bekerja (roda berputar, tutup membuka, cairan mengalir, jarum bergeser) 60-90 frame berulang, frame awal dan akhir sama; seluruh bendanya jangan dilompatkan atau diputar.\n\
+                    6. Lihat pratinjaunya, lalu panggil lagi sekali saja bila ada yang jelas salah.\n")
             }
             Tool::SOLIDCRAFT => (json!({"command": CAD, "args": ["mcp", "--headless", "--compact", "--allow-path", here]}), "Untuk tiap model:\n1. Mulai dari desain kosong dengan file.new.\n\
                     2. Susun 4-15 benda padat dari bentuk sederhana (solid.box, solid.cylinder, solid.sphere, solid.cone, solid.torus, solid.revolve, fillet) sampai siluetnya langsung dikenali. \
@@ -227,9 +236,13 @@ impl Workshop {
     /// Kegagalan Claude (misalnya kuota langganan habis) tidak boleh menghentikan produksi.
     fn attempt<T>(&self, model: &str, what: &str, f: impl FnOnce() -> Res<T>) -> Option<T> {
         let _one = self.desk.lock().unwrap_or_else(|e| e.into_inner());
-        self.bx.stop.store(false, Ordering::Relaxed);
-        match f() {
+        // Yang mengantre sejak sebelum kantornya mati tidak jadi dikerjakan.
+        if self.store.get().closed() { return None }
+        self.bx.stop.store(false, Ordering::Relaxed); self.quit.store(false, Ordering::Relaxed); self.busy.store(true, Ordering::Relaxed);
+        let done = f(); self.busy.store(false, Ordering::Relaxed);
+        match done {
             Ok(v) => Some(v),
+            Err(_) if self.quit.load(Ordering::Relaxed) => None,
             Err(e) => {
                 self.rest.lock().unwrap().insert(self.model(model), self.store.now() + HOUR);
                 self.edit(|s| s.error = Some(e.text.clone()));

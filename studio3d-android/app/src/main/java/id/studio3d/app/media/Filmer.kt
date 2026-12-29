@@ -32,12 +32,13 @@ class Film(
     val shots: List<FilmShot>, val talk: List<Float>, val sound: String, val fps: Int, val width: Int, val height: Int, val bitrate: Int,
     val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val out: String,
     /** Gambar partikel milik pemilik menurut nama efeknya. */ val sprites: Map<String, String> = emptyMap(),
+    /** Gaya menara neon, dengan nama channel di pojoknya. */ val neon: Boolean = false, val brand: String = "",
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
     val shots: List<FilmShot>, val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val dir: String,
     /** Hanya pemandunya yang tampil, menghadap kamera; untuk mengenali siapa dia. */
-    val alone: Boolean = false,
+    val alone: Boolean = false, val neon: Boolean = false,
 )
 /** [extras] model tiap benda tambahan dan [cues] detik munculnya, [cuts] pergantian sudut kamera; semuanya dihitung core/src/shots.rs. */
 @Serializable class FilmShot(
@@ -72,7 +73,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
         val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
         val files = mutableListOf<JsonPrimitive>()
         try {
-            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size, gentle)
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size, gentle, plan.neon)
             try {
                 stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
                 for ((i, s) in plan.shots.withIndex()) {
@@ -126,9 +127,9 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
-            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle).apply { sprites = film.sprites }
+            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle, film.neon).apply { sprites = film.sprites }
             try {
-                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24))
+                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size)
                 var index = -1
                 for ((f, talk) in film.talk.withIndex()) {
                     if (stopped()) throw IOException("Render dihentikan")
@@ -137,10 +138,10 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
                     val s = film.shots[now]
                     if (now != index) {
                         index = now
-                        if (!stage.begin(s.shot, now, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes(), s)) skipped += now
+                        if (!stage.begin(s.shot, now, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes(), s, now == film.shots.lastIndex)) skipped += now
                     }
                     val t = at - s.start
-                    if (overlay.draw(s.words, t, s.shot.headline)) stage.setOverlay(overlay.bitmap)
+                    if (overlay.draw(s.words, t, s.shot.headline, now)) stage.setOverlay(overlay.bitmap)
                     stage.frame(t, t / s.seconds, talk, f * 1_000_000_000L / film.fps)
                     sink.drain(false)
                     if (f % film.fps == 0) progress(f * 100 / film.talk.size)

@@ -28,8 +28,8 @@ impl Store {
             }),
             Err(_) => AppState::default(),
         };
-        for p in Platform::ALL { if !state.channels.iter().any(|c| c.platform == *p) { state.channels.push(Channel { platform: *p, ..Default::default() }) } }
-        roster::complete(&mut state.staff, clock());
+        for p in Platform::FIRST { if !state.has(p) { state.channels.push(Channel { platform: p, ..Default::default() }) } }
+        let on: Vec<Platform> = state.channels.iter().map(|c| c.platform).collect(); roster::complete(&mut state.staff, &on, clock());
         Store { archive: file.with_file_name("aktivitas.jsonl"), file, state: RwLock::new(Arc::new(state)), write: Mutex::new(()), working: Mutex::default(), clock, changed }
     }
 

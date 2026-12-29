@@ -4,9 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.Matrix
 import android.view.Surface
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.setValue
 import com.google.android.filament.Camera
 import com.google.android.filament.ColorGrading
 import com.google.android.filament.Engine
@@ -47,9 +44,9 @@ import kotlin.math.tan
 
 /**
  * Kantor 3D langsung di layar. Inti Rust memutuskan siapa berjalan ke mana; kelas ini hanya menggambarnya.
- * Semua fungsi dipanggil dari thread utama.
+ * Semua fungsi dipanggil dari satu thread milik [LiveOffice].
  */
-class Office3D(context: Context, private val sim: Long, private val people: Int, accent: Int) {
+class Office3D(context: Context, private val sim: Long, private val people: Int, accent: Int, hertz: Float = 60f) {
     // Tiap gambar mengirim 1.376 matriks tulang; antrean bawaan 1 MB penuh bila GPU sempat tertinggal.
     private val engine = roomy()
     private val entities = EntityManager.get()
@@ -99,15 +96,13 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     private val project = FloatArray(16)
     private val m = FloatArray(16)
     private var clock = 0f
+    private var beat = 0
 
     /** Sudut pandang dalam derajat dan jarak relatif; diubah lewat geseran dan cubitan. */
     var turn = 32f
     var tilt = 33f
         set(v) { field = v.coerceIn(8f, 78f) }
-    private var reach by mutableFloatStateOf(HOME)
-    var zoom
-        get() = reach
-        set(v) { reach = v.coerceIn(0.45f, 3f) }
+    var zoom = HOME
     /** Dilihat dari luar angkasa: atapnya menutup dan orangnya tidak kelihatan. */
     val outside get() = focus == null && zoom >= OUT
     /** Yang sedang didekati kamera: nomor karyawan, [BOARD], [TV], atau null untuk seluruh ruangan. */
@@ -143,7 +138,21 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         // Dengan langit sejauh ini, nilai bawaan [bias] menimbulkan bintik di dinding.
         view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = true; radius = 0.35f; intensity = 1f; bias = 0.02f }
         view.colorGrading = grading
+        // Bila GPU tertinggal, resolusinya turun sesaat; gambarnya tetap lancar.
+        view.dynamicResolutionOptions = View.DynamicResolutionOptions().apply { enabled = true; homogeneousScaling = true; minScale = 0.6f; maxScale = 1f; quality = View.QualityLevel.MEDIUM }
+        view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { quality = View.QualityLevel.LOW }
+        renderer.setDisplayInfo(Renderer.DisplayInfo().apply { refreshRate = minOf(hertz, 90f) })
         renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = floatArrayOf(0f, 0f, 0f, 1f) }
+    }
+
+    /** 0 mutu penuh; tiap tingkat menghilangkan satu pekerjaan GPU yang paling mahal dan paling sedikit terlihat. */
+    var level = 0; private set
+    fun quality(n: Int) {
+        val to = n.coerceIn(0, 3); if (closed || to == level) return; level = to
+        view.ambientOcclusionOptions = view.ambientOcclusionOptions.apply { enabled = to < 1 }
+        view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply { enabled = to < 2 }
+        view.antiAliasing = if (to < 2) View.AntiAliasing.NONE else View.AntiAliasing.FXAA
+        view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply { maxScale = if (to < 3) 1f else 0.75f; minScale = if (to < 3) 0.6f else 0.5f }
     }
 
     private fun show(n: Int, on: Boolean) { if (inScene[n] != on) { inScene[n] = on; if (on) scene.addEntities(ship[n].entities) else scene.removeEntities(ship[n].entities) } }
@@ -355,7 +364,9 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         at = Native.officeStep(sim, dt, busy)
         // Tanpa layar, perintah gambar tidak pernah dikosongkan dan antreannya meluap sampai aplikasi tertutup paksa.
         if (swapChain == null) return
-        for (i in 0 until people) pose(i, busy.getOrElse(i) { false })
+        beat++
+        // Yang duduk atau berdiri diam di kejauhan cukup diperbarui tiap gambar kedua; mata tidak melihat bedanya di 120 Hz.
+        for (i in 0 until people) if (dt > 0.012f || (i + beat) % 2 == 0 || focus == i || at[2 + i * STRIDE + 3].toInt() == 1) pose(i, busy.getOrElse(i) { false })
         val now = Native.officeStuff(sim); if (now.size == stuff.size * 4) stuff.forEachIndexed { i, x -> x.live(now[i * 4], now[i * 4 + 1], now[i * 4 + 2], now[i * 4 + 3]) }
         for (i in sheets.indices) scroll(i)
         aim(dt); fly(dt)
@@ -451,6 +462,8 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
     /** Gerak berulang diputar terus; gerak sekali jalan berhenti di pose akhirnya. */
     private fun moment(length: Float, clip: Int, t: Float) = if (clip in LOOPS) t % length else t.coerceAtMost(length - 0.01f)
 
+    private val v = FloatArray(16)
+    private val p = FloatArray(16)
     private fun aim(dt: Float) {
         val aspect = width.toFloat() / height
         val (e, t, f) = close(aspect) ?: wide(aspect)
@@ -462,7 +475,6 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         camera.setProjection(fov, aspect.toDouble(), 0.1, SIGHT.toDouble(), Camera.Fov.VERTICAL)
         camera.lookAt(eye[0].toDouble(), eye[1].toDouble(), eye[2].toDouble(), target[0].toDouble(), target[1].toDouble(), target[2].toDouble(), 0.0, 1.0, 0.0)
         camera.setExposure(16f, 1f / 125f, 100f)
-        val v = FloatArray(16); val p = FloatArray(16)
         Matrix.setLookAtM(v, 0, eye[0], eye[1], eye[2], target[0], target[1], target[2], 0f, 1f, 0f)
         Matrix.perspectiveM(p, 0, fov.toFloat(), aspect, 0.1f, SIGHT)
         Matrix.multiplyMM(project, 0, p, 0, v, 0)
@@ -518,11 +530,19 @@ class Office3D(context: Context, private val sim: Long, private val people: Int,
         out[0] = (r[0] / r[3] + 1) / 2; out[1] = (1 - r[1] / r[3]) / 2; out[2] = r[3]
     }
 
-    fun render(nanos: Long) {
-        val s = swapChain ?: return
+    /** false bila GPU masih mengerjakan gambar sebelumnya. */
+    fun render(nanos: Long): Boolean {
+        val s = swapChain ?: return false
         // Gambar yang dilewati karena GPU sibuk tetap harus mengosongkan antreannya.
-        if (renderer.beginFrame(s, nanos)) { renderer.render(view); renderer.endFrame() } else engine.flush()
+        if (renderer.beginFrame(s, nanos)) { renderer.render(view); renderer.endFrame(); return true }
+        engine.flush(); return false
     }
+
+    private val spot = FloatArray(3)
+    fun look() = OfficeLook(
+        FloatArray(people * 3).also { for (i in 0 until people) { head(i, spot); spot.copyInto(it, i * 3) } }, IntArray(people, ::says), BooleanArray(people, ::atDesk),
+        FloatArray(6).also { pane(BOARD, spot); spot.copyInto(it); pane(TV, spot); spot.copyInto(it, 3) },
+    )
 
     fun close() {
         if (closed) return

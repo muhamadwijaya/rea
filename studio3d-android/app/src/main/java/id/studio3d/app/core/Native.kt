@@ -9,6 +9,8 @@ object Native {
     @JvmStatic external fun call(app: Long, cmd: String, arg: String): String
     @JvmStatic external fun mesh(name: String, a: Int, b: Int): ByteArray
     /** Karakter bergerak yang tiap geraknya tidak meninggalkan sisa ke gerak berikutnya. */
+    /** Koreografi dari core/src/motion.rs. [what] 0: gerak benda, 1: bagian-bagiannya, 2: perpindahan kamera. */
+    @JvmStatic external fun motion(what: Int, action: String, v: FloatArray): FloatArray
     @JvmStatic external fun steady(glb: ByteArray): ByteArray
     @JvmStatic external fun officeOpen(people: Int, seed: Long): Long
     /** Bagian kapal menurut nomornya; daftarnya di core/src/ship.rs. */

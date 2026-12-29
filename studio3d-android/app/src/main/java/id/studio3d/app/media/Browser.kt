@@ -63,7 +63,7 @@ class Browser(context: Context) {
             if (!ok || dead) break
             val bmp = Bitmap.createBitmap(view.width / 2, view.height / 2, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bmp).apply { drawColor(android.graphics.Color.WHITE); scale(0.5f, 0.5f) })
-            if (empty(bmp)) { bmp.recycle(); continue }
+            if (kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { empty(bmp) }) { bmp.recycle(); continue }
             val page = Page(url, bmp, System.currentTimeMillis()); pages[url] = page
             view.evaluateJavascript("document.body.innerText.slice(0,4000)") { t -> page.text = runCatching { org.json.JSONArray("[$t]").optString(0) }.getOrDefault("").replace(Regex("\\s*\n\\s*"), "\n") }
             if (++good == 2) break

@@ -26,9 +26,11 @@ const FPS: usize = 30;
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
     pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub library: Library, pub depot: Depot,
+    /// Alamat Google Sheet; lain hanya saat pengujian.
+    pub sheets: String,
 }
 
-pub fn accent(p: Platform) -> u32 { match p { Platform::YOUTUBE => 0xEC4647, Platform::TIKTOK => 0x00B894, Platform::INSTAGRAM => 0x8A2F9E, Platform::FACEBOOK => 0x257DE0 } }
+pub fn accent(p: Platform) -> u32 { match p.media { Media::YOUTUBE => 0xEC4647, Media::TIKTOK => 0x00B894, Media::INSTAGRAM => 0x8A2F9E, Media::FACEBOOK => 0x257DE0 } }
 
 pub fn took(s: u64) -> String { if s < 90 { format!("{s} detik") } else { format!("{} menit", (s + 30) / 60) } }
 
@@ -136,7 +138,7 @@ impl Studio {
         let (w, h, bitrate) = self.size();
         let began = std::time::Instant::now();
         let s = self.store.get(); let guide = s.mascot(p);
-        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
+        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
         self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
@@ -166,19 +168,26 @@ fn unpack(b: &[u8], mark: u64) -> Option<(VoiceEngine, Vec<Vec<f32>>)> {
     Some((engine, sizes.into_iter().map(|s| { let c = x.get(at..at + s).map(<[f32]>::to_vec); at += s; c }).collect::<Option<_>>()?))
 }
 
+/// Nama berkas dari nama benda.
+fn slug(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-").chars().take(60).collect() }
+
 /// Penanda isi yang tetap antarversi aplikasi.
 fn fingerprint(parts: &[&str]) -> u64 { parts.join("\n").bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)) }
 
+fn unescape(t: &str) -> String { t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
+/// Isi satu tag meta, misalnya og:image.
+pub fn meta(html: &str, name: &str) -> Option<String> {
+    let low = html.to_ascii_lowercase();
+    let i = [format!("property=\"{name}\""), format!("name=\"{name}\"")].iter().find_map(|k| low.find(k.as_str()))?;
+    let from = low[..i].rfind('<')?; let to = i + low[i..].find('>')?; let tag = &html[from..to];
+    let c = tag.to_ascii_lowercase().find("content=\"")? + 9; Some(unescape(&tag[c..c + tag[c..].find('"')?]))
+}
+
 /// Teks yang terbaca dari halaman web: judul, deskripsi, lalu isi paragrafnya.
 pub fn readable_page(html: &str) -> (String, String) {
-    let unescape = |t: &str| t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
     let low = html.to_ascii_lowercase();
     let between = |a: &str, b: &str| { let i = low.find(a)?; let i = i + low[i..].find('>')? + 1; Some(html[i..i + low[i..].find(b)?].to_string()) };
-    let meta = |name: &str| {
-        let i = [format!("property=\"{name}\""), format!("name=\"{name}\"")].iter().find_map(|k| low.find(k.as_str()))?;
-        let from = low[..i].rfind('<')?; let to = i + low[i..].find('>')?; let tag = &html[from..to];
-        let c = tag.to_ascii_lowercase().find("content=\"")? + 9; Some(unescape(&tag[c..c + tag[c..].find('"')?]))
-    };
+    let meta = |name: &str| meta(html, name);
     let title = meta("og:title").or_else(|| between("<title", "</title>").map(|t| unescape(t.trim()))).unwrap_or_default();
     let mut body = String::new();
     // Skrip, gaya, dan navigasi bukan isi artikel.
@@ -247,9 +256,29 @@ impl Crew for Studio {
         Ok(f.display().to_string())
     }
 
+    fn sheet(&self, link: &str) -> Res<Vec<crate::sheet::Row>> { crate::sheet::read(&self.net, &self.sheets, link) }
+    fn goods(&self, link: &str, id: &str) -> Res<(crate::sheet::Goods, Option<String>)> {
+        let g = crate::sheet::goods(&self.net, link)?;
+        let photo = if g.photo.is_empty() { None } else { crate::sheet::photo(&self.net, &g.photo) };
+        let file = match photo { Some(b) => { let f = self.dir("produk")?.join(format!("{id}.jpg")); std::fs::write(&f, b)?; Some(f.display().to_string()) } None => None };
+        Ok((g, file))
+    }
     fn notify(&self, title: &str, text: &str) { let _ = self.host.on("notify", json!({"title": title, "text": text})); }
     fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
-    fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> { self.workshop.build(job, by.brain.strip_prefix("Claude:").unwrap_or(""), &self.store.get().studied(by)) }
+    /// Benda buatan bengkel disimpan menurut namanya, jadi benda yang sama di video berikutnya tidak memakan token lagi.
+    fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> {
+        let shots = job.storyboard.as_ref().map(|b| b.shots.as_slice()).unwrap_or_default(); let own = self.files.join("buatan");
+        let kept = |s: &Shot| { let n = slug(&s.find); (!n.is_empty()).then(|| own.join(format!("{n}.glb"))) };
+        let mut rest = job.clone(); let mut made = BTreeMap::new();
+        for (i, s) in shots.iter().enumerate() {
+            if !s.has_hero() || job.models.contains_key(&(i as i64)) { continue }
+            let Some(f) = kept(s).filter(|f| crate::mesh::usable(f)) else { continue };
+            if let Ok(to) = std::fs::read(&f).map_err(Fail::from).and_then(|b| self.keep(job, i as i64, &b)) { self.store.log(format!("Benda \"{}\" buatan Blender sebelumnya dipakai lagi", s.find), Some(by), Some(job.platform), false); rest.models.insert(i as i64, to.clone()); made.insert(i as i64, to); }
+        }
+        let new = self.workshop.build(&rest, by.brain.strip_prefix("Claude:").unwrap_or(""), &self.store.get().studied(by));
+        for (i, f) in &new { if let Some(to) = shots.get(*i as usize).and_then(kept) { let _ = std::fs::create_dir_all(&own); let _ = std::fs::copy(f, &to); } }
+        made.extend(new); made
+    }
     fn find_skills(&self, want: &str) -> Res<Vec<Repo>> { self.library.search(want) }
     fn open_skill(&self, link: &str) -> Res<Skill> { self.library.open(link) }
     fn read_skill(&self, s: &Skill, files: &[String]) -> Res<String> { self.library.read(s, files) }
@@ -292,7 +321,7 @@ impl Crew for Studio {
         let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists()), "extras": extra_files(x, i, &job.models)})).collect();
         let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };
         let guide = s.mascot(job.platform);
-        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "mascot": guide, "size": s.size(guide), "photo": photo, "dir": dir}));
+        let done = self.host.on("stills", json!({"shots": shots, "accent": accent(job.platform), "neon": s.channel(job.platform).neon(), "mascot": guide, "size": s.size(guide), "photo": photo, "dir": dir}));
         let all = match done { Ok(v) => v.items().iter().filter_map(|f| std::fs::read(f.text()?).ok()).collect(), Err(e) => { self.store.log(format!("Pratinjau adegan gagal: {e}"), None, Some(job.platform), true); vec![] } };
         let _ = std::fs::remove_dir_all(dir);
         all

@@ -19,20 +19,20 @@ use crate::workshop::{Need, Workshop};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), poll: 5000,
         }
     }
 }
@@ -41,7 +41,8 @@ pub struct Setup { pub files: PathBuf, #[serde(default)] pub natives: PathBuf, #
 
 pub struct App {
     pub store: Arc<Store>, pub company: Company, pub workshop: Arc<Workshop>, studio: Arc<Studio>, brain: Arc<FreeBrain>,
-    youtube: Arc<YouTube>, tiktok: Arc<TikTok>, meta: Arc<Meta>, host: Arc<dyn Host>, stop_login: AtomicBool,
+    /// Akun YouTube tiap channel; daftarnya bertambah selama aplikasi dipakai.
+    youtube: RwLock<HashMap<Platform, Arc<YouTube>>>, door: Box<dyn Fn(Platform) -> Arc<YouTube> + Send + Sync>, tiktok: Arc<TikTok>, meta: Arc<Meta>, host: Arc<dyn Host>, stop_login: AtomicBool,
 }
 
 /// Mengambil satu isian argumen sesuai jenisnya.
@@ -59,7 +60,10 @@ impl App {
         let h = host.clone();
         let put: PutSecret = Arc::new(move |pairs| { let m: BTreeMap<_, _> = pairs.iter().cloned().collect(); let _ = h.on("secrets", json!(m)); });
         let keys = Keys { get: secret.clone(), put };
-        let youtube = Arc::new(YouTube::new(keys.clone(), &l.youtube, &l.google));
+        let (k, api, auth) = (keys.clone(), l.youtube.clone(), l.google.clone());
+        let door = Box::new(move |p: Platform| Arc::new(YouTube::new(k.clone(), &api, &auth, p)));
+        let tubes: HashMap<Platform, Arc<YouTube>> = store.get().channels.iter().map(|c| c.platform).filter(|p| p.media == Media::YOUTUBE).map(|p| (p, door(p))).collect();
+        let youtube = tubes[&Platform::YOUTUBE].clone();
         let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll));
         let meta = Arc::new(Meta::new(keys, &l.graph, l.poll));
         let h = host.clone();
@@ -75,17 +79,18 @@ impl App {
         depot.tidy();
         // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
         if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
-        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
-        let socials: Socials = [
-            (Platform::YOUTUBE, youtube.clone() as Arc<dyn Social>), (Platform::TIKTOK, tiktok.clone()),
+        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let mut socials: Socials = [
+            (Platform::TIKTOK, tiktok.clone() as Arc<dyn Social>),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
         ].into();
-        App { company: Company::new(store.clone(), brain.clone(), studio.clone(), socials), store, workshop, studio, brain, youtube, tiktok, meta, host, stop_login: AtomicBool::new(false) }
+        for (p, y) in &tubes { socials.insert(*p, y.clone()); }
+        App { company: Company::new(store.clone(), brain.clone(), studio.clone(), socials), store, workshop, studio, brain, youtube: RwLock::new(tubes), door, tiktok, meta, host, stop_login: AtomicBool::new(false) }
     }
 
     /// Setelah masuk, namanya dibaca supaya pemilik tahu akun mana yang terhubung.
     fn verify(&self, p: Platform) -> Res<Value> {
-        let name = self.company.socials[&p].account()?.name;
+        let name = self.company.social(p).account()?.name;
         self.store.update(|s| s.channel_mut(p).account_name = name.clone());
         Ok(json!(name))
     }
@@ -101,6 +106,18 @@ impl App {
         self.store.update(|s| if let Some(x) = s.assets.iter_mut().find(|x| x.id == wait) { kept = true; match &got { Ok(a) => *x = Asset { at, ..a.clone() }, Err(e) => { x.stage = AssetStage::FAILED; x.error = e.text.clone() } } });
         let a = got?; if !kept { self.studio.depot.remove(&a.id); return Ok(()) }
         self.store.log(format!("Aset 3D baru untuk tim: {} ({} model, {} material, {} partikel)", a.title, a.models, a.materials, a.particles), None, None, false);
+        Ok(())
+    }
+
+    /// Akun YouTube yang dituju perintah ini.
+    fn tube(&self, a: &Value) -> Res<(Platform, Arc<YouTube>)> { let p: Platform = get(a, "platform")?; let y = self.youtube.read().unwrap_or_else(|e| e.into_inner()).get(&p).cloned().ok_or_else(|| fail("Channel ini sudah tidak ada"))?; Ok((p, y)) }
+
+    /// Kantor baru saja dimatikan: yang sedang berjalan untuknya ikut dihentikan saat itu juga, termasuk Claude di bengkel.
+    fn shut(&self, p: Platform) -> Res<()> {
+        let s = self.store.get(); let team = format!("{}-", p.name());
+        if s.closed() { self.company.halt(); self.workshop.quit(); self.host.on("halt", Value::Null)?; }
+        else if self.store.working().keys().any(|k| *k == format!("{team}RENDER")) { self.host.on("halt", Value::Null)?; }
+        self.store.log("Kantor dimatikan. Semua pekerjaannya berhenti dan AI tidak dipakai", None, Some(p), false);
         Ok(())
     }
 
@@ -125,7 +142,11 @@ impl App {
             "halt" => { c.halt(); self.host.on("halt", Value::Null)?; }
 
             "company" => { let v: CompanySettings = serde_json::from_value(a.clone())?; self.store.update(|s| s.company = v) }
-            "channel" => { let (p, v): (Platform, ChannelSettings) = (get(a, "platform")?, get(a, "settings")?); self.store.update(|s| s.channel_mut(p).settings = v) }
+            "channel" => {
+                let (p, v): (Platform, ChannelSettings) = (get(a, "platform")?, get(a, "settings")?); let off = !v.enabled;
+                let was = self.store.update(|s| s.channels.iter_mut().find(|c| c.platform == p).map(|c| std::mem::replace(&mut c.settings, v).enabled)) == Some(true);
+                if was && off { self.shut(p)? }
+            }
             "jobDesk" => { let text: String = get(a, "text")?; self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id()) { e.job_desk = text }) }
             "recruit" => c.recruit(&id(), get(a, "platform")?)?,
             "answer" => c.answer(&id(), get(a, "yes")?, a["note"].as_str().unwrap_or(""))?,
@@ -178,7 +199,7 @@ impl App {
             "retryWish" => c.retry_wish(&id()),
             "removeWish" => self.store.update(|s| s.wishes.retain(|w| w.id != id())),
             "seen" => { let (p, text): (Platform, String) = (get(a, "platform")?, get(a, "text")?); let at = now(); self.store.update(|s| { let c = s.channel_mut(p); c.seen = take(&text, 4000); c.seen_at = at }) }
-            "order" => c.order_now(get(a, "platform")?),
+            "order" => c.order_now(get(a, "platform")?)?,
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
             "posted" => c.posted(&id()),
@@ -209,8 +230,29 @@ impl App {
             }
             "wakeAi" => self.store.update(|s| for m in s.ai.crew.values_mut() { m.rest_until = 0; m.note.clear() }),
             "stopLogin" => self.stop_login.store(true, Ordering::Relaxed),
-            "youtubeStart" => { self.stop_login.store(false, Ordering::Relaxed); return Ok(json!(self.youtube.start_login()?)) }
-            "youtubeWait" => { self.youtube.await_login(&serde_json::from_value(a.clone())?, &stop)?; return self.verify(Platform::YOUTUBE) }
+            "youtubeStart" => { self.stop_login.store(false, Ordering::Relaxed); return Ok(json!(self.tube(a)?.1.start_login()?)) }
+            "youtubeWait" => {
+                let (p, y) = self.tube(a)?; y.await_login(&serde_json::from_value(a["code"].clone())?, &stop)?;
+                let name = self.verify(p)?; self.store.update(|s| s.channel_mut(p).nature = Nature::default());
+                // Google selalu menawarkan akun yang terakhir dipakai, jadi salah pilih akun mudah terjadi tanpa disadari.
+                let s = self.store.get(); let same = s.channels.iter().find(|c| c.platform != p && c.platform.media == Media::YOUTUBE && c.account_name == name.as_str().unwrap_or("") && !c.account_name.is_empty());
+                if let Some(c) = same { self.store.log(format!("Akun \"{}\" juga dipakai {}. Bila tidak sengaja, putuskan lalu hubungkan lagi dan pilih channel lain di halaman Google", c.account_name, if c.platform.number == 1 { "channel pertama".into() } else { format!("channel ke-{}", c.platform.number) }), None, Some(p), true) }
+                return Ok(name);
+            }
+            "addChannel" => {
+                let p = c.add_channel(a["title"].as_str().unwrap_or(""), a["niche"].as_str().unwrap_or(""), get(a, "viewer")?, get(a, "genre")?);
+                let y = (self.door)(p); self.youtube.write().unwrap_or_else(|e| e.into_inner()).insert(p, y.clone()); c.link(p, Some(y));
+                return Ok(json!(p));
+            }
+            "removeChannel" => {
+                let p: Platform = get(a, "platform")?; c.remove_channel(p)?;
+                self.youtube.write().unwrap_or_else(|e| e.into_inner()).remove(&p);
+                self.host.on("secrets", json!({YouTube::key(p): Value::Null}))?;
+            }
+            "learnKind" => { let p: Platform = get(a, "platform")?; self.store.update(|s| s.channel_mut(p).nature.at = 0) }
+            "bindSheet" => return Ok(json!(c.bind_sheet(&get::<String>(a, "link")?)?)),
+            "readSheet" => return Ok(json!(c.read_sheet())),
+            "retryLink" => self.store.update(|s| if let Some(p) = s.products.iter_mut().find(|p| p.id == id()) { p.state = if p.name.is_empty() { LinkState::DIBACA } else { LinkState::BARU }; p.reads = 0; p.rounds = 0; p.why.clear() }),
             "tiktokLogin" => {
                 self.stop_login.store(false, Ordering::Relaxed);
                 self.tiktok.login(c.drafts(Platform::TIKTOK), &|url| { let _ = self.host.on("open", json!(url)); }, &stop)?;
@@ -220,9 +262,10 @@ impl App {
             "metaUse" => { self.meta.choose(&get(a, "page")?); return self.verify(get(a, "platform")?) }
             "disconnect" => {
                 let p: Platform = get(a, "platform")?;
-                let gone: &[&str] = match p { Platform::YOUTUBE => &["yt.refresh"], Platform::TIKTOK => &["tt.refresh"], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
+                let own = YouTube::key(p);
+                let gone: &[&str] = match p.media { Media::YOUTUBE => &[&own], Media::TIKTOK => &["tt.refresh"], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
                 self.host.on("secrets", json!(gone.iter().map(|k| (*k, Value::Null)).collect::<BTreeMap<_, _>>()))?;
-                self.store.update(|s| for x in &mut s.channels { if x.platform == p || (gone.len() > 1 && matches!(x.platform, Platform::INSTAGRAM | Platform::FACEBOOK)) { x.account_name.clear() } });
+                self.store.update(|s| for x in &mut s.channels { if x.platform == p || (gone.len() > 1 && matches!(x.platform.media, Media::INSTAGRAM | Media::FACEBOOK)) { x.account_name.clear() } });
             }
 
             "setUp" => self.workshop.set_up(get::<Need>(a, "need")?),

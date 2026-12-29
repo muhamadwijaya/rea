@@ -51,6 +51,7 @@ import id.studio3d.app.core.ChannelSettings
 import id.studio3d.app.core.Employee
 import id.studio3d.app.core.Job
 import id.studio3d.app.core.JobKind
+import id.studio3d.app.core.Media
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
 import id.studio3d.app.core.DeviceCode
@@ -72,16 +73,16 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<String, Working>, secrets: Map<String, String>) {
+fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<String, Working>, secrets: Map<String, String>, onOpen: (Platform) -> Unit = {}) {
     var tab by rememberSaveable(p) { mutableIntStateOf(0) }
     val ch = state.channel(p)
     fun edit(f: (ChannelSettings) -> ChannelSettings) = app.core.channel(p, f)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().background(p.color).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(p.label, color = Color.White, style = MaterialTheme.typography.headlineLarge)
+                Text(p.media.label, color = Color.White, style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    ch.accountName.ifEmpty { if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung" } + if (ch.settings.enabled) ", tim aktif" else ", tim libur",
+                    ch.accountName.ifEmpty { listOf(ch.title, if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung").filter { it.isNotEmpty() }.joinToString(", ") } + if (ch.settings.enabled) ", tim aktif" else ", kantor mati",
                     color = Color.White, style = MaterialTheme.typography.titleMedium,
                 )
                 state.employee(p, Role.CHANNEL_HEAD)?.let { d ->
@@ -96,6 +97,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                 ),
             )
         }
+        if (p.media == Media.YOUTUBE) ChannelSwitch(app, state, p, onOpen)
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = p.color) }) {
             listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, selectedContentColor = Ink, unselectedContentColor = Muted) { Text(t, Modifier.padding(vertical = 14.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) } }
         }
@@ -127,7 +129,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
                 }
-                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { Settings(p, ch.settings, ::edit) }; item {
+                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { Settings(p, ch.settings, ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE) } }; item {
                     Section("Karakter di dalam video") { Panel {
                         val own = state.mascots[p.name].orEmpty()
                         Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
@@ -289,15 +291,16 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
 
     Section("Akun") {
         Panel {
-            when (p) {
-                Platform.YOUTUBE -> {
-                    var code by remember { mutableStateOf<DeviceCode?>(null) }
-                    Body("Buat OAuth Client bertipe \"TVs and Limited Input devices\" di Google Cloud Console dan aktifkan YouTube Data API v3.", color = Muted)
+            when (p.media) {
+                Media.YOUTUBE -> {
+                    var code by remember(p) { mutableStateOf<DeviceCode?>(null) }
+                    if (p.number > 1) Body("Client ID dan secret-nya sama dengan channel pertama. Saat memilih akun di halaman Google, pilih channel yang ini. Jatah unggah API dihitung bersama untuk semua channel yang memakai Client ID yang sama.")
+                    else Body("Buat OAuth Client bertipe \"TVs and Limited Input devices\" di Google Cloud Console dan aktifkan YouTube Data API v3.", color = Muted)
                     secret("Client ID", SecretKeys.YT_ID, false); secret("Client secret", SecretKeys.YT_SECRET)
                     code?.let { Text("Kode: ${it.userCode}", style = MaterialTheme.typography.headlineLarge); OutlinedButton({ open(it.url) }) { Text("Buka halaman Google") } }
-                    Button({ work { try { val c = app.core.call("youtubeStart"); code = AppJson.decodeFromJsonElement(c); connect("youtubeWait", c) } finally { code = null } } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan YouTube") }
+                    Button({ work { try { val c = app.core.call("youtubeStart", args("platform" to p)); code = AppJson.decodeFromJsonElement(c); connect("youtubeWait", args("platform" to p, "code" to c)) } finally { code = null } } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan YouTube") }
                 }
-                Platform.TIKTOK -> {
+                Media.TIKTOK -> {
                     Body(
                         "Di developers.tiktok.com pilih Sandbox, tidak perlu Submit for review. Tambahkan Login Kit (Desktop) dan Content Posting API (nyalakan Direct Post), lalu tambahkan akun TikTok-mu di Target users. " +
                             "Alamat http://127.0.0.1:3455/callback/ diisi di Login Kit, bagian Redirect URI, bukan di Web/Desktop URL. Selama aplikasimu belum lolos audit TikTok, pakai privasi \"Draf\" di bawah untuk video publik. \"Pribadi\" hanya jalan bila akun TikTok-nya juga privat.",
@@ -339,8 +342,8 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
     }
     Section("Produksi dan tayang") {
         Panel {
-            Body("${s.postsPerDay} video per hari")
-            Slider(s.postsPerDay.toFloat(), { v -> edit { it.copy(postsPerDay = v.toInt()) } }, valueRange = 1f..5f, steps = 3)
+            Body(if (s.postsPerDay == 0) "Hanya saat kamu pesan" else "${s.postsPerDay} video per hari")
+            Slider(s.postsPerDay.toFloat(), { v -> edit { it.copy(postsPerDay = v.toInt()) } }, valueRange = 0f..5f, steps = 4)
             Body("Durasi sekitar ${s.seconds} detik")
             Slider(s.seconds.toFloat(), { v -> edit { it.copy(seconds = (v / 5).roundToInt() * 5) } }, valueRange = 15f..p.maxSeconds.toFloat(), steps = (p.maxSeconds - 15) / 5 - 1)
             Note("Paling panjang ${p.maxSeconds} detik di ${p.label}. Makin panjang videonya, makin lama rendernya.")

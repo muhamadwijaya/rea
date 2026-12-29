@@ -79,6 +79,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 )
                 if (state.ai.lastModel.isNotEmpty()) Note("Terakhir dipakai: ${state.ai.lastModel}. Hari ini ${state.ai.calls} panggilan, ${state.ai.switches} kali pindah model.")
                 if (state.ai.blockedUntil > System.currentTimeMillis()) Body("${state.ai.note} (${state.ai.blockedUntil.at("d MMM HH.mm")})", color = Danger)
+                Toggle("Hemat token", "Saran tim digabung ke satu permintaan, dan riset yang belum perlu ditunda", c.saver) { v -> edit { it.copy(saver = v) } }
                 Toggle("Claude mengambil alih saat jatah habis", "Memakai akun Claude yang masuk di Bengkel, bukan API. Jatah langgananmu ikut terpakai", c.claudeBackup) { v -> edit { it.copy(claudeBackup = v) } }
                 if (state.ai.claudeCalls > 0) Note("Hari ini Claude mengerjakan ${state.ai.claudeCalls} tugas, sekitar ${(state.ai.claudeTokens / 1000).coerceAtLeast(1)} ribu token.")
                 for ((name, m) in state.ai.crew.toSortedMap()) {

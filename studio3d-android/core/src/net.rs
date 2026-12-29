@@ -101,6 +101,14 @@ impl Net {
         Ok(Reply { code: a.status().as_u16(), headers: a.headers().clone(), json: serde_json::from_str(&body).unwrap_or(Value::Null), body })
     }
 
+    /// Seperti [raw], beserta alamat terakhir setelah semua pengalihan diikuti.
+    pub fn follow(&self, r: Req) -> Res<(String, Reply)> {
+        use ureq::ResponseExt;
+        let mut a = self.open(&r)?; let end = a.get_uri().to_string();
+        let body = a.body_mut().with_config().limit(6 << 20).read_to_vec().map_err(|_| unknown(format!("Koneksi ke {} terputus", r.host())))?;
+        Ok((end, Reply { code: a.status().as_u16(), headers: a.headers().clone(), json: Value::Null, body: String::from_utf8_lossy(&body).into_owned() }))
+    }
+
     /// Isi yang dibaca sambil diunduh, tanpa menampung semuanya di memori.
     pub fn stream(&self, url: &str) -> Res<(u16, impl Read)> {
         let a = self.open(&Req::get(url).header("Accept-Encoding", "identity"))?;

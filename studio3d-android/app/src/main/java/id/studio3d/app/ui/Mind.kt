@@ -142,6 +142,12 @@ fun Mind(app: StudioApp, e: Employee) {
         try { done(app.core.call(cmd, arg)) } catch (x: CancellationException) { throw x } catch (x: Exception) { message = x.message } finally { busy = false }
     }
     fun learn(from: String) = ask("learnSkill", args("id" to e.id, "link" to from, "want" to want, "all" to all)) { message = it.jsonPrimitive.content; CompanyWorker.runNow(app) }
+    val picks = PICKS.filter { e.role in it.roles && e.skills.none { s -> s == it.id || s.startsWith(it.id + "/") } }
+    if (picks.isNotEmpty()) Text("Skill dari video referensi", style = MaterialTheme.typography.titleMedium)
+    for (p in picks) Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) { Text(p.id, style = MaterialTheme.typography.titleMedium); Note(p.about) }
+        OutlinedButton({ want = p.want; learn("https://github.com/${p.id}") }, enabled = !busy) { Text("Pasang") }
+    }
     Field("Cari skill", "", "Kata bahasa Inggris paling banyak hasilnya, misalnya: blender animation") { want = it }
     Button({ ask("findSkills", args("query" to want)) { found = AppJson.decodeFromJsonElement(it); if (found.isEmpty()) message = "Tidak ada yang cocok. Coba kata lain." } }, enabled = !busy && want.isNotBlank()) { Text(if (busy) "Tunggu" else "Cari") }
     for (r in found) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -157,3 +163,14 @@ fun Mind(app: StudioApp, e: Employee) {
     message?.let { Body(it) }
     Note("Yang diambil hanya panduan tertulisnya, lalu diringkas menjadi teknik kerja. Program di dalam repo tidak pernah dijalankan.")
 }
+
+/** Skill video yang cocok untuk satu jabatan. [want] mengarahkan panduan mana yang dipelajari lebih dulu. */
+private class Pick(val id: String, val about: String, val want: String, val roles: Set<Role>)
+private val PICKS = listOf(
+    Pick("iart-ai/motion-skills", "Teknik motion graphics: tulisan bergerak, penjelasan visual, dan pergantian adegan", "explainer kinetic typography", setOf(Role.DIRECTOR, Role.WRITER)),
+    Pick("CloudAI-X/threejs-skills", "Teknik animasi, cahaya, dan bahan benda 3D", "animation lighting", setOf(Role.DIRECTOR, Role.MODELER, Role.RENDER)),
+    Pick("heygen-com/hyperframes", "Teknik menyusun adegan, teks, dan transisi video", "transitions captions", setOf(Role.DIRECTOR, Role.QC)),
+    Pick("AgriciDaniel/claude-shorts", "Cara menilai dan memilih momen terkuat untuk video pendek", "hook scoring", setOf(Role.CLIPPER, Role.WRITER, Role.QC)),
+    Pick("kurbaitaev/ghost-editor", "Gaya potongan, teks, dan adegan gerak untuk video vertikal", "motion captions", setOf(Role.CLIPPER, Role.QC)),
+    Pick("kajisho5/ffmpeg-skill", "Teknik memotong dan mengemas video", "short vertical", setOf(Role.CLIPPER)),
+)

@@ -76,12 +76,12 @@ fun Things(room: String, state: AppState, broken: List<String>) {
             message?.let { Body(it) }
             if (broken.isNotEmpty()) Body("Tidak bisa digambar di ponsel ini: ${broken.joinToString()}", color = Danger)
         }
-        for (t in all) key(t.id) { ThingCard(app, t, busy, ::ask) }
+        for (t in all) key(t.id) { ThingCard(app, state, t, busy, ::ask) }
     }
 }
 
 @Composable
-private fun ThingCard(app: StudioApp, t: Thing, busy: Boolean, ask: (suspend () -> String?) -> Unit) = Panel {
+private fun ThingCard(app: StudioApp, state: AppState, t: Thing, busy: Boolean, ask: (suspend () -> String?) -> Unit) = Panel {
     var part by rememberSaveable { mutableStateOf("") }; var want by rememberSaveable { mutableStateOf("") }
     Text(t.name, style = MaterialTheme.typography.titleMedium)
     Note(if (!t.known) "Belum dikenali AI" else "${t.kind.label.replaceFirstChar { it.uppercase() }}, ${t.motion.label}. " + if (t.usable) "Dipakai tim: ${t.how}" else "Hiasan. ${t.how}")
@@ -98,7 +98,7 @@ private fun ThingCard(app: StudioApp, t: Thing, busy: Boolean, ask: (suspend () 
             Slide("Tinggi ${(t.size * 100).roundToInt()} cm", t.size, 0.1f..3f) { place(t.copy(size = it)) }
             Note("Pindah ke ruangan lain")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((k, label) in listOf("kantor" to "Kantor") + Platform.entries.map { it.name to it.label } + ("clipper" to "Clipper")) if (k != t.room) OutlinedButton({ place(t, k) }) { Text(label) }
+                for ((k, label) in listOf("kantor" to "Kantor") + state.platforms.map { it.name to state.called(it) } + ("clipper" to "Clipper")) if (k != t.room) OutlinedButton({ place(t, k) }) { Text(label) }
             }
         }
         "ubah" -> {

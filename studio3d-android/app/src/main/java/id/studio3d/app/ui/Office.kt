@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import id.studio3d.app.core.AppState
 import id.studio3d.app.core.Job
 import id.studio3d.app.core.LogEntry
+import id.studio3d.app.core.Media
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
 import id.studio3d.app.core.SecretKeys
@@ -49,11 +50,11 @@ import id.studio3d.app.core.Working
 import kotlinx.coroutines.delay
 
 fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
-    when (p) {
-        Platform.YOUTUBE -> SecretKeys.YT_REFRESH
-        Platform.TIKTOK -> SecretKeys.TT_REFRESH
-        Platform.INSTAGRAM -> SecretKeys.META_IG
-        Platform.FACEBOOK -> SecretKeys.META_PAGE
+    when (p.media) {
+        Media.YOUTUBE -> SecretKeys.YT_REFRESH + if (p.number == 1) "" else ".${p.number}"
+        Media.TIKTOK -> SecretKeys.TT_REFRESH
+        Media.INSTAGRAM -> SecretKeys.META_IG
+        Media.FACEBOOK -> SecretKeys.META_PAGE
     },
 )
 
@@ -65,8 +66,8 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
             Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
                 Column(Modifier.weight(1f)) {
                     val n = working.size
-                    Text(if (n == 0) "Kantor sedang tenang" else "$n orang sedang bekerja", style = MaterialTheme.typography.headlineLarge)
-                    Note("${state.staff.size} karyawan di 4 tim. ${aiNote(state)}", Modifier.padding(top = 6.dp))
+                    Text(if (state.channels.none { it.settings.enabled }) "Kantor sedang mati" else if (n == 0) "Kantor sedang tenang" else "$n orang sedang bekerja", style = MaterialTheme.typography.headlineLarge)
+                    Note("${state.staff.size} karyawan di ${state.channels.size} tim. ${aiNote(state)}", Modifier.padding(top = 6.dp))
                 }
                 IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
             }
@@ -95,7 +96,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
             Section("Jadwal tayang") {
                 Panel {
                     if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", color = Muted)
-                    for (job in queue) Rundown(job) { onOpen(job.platform.name) }
+                    for (job in queue) Rundown(job, state.called(job.platform)) { onOpen(job.platform.name) }
                 }
             }
         }
@@ -146,7 +147,7 @@ private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: 
         if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "pengaturan"))
         if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "pengaturan"))
         if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
-        for (p in Platform.entries) if (!connected(p, secrets)) add(Triple("Hubungkan ${p.label}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
+        for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }
     if (steps.isEmpty()) return
@@ -171,7 +172,7 @@ fun StageBar(job: Job) {
 }
 
 @Composable
-private fun Rundown(job: Job, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
+private fun Rundown(job: Job, called: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
     Column(Modifier.width(62.dp)) {
         Text(job.slotAt.at("HH.mm"), style = MaterialTheme.typography.titleLarge)
         Note(job.slotAt.at("d MMM"))
@@ -179,7 +180,7 @@ private fun Rundown(job: Job, onClick: () -> Unit) = Row(Modifier.fillMaxWidth()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         StageBar(job)
-        Note("${job.platform.label}: ${job.stage.label}")
+        Note("${called}: ${job.stage.label}")
     }
 }
 
@@ -190,6 +191,6 @@ fun LogRow(e: LogEntry, state: AppState) = Row(Modifier.fillMaxWidth().padding(h
     Column(Modifier.padding(start = 10.dp)) {
         Body(if (e.isError) "Kendala: ${e.text}" else e.text, color = if (e.isError) Danger else Ink)
         val who = state.staff.firstOrNull { it.id == e.employeeId }
-        Note(listOfNotNull(who?.name, e.platform?.label).joinToString(", ").ifEmpty { "Kantor" })
+        Note(listOfNotNull(who?.name, e.platform?.let(state::called)).joinToString(", ").ifEmpty { "Kantor" })
     }
 }

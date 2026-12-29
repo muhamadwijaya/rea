@@ -55,6 +55,8 @@ pub trait Brain: Send + Sync {
     fn answer(&self, who: &Choice, system: &str, prompt: &str, schema: Value, check: &dyn Fn(Value) -> Res<()>) -> Res<Said>;
     /// Untuk keputusan pimpinan: Claude didahulukan bila tersedia dan pemilik tidak memilih AI lain.
     fn lead(&self, who: &Choice, system: &str, prompt: &str, schema: Value, check: &dyn Fn(Value) -> Res<()>) -> Res<Said> { self.answer(who, system, prompt, schema, check) }
+    /// Riset benar-benar bisa membuka web, bukan sekadar mengingat.
+    fn web(&self, _who: &Choice) -> bool { true }
     /// Jatah gratis habis dan Claude sedang menggantikan: tugas tambahan yang bisa dilewati sebaiknya dilewati.
     fn thrifty(&self) -> bool { false }
 }
@@ -336,13 +338,23 @@ impl FreeBrain {
     }
 }
 
-fn strict(system: &str, schema: &Value) -> String { format!("{system}\n\nJawab HANYA dengan satu objek JSON yang mengikuti skema ini, tanpa teks lain:\n{schema}") }
+fn strict(system: &str, schema: &Value) -> String { format!("{system}\n\nJawab HANYA dengan satu objek JSON yang mengikuti skema ini, tanpa teks lain. Semua isian wajib ada; pilihan dipisah garis tegak:\n{}", outline(schema)) }
+/// Skema dalam bentuk ringkas. Artinya sama dengan JSON Schema-nya, tetapi tokennya jauh lebih sedikit.
+fn outline(s: &Value) -> String {
+    if let Some(e) = s["enum"].as_array() { return e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("|") }
+    match s["type"].as_str() {
+        Some("object") => format!("{{{}}}", s["properties"].as_object().map(|p| p.iter().map(|(k, v)| format!("\"{k}\":{}", outline(v))).collect::<Vec<_>>().join(",")).unwrap_or_default()),
+        Some("array") => format!("[{}]", outline(&s["items"])),
+        Some("integer") => "bulat".into(), Some("boolean") => "true|false".into(), Some("string") => "teks".into(), _ => "apa saja".into(),
+    }
+}
 fn parsed(t: &str, check: &dyn Fn(Value) -> Res<()>) -> Res<Value> { let v: Value = serde_json::from_str(object_in(t)?)?; check(v.clone())?; Ok(v) }
 
 impl Brain for FreeBrain {
     fn ready(&self) -> bool { (self.secret)("openrouter.key").is_some() || self.standby() || self.employed() || self.spare.as_ref().is_some_and(|g| g.ready()) || self.mates.iter().any(|m| m.ready()) }
     fn available(&self) -> bool { !self.roster().is_empty() || self.standby() || self.employed() }
     fn thrifty(&self) -> bool { !self.free() && !self.mates.iter().any(|m| self.rested(m.name()) && m.ready()) }
+    fn web(&self, who: &Choice) -> bool { let (ai, model) = who.parts(); (ai.is_empty() || ai == CLAUDE) && self.store.get().company.claude_research && self.claude.ready(model) }
     fn research(&self, who: &Choice, system: &str, prompt: &str) -> Res<Said<String>> {
         let (ai, model) = who.parts();
         if ai.is_empty() || ai == CLAUDE { if let Some(value) = self.claude.research(model, system, prompt) { return Ok(Said { value, by: self.claude_called(model), note: String::new() }) } }

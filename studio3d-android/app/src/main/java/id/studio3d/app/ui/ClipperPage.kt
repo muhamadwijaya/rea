@@ -75,7 +75,7 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
         PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = ClipperColor) }) {
             listOf("Klip", "Afiliasi", "Hasil", "Kantor").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }, selectedContentColor = Ink, unselectedContentColor = Muted) }
         }
-        val crew = state.staff.filter { it.id == "ceo" || it.id == "clipper" || it.id == "affiliate" } + state.staff.filter { it.role == Role.PUBLISHER }
+        val crew = state.staff.filter { it.id == "ceo" || it.id == "clipper" || it.id == "affiliate" || it.id == "rebuilder" } + state.staff.filter { it.role == Role.PUBLISHER }
         val room = if (tab == 3) rememberRoom("clipper", null, crew, working, 0x6A4BD8, state) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
@@ -86,14 +86,16 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
                     items(clips.sortedByDescending { it.createdAt }, key = { it.id }) { JobCard(app, it) }
                 }
                 1 -> {
-                    item { NewProduct(app) }
-                    items(state.products, key = { it.id }) { ProductCard(app, state, it) }
+                    item { SheetBox(app, state) }
+                    links(app, state)
+                    item { NewProduct(app, state) }
+                    items(state.products.filter { !it.sheet }, key = { it.id }) { ProductCard(app, state, it) }
                     if (offers.isNotEmpty()) item { Section("Video afiliasi") {} }
                     items(offers.sortedByDescending { it.createdAt }, key = { it.id }) { JobCard(app, it) }
                 }
                 2 -> item { Results(state) }
                 else -> {
-                    val ids = setOf("clipper", "affiliate")
+                    val ids = setOf("clipper", "affiliate", "rebuilder")
                     office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state, state.company.board) { t -> app.core.company { it.copy(board = t) } }
                 }
             }
@@ -103,8 +105,8 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>) 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Platforms(chosen: Set<Platform>, change: (Set<Platform>) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    for (p in Platform.entries) FilterChip(p in chosen, { change(if (p in chosen) chosen - p else chosen + p) }, { Text(p.label) })
+private fun Platforms(state: AppState, chosen: Set<Platform>, change: (Set<Platform>) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (p in state.platforms) FilterChip(p in chosen, { change(if (p in chosen) chosen - p else chosen + p) }, { Text(state.called(p)) })
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -142,7 +144,7 @@ private fun NewSource(app: StudioApp, state: AppState) {
                 if (uri.isNotEmpty() && !link) Body(title)
                 else Field("Atau tautan langsung ke berkas video", uri, "Tautan yang berakhir di .mp4. Halaman YouTube atau TikTok tidak bisa dipakai") { uri = it.trim() }
                 Body("Tayangkan di")
-                Platforms(platforms) { platforms = it }
+                Platforms(state, platforms) { platforms = it }
                 Body("$count klip")
                 Slider(count.toFloat(), { count = it.toInt() }, valueRange = 1f..10f, steps = 8)
                 Body("Masing-masing sekitar $seconds detik")
@@ -188,7 +190,7 @@ private fun SourceCard(app: StudioApp, state: AppState, s: ClipSource) = Panel(M
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NewProduct(app: StudioApp) {
+private fun NewProduct(app: StudioApp, state: AppState) {
     val context = LocalContext.current
     var round by remember { mutableIntStateOf(0) }
     key(round) {
@@ -216,7 +218,7 @@ private fun NewProduct(app: StudioApp) {
                 Field("Harga (boleh kosong)", price) { price = it }
                 OutlinedButton({ pick.launch(arrayOf("image/*")) }) { Text(if (photo == null) "Tambah foto produk" else "Ganti foto produk") }
                 Body("Tayangkan di")
-                Platforms(platforms) { platforms = it }
+                Platforms(state, platforms) { platforms = it }
                 Button({
                     app.core.send("addProduct", AppJson.encodeToJsonElement(Product(id, name.trim(), store, link, facts.trim(), price.trim(), photo, platforms.toList())))
                     round++

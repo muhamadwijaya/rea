@@ -132,7 +132,7 @@ private fun Preview(office: Boolean, accent: Int, subject: Peer, others: List<Pe
             LaunchedEffect(s) {
                 owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     var last = 0L
-                    while (true) withFrameNanos { now -> if (now - last >= 15_000_000) { s.frame(if (last == 0L) 0.03f else ((now - last) / 1e9f).coerceAtMost(0.1f), now); last = now; frame = now } }
+                    while (true) withFrameNanos { now -> s.frame(if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.1f), now); last = now; frame = now }
                 }
             }
             val measure = rememberTextMeasurer()

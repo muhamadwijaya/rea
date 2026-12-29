@@ -16,6 +16,7 @@ import id.studio3d.app.core.Employee
 import id.studio3d.app.core.Job
 import id.studio3d.app.core.JobKind
 import id.studio3d.app.core.LogEntry
+import id.studio3d.app.core.Media
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
 import id.studio3d.app.core.Stage
@@ -76,11 +77,11 @@ class Screens(private val progress: () -> Int) {
         val channels = s.channels.filter { if (platform == null) it.settings.enabled else it.platform == platform }.ifEmpty { s.channels.take(1) }
         val each = channels.map { ch ->
             val topic = ch.ideas.firstOrNull()?.title ?: ch.settings.niche; val c = s.company.country
-            val own = when (ch.platform) {
-                Platform.YOUTUBE -> youtube("$topic shorts")
-                Platform.TIKTOK -> "https://www.tiktok.com/tag/${Uri.encode(ch.settings.niche.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 3 }.take(1).joinToString("").ifEmpty { "faktaunik" })}"
-                Platform.INSTAGRAM -> google("tren reels instagram $topic")
-                Platform.FACEBOOK -> google("reels facebook viral $topic")
+            val own = when (ch.platform.media) {
+                Media.YOUTUBE -> youtube("$topic shorts")
+                Media.TIKTOK -> "https://www.tiktok.com/tag/${Uri.encode(ch.settings.niche.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 3 }.take(1).joinToString("").ifEmpty { "faktaunik" })}"
+                Media.INSTAGRAM -> google("tren reels instagram $topic")
+                Media.FACEBOOK -> google("reels facebook viral $topic")
             }
             listOf(own, "https://news.google.com/search?q=${Uri.encode(ch.settings.niche)}&hl=id&gl=$c&ceid=$c:id", "https://trends.google.com/trending?geo=$c").map { ch.platform to it }
         }

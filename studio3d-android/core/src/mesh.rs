@@ -177,6 +177,37 @@ impl Mesh {
     }
 
     pub fn glb(&self) -> Vec<u8> { scene(&[(self, None)], &[]) }
+    /// Seperti [glb], tetapi tiap bagiannya berdiri sendiri supaya bisa dirakit dan diuraikan di layar.
+    pub fn apart(&self) -> Vec<u8> { let all = self.pieces(); scene(&all.iter().map(|m| (m, None)).collect::<Vec<_>>(), &[]) }
+
+    /// Memecah menurut permukaan yang tersambung. Pecahan kecil ikut dengan bagian besar terdekatnya, jadi jumlahnya tidak lebih dari [MOST].
+    fn pieces(&self) -> Vec<Mesh> {
+        const MOST: usize = 24;
+        let key = |v: &[f32; 6]| [0, 1, 2].map(|k| (v[k] * 2000.0).round() as i32);
+        let mut ids = std::collections::HashMap::new(); let mut up: Vec<usize> = vec![];
+        fn root(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i] } i }
+        for (_, raw) in &self.parts { for t in raw.chunks_exact(3) {
+            let v: Vec<usize> = t.iter().map(|p| *ids.entry(key(p)).or_insert_with(|| { up.push(up.len()); up.len() - 1 })).collect();
+            let a = root(&mut up, v[0]); for b in &v[1..] { let b = root(&mut up, *b); up[b] = a }
+        } }
+        let mut found: std::collections::BTreeMap<usize, Mesh> = Default::default();
+        for (color, raw) in &self.parts { for t in raw.chunks_exact(3) {
+            let m = found.entry(root(&mut up, ids[&key(&t[0])])).or_default();
+            match m.parts.iter_mut().find(|p| p.0 == *color) { Some(p) => p.1.extend(t), None => m.parts.push((*color, t.to_vec())) }
+        } }
+        let mut all: Vec<([f32; 3], f32, Mesh)> = found.into_values().map(|m| {
+            let (mut a, mut b) = ([f32::MAX; 3], [f32::MIN; 3]); for v in m.parts.iter().flat_map(|p| &p.1) { for k in 0..3 { a[k] = a[k].min(v[k]); b[k] = b[k].max(v[k]) } }
+            ([0, 1, 2].map(|k| (a[k] + b[k]) / 2.0), [0, 1, 2].map(|k| b[k] - a[k] + 0.02).iter().product(), m)
+        }).collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let small = if all.len() > MOST { all.split_off(MOST) } else { vec![] };
+        for (c, _, m) in small {
+            let far = |q: &[f32; 3]| (0..3).map(|k| (q[k] - c[k]).powi(2)).sum::<f32>();
+            let to = all.iter_mut().min_by(|a, b| far(&a.0).total_cmp(&far(&b.0))).unwrap();
+            for (color, raw) in m.parts { match to.2.parts.iter_mut().find(|p| p.0 == color) { Some(p) => p.1.extend(raw), None => to.2.parts.push((color, raw)) } }
+        }
+        all.into_iter().map(|x| x.2).collect()
+    }
 }
 
 /// Gerak satu simpul: letak asalnya, geraknya, sejauh apa, dan nomor urut supaya geraknya tidak serempak.
@@ -572,7 +603,7 @@ pub fn assembled(parts: &[Part], material: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         used += 1;
     }
     if used < 2 { return None }
-    let mut all: Vec<(&Mesh, Option<Moving>)> = if still.parts.is_empty() { vec![] } else { vec![(&still, None)] };
+    let still = still.pieces(); let mut all: Vec<(&Mesh, Option<Moving>)> = still.iter().map(|m| (m, None)).collect();
     all.extend(moving.iter().map(|(m, x)| (m, Some(*x))));
     Some(scene(&all, &pictures))
 }

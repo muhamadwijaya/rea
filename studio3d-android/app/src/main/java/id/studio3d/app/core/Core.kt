@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -49,7 +50,13 @@ class Core(setup: JsonObject, private val host: (String, JsonElement) -> JsonEle
     val shop: StateFlow<Shop> = _shop.asStateFlow()
 
     init {
-        scope.launch { for (x in stale) pull().let { _state.value = it.state; _working.value = it.working; _shop.value = it.shop } }
+        scope.launch {
+            for (x in stale) {
+                pull().let { _state.update { old -> it.state.keep(old) }; _working.value = it.working; _shop.value = it.shop }
+                // Perubahan yang beruntun digabung, supaya tampilan tidak menyusun ulang puluhan kali per detik.
+                delay(100)
+            }
+        }
         // Satu antrean, supaya perubahan pengaturan tersimpan sesuai urutan mengetik.
         scope.launch(Dispatchers.IO) { for ((cmd, arg) in orders) runCatching { now(cmd, arg) } }
     }

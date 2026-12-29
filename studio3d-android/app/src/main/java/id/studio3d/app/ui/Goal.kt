@@ -111,7 +111,7 @@ private fun IncomeEntry(app: StudioApp?, state: AppState) {
     var platform by rememberSaveable { mutableStateOf<Platform?>(null) }
     Note("Platform tidak memberi angka penghasilan ke aplikasi ini, jadi catat saat uangnya masuk supaya tim tahu mana yang menghasilkan.")
     Amount("Uang masuk", amount) { amount = it }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (p in Platform.entries) FilterChip(platform == p, { platform = if (platform == p) null else p }, { Text(p.label) }) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (p in state.platforms) FilterChip(platform == p, { platform = if (platform == p) null else p }, { Text(state.called(p)) }) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button({ app?.core?.send("income", args("amount" to amount.toLong(), "platform" to platform)); amount = "" }, enabled = (amount.toLongOrNull() ?: 0) > 0) { Text("Catat") }
         TextButton({ open = false }) { Text("Tutup") }
@@ -139,7 +139,7 @@ fun WishBox(app: StudioApp?, state: AppState, only: Platform? = null) = Section(
             Field("Tautan video atau artikel", url) { url = it.trim() }
             Field("Kamu mau yang seperti apa?", note, "Boleh dikosongkan", lines = 2) { note = it }
         }
-        if (only == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (p in Platform.entries) FilterChip(p in chosen, { chosen = if (p in chosen) chosen - p else chosen + p }, { Text(p.label) }) }
+        if (only == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (p in state.platforms) FilterChip(p in chosen, { chosen = if (p in chosen) chosen - p else chosen + p }, { Text(state.called(p)) }) }
         Button({
             scope.launch {
                 message = try {

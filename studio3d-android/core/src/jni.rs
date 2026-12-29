@@ -3,7 +3,7 @@ use crate::app::{App, Setup};
 use crate::base::*;
 use crate::film::Host;
 use crate::mesh;
-use crate::model::{Effect, Prop, Setting3D};
+use crate::model::{Action, Effect, Prop, Setting3D};
 use crate::office::Office;
 use jni::objects::{GlobalRef, JByteArray, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
@@ -83,9 +83,28 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_mesh(mut env: JNIEnv, _:
         "fitting" => crate::ship::fitting(a != 0, b as u32 & 0xFF_FFFF),
         n if n.starts_with("ray:") => mesh::ray(&n[4..], a as u32 & 0xFF_FFFF),
         n if n.starts_with("bit:") => { let (e, file) = n[4..].split_once('|').unwrap_or((&n[4..], "")); mesh::bit(*Effect::ALL.iter().find(|x| x.name() == e).ok_or_else(|| fail(format!("Partikel {n} tidak dikenal")))?, file) }
+        // Cincin cahaya yang melebar saat adegan baru datang.
+        "halo" => { let mut m = mesh::Mesh::new(); m.at(0.0, 0.0, 0.0).ring(mesh::glow(a as u32 & 0xFF_FFFF), 1.0, 0.018); m.glb() }
+        n if n.starts_with("split:") => mesh::shape(*Prop::ALL.iter().find(|p| p.name() == &n[6..]).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?).apart(),
         n => mesh::prop(*Prop::ALL.iter().find(|p| p.name() == n).ok_or_else(|| fail(format!("Properti {n} tidak dikenal")))?),
     }));
     bytes(&mut env, r)
+}
+
+/// Koreografi satu gambar; lihat core/src/motion.rs. [what] 0: gerak benda, 1: bagian-bagiannya, 2: perpindahan kamera. [v] angkanya, dengan urutan seperti di Stage3D.kt.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_motion(mut env: JNIEnv, _: JClass, what: jint, action: JString, v: JFloatArray) -> jfloatArray {
+    use crate::motion::{act, parts, split, travel, Body};
+    let action = text(&mut env, &action); let mut x = vec![0f32; env.get_array_length(&v).unwrap_or(0) as usize]; let _ = env.get_float_array_region(&v, 0, &mut x);
+    let r = safe(|| {
+        let a = Action::ALL.iter().copied().find(|a| a.name() == action).unwrap_or_default(); let need = |n: usize| if x.len() >= n { Ok(()) } else { Err(fail("Data gerak kurang")) };
+        Ok(match what {
+            0 => { need(11)?; let p = act(a, &Body { t: x[0], seconds: x[1], index: x[2] as u32, rank: x[3], half: x[4], wide: x[5], lead: x[6], leads: x[7] > 0.0, floats: x[8] > 0.0, flat: x[9] > 0.0, last: x[10] > 0.0 }); vec![p.x, p.y, p.z, p.sx, p.sy, p.turn, p.roll, p.pitch] }
+            1 => { need(3)?; let c: Vec<[f32; 3]> = x[3..].chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(); parts(split(a, x[2] as u32, c.len()), x[0], x[1], &c).concat() }
+            _ => { need(5)?; travel(x[0] as u32, x[1], x[2], x[3] > 0.0, x[4] > 0.0).to_vec() }
+        })
+    });
+    floats(&mut env, r)
 }
 
 #[no_mangle]

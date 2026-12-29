@@ -80,6 +80,7 @@ import id.studio3d.app.core.Talk
 import id.studio3d.app.core.args
 import id.studio3d.app.media.Browser
 import id.studio3d.app.media.Cinema
+import id.studio3d.app.media.LiveOffice
 import id.studio3d.app.media.Office3D
 import id.studio3d.app.media.Screens
 import id.studio3d.app.media.Sheet
@@ -147,14 +148,15 @@ class Floor(val count: Int, seats: List<Employee>) {
 
 /** Satu ruangan yang sedang dilihat. [scene] null bila ponsel tidak bisa membuka mesin 3D. */
 @Stable
-class Room(val key: String, val platform: Platform?, val floor: Floor, val scene: Office3D?, val browser: Browser?, val cinema: Cinema?) {
+class Room(val key: String, val platform: Platform?, val floor: Floor, val scene: LiveOffice?, val browser: Browser?, val cinema: Cinema?) {
     /** Yang sedang tampil di layar besar. */
     var show by mutableStateOf(Show.INFO)
     var playing by mutableStateOf<String?>(null)
     var picked by mutableStateOf<String?>(null)
-    var frame by mutableLongStateOf(0L)
     /** Benda pemilik yang modelnya tidak bisa dibuka di ponsel ini. */
     var broken by mutableStateOf(emptyList<String>())
+    /** Kantor menyala. Yang mati dibekukan: tidak ada simulasi, peramban, atau film yang berjalan. */
+    var open by mutableStateOf(true)
     val seats get() = floor.seats
 }
 
@@ -165,23 +167,24 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
     val room = remember(key, count) {
         val floor = Floor.of(key, count) { seat(emptyList(), staff, working, count) }.apply { comeBack() }
         // Tanpa mesin 3D halaman tetap berguna: daftar tugas dan aktivitas ada di bawahnya.
-        val scene = if (count == 0) null else try { Office3D(context, floor.sim, count, accent) } catch (e: Throwable) { android.util.Log.w("Kantor", "Mesin 3D tidak tersedia", e); null }
+        val scene = if (count == 0) null else LiveOffice(context, floor.sim, count, accent, (context.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY))?.refreshRate ?: 60f)
         // WebView bisa tidak ada atau sedang diperbarui sistem; kantornya tetap terbuka.
         val browser = if (scene == null || !state.company.liveScreens) null else runCatching { Browser(context) }.getOrNull()
         val cinema = if (scene == null || !state.company.liveScreens) null else Cinema(context)
         Room(key, platform, floor, scene, browser, cinema)
     }
     DisposableEffect(room) { onDispose { room.floor.leave(); room.scene?.close(); room.browser?.close(); room.cinema?.close() } }
-    LaunchedEffect(room, staff, working, state.figures) {
+    LaunchedEffect(room, staff, working, state.figures, room.scene?.ready) {
         room.floor.seats = seat(room.seats, staff, working, count)
         room.seats.forEachIndexed { i, e -> room.scene?.paint(i, e.platform?.accent ?: accent); room.scene?.character(i, e.character, state.figures[e.character]?.size ?: 1f) }
     }
     val things = state.things.filter { it.room == key }
-    LaunchedEffect(room, things) { room.broken = room.scene?.furnish(things).orEmpty() }
+    LaunchedEffect(room, things, room.scene?.ready) { room.broken = room.scene?.furnish(things).orEmpty() }
     LaunchedEffect(room, state.talks) { room.floor.hear(state.talks) }
     val owner = LocalLifecycleOwner.current
     val app = context.applicationContext as? StudioApp
     val resting by rememberUpdatedState(working.isEmpty())
+    room.open = if (platform == null) state.channels.any { it.settings.enabled } else state.channel(platform).settings.enabled
     // Atasan berkeliling selama ruangannya dilihat. Pekerjaan yang ternyata bisa dilanjutkan langsung dijalankan.
     LaunchedEffect(room) {
         if (app == null) return@LaunchedEffect
@@ -189,6 +192,8 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
             var pushed = 0L
             delay(8_000)
             while (true) {
+                // Kantor yang mati tidak punya atasan yang berkeliling.
+                if (!room.open) { delay(5_000); continue }
                 val go = runCatching { app.core.call("supervise", args("platform" to platform)).jsonPrimitive.content == "true" }.getOrDefault(false)
                 val now = System.currentTimeMillis()
                 if (go && resting && now - pushed > 5 * 60_000) { pushed = now; CompanyWorker.runNow(app) }
@@ -239,10 +244,14 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
             .semantics { contentDescription = "Kantor 3D, ${room.seats.count { it.id in working }} dari ${room.seats.size} karyawan sedang bekerja" },
     ) {
         val scene = room.scene
-        if (scene == null) Body("Kantor 3D tidak bisa dibuka di ponsel ini.", Modifier.align(Alignment.Center), color = Color.White)
+        if (scene == null || scene.failed) Body("Kantor 3D tidak bisa dibuka di ponsel ini.", Modifier.align(Alignment.Center), color = Color.White)
         // Tab media sosial memakai tempat yang sama di layar; tanpa kunci ini ruangan baru mewarisi permukaan gambar milik ruangan lama.
         else key(room) { Scene(room, scene, working, state, note) }
-        if (scene != null) Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!room.open) Column(Modifier.matchParentSize().background(Color(0xCC05070F)), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text("Kantor sedang mati", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            Body("Tidak ada yang bekerja dan tidak ada token AI yang terpakai.", color = Color.White)
+        } else if (scene != null && scene.ready && scene.fps > 0) Note("${scene.fps} fps", Modifier.align(Alignment.TopEnd).padding(10.dp), color = Color.White.copy(alpha = 0.7f))
+        if (scene != null && room.open) Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val far = scene.zoom >= Office3D.OUT
             @Composable fun look(label: String, on: Boolean, go: () -> Unit) = Text(
                 label, Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) Sun else Color.White.copy(alpha = 0.92f)).clickable(onClick = go).padding(horizontal = 12.dp, vertical = 7.dp),
@@ -277,7 +286,7 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
 }
 
 @Composable
-private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, state: AppState, note: String) {
+private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, state: AppState, note: String) {
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val busy by rememberUpdatedState(BooleanArray(room.seats.size) { room.seats[it].id in working })
@@ -293,7 +302,7 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
     LaunchedEffect(room.picked, room.seats) { scene.focus = when (room.picked) { null -> null; BOARD -> Office3D.BOARD; SCREEN -> Office3D.TV; else -> room.seats.indexOfFirst { it.id == room.picked }.takeIf { it >= 0 } } }
     // Halaman web dibuka satu per satu; yang sedang dilihat pemilik didahulukan.
     val browser = room.browser
-    if (browser != null) {
+    if (browser != null && room.open) {
         AndroidView({ browser.view }, Modifier.requiredSize(412.dp, 1100.dp))
         LaunchedEffect(room) {
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -315,7 +324,7 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
         }
     }
     val cinema = room.cinema
-    if (cinema != null) {
+    if (cinema != null && room.open) {
         AndroidView({ cinema.view }, Modifier.requiredSize(with(LocalDensity.current) { Cinema.WIDE.toDp() }, with(LocalDensity.current) { Cinema.HIGH.toDp() }))
         LaunchedEffect(room) {
             try { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -325,7 +334,7 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
                         if (++checked % 150 == 0) reels = cinema.reels(room.platform, data)
                         val show = screens.show(watched.any { it.id in jobs }, reels.isNotEmpty(), room.floor.wish)
                         if (show != room.show) { room.show = show; Native.officeFilm(room.floor.sim, show == Show.FILM) }
-                        if (show == Show.FILM && !scene.outside) { cinema.play(reels, room.picked == SCREEN); if (onFilm) cinema.frame()?.let(scene::film) } else cinema.pause()
+                        if (show == Show.FILM && !scene.outside) { cinema.play(reels, room.picked == SCREEN); if (onFilm) cinema.frame()?.let { scene.film(it) } } else cinema.pause()
                         room.playing = cinema.now?.takeIf { show == Show.FILM }?.let { "${it.title}, ${it.credit}" }
                         delay(66)
                     }
@@ -334,7 +343,8 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
         }
     }
     // Satu layar digambar ulang tiap kali giliran, supaya tidak ada gambar yang tersendat.
-    LaunchedEffect(room) {
+    LaunchedEffect(room, scene.ready) {
+        if (!scene.ready) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var turn = 0
             val sheets = arrayOfNulls<Sheet>(room.seats.size + 2)
@@ -352,26 +362,19 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
                 if (sheet != null && sheet !== old && scene.picture(i, sheet)) sheets[i] = sheet
                 if (i == 1) onFilm = sheets[1]?.key?.startsWith("film") == true
                 turn++
-                delay(60)
+                delay(if (room.open) 60 else 1_000)
             }
         }
     }
-    LaunchedEffect(scene) {
+    LaunchedEffect(busy) { scene.busy = busy }
+    LaunchedEffect(scene, room.open) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var last = 0L; var met = 0L; var cost = 0f
-            while (true) withFrameNanos { now ->
-                // Layar 120 Hz cukup digambar tiap dua kali, jadi tetap 60 gambar per detik tanpa memanaskan ponsel.
-                // Bila satu gambar memakan waktu terlalu lama, turun ke 30 supaya sentuhan tetap lancar.
-                if (now - last < if (cost > 9_000_000f) 31_000_000 else 10_000_000) return@withFrameNanos
-                val began = System.nanoTime()
-                val dt = if (last == 0L) 0.033f else ((now - last) / 1e9f).coerceAtMost(0.1f)
-                last = now
-                if (now - met > 250_000_000) { met = now; room.floor.start(); feel(room, scene) }
-                scene.step(dt, busy)
-                scene.render(now)
-                cost += (System.nanoTime() - began - cost) * 0.05f
-                room.frame = now
-            }
+            scene.start()
+            try {
+                // Kantor mati cukup digambar sebentar sebagai latar, lalu berhenti total.
+                if (!room.open) { delay(3_000); return@repeatOnLifecycle }
+                while (true) { room.floor.start(); feel(room, scene); delay(250) }
+            } finally { scene.stop() }
         }
     }
     val measure = rememberTextMeasurer()
@@ -387,7 +390,7 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
     }
     AndroidView(
         modifier = Modifier.fillMaxWidth().height(380.dp)
-            .drawWithContent { drawContent(); room.frame; labels(scene, names, room, working, ::bubble) }
+            .drawWithContent { drawContent(); scene.frame; labels(scene, names, room, working, ::bubble) }
             .pointerInput(scene) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -430,15 +433,15 @@ private fun Scene(room: Room, scene: Office3D, working: Map<String, Working>, st
 }
 
 /** Wajah mengikuti suasana: penegur tampak tegas, yang ditegur menunduk. */
-private fun feel(room: Room, scene: Office3D) {
+private fun feel(room: Room, scene: LiveOffice) {
     val angry = mutableSetOf<String>(); val sad = mutableSetOf<String>()
     for (i in room.seats.indices) room.floor.talk(scene.says(i))?.takeIf { it.scold }?.let { angry += it.from; sad += it.to }
     room.seats.forEachIndexed { i, e -> scene.mood(i, e.id in angry, e.id in sad) }
 }
 
 /** Balon ucapan lebih dulu, lalu papan nama. Yang bertugas digambar lebih dulu dan papannya menggeser ke atas bila bertumpuk. */
-private fun DrawScope.labels(scene: Office3D, texts: List<TextLayoutResult>, room: Room, working: Map<String, Working>, bubble: (String) -> TextLayoutResult) {
-    if (scene.outside) return
+private fun DrawScope.labels(scene: LiveOffice, texts: List<TextLayoutResult>, room: Room, working: Map<String, Working>, bubble: (String) -> TextLayoutResult) {
+    if (scene.outside || !room.open || scene.look == null) return
     val seats = room.seats; val picked = room.picked
     val at = Array(seats.size) { FloatArray(3).also { p -> scene.head(it, p) } }
     val placed = mutableListOf<Rect>()

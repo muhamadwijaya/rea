@@ -19,6 +19,8 @@ pub mod model;
 pub mod net;
 pub mod office;
 pub mod place;
+pub mod motion;
+pub mod sheet;
 pub mod shots;
 pub mod spark;
 pub mod ship;

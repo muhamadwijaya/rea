@@ -33,13 +33,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.studio3d.app.StudioApp
+import id.studio3d.app.core.Media
 import id.studio3d.app.core.Platform
 
-private val Platform.icon: ImageVector get() = when (this) {
-    Platform.YOUTUBE -> Icons.Filled.PlayCircle
-    Platform.TIKTOK -> Icons.Filled.MusicNote
-    Platform.INSTAGRAM -> Icons.Filled.PhotoCamera
-    Platform.FACEBOOK -> Icons.Filled.Facebook
+private val Platform.icon: ImageVector get() = when (media) {
+    Media.YOUTUBE -> Icons.Filled.PlayCircle
+    Media.TIKTOK -> Icons.Filled.MusicNote
+    Media.INSTAGRAM -> Icons.Filled.PhotoCamera
+    Media.FACEBOOK -> Icons.Filled.Facebook
 }
 
 @Composable
@@ -57,7 +58,7 @@ fun StudioUi(app: StudioApp) = StudioTheme {
         bottomBar = {
             NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
                 @Composable fun item(key: String, label: String, icon: ImageVector, tint: Color) = NavigationBarItem(
-                    selected = page == key || (key == "kantor" && (page == "pengaturan" || page.startsWith("bengkel"))), onClick = { page = key },
+                    selected = page == key || page.startsWith("${key}_") || (key == "kantor" && (page == "pengaturan" || page.startsWith("bengkel"))), onClick = { page = key },
                     icon = { Icon(icon, null) }, label = { Text(if (label == "Instagram") "Insta" else label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = Color.White, indicatorColor = tint, selectedTextColor = Ink, unselectedIconColor = Muted, unselectedTextColor = Muted,
@@ -78,7 +79,11 @@ fun StudioUi(app: StudioApp) = StudioTheme {
                 "clipper" -> ClipperPage(app, state, working)
                 "aset" -> AssetPage(app, state)
                 else -> if (page.startsWith("bengkel:")) ModelEditor(app, page.removePrefix("bengkel:")) { page = "bengkel" }
-                else ChannelPage(app, Platform.valueOf(page), state, working, secrets)
+                else {
+                    // Channel yang baru dilepas tidak boleh tetap terbuka.
+                    val p = Platform.parse(page)?.takeIf { state.has(it) } ?: Platform.YOUTUBE
+                    ChannelPage(app, p, state, working, secrets) { page = it.name }
+                }
             }
         }
     }

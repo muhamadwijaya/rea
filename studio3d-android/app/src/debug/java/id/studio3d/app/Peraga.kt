@@ -10,6 +10,7 @@ import id.studio3d.app.core.Action
 import id.studio3d.app.core.CameraMove
 import id.studio3d.app.core.Drift
 import id.studio3d.app.core.Effect
+import id.studio3d.app.core.Extra
 import id.studio3d.app.core.Mood
 import id.studio3d.app.core.Move
 import id.studio3d.app.core.Native
@@ -21,6 +22,7 @@ import id.studio3d.app.core.Thing
 import id.studio3d.app.media.Angle
 import id.studio3d.app.media.FilmShot
 import id.studio3d.app.media.Office3D
+import id.studio3d.app.media.Overlay
 import id.studio3d.app.media.Stage3D
 import java.io.File
 import java.util.zip.ZipFile
@@ -35,7 +37,7 @@ object Peraga {
     private val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
 
     @JvmStatic fun main(a: Array<String>) {
-        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
+        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
         System.out.flush(); Runtime.getRuntime().halt(0)
     }
 
@@ -46,6 +48,25 @@ object Peraga {
             reader.acquireLatestImage()?.use { img -> val p = img.planes[0]; Canvas(sheet).drawBitmap(Bitmap.createBitmap(p.rowStride / 4, H, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }, W * k * 1f, 0f, null) }
         }
         file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }; println(file.name)
+    }
+
+    /** Urutan satu adegan dari datang sampai pergi, untuk melihat koreografinya. Isi tiap permintaan: GERAK,BENDA,neon|cerah. */
+    private fun moves(apk: String, dir: File, which: List<String>) {
+        val robot = ZipFile(apk).use { z -> z.getInputStream(z.getEntry("assets/robot.glb")).readBytes() }; var n = 0L
+        val extra = listOf(Prop.APEL, Prop.BUKU).map { p -> File(dir, "$p.glb").apply { writeBytes(Native.mesh(p.name, 0, 0)) }.path }
+        for (neon in listOf(true, false)) {
+            val mine = which.withIndex().filter { it.value.endsWith("neon") == neon }; if (mine.isEmpty()) continue
+            val stage = Stage3D(reader.surface, W, H, robot, 0xEC4647, neon = neon); val text = Overlay(W, H, 0xFFEC4647.toInt(), neon, "Studio 3D", which.size)
+            for ((i, w) in mine) {
+                val (act, prop) = w.split(','); val crowd = i % 2 == 0
+                val shot = Shot("", "Cara roket terbang", if (neon) Setting3D.MENARA_NEON else Setting3D.entries[i], Move.DIAM, Mood.NETRAL, CameraMove.entries[i % 7], listOf(Prop.KOIN), subject = Prop.valueOf(prop), action = Action.valueOf(act), effect = Effect.KILAU,
+                    robot = if (crowd) Presenter.TIDAK_ADA else Presenter.DI_SAMPING, extras = if (crowd) listOf(Extra("apple", "", "Apel"), Extra("book", "", "Buku catatan")) else emptyList())
+                val words = "ini contoh kata yang diucapkan".split(' ').mapIndexed { k, x -> id.studio3d.app.core.WordTime(x, k * 0.8f, k * 0.8f + 0.8f) }
+                stage.begin(shot, i, null, FilmShot(shot, 0f, 4f, words, null, if (crowd) extra else emptyList(), listOf(1.2f, 1.8f), emptyList()), i == which.lastIndex)
+                strip(6, File(dir, "gerak-$i.png")) { k -> n++; val t = listOf(0.12f, 0.45f, 1.1f, 2.1f, 3.1f, 3.93f)[k]; text.draw(words, t, shot.headline, i); stage.setOverlay(text.bitmap); stage.frame(t, t / 4f, 0.3f, n * 40_000_000) }
+            }
+            stage.close()
+        }
     }
 
     /** Tiap tempat dari tiga sudut kamera dengan partikel berbeda. Berkas di folder peraga menjadi benda utamanya. */

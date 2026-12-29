@@ -1,6 +1,12 @@
 package id.studio3d.app.core
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /** maxSeconds: Facebook menolak Reels di atas 90 detik lewat API, dan Instagram hanya menaruh yang sampai 90 detik di tab Reels; sisanya cadangan karena panjang narasi tidak persis. */
 /** Pembawaan karakter unggahan menurut AI. */
@@ -19,15 +25,48 @@ data class Persona(val name: String = "", val known: Boolean = false, val gait: 
 @Serializable
 data class Figure(val persona: Persona = Persona(), val limbs: String = "", val title: String = "", val size: Float = 1f)
 
-@Serializable
-enum class Platform(val label: String, val videoName: String, val maxSeconds: Int) {
-    YOUTUBE("YouTube", "Shorts", 120),
-    TIKTOK("TikTok", "Video", 120),
-    INSTAGRAM("Instagram", "Reels", 85),
-    FACEBOOK("Facebook", "Reels", 80);
-
-    val accent get() = when (this) { YOUTUBE -> 0xEC4647; TIKTOK -> 0x00B894; INSTAGRAM -> 0x8A2F9E; FACEBOOK -> 0x257DE0 }
+enum class Media(val label: String, val videoName: String, val maxSeconds: Int, val accent: Int) {
+    YOUTUBE("YouTube", "Shorts", 120, 0xEC4647),
+    TIKTOK("TikTok", "Video", 120, 0x00B894),
+    INSTAGRAM("Instagram", "Reels", 85, 0x8A2F9E),
+    FACEBOOK("Facebook", "Reels", 80, 0x257DE0),
 }
+
+/** Satu akun di satu media, dengan timnya sendiri. Ditulis "YOUTUBE" untuk akun pertama dan "YOUTUBE_2" untuk yang kedua. */
+@Serializable(PlatformName::class)
+data class Platform(val media: Media, val number: Int = 1) : java.io.Serializable {
+    val name get() = if (number == 1) media.name else "${media.name}_$number"
+    val label get() = if (number == 1) media.label else "${media.label} $number"
+    val videoName get() = media.videoName
+    val maxSeconds get() = media.maxSeconds
+    val accent get() = media.accent
+    override fun toString() = name
+
+    companion object {
+        val YOUTUBE = Platform(Media.YOUTUBE); val TIKTOK = Platform(Media.TIKTOK); val INSTAGRAM = Platform(Media.INSTAGRAM); val FACEBOOK = Platform(Media.FACEBOOK)
+        /** Akun pertama di tiap media; channel tambahan ada di [AppState.channels]. */
+        val entries = listOf(YOUTUBE, TIKTOK, INSTAGRAM, FACEBOOK)
+        fun parse(t: String): Platform? {
+            val m = Media.entries.firstOrNull { t == it.name || t.startsWith("${it.name}_") } ?: return null
+            return if (t == m.name) Platform(m) else t.substringAfterLast('_').toIntOrNull()?.takeIf { it > 1 }?.let { Platform(m, it) }
+        }
+    }
+}
+object PlatformName : KSerializer<Platform> {
+    override val descriptor = PrimitiveSerialDescriptor("Platform", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: Platform) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder) = decoder.decodeString().let { Platform.parse(it) ?: throw SerializationException("Platform $it tidak dikenal") }
+}
+
+/** Untuk siapa channelnya, apa isinya, dan tampilan videonya. OTOMATIS: dikenali tim dari akunnya. */
+enum class Viewer(val label: String) { OTOMATIS("Otomatis"), ANAK("Anak-anak"), REMAJA("Remaja"), DEWASA("Dewasa"), KELUARGA("Keluarga"), UMUM("Semua umur") }
+enum class Genre(val label: String) {
+    OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
+    KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
+}
+enum class Style(val label: String) { OTOMATIS("Otomatis"), DUNIA("Dunia 3D cerah"), NEON("Menara neon") }
+/** Yang dikenali tim tentang sebuah channel. [kids]: ditandai untuk anak-anak di YouTube. */
+@Serializable data class Nature(val viewer: Viewer = Viewer.OTOMATIS, val genre: Genre = Genre.OTOMATIS, val niche: String = "", val why: String = "", val kids: Boolean = false, val at: Long = 0)
 
 @Serializable
 enum class Role(val title: String) {
@@ -45,6 +84,7 @@ enum class Role(val title: String) {
     MODELER("Desainer Model 3D"),
     CLIPPER("Editor Klip"),
     AFFILIATE("Manajer Afiliasi"),
+    REBUILDER("Tim Rekonstruksi"),
 }
 
 /** Satu karyawan. [jobDesk] ikut masuk ke instruksi AI, jadi mengeditnya mengubah cara kerja agen. */
@@ -71,7 +111,7 @@ data class Employee(
     val faults: Int = 0,
 )
 
-@Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH }
+@Serializable enum class Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH, MENARA_NEON }
 
 @Serializable
 enum class Move(val clip: String) {
@@ -96,7 +136,7 @@ enum class Prop {
 }
 
 /** Gerak benda utama; penjelasan tiap nilai ada di core/src/model.rs. */
-@Serializable enum class Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT }
+@Serializable enum class Action { MUNCUL, BERPUTAR, MELAYANG, MEMBESAR, MENGECIL, JATUH, MELUNCUR, BERGETAR, BERDENYUT, MELOMPAT, BERAYUN, MELINTAS, MELELEH, BERBARIS, MENGORBIT, RAKIT, URAI, TERBANG, TUMPUK, SPIRAL, GELINDING }
 
 @Serializable enum class Effect { TIDAK_ADA, PERCIKAN, KILAU, CONFETTI, API, ASAP, HUJAN, SALJU, GELEMBUNG, DAUN, HATI, KOIN, DEBU, LISTRIK, LEDAKAN, KABUT, UAP, AURA, KUNANG_KUNANG, CIPRATAN }
 
@@ -205,7 +245,24 @@ data class Product(
     /** Satu video baru per hari per platform. */
     val daily: Boolean = false,
     val lastOrderedAt: Long = 0,
+    /** Berasal dari Google Sheet pemilik. */
+    val sheet: Boolean = false,
+    val addedAt: Long = 0,
+    val state: LinkState = LinkState.BARU,
+    /** Alasan keadaannya, dari angka nyata. */
+    val why: String = "",
+    /** Jumlah terjual menurut sheet, -1 bila kolomnya tidak ada. */
+    val sold: Long = -1,
+    val rounds: Int = 0,
+    val target: String = "",
 )
+
+/** Keadaan satu tautan afiliasi. */
+enum class LinkState(val label: String) {
+    DIBACA("Mengenali barangnya"), BARU("Belum masuk konten"), DIJADWALKAN("Dijadwalkan"), TAYANG("Sudah tayang"), LEMAH("Tidak laku"),
+    DIREKONSTRUKSI("Dibidik ulang"), ISTIRAHAT("Diistirahatkan"), TAK_DIKENAL("Barang tidak dikenali"),
+}
+@Serializable data class SheetState(val url: String = "", val at: Long = 0, val changedAt: Long = 0, val rows: Int = 0, val error: String = "")
 
 @Serializable
 data class Job(
@@ -312,6 +369,9 @@ data class ChannelSettings(
     val voiceSpare: VoiceSpare = VoiceSpare.AI,
     /** Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja. */
     val board: String = "",
+    val viewer: Viewer = Viewer.OTOMATIS,
+    val genre: Genre = Genre.OTOMATIS,
+    val style: Style = Style.OTOMATIS,
 )
 
 @Serializable
@@ -327,6 +387,9 @@ data class Channel(
     val snapshots: List<Snapshot> = emptyList(),
     val metricsAt: Long = 0,
     val accountName: String = "",
+    val nature: Nature = Nature(),
+    /** Nama dari pemilik, dipakai sebelum akunnya terhubung. */
+    val title: String = "",
 )
 
 @Serializable data class LogEntry(val at: Long, val employeeId: String?, val platform: Platform?, val text: String, val isError: Boolean = false)
@@ -361,6 +424,13 @@ data class CompanySettings(
     /** Target uang dari pemilik, dalam rupiah; 0 bila belum diisi. */
     val godAmount: Long = 0,
     val godPeriod: Period = Period.BULAN,
+    /** Tugas AI digabung dan yang tidak mendesak dijarangkan. */
+    val saver: Boolean = true,
+    /** Tautan Google Sheet berisi tautan afiliasi. */
+    val sheet: String = "",
+    val linksPerDay: Int = 1,
+    /** Kosong berarti semua channel yang boleh memuat tautan. */
+    val sheetPlatforms: List<Platform> = emptyList(),
 )
 
 @Serializable enum class Period(val label: String) { MINGGU("minggu"), BULAN("bulan"), TAHUN("tahun") }
@@ -445,8 +515,23 @@ data class AppState(
     /** Uang masuk pada periode target berjalan, dihitung inti Rust. */
     val earned: Map<Platform, Long> = emptyMap(),
     val earnedAll: Long = 0,
+    val sheet: SheetState = SheetState(),
 ) {
-    fun channel(p: Platform) = channels.first { it.platform == p }
+    fun channel(p: Platform) = channels.firstOrNull { it.platform == p } ?: Channel(p)
+    /** Bagian yang isinya sama memakai objek lama, jadi Compose melewati kartu yang tidak berubah. */
+    fun keep(old: AppState) = copy(
+        channels = old.channels.takeIf { it == channels } ?: channels, staff = old.staff.takeIf { it == staff } ?: staff, jobs = reuse(old.jobs, jobs) { it.id }, products = reuse(old.products, products) { it.id },
+        talks = old.talks.takeIf { it == talks } ?: talks, things = old.things.takeIf { it == things } ?: things, figures = old.figures.takeIf { it == figures } ?: figures, assets = old.assets.takeIf { it == assets } ?: assets,
+        skills = old.skills.takeIf { it == skills } ?: skills, lessons = old.lessons.takeIf { it == lessons } ?: lessons, log = old.log.takeIf { it == log } ?: log,
+    )
+    private fun <T> reuse(old: List<T>, new: List<T>, id: (T) -> String): List<T> { if (old == new) return old; val by = old.associateBy(id); return new.map { x -> by[id(x)]?.takeIf { it == x } ?: x } }
+    fun has(p: Platform) = channels.any { it.platform == p }
+    val platforms get() = channels.map { it.platform }
+    /** Sebutan channel untuk pemilik: nama akunnya bila di media itu ada lebih dari satu. */
+    fun called(p: Platform): String {
+        if (channels.count { it.platform.media == p.media } < 2) return p.label
+        val c = channel(p); return c.accountName.ifEmpty { c.title }.ifEmpty { p.label }
+    }
     fun staffOf(p: Platform) = staff.filter { it.platform == p }
     fun employee(p: Platform?, role: Role) = staff.firstOrNull { it.platform == p && it.role == role }
     fun withChannel(p: Platform, f: (Channel) -> Channel) = copy(channels = channels.map { if (it.platform == p) f(it) else it })

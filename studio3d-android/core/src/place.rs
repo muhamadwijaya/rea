@@ -41,6 +41,7 @@ pub fn place(at: Setting3D, accent: u32, seed: u32) -> Vec<u8> {
         Setting3D::BAWAH_LAUT => sea(m, d),
         Setting3D::BAWAH_TANAH => soil(m, d),
         Setting3D::DALAM_TUBUH => body(m, d),
+        Setting3D::MENARA_NEON => tower(m, accent, seed, d),
     }
     mesh.glb()
 }
@@ -257,6 +258,49 @@ fn space(m: &mut Mesh, d: &mut Dice, side: f32) {
     at(m, Prop::SATELIT, -side * 5.0, 5.4, -9.0, 2.2, 30.0);
     // Pendarat bulan di kejauhan.
     let (x, z) = (-side * 5.6, -5.6); m.at(x, 1.5, z).cone(0xE2C15A, 0.9, 0.9, 0.9, 8).at(x, 2.4, z).cone(0xE9EDF5, 0.75, 0.9, 0.45, 8).at(x, 2.4, z + 0.62).disc(0x4FC3F7, 0.2, 0.1, 20); for k in 0..4 { let a = k as f32 * 1.571 + 0.78; m.at(x + a.cos() * 1.05, 0.6, z + a.sin() * 1.05).tilt(-a.cos() * 26.0).cylinder(0xB9C0CB, 0.05, 1.35).at(x + a.cos() * 1.3, 0.04, z + a.sin() * 1.3).cylinder(0xB9C0CB, 0.24, 0.08); }
+}
+/// Warna neon tiap kartu; adegan yang berurutan tidak pernah sewarna.
+pub const NEON: [u32; 8] = [0xFF8A2B, 0x2BD4FF, 0x9B5CFF, 0x35E08A, 0xFF4D6D, 0x21C7B7, 0xFFC83D, 0xFF5FC4];
+/// Menara di ruang gelap: tiang jingga bercincin emas, garis cahaya yang memilin, dan panel melayang. Benda utama berdiri di atas kartu bercahaya.
+fn tower(m: &mut Mesh, accent: u32, seed: u32, d: &mut Dice) {
+    let hue = |k: usize| NEON[(seed as usize + k) % NEON.len()]; let (back, low, high) = (-3.6, -16.0f32, 26.0f32);
+    m.at(0.0, (low + high) / 2.0, back).cylinder(0xD9622B, 0.3, high - low).at(0.0, (low + high) / 2.0, back).cylinder(glow(0xFF7A2E), 0.12, high - low + 1.0);
+    let mut y = low; while y < high { m.at(0.0, y, back).ring(0xF2B84B, 0.36, 0.06).at(0.0, y + 0.7, back).ring(glow(0xFFC45A), 0.33, 0.018); y += 1.4 }
+    // Dua garis cahaya yang memilin berlawanan.
+    for (r, c, way) in [(0.78, 0x2BD4FF, 1.0f32), (1.05, 0x5B6CFF, -1.0)] { let n = 420; for k in 0..n {
+        let a = way * k as f32 * 0.3; let step = (high - low) / n as f32; let long = 0.3 * r * 1.06;
+        m.at(r * a.cos(), low + k as f32 * step, back + r * a.sin()).tilt(way * (step / long).atan().to_degrees()).turn(90.0 - a.to_degrees()).boxy(glow(c), long, 0.03, 0.03);
+    } }
+    // Kartu tempat benda utama berdiri.
+    let c = hue(0);
+    m.at(0.0, -0.07, 0.0).cone(0x101A30, 1.86, 0.14, 1.9, 72).at(0.0, 0.004, 0.0).ring(glow(c), 1.88, 0.03).at(0.0, -0.14, 0.0).ring(glow(c), 1.8, 0.02).at(0.0, 0.002, 0.0).ring(glow(hue(1)), 1.42, 0.008);
+    for k in 0..36 { let a = k as f32 * PI / 18.0; m.at(1.64 * a.cos(), 0.004, 1.64 * a.sin()).turn(-a.to_degrees()).boxy(glow(if k % 3 == 0 { c } else { 0x24406E }), if k % 3 == 0 { 0.16 } else { 0.08 }, 0.012, 0.016); }
+    m.at(0.0, -0.32, -1.8).boxy(0x1A2540, 0.16, 0.7, 4.0);
+    // Panel lain di menaranya, terlihat saat kamera turun melewatinya.
+    for k in 0..13 {
+        let y = low + 2.2 + k as f32 * 3.1; let s = if (k + seed as usize) % 2 == 0 { 1.0 } else { -1.0 }; let (x, z) = (s * d.from(2.9, 3.7), back + d.from(-0.6, 0.9));
+        if y.abs() < 1.3 { continue } panel(m, x, y + d.from(-0.4, 0.4), z, -s * d.from(14.0, 26.0), hue(k + 2), k + seed as usize);
+        if k % 2 == 0 { panel(m, -s * d.from(5.2, 6.6), y + d.from(0.8, 1.6), back - d.from(2.0, 4.0), s * 16.0, hue(k + 5), k + 3 + seed as usize) }
+    }
+    for s in [-1.0, 1.0] { panel(m, s * 3.5, 2.5, back - 0.2, -s * 20.0, hue(if s > 0.0 { 3 } else { 4 }), seed as usize + if s > 0.0 { 1 } else { 2 }) }
+    // Garis cahaya dan debu di kejauhan memberi rasa dalam.
+    for k in 0..18 { let a = PI * (k as f32 + 0.5) / 18.0; let r = d.from(13.0, 24.0); m.at(r * a.cos(), 0.0, back - r * a.sin()).boxy(glow(d.pick(&[0x123A7A, 0x1B2C6B, 0x0F4C6E, accent])), 0.05, d.from(14.0, 40.0), 0.05); }
+    for _ in 0..150 { let (a, r) = (d.from(PI, 2.0 * PI), d.from(5.0, 26.0)); let c = d.pick(&[0x2BD4FF, 0x7F8CFF, 0xFFFFFF, 0xFF9A4A]); let s = d.from(0.012, 0.045); m.at(r * a.cos(), d.from(-13.0, 18.0), back + r * a.sin()).boxy(glow(c), s, s, s); }
+}
+/// Satu panel berbingkai cahaya dengan isi yang berbeda-beda.
+fn panel(m: &mut Mesh, x: f32, y: f32, z: f32, turn: f32, c: u32, kind: usize) {
+    let (w, h) = (1.9, 1.25); let a = turn.to_radians();
+    // Letak di permukaan panel menjadi letak di dunia.
+    let mut put = |u: f32, v: f32, out: f32, color: u32, w: f32, h: f32| { m.at(x + u * a.cos() + out * a.sin(), y + v, z - u * a.sin() + out * a.cos()).turn(turn).boxy(color, w, h, 0.05); };
+    put(0.0, 0.0, 0.0, 0x111B33, w, h);
+    for s in [-1.0, 1.0] { put(0.0, s * h / 2.0, 0.01, glow(c), w, 0.035); put(s * w / 2.0, 0.0, 0.01, glow(c), 0.035, h) }
+    match kind % 4 {
+        // Baris kode, gelombang suara, lembar gambar, lalu grafik naik.
+        0 => for k in 0..5 { let n = [0.9, 0.55, 1.15, 0.7, 0.4][k]; put(-0.72 + n / 2.0, 0.38 - k as f32 * 0.19, 0.05, glow(if k % 2 == 0 { c } else { 0x6E86C9 }), n, 0.07) },
+        1 => for k in 0..13 { let n = 0.12 + 0.62 * ((k as f32 * 1.9).sin() * (k as f32 * 0.5).sin()).abs(); put(-0.72 + k as f32 * 0.12, 0.0, 0.05, glow(c), 0.06, n) },
+        2 => for k in 0..6 { put(-0.52 + (k % 3) as f32 * 0.52, 0.25 - (k / 3) as f32 * 0.5, 0.05, if k == 1 { glow(c) } else { 0x2A3C66 }, 0.42, 0.38) },
+        _ => for k in 0..6 { let n = 0.15 + 0.13 * k as f32; put(-0.62 + k as f32 * 0.25, -0.45 + n / 2.0, 0.05, glow(if k == 5 { 0xFFFFFF } else { c }), 0.15, n) },
+    }
 }
 fn show(m: &mut Mesh, accent: u32) {
     m.at(0.0, -0.1, 0.0).cone(0x2A1636, 40.0, 0.2, 40.0, 64).at(0.0, 0.03, -1.0).cone(0x4A2560, 5.4, 0.06, 5.4, 64).at(0.0, 0.035, -1.0).cone(glow(accent), 5.5, 0.03, 5.5, 64);

@@ -117,7 +117,7 @@ fun AssetPage(app: StudioApp, state: AppState) {
         item {
             Section("Yang memakainya") {
                 Panel {
-                    for (p in Platform.entries) { val team = listOfNotNull(state.employee(p, Role.DIRECTOR), state.employee(p, Role.MODELER) ?: state.employee(null, Role.MODELER)); if (team.isNotEmpty()) Body("${p.label}: ${team.joinToString { "${it.name} (${it.title})" }}") }
+                    for (p in state.platforms) { val team = listOfNotNull(state.employee(p, Role.DIRECTOR), state.employee(p, Role.MODELER) ?: state.employee(null, Role.MODELER)); if (team.isNotEmpty()) Body("${p.label}: ${team.joinToString { "${it.name} (${it.title})" }}") }
                     Note("Saat naskah menyebut sebuah benda, tim mencari di gudang ini dulu, lalu gudang gratis. Nama berkas berbahasa Inggris paling mudah ditemukan.")
                 }
             }

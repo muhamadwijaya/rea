@@ -43,10 +43,10 @@ fn ready(from: &Path) -> Res<PathBuf> {
 impl Company {
     fn thing(&self, id: &str) -> Res<Thing> { self.s().things.iter().find(|t| t.id == id).cloned().ok_or_else(|| fail("Benda itu sudah tidak ada di kantor")) }
     /// Yang memeriksa benda baru: Desainer Model tim itu.
-    fn keeper(&self, room: &str) -> Employee { self.who(Platform::ALL.iter().copied().find(|p| p.name() == room).or_else(|| self.s().channels.first().map(|c| c.platform)).unwrap_or_default(), Role::MODELER) }
+    fn keeper(&self, room: &str) -> Employee { self.who(Platform::parse(room).filter(|p| self.s().has(*p)).or_else(|| self.s().channels.first().map(|c| c.platform)).unwrap_or_default(), Role::MODELER) }
     /// Benda yang ada di ruangan tim ini, untuk bahan obrolan.
     pub(super) fn around(&self, p: Option<Platform>) -> String {
-        let room = p.map_or("kantor", |p| p.name()); let s = self.s();
+        let room = p.map_or("kantor".to_string(), Platform::name); let s = self.s();
         let all = joined(s.things.iter().filter(|t| t.room == room && t.known), "; ", |t| if t.usable { format!("{} ({})", t.name, t.how) } else { t.name.clone() });
         if all.is_empty() { all } else { format!(" Benda di ruangannya, boleh disinggung sesekali: {all}.") }
     }

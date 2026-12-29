@@ -10,7 +10,7 @@ shape! {
 }
 
 /// Pemberi masukan paling banyak per video, supaya jatah AI gratis cukup untuk produksinya.
-const HELPERS: usize = 5;
+const HELPERS: usize = 3;
 /// Doa yang menunggu jawaban paling banyak per channel; sisanya dipanjatkan setelah pemilik menjawab.
 const PRAYERS: usize = 3;
 /// Doa yang ditolak tidak diulang selama ini.
@@ -45,37 +45,32 @@ impl Company {
     pub(super) fn cast(&self, job: &Job) -> Res<Job> {
         if !job.crew.is_empty() || job.kind == JobKind::CLIP { return Ok(job.clone()) }
         let p = job.platform; let team = self.team(p);
-        let (boss, maker) = (self.who(p, Role::CHANNEL_HEAD), self.who(p, Role::DIRECTOR));
+        let boss = self.who(p, Role::CHANNEL_HEAD);
         let about = format!("Ide: {}\nBrief: {}", job.idea.as_ref().map_or("", |i| &i.title), job.brief);
         let made = self.store.busy(&boss, "Menunjuk anggota untuk video ini", || {
-            let needs = if self.brain.thrifty() { String::new() } else {
-                let a: Advice = self.think(&maker, "Kebutuhan video", &format!("{}\n{about}\nSebelum produksi, sampaikan ke direktur apa yang benar-benar dibutuhkan video ini: benda 3D apa saja, cara kerja atau efek apa yang harus diperagakan, fakta apa yang harus dicek, dan keahlian apa yang menentukan hasilnya. suggestions: 2-4 kebutuhan, masing-masing satu kalimat.", self.context(p)), |a: &Advice| ensure(!a.suggestions.is_empty(), "Kebutuhan kosong"))?;
-                a.suggestions.join("; ")
-            };
             let s = self.s();
             let past = joined(s.prayers.iter().filter(|x| x.platform == Some(p) && (x.stage == PrayerStage::ASKED || (x.stage == PrayerStage::REFUSED && self.now() - x.answered_at < PATIENT))), "; ", |x| format!("{} ({})", x.title, if x.stage == PrayerStage::ASKED { "masih menunggu jawaban" } else { "ditolak pemilik" }));
             let c: Casting = self.think(&boss, "Pembagian tugas", &format!(
-                "{}\n{about}\n{}\nTimmu saat ini berjumlah {} orang:\n{}\n\n\
+                "{}\n{about}\nTimmu saat ini berjumlah {} orang:\n{}\n\n\
                  Bentuk tim khusus untuk video ini saja. Baca fungsi tiap orang, lalu tunjuk hanya yang benar-benar dibutuhkan video ini; jangan menyalin susunan yang sama untuk semua video. \
                  seats berurutan sesuai alur kerjanya. step: FAKTA mencari dan mengecek fakta, NASKAH, ADEGAN menyusun adegan 3D, MUTU memeriksa, MODEL membuat benda 3D, RENDER, TAYANG. \
                  Tiap step punya tepat satu lead yang mengerjakannya; anggota lain di step yang sama memberi masukan lebih dulu, paling banyak {HELPERS} orang seluruhnya. Spesialis boleh menjadi lead bila fungsinya memang itu. \
                  task: perintah konkret untuk orang itu di video ini, sebutkan benda, bagian, atau hasil yang harus ia serahkan. plan: 2-3 kalimat arahanmu untuk seluruh tim.\n\
                  prayers: anggota yang dibutuhkan video ini tetapi fungsinya tidak dimiliki siapa pun di daftar, paling banyak satu, dan kosong bila tim sudah cukup. Permohonan ini dikirim kepada pemilik (kami menyebutnya GOD). title jabatannya, desk tugas utamanya, why alasan dari kebutuhan video ini, search kata kunci bahasa Inggris. Jangan memohon lagi: {}.{}",
-                self.context(p), if needs.is_empty() { String::new() } else { format!("Kebutuhan menurut {}: {needs}", maker.name) }, team.len(), self.roll(p, &team), or(past, "tidak ada"), hand_over(&self.who(p, Role::WRITER)),
+                self.about_channel(p), team.len(), self.roll(p, &team), or(past, "tidak ada"), hand_over(&self.who(p, Role::WRITER)),
             ), |c: &Casting| { ensure(!c.plan.trim().is_empty(), "Rencana kosong")?; ensure(c.seats.iter().any(|x| x.number >= 1 && x.number as usize <= team.len()), "Belum ada yang ditunjuk") })?;
-            Ok((needs, c))
+            Ok(c)
         });
-        let (needs, c) = match made {
+        let c = match made {
             Ok(x) => x,
             Err(x) if x.kind == Kind::Paused => return Err(x),
             // Videonya tetap jalan dengan penanggung jawab tiap jabatan dan spesialis bergiliran.
-            Err(x) => { self.store.log(format!("Penunjukan tim untuk {} gagal, dipakai penanggung jawab tiap jabatan: {x}", name(job)), Some(&boss), None, true); (String::new(), Casting { plan: String::new(), seats: vec![], prayers: vec![], message: String::new() }) }
+            Err(x) => { self.store.log(format!("Penunjukan tim untuk {} gagal, dipakai penanggung jawab tiap jabatan: {x}", name(job)), Some(&boss), None, true); Casting { plan: String::new(), seats: vec![], prayers: vec![], message: String::new() } }
         };
         let crew = self.seats(job, &team, &c.seats);
         self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.crew = crew.clone(); j.plan = take(c.plan.trim(), 600) });
         if !c.plan.trim().is_empty() {
             self.store.log(format!("Tim untuk {}, {} dari {} anggota: {}", name(job), people(&crew), team.len(), flow(&crew)), Some(&boss), None, false);
-            if !needs.is_empty() { self.converse(&maker, &boss, vec![format!("Untuk {} kita butuh: {needs}", name(job)), c.plan.clone()], "", false) }
             for d in crew.iter().filter(|d| !d.lead || !matches!(d.step, Step::RENDER | Step::TAYANG)) { if let Some(e) = team.iter().find(|e| e.id == d.who) { self.say(&boss, e, &d.task, "", false) } }
         }
         for a in c.prayers.iter().take(1) { self.pray(p, &boss, &job.id, a) }
@@ -120,8 +115,8 @@ impl Company {
         for (i, d) in job.crew.iter().enumerate().filter(|(_, d)| d.step == step && !d.lead) {
             let Some(e) = s.staff.iter().find(|e| e.id == d.who) else { continue };
             if !d.note.is_empty() { heard.push(format!("{} ({}): {}", e.name, e.title, d.note)); continue }
-            // Saat Claude menggantikan, sudut pandangnya cukup disebut; rapat terpisah memboroskan token.
-            if self.brain.thrifty() { heard.push(format!("Terapkan sudut pandang {}: {}", e.title, d.task)); continue }
+            // Sudut pandangnya dititipkan ke penanggung jawab langkah ini, jadi rapatnya tidak memakan panggilan AI tersendiri.
+            if self.saver() { heard.push(format!("Terapkan juga sudut pandang {}: {} {}", e.title, full_stop(&d.task), take(talent(&e.skill).map_or(e.job_desk.as_str(), |t| t.guide.trim()), 260))); let at = self.now(); self.store.update(|s| if let Some(d) = s.job_mut(&job.id).and_then(|j| j.crew.get_mut(i)) { d.done = at }); continue }
             let work = joined(job.script.iter().flat_map(|x| &x.lines), "\n", |l| format!("- {l}"));
             let a = self.store.busy(e, format!("Memberi masukan {}", step.label()), || self.think::<Advice>(e, &format!("Masukan {}", step.label()), &format!(
                 "{}\nBrief: {}\nRencana direktur: {}\nPerintah direktur untukmu: {}\n{}{}Beri maksimal 3 saran konkret yang langsung bisa dipakai {} ({}).", self.context(job.platform), job.brief, job.plan, d.task,
@@ -148,12 +143,12 @@ impl Company {
 
     /// Direktur langsung tahu ada anggota baru; video yang naskahnya belum ditulis disusun ulang timnya.
     pub(super) fn welcome(&self, new: &Employee) {
-        for p in Platform::ALL.iter().filter(|p| new.platform.is_none_or(|x| x == **p)) {
+        for p in &self.s().channels.iter().map(|c| c.platform).filter(|p| new.platform.is_none_or(|x| x == *p)).collect::<Vec<_>>() {
             let boss = self.who(*p, Role::CHANNEL_HEAD); let team = self.team(*p);
             self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| j.platform == *p && j.stage.open() && j.script.is_none()) { j.crew.clear(); j.plan.clear() });
             let extra = joined(team.iter().filter(|e| e.role == Role::SPECIALIST), ", ", |e| format!("{} ({})", e.name, e.title));
             self.store.log(format!("Mencatat anggota baru {}, {}. Tim sekarang {} orang, spesialisnya: {extra}", new.name, new.title, team.len()), Some(&boss), None, false);
-            self.converse(&boss, new, vec![format!("Selamat datang {}. Kamu anggota ke-{} tim {}. Tugasmu: {}", new.name, team.len(), p.label(), take(&new.job_desk, 110)), self.fresh(&["Siap. Tunjuk saya kalau videonya butuh keahlian ini.", "Terima kasih, saya pelajari dulu arah channel kita.", "Siap bekerja. Video mana yang paling butuh bantuan?"])], "", false);
+            self.converse(&boss, new, vec![format!("Selamat datang {}. Kamu anggota ke-{} tim {}. Tugasmu: {}", new.name, team.len(), self.s().called(*p), take(&new.job_desk, 110)), self.fresh(&["Siap. Tunjuk saya kalau videonya butuh keahlian ini.", "Terima kasih, saya pelajari dulu arah channel kita.", "Siap bekerja. Video mana yang paling butuh bantuan?"])], "", false);
         }
     }
 
@@ -169,7 +164,7 @@ impl Company {
         let new = Prayer { id: random_hex(8), at: self.now(), platform: Some(p), by: boss.id.clone(), title: title.clone(), desk: take(a.desk.trim(), 400), why: take(a.why.trim(), 400), step: a.step, talent: found.map(|t| t.id.clone()).unwrap_or_default(), job: job.into(), ..Default::default() };
         self.store.update(|s| { s.prayers.insert(0, new); s.prayers.truncate(60) });
         self.store.log(format!("Berdoa kepada GOD memohon anggota {title}: {}", a.why.trim()), Some(boss), None, false);
-        self.crew.notify(&format!("Doa {} untuk GOD", boss.name), &format!("Tim {} butuh {title}. {}", p.label(), a.why.trim()));
+        self.crew.notify(&format!("Doa {} untuk GOD", boss.name), &format!("Tim {} butuh {title}. {}", s.called(p), a.why.trim()));
     }
 
     /// Jawaban pemilik. Yang dikabulkan langsung direkrut dan masuk ke video yang membutuhkannya selama langkahnya belum lewat.
