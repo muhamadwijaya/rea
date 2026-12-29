@@ -3,6 +3,11 @@
 const [W, H] = DATA.canvas, FPS = 30, TAU = Math.PI * 2;
 const Film = { scenes: [], cuts: [], over: [], sounds: [], errors: [], cost: 0, said: DATA.lines.map(() => new Set()) };
 const canvas = document.getElementById('c'); canvas.width = DATA.width; canvas.height = DATA.height;
+// WebView sebelum versi 99 belum punya roundRect.
+if (!CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r = 0) {
+  r = Math.max(0, Math.min(Array.isArray(r) ? r[0] : r, Math.abs(w) / 2, Math.abs(h) / 2));
+  this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+};
 // Kanvas prosesor: gambarnya dibaca kembali tiap bingkai, dan hasilnya sama di semua ponsel.
 const main = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
 

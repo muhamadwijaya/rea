@@ -65,6 +65,8 @@ class ScreensTest {
         File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Halaman yang digulir ke bawah; galeri di dalamnya digulir ke samping. */
+    private val sheet = hasScrollToNodeAction() and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
     private fun show(content: @Composable () -> Unit) = rule.setContent { StudioTheme { Surface(color = Paper) { content() } } }
 
     private fun sample(): AppState {
@@ -100,14 +102,14 @@ class ScreensTest {
         val live = mapOf("YOUTUBE-RENDER" to Working("Merender \"Kenapa sehari di Venus lebih lama dari setahun?\"", now - 75_000), "TIKTOK-WRITER" to Working("Menulis naskah", now - 12_000))
         show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}, {}) }
         rule.onNodeWithText("2 orang sedang bekerja").assertIsDisplayed()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Rp10.000.000"))
+        rule.onNode(sheet).performScrollToNode(hasText("Rp10.000.000"))
         shot("kantor")
     }
 
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
         show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}) { opened = it } }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Masuk ke OpenRouter"))
+        rule.onNode(sheet).performScrollToNode(hasText("Masuk ke OpenRouter"))
         rule.onNodeWithText("Masuk ke OpenRouter").performClick()
         assertEquals("pengaturan", opened)
         shot("kantor-kosong")
@@ -130,9 +132,9 @@ class ScreensTest {
         fun page(vararg jobs: Job) = sample().copy(jobs = jobs.toList())
         show { ChannelPage(app, Platform.TIKTOK, page(wait("a", "TikTok meminta verifikasi")), emptyMap(), mapOf(SecretKeys.TT_WEB to "1")) }
         rule.onNodeWithText("Konten").performClick()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("sesudah itu videonya terbit sendiri", substring = true)); rule.onNodeWithText("Buka TikTok").assertExists(); shot("tiktok-verifikasi")
+        rule.onNode(sheet).performScrollToNode(hasText("sesudah itu videonya terbit sendiri", substring = true)); rule.onNodeWithText("Buka TikTok").assertExists(); shot("tiktok-verifikasi")
         rule.onNodeWithText("Atur").performClick()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tayang otomatis")); rule.onNodeWithText("Draf").assertDoesNotExist()
+        rule.onNode(sheet).performScrollToNode(hasText("Tayang otomatis")); rule.onNodeWithText("Draf").assertDoesNotExist()
     }
 
     @Test fun `draf tiktok diterbitkan pemilik dari kartunya`() {
@@ -141,12 +143,12 @@ class ScreensTest {
         show { ChannelPage(app, Platform.TIKTOK, s, emptyMap(), emptyMap()) }
         rule.onNodeWithText("Konten").performClick()
         rule.onNodeWithText("Drafnya sudah dikirim ke kotak masuk TikTok", substring = true).assertExists()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tekan Bagikan ke TikTok", substring = true)); shot("tiktok-draf")
+        rule.onNode(sheet).performScrollToNode(hasText("Tekan Bagikan ke TikTok", substring = true)); shot("tiktok-draf")
         assertTrue(rule.onAllNodesWithText("Sudah kuterbitkan").fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Atur").performClick()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Login TikTok")); rule.onNodeWithText("bukan jalur resmi", substring = true).assertExists(); shot("tiktok-login")
+        rule.onNode(sheet).performScrollToNode(hasText("Login TikTok")); rule.onNodeWithText("bukan jalur resmi", substring = true).assertExists(); shot("tiktok-login")
         assertTrue("jalur API tersembunyi dulu", rule.onAllNodesWithText("Client key").fetchSemanticsNodes().isEmpty()); rule.onNodeWithText("Pakai API resmi").performScrollTo().performClick(); rule.onNodeWithText("Hubungkan TikTok").assertExists()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tidak perlu audit", substring = true)); shot("tiktok-atur")
+        rule.onNode(sheet).performScrollToNode(hasText("Tidak perlu audit", substring = true)); shot("tiktok-atur")
     }
 
     private fun clipper(tab: String) {
@@ -198,7 +200,7 @@ class ScreensTest {
         rule.waitUntil(10_000) { app.core.state.value.has(second) }
         rule.onNodeWithText("Dongeng Kancil", substring = true).performClick(); rule.waitForIdle(); assertEquals(second, open.value)
         rule.onNodeWithText("Atur").performClick(); shot("channel-kedua")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Gaya video")); rule.onNodeWithText("tidak memuat tautan belanja", substring = true).assertExists(); shot("channel-jenis")
+        rule.onNode(sheet).performScrollToNode(hasText("Gaya video")); rule.onNodeWithText("tidak memuat tautan belanja", substring = true).assertExists(); shot("channel-jenis")
     }
 
     @Test fun `tautan dari sheet tampil menurut keadaannya`() {
@@ -208,7 +210,7 @@ class ScreensTest {
             item("c", "Rak Bumbu Putar", id.studio3d.app.core.LinkState.TAYANG, 18, "Laku"))) }
         show { ClipperPage(app, s, emptyMap()) }
         rule.onNodeWithText("Afiliasi").performClick(); shot("sheet")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Botol Minum Lipat")); shot("sheet-tautan")
+        rule.onNode(sheet).performScrollToNode(hasText("Botol Minum Lipat")); shot("sheet-tautan")
         rule.onNodeWithText("pendaki pemula", substring = true).assertExists()
     }
 
@@ -216,8 +218,8 @@ class ScreensTest {
         val e = staff.first { it.id == "scout" }; val a = Asset("a", now, "https://github.com/x/y", "Kenney", models = 7710, used = 3, auto = true, license = "CC0-1.0")
         val s = AppState(staff = staff, assets = listOf(a), skills = listOf(Skill("a/b", "https://github.com/a/b", "Blender", license = "MIT", notes = mapOf(e.title to Study("satu\ndua")), used = 5, usedAt = now)))
         show { AssetPage(app, s) }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Cari model sendiri di GitHub")); rule.onNodeWithText("Pemburu Aset GitHub", substring = true).assertExists(); shot("gudang")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ditambahkan tim gudang"))
+        rule.onNode(sheet).performScrollToNode(hasText("Cari model sendiri di GitHub")); rule.onNodeWithText("Pemburu Aset GitHub", substring = true).assertExists(); shot("gudang")
+        rule.onNode(sheet).performScrollToNode(hasText("Ditambahkan tim gudang"))
     }
 
     @Test fun `aset 3d dari ponsel masuk gudang tim`() {
@@ -225,8 +227,8 @@ class ScreensTest {
         show { val s by app.core.state.collectAsState(); AssetPage(app, s) }
         kotlinx.coroutines.runBlocking { app.core.call("addAsset", args("file" to f.path, "name" to "OrangeCat.glb", "note" to "untuk video hewan")) }
         rule.waitUntil(10_000) { app.core.state.value.assets.any { it.title == "orange cat" && it.models == 1 } }
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Catatanmu: untuk video hewan")); shot("aset")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Hapus")); rule.onNodeWithText("Hapus").performClick(); rule.waitUntil(10_000) { app.core.state.value.assets.isEmpty() }
+        rule.onNode(sheet).performScrollToNode(hasText("Catatanmu: untuk video hewan")); shot("aset")
+        rule.onNode(sheet).performScrollToNode(hasText("Hapus")); rule.onNodeWithText("Hapus").performClick(); rule.waitUntil(10_000) { app.core.state.value.assets.isEmpty() }
     }
 
     @Test fun `benda kantor dipindah dan dihapus pemilik`() {

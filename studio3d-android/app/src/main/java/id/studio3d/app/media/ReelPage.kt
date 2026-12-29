@@ -55,8 +55,9 @@ class ReelPage(context: Context, private val dir: File) : AutoCloseable {
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                     val name = request.url.takeIf { it.host == HOST }?.path?.removePrefix("/")
-                    val file = name?.takeIf { it in KINDS }?.let { File(dir, it) }?.takeIf { it.exists() } ?: return WebResourceResponse("text/plain", "utf-8", 403, "Ditutup", emptyMap(), "".byteInputStream())
-                    return WebResourceResponse(KINDS[name], "utf-8", file.inputStream())
+                    // Galat di sini mematikan seluruh proses, jadi berkas yang gagal dibuka dijawab seperti yang tidak ada.
+                    val file = name?.takeIf { it in KINDS }?.let { runCatching { File(dir, it).inputStream() }.getOrNull() } ?: return WebResourceResponse("text/plain", "utf-8", 403, "Ditutup", emptyMap(), "".byteInputStream())
+                    return WebResourceResponse(KINDS[name], "utf-8", file)
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                 override fun onPageFinished(view: WebView, url: String) { ready.complete(Unit) }
