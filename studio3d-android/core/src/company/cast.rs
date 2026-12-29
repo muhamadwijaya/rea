@@ -53,7 +53,7 @@ impl Company {
             let c: Casting = self.think(&boss, "Pembagian tugas", &format!(
                 "{}\n{about}\nTimmu saat ini berjumlah {} orang:\n{}\n\n\
                  Bentuk tim khusus untuk video ini saja. Baca fungsi tiap orang, lalu tunjuk hanya yang benar-benar dibutuhkan video ini; jangan menyalin susunan yang sama untuk semua video. \
-                 seats berurutan sesuai alur kerjanya. step: FAKTA mencari dan mengecek fakta, NASKAH, ADEGAN menyusun adegan 3D, MUTU memeriksa, MODEL membuat benda 3D, RENDER, TAYANG. \
+                 seats berurutan sesuai alur kerjanya. step: FAKTA mencari dan mengecek fakta, NASKAH, ADEGAN menyusun adegan, MUTU memeriksa, MODEL membuat gambar bendanya, RENDER, TAYANG. \
                  Tiap step punya tepat satu lead yang mengerjakannya; anggota lain di step yang sama memberi masukan lebih dulu, paling banyak {HELPERS} orang seluruhnya. Spesialis boleh menjadi lead bila fungsinya memang itu. \
                  task: perintah konkret untuk orang itu di video ini, sebutkan benda, bagian, atau hasil yang harus ia serahkan. plan: 2-3 kalimat arahanmu untuk seluruh tim.\n\
                  prayers: anggota yang dibutuhkan video ini tetapi fungsinya tidak dimiliki siapa pun di daftar, paling banyak satu, dan kosong bila tim sudah cukup. Permohonan ini dikirim kepada pemilik (kami menyebutnya GOD). title jabatannya, desk tugas utamanya, why alasan dari kebutuhan video ini, search kata kunci bahasa Inggris. Jangan memohon lagi: {}.{}",

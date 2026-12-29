@@ -299,7 +299,7 @@ class ScreensTest {
         rule.onNodeWithText("Pasang Bengkel 3D dulu", substring = true).assertExists(); shot("otak")
         rule.onNodeWithText("Berlaku untuk semua", substring = true).assertExists(); rule.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performScrollTo().performClick()
         rule.onNodeWithText("Claude Sonnet").performScrollTo().performClick(); rule.waitUntil(10_000) { brains().all { it == "Claude:sonnet" } }
-        rule.onNodeWithText("Disarankan untuk Sutradara 3D").performScrollTo(); rule.onNodeWithText("Vincentwei1021/video-shotcraft").assertExists(); shot("saran")
+        rule.onNodeWithText("Disarankan untuk Sutradara").performScrollTo(); rule.onNodeWithText("Vincentwei1021/video-shotcraft").assertExists(); shot("saran")
         rule.onNodeWithText("Tambahkan repo").performScrollTo(); shot("skill")
         rule.onNodeWithText("Atau tempel tautan repo").performTextInput("https://gitlab.com/a/b"); rule.onNodeWithText("Tambahkan repo").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Baru tautan github.com", substring = true).fetchSemanticsNodes().isNotEmpty() }

@@ -47,7 +47,7 @@ private const val MOST = 12
 @Composable
 fun Actors(app: StudioApp, state: AppState, p: Platform?) {
     val key = p?.name.orEmpty(); val mine = state.casts[key].orEmpty()
-    Body("Mereka memegang benda, mengoper, memanggul, berkejaran, berkelahi, dan menari sesuai naskah. Sutradara 3D yang mengatur siapa tampil di adegan mana.")
+    Body("Mereka memegang benda, mengoper, memanggul, berkejaran, berkelahi, dan menari sesuai naskah. Sutradara yang mengatur siapa tampil di adegan mana.")
     for (f in mine) Row(verticalAlignment = Alignment.CenterVertically) {
         val fig = state.figures[f]
         Column(Modifier.weight(1f)) { Text(fig?.persona?.name?.ifEmpty { null } ?: fig?.title?.substringBeforeLast('.')?.ifEmpty { null } ?: "Karakter", style = MaterialTheme.typography.titleMedium); Note(if (fig?.limbs.isNullOrEmpty()) "Bergerak sebagai satu badan" else "Sendinya bekerja") }

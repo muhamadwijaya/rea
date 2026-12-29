@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "4.3.1"
+version = "4.4.0"
 edition = "2021"
 publish = false
 description = "Inti Studio 3D: alur perusahaan, AI, media sosial, audio, mesh, bengkel, dan simulasi kantor."
@@ -17,6 +17,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 jni = "0.21"
 libc = "0.2"
 openusd = "0.9"
+resvg = { version = "0.51.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -34,3 +35,15 @@ strip = true
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
+
+# Menggambar tiap piksel film 2D; di sini cepat lebih penting daripada kecil.
+[profile.release.package.studio]
+opt-level = 2
+[profile.release.package.tiny-skia]
+opt-level = 3
+[profile.release.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3

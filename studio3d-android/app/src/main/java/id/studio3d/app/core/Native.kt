@@ -14,6 +14,11 @@ object Native {
     @JvmStatic external fun toon(glb: ByteArray, wide: Float): ByteArray
     /** Karakter bergerak yang tiap geraknya tidak meninggalkan sisa ke gerak berikutnya. */
     @JvmStatic external fun steady(glb: ByteArray): ByteArray
+    /** Film ninja 2D dari core/src/anime; [reel] susunannya, hasilnya nomor untuk [animeNext] dan [animeClose]. */
+    @JvmStatic external fun animeOpen(reel: String): Long
+    /** Gambar berikutnya sebagai RGBA ke [page], ByteBuffer langsung; false bila filmnya habis. */
+    @JvmStatic external fun animeNext(id: Long, page: java.nio.ByteBuffer): Boolean
+    @JvmStatic external fun animeClose(id: Long)
     @JvmStatic external fun officeOpen(people: Int, seed: Long): Long
     /** Bagian kapal menurut nomornya; daftarnya di core/src/ship.rs. */
     @JvmStatic external fun officePart(id: Long, part: Int, accent: Int): ByteArray

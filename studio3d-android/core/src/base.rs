@@ -109,6 +109,7 @@ pub trait Shape { fn schema() -> Value; }
 impl Shape for String { fn schema() -> Value { json!({"type": "string"}) } }
 impl Shape for i64 { fn schema() -> Value { json!({"type": "integer"}) } }
 impl Shape for bool { fn schema() -> Value { json!({"type": "boolean"}) } }
+impl<T: Shape> Shape for Option<T> { fn schema() -> Value { T::schema() } }
 impl<T: Shape> Shape for Vec<T> { fn schema() -> Value { json!({"type": "array", "items": T::schema()}) } }
 
 pub fn camel(s: &str) -> String {

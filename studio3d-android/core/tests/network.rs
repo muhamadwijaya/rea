@@ -468,7 +468,7 @@ impl studio::film::Host for Phone {
         self.asked.lock().unwrap().push(cmd.into());
         match cmd {
             "secret" => Ok(if arg == "gemini.key" { json!("g") } else { Value::Null }),
-            "film" => { assert!(arg["sound"].text().is_some_and(|f| std::fs::metadata(f).unwrap().len() > 48_000)); if self.fails.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() { Err(fail("ponsel panas")) } else { Ok(json!({"skipped": []})) } }
+            "film" => { let reel: studio::anime::Reel = serde_json::from_value(arg["anime"].clone()).unwrap(); let last = reel.scenes.last().unwrap(); assert!((last.start + last.seconds - reel.talk.len() as f32 / 30.0).abs() < 0.1 && reel.scenes.iter().all(|s| !s.views.is_empty() && s.views[0].at == 0.0)); assert!(arg["sound"].text().is_some_and(|f| std::fs::metadata(f).unwrap().len() > 48_000)); if self.fails.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() { Err(fail("ponsel panas")) } else { Ok(json!({"skipped": []})) } }
             "say" => panic!("suara ponsel tidak boleh dipakai"),
             _ => Ok(Value::Null),
         }
@@ -717,4 +717,15 @@ fn model_gudang_yang_rusak_atau_terlalu_berat_ditolak_dan_simpanannya_dibatasi()
     assert!(p.model(&id("rusak")).is_err()); let one = p.model(&id("kursi")).unwrap(); let two = p.model(&id("meja lod")).unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(9000); std::fs::File::options().append(true).open(&one).unwrap().set_modified(old).unwrap();
     p.trim(std::fs::metadata(&two).unwrap().len()); assert!(!one.exists() && two.exists(), "yang lama tidak dipakai dibuang lebih dulu"); assert!(p.model(&id("kursi")).is_ok(), "diunduh lagi saat perlu");
+}
+
+#[test]
+fn gambar_benda_2d_dicari_menurut_nama_dan_disimpan() {
+    use studio::icons::{near, Icons};
+    assert_eq!(near("rockets", "rocket"), Some(0)); assert_eq!(near("rocket", "sprocket"), None); assert!(near("honey jar", "jar") < near("honey jar", "olive-jar")); assert_eq!(near("shark", "person-shark"), None); assert_eq!(near("", "x"), None);
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><circle cx='5' cy='5' r='4' fill='red'/><path d='M1 1h4v4z' fill='blue'/></svg>";
+    let s = Server::new(move |_, q| match q.path.split('?').next().unwrap() { "/search" => ok(r#"{"icons":["twemoji:jar","noto:honey-pot","fluent-emoji-flat:honey-pot","noto:pot","jahat:pot","twemoji:../pot"]}"#), "/noto/honey-pot.svg" | "/twemoji/jar.svg" => ok(svg), _ => ok("x").code(404) });
+    let d = Dir::new(); let i = Icons { net: studio::net::Net::new(1), home: s.url.clone(), dir: d.file("gambar") };
+    assert_eq!(i.find("honey pot", true).unwrap(), (svg.to_string(), String::new())); assert!(i.find("tea pot", true).is_none()); assert_eq!(i.find("jar", true).unwrap().1, "Twemoji (CC BY 4.0)");
+    assert!(i.again("Honey Pot").is_none()); i.keep("honey pot", svg, "Oleh A"); assert_eq!(i.again("Honey Pot").unwrap(), (svg.to_string(), "Oleh A".into())); i.keep("honey pot", svg, ""); assert_eq!(i.again("honey pot").unwrap().1, ""); i.forget("honey pot"); assert!(i.again("honey pot").is_none());
 }

@@ -11,6 +11,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import id.studio3d.app.core.CameraMove
+import id.studio3d.app.core.Native
 import id.studio3d.app.core.Shot
 import id.studio3d.app.core.WordTime
 import id.studio3d.app.core.args
@@ -34,6 +35,7 @@ class Film(
     /** Gambar partikel milik pemilik menurut nama efeknya. */ val sprites: Map<String, String> = emptyMap(),
     /** Gaya menara neon, dengan nama channel di pojoknya. */ val neon: Boolean = false, val brand: String = "",
     /** Digambar sebagai kartun 2D. */ val flat: Boolean = false, val troupe: List<Player> = emptyList(), val logo: String? = null,
+    /** Susunan film ninja 2D; bila ada, gambarnya dibuat inti Rust dan Filament tidak dipakai. */ val anime: JsonElement? = null,
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
@@ -129,6 +131,8 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
+            if (film.anime != null) try { drawn(film, film.anime, surface, sink, stopped, progress); codec.signalEndOfInputStream(); sink.drain(true) } finally { surface.release() }
+            else {
             val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle, film.neon, film.flat).apply { sprites = film.sprites; players = film.troupe }
             try {
                 val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size, film.logo)
@@ -154,6 +158,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
                 stage.close()
                 surface.release()
             }
+            }
             muxer.stop()
             codec.stop()
         } finally {
@@ -161,6 +166,26 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             muxer.release()
         }
         return skipped
+    }
+
+    /** Gambar dari inti Rust ditempel ke encoder, lalu tulisan dan ikon channel di atasnya. */
+    private fun drawn(film: Film, reel: JsonElement, surface: android.view.Surface, sink: Sink, stopped: () -> Boolean, progress: (Int) -> Unit) {
+        val id = Native.animeOpen(reel.toString())
+        try {
+            Projector(surface, film.width, film.height).use { screen ->
+                val page = ByteBuffer.allocateDirect(film.width * film.height * 4)
+                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), false, film.brand, film.shots.size, film.logo)
+                for (f in film.talk.indices) {
+                    if (stopped()) throw IOException("Render dihentikan")
+                    val at = f / film.fps.toFloat(); val now = film.shots.indexOfLast { it.start <= at }.coerceAtLeast(0); val s = film.shots[now]
+                    check(Native.animeNext(id, page)) { "Gambar film habis sebelum suaranya selesai" }
+                    if (overlay.draw(s.words, at - s.start, s.shot.headline, now)) screen.caption(overlay.bitmap)
+                    screen.show(page, f * 1_000_000_000L / film.fps)
+                    sink.drain(false)
+                    if (f % film.fps == 0) progress(f * 100 / film.talk.size)
+                }
+            }
+        } finally { Native.animeClose(id) }
     }
 
     private companion object { const val WAV_HEADER = 44; const val STILL_W = 288; const val STILL_H = 512 }

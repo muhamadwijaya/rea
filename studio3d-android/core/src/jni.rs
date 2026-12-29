@@ -1,12 +1,13 @@
 //! Pintu ke Kotlin. Semua data lewat sebagai JSON; panik di Rust menjadi pesan galat, bukan menjatuhkan aplikasi.
 use crate::app::{App, Setup};
+use crate::anime::Studio2D;
 use crate::base::*;
 use crate::film::Host;
 use crate::mesh;
 use crate::model::{Action, Effect, Prop, Setting3D};
 use crate::office::Office;
-use jni::objects::{GlobalRef, JByteArray, JClass, JFloatArray, JObject, JString, JValue};
-use jni::sys::{jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
+use jni::objects::{JByteBuffer, GlobalRef, JByteArray, JClass, JFloatArray, JObject, JString, JValue};
+use jni::sys::{jboolean, jbooleanArray, jbyteArray, jfloat, jfloatArray, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -40,6 +41,7 @@ impl<T> Shelf<T> {
     fn remove(&self, id: i64) { self.0.write().unwrap().remove(&id); }
 }
 static APPS: LazyLock<Shelf<App>> = LazyLock::new(Shelf::new);
+static REELS: LazyLock<Shelf<Studio2D>> = LazyLock::new(Shelf::new);
 static OFFICES: LazyLock<Shelf<Mutex<Office>>> = LazyLock::new(Shelf::new);
 
 fn text(env: &mut JNIEnv, s: &JString) -> String { env.get_string(s).map(Into::into).unwrap_or_default() }
@@ -124,6 +126,25 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_toon(mut env: JNIEnv, _:
     let r = safe(|| Ok(crate::toon::flat(&b, wide).unwrap_or(b.clone())));
     bytes(&mut env, r)
 }
+
+/// Film 2D: gambar-gambarnya disiapkan di belakang layar oleh semua inti prosesor; lihat core/src/anime.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_animeOpen(mut env: JNIEnv, _: JClass, reel: JString) -> jlong {
+    let reel = text(&mut env, &reel); let r = safe(|| Ok(REELS.put(Studio2D::open(serde_json::from_str(&reel)?)))); throw(&mut env, r, 0)
+}
+/// Gambar berikutnya sebagai RGBA ke [page], ByteBuffer langsung yang muat satu gambar; false bila filmnya habis.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_animeNext(mut env: JNIEnv, _: JClass, id: jlong, page: JByteBuffer) -> jboolean {
+    let at = env.get_direct_buffer_address(&page).and_then(|p| Ok((p, env.get_direct_buffer_capacity(&page)?)));
+    let r = safe(|| {
+        let (p, n) = at.map_err(|e| fail(e.to_string()))?; let reel = REELS.get(id).ok_or_else(|| fail("Film sudah ditutup"))?;
+        // SAFETY: alamat dan panjangnya dari JVM; penyangganya milik pemanggil yang menunggu sampai panggilan ini selesai.
+        Ok(reel.next(unsafe { std::slice::from_raw_parts_mut(p, n) }))
+    });
+    throw(&mut env, r, false).into()
+}
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_animeClose(_: JNIEnv, _: JClass, id: jlong) { REELS.remove(id) }
 
 #[no_mangle]
 pub extern "system" fn Java_id_studio3d_app_core_Native_officeOpen(_: JNIEnv, _: JClass, people: jint, seed: jlong) -> jlong { OFFICES.put(Mutex::new(Office::new(people.max(0) as usize, seed as u64))) }

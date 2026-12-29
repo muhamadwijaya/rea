@@ -206,7 +206,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
         if (job.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE)) StageBar(job)
         Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
-        if (job.sources.isNotEmpty()) Note("Model 3D: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
+        if (job.sources.isNotEmpty()) Note("Sumber benda: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
         job.error?.let { Body(it, color = Danger) }
         if (job.stage == Stage.SHARE && job.shareTo == null) Body(
             if (job.remoteId != null) "Drafnya sudah dikirim ke kotak masuk ${job.platform.label}. Buka ${job.platform.label}, ketuk pemberitahuannya, tempel caption, lalu terbitkan."

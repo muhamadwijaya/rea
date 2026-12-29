@@ -56,15 +56,15 @@ const NAMES: [[&str; 10]; 4] = [
 ];
 const TEAM: [(Role, &str); 10] = [
     (Role::CHANNEL_HEAD, "Memimpin tim channel mencapai bagian target uang dari pemilik: memilih ide yang paling menghasilkan, menulis brief produksi, dan menjaga arah channel."),
-    (Role::TREND, "Memantau tren, topik panas, dan format yang sedang naik, lalu mengubahnya jadi ide video 3D pendek yang orisinal."),
+    (Role::TREND, "Memantau tren, topik panas, dan format yang sedang naik, lalu mengubahnya jadi ide video animasi pendek yang orisinal."),
     (Role::TIMING, "Meriset jam ramai penonton per hari dan menggabungkannya dengan performa nyata channel untuk menentukan jadwal tayang."),
     (Role::WRITER, "Menulis hook 2 detik pertama, naskah narasi, judul, caption, dan hashtag."),
-    (Role::DIRECTOR, "Menerjemahkan tiap kalimat naskah jadi adegan 3D yang memperlihatkan benda yang sedang dijelaskan, lengkap dengan gerak, partikel, dan kameranya."),
+    (Role::DIRECTOR, "Menerjemahkan tiap kalimat naskah jadi adegan yang memperlihatkan benda yang sedang dijelaskan, lengkap dengan gerak, partikel, dan kameranya."),
     (Role::QC, "Memeriksa fakta, kejelasan, dan kecocokan gambar sebelum video dirender, lalu langsung membetulkan yang salah."),
-    (Role::RENDER, "Merender adegan 3D, suara, musik, dan teks menjadi video vertikal 9:16 di ponsel ini."),
+    (Role::RENDER, "Merender adegan, suara, musik, dan teks menjadi video vertikal 9:16 di ponsel ini."),
     (Role::PUBLISHER, "Mengunggah video tepat pada slotnya dan memastikan statusnya tayang."),
     (Role::ANALYST, "Membaca angka performa, memperbarui playbook, dan mengusulkan perekrutan spesialis saat tren berubah."),
-    (Role::MODELER, "Membangun benda 3D khusus tiap video di bengkel lewat Claude Code, lalu menyerahkannya ke Teknisi Render."),
+    (Role::MODELER, "Membuat gambar benda khusus tiap video, 2D atau 3D menurut tampilan channelnya, lalu menyerahkannya ke Teknisi Render."),
 ];
 
 /// Tim gudang 3D melayani semua channel. Pembuat model bertanya ke sini dulu sebelum membuat apa pun.
@@ -97,7 +97,7 @@ pub fn initial(on: &[Platform], now: i64) -> Vec<Employee> {
 /// Job desk bawaan sampai versi 3.1.
 const BEFORE: [&str; 5] = [
     "Memilih ide terbaik dari meja riset, menulis brief produksi, dan menjaga arah channel sesuai niche dan playbook.",
-    "Menerjemahkan naskah jadi adegan 3D: latar, gerak maskot, ekspresi, kamera, dan properti.",
+    "Menerjemahkan naskah jadi adegan: latar, gerak maskot, ekspresi, kamera, dan properti.",
     "Memeriksa fakta, hak cipta, aturan platform, dan daya tarik hook sebelum video dirender. Berhak menolak.",
     "Memimpin keempat direktur channel mencapai target uang pemilik, mencari ide yang menghasilkan, melatih tim, dan menulis resume harian.",
     "Mengawasi keempat tim, membandingkan hasil antar channel, dan menulis resume harian untuk pemilik.",

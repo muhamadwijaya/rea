@@ -43,7 +43,7 @@ pub trait Social: Send + Sync {
 pub fn full_caption(s: &Script, limit: usize) -> String {
     let tags: Vec<String> = s.hashtags.iter().map(|h| format!("#{}", h.trim().trim_start_matches('#').replace(' ', ""))).collect();
     // Caption yang kepanjangan dipotong di bagian penjelasannya; nama pembuat model dan hashtag wajib utuh.
-    let (text, credit) = s.caption.split_once("\n\nModel 3D: ").map_or((s.caption.trim(), String::new()), |(a, b)| (a.trim(), format!("\n\nModel 3D: {b}")));
+    let (text, credit) = crate::model::CREDITS.iter().find_map(|c| s.caption.split_once(c).map(|(a, b)| (a.trim(), format!("{c}{b}")))).unwrap_or((s.caption.trim(), String::new()));
     let end = format!("{credit}\n\n{}", tags.join(" "));
     take(format!("{}{end}", take(text, limit.saturating_sub(end.chars().count()))).trim(), limit)
 }

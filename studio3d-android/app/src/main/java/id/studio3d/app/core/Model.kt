@@ -64,7 +64,7 @@ enum class Genre(val label: String) {
     OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
     KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
 }
-enum class Style(val label: String) { OTOMATIS("Otomatis"), DUNIA("Dunia 3D cerah"), NEON("Menara neon"), DATAR("Kartun 2D") }
+enum class Style(val label: String) { OTOMATIS("Otomatis"), ANIME("Film ninja 2D"), DUNIA("Dunia 3D cerah"), NEON("Menara neon 3D"), DATAR("Kartun dari model 3D") }
 /** Yang dikenali tim tentang sebuah channel. [kids]: ditandai untuk anak-anak di YouTube. */
 @Serializable data class Nature(val viewer: Viewer = Viewer.OTOMATIS, val genre: Genre = Genre.OTOMATIS, val niche: String = "", val why: String = "", val kids: Boolean = false, val at: Long = 0)
 
@@ -75,13 +75,13 @@ enum class Role(val title: String) {
     TREND("Periset Tren"),
     TIMING("Analis Jam FYP"),
     WRITER("Penulis Naskah"),
-    DIRECTOR("Sutradara 3D"),
+    DIRECTOR("Sutradara"),
     QC("Editor & Kontrol Mutu"),
     RENDER("Teknisi Render"),
     PUBLISHER("Staf Penayangan"),
     ANALYST("Analis Data"),
     SPECIALIST("Spesialis Tren"),
-    MODELER("Desainer Model 3D"),
+    MODELER("Desainer Benda"),
     CLIPPER("Editor Klip"),
     AFFILIATE("Manajer Afiliasi"),
     REBUILDER("Tim Rekonstruksi"),
@@ -199,7 +199,7 @@ data class Script(
 
 @Serializable
 enum class Stage(val label: String) {
-    IDEA("Pilih ide"), SCRIPT("Naskah"), STORYBOARD("Storyboard"), QC("Kontrol mutu"), MODEL("Model 3D"), RENDER("Render"),
+    IDEA("Pilih ide"), SCRIPT("Naskah"), STORYBOARD("Storyboard"), QC("Kontrol mutu"), MODEL("Gambar benda"), RENDER("Render"),
     APPROVAL("Menunggu izinmu"), READY("Siap tayang"), UPLOADING("Mengunggah"), LIVE("Tayang"), SHARE("Siap dibagikan"), FAILED("Gagal"),
 }
 

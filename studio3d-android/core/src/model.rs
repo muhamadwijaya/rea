@@ -13,16 +13,30 @@ names! {
         DAFTAR = "daftar peringkat", KOMEDI = "komedi", MOTIVASI = "motivasi", BISNIS = "bisnis dan keuangan", KESEHATAN = "kesehatan", MISTERI = "misteri dan sejarah", PRODUK = "rekomendasi produk"
     }
     /// Tampilan video. OTOMATIS: menurut jenis channel dan isinya.
-    Style { OTOMATIS = "otomatis", DUNIA = "dunia 3D cerah", NEON = "menara neon", DATAR = "kartun 2D" }
+    Style { OTOMATIS = "otomatis", ANIME = "film ninja 2D", DUNIA = "dunia 3D cerah", NEON = "menara neon", DATAR = "kartun dari model 3D" }
     /// Keadaan satu tautan afiliasi menurut tim.
     LinkState { BARU = "belum dipakai", DIBACA = "mengenali produk", DIJADWALKAN = "dijadwalkan", TAYANG = "sudah tayang", LEMAH = "tidak laku", DIREKONSTRUKSI = "dicoba ke pasar baru", ISTIRAHAT = "diistirahatkan", TAK_DIKENAL = "produk tidak dikenali" }
     Role {
         DIRECTOR_GENERAL = "Direktur Utama", CHANNEL_HEAD = "Direktur Channel", TREND = "Periset Tren", TIMING = "Analis Jam FYP",
-        WRITER = "Penulis Naskah", DIRECTOR = "Sutradara 3D", QC = "Editor & Kontrol Mutu", RENDER = "Teknisi Render",
-        PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Model 3D",
+        WRITER = "Penulis Naskah", DIRECTOR = "Sutradara", QC = "Editor & Kontrol Mutu", RENDER = "Teknisi Render",
+        PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Benda",
         CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi", REBUILDER = "Tim Rekonstruksi",
         SCOUT = "Pemburu Aset 3D"
     }
+    /// Tempat, waktu, lakon, wajah, dan lensa satu adegan film 2D; lihat core/src/anime.
+    Place {
+        DESA = "desa ninja beratap genteng di kaki tebing", HUTAN = "hutan pohon raksasa", ATAP = "atap-atap desa dari ketinggian", LEMBAH = "lembah hijau dengan air terjun dan sungai", PADANG = "padang rumput luas",
+        TEBING = "ngarai batu dan gurun", PANTAI = "pantai dan laut lepas", GUNUNG_SALJU = "pegunungan bersalju", KUIL = "gerbang dan kuil di gunung", PASAR = "jalan pasar yang ramai", BAMBU = "hutan bambu",
+        KOTA = "kota modern", DOJO = "ruang latihan kayu", RUMAH = "ruang tamu", DAPUR = "dapur", LAB = "laboratorium", GUA = "gua dan bawah tanah", BAWAH_LAUT = "dasar laut", DALAM_TUBUH = "di dalam tubuh", ANGKASA = "luar angkasa"
+    }
+    Hour { SIANG = "siang", PAGI = "pagi", SENJA = "senja", MALAM = "malam" }
+    Act {
+        BERDIRI = "berdiri tertiup angin", LARI = "berlari kencang, kamera mengikuti", BERJALAN = "berjalan bersama", MELOMPAT = "melompat dari pijakan ke pijakan", MENDARAT = "mendarat dari ketinggian", JURUS = "segel tangan lalu melepas tenaga",
+        BERTARUNG = "duel dua orang", BERLATIH = "latihan pukulan dan tendangan", MELEMPAR = "melempar benda", MENUNJUK = "menunjuk bendanya", BERBICARA = "berbicara", BERPIKIR = "berpikir", TERKEJUT = "terkejut", BERSORAK = "bersorak",
+        DUDUK = "duduk mengobrol", MEMBAWA = "mengangkat bendanya sambil berjalan"
+    }
+    Face { TENANG = "tenang", SENANG = "senang", MARAH = "marah", KAGET = "kaget", SEDIH = "sedih", SERIUS = "serius" }
+    Lens { LUAS = "pemandangan luas dari jauh", IKUTI = "mengikuti dari samping", BADAN = "setengah badan", WAJAH = "wajah dari dekat", RENDAH = "dari bawah, gagah", ATAS = "dari ketinggian", BENDA = "benda memenuhi layar" }
     Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH, MENARA_NEON }
     Move { DIAM, JALAN, LARI, JOGET, MELAMBAI, MENGANGGUK, MENGGELENG, LOMPAT, MEMUKUL, JEMPOL, JATUH, DUDUK }
     Mood { NETRAL, MARAH, KAGET, SEDIH }
@@ -57,7 +71,7 @@ names! {
     /// Gerak satu bagian, untuk memperagakan cara kerja sebuah benda.
     Motion { DIAM, PUTAR, BALING, BOLAK_BALIK, MENGALIR, BERDENYUT }
     /// Langkah satu video, menurut urutannya.
-    Step { FAKTA = "cek fakta", NASKAH = "naskah", ADEGAN = "adegan 3D", MUTU = "kontrol mutu", MODEL = "model 3D", RENDER = "render", TAYANG = "tayang" }
+    Step { FAKTA = "cek fakta", NASKAH = "naskah", ADEGAN = "adegan", MUTU = "kontrol mutu", MODEL = "gambar benda", RENDER = "render", TAYANG = "tayang" }
     /// Permohonan anggota dari direktur: menunggu, dikabulkan, atau ditolak pemilik.
     PrayerStage { ASKED, GRANTED, REFUSED }
     /// Mesin suara narator, menurut urutan cadangannya. Jatah gratisnya dihitung sendiri-sendiri.
@@ -103,7 +117,10 @@ shape! {
         #[serde(default)] extras: Vec<Extra>,
         /// Yang dilakukan para karakter bersama-sama, dan nama mereka menurut AppState::troupe.
         #[serde(default)] play: Play, #[serde(default)] cast: Vec<String>,
+        /// Arahan untuk film 2D; tanpa ini diturunkan dari arahan 3D-nya.
+        #[serde(default)] take: Option<Take>,
     }
+    Take { place: Place, hour: Hour, act: Act, face: Face, lens: Lens }
     /// find: nama bendanya dalam bahasa Inggris, hero: bentuk dan warnanya, say: kata di narasi yang menyebutnya.
     Extra { find: String, hero: String, say: String }
     Storyboard { music: MusicMood, shots: Vec<Shot> }
@@ -133,7 +150,7 @@ shape! {
 
 macro_rules! first { ($($t:ident = $v:ident),*) => { $(impl Default for $t { fn default() -> Self { $t::$v } })* }; }
 // Robot sebagai pemeran utama adalah satu-satunya bentuk adegan sebelum versi 3.2.
-first! { ThingKind = BENDA, Drift = DIAM, Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ, Gait = BIASA, Flight = TIDAK_BISA, Power = TIDAK_ADA, Motion = DIAM, Step = NASKAH, AssetPart = MODEL, AssetStage = READ, PrayerStage = ASKED }
+first! { ThingKind = BENDA, Drift = DIAM, Prop = BINTANG, Action = MUNCUL, Effect = TIDAK_ADA, Presenter = UTAMA, Period = BULAN, WishStage = READ, Gait = BIASA, Flight = TIDAK_BISA, Power = TIDAK_ADA, Motion = DIAM, Step = NASKAH, AssetPart = MODEL, AssetStage = READ, PrayerStage = ASKED, Place = DESA, Hour = SIANG, Act = BERDIRI, Face = TENANG, Lens = LUAS }
 impl Persona {
     /// Yang bisa ia lakukan, dalam satu kalimat; kosong bila belum dikenali.
     pub fn can(&self) -> String {
@@ -406,6 +423,8 @@ data! {
         figures: BTreeMap<String, Figure> = BTreeMap::new(),
         /// Skill yang disarankan tiap jabatan dan kapan terakhir diperbarui.
         tips: BTreeMap<String, Vec<Tip>> = BTreeMap::new(), tips_at: BTreeMap<String, i64> = BTreeMap::new(),
+        /// Channel lama sudah dipindahkan ke tampilan film 2D.
+        filmed: bool = false,
         /// Benda yang sudah pernah dipakai menurut namanya.
         picked: BTreeMap<String, Picked> = BTreeMap::new(),
         /// Yang sudah dicari tim gudang dan pemasang skill beserta waktunya, dan pustaka yang dibuang pemilik.
@@ -467,7 +486,7 @@ impl Stage {
     /// Nama tahap dalam kalimat.
     pub fn step(self) -> &'static str {
         match self {
-            Stage::IDEA => "ide", Stage::SCRIPT => "naskah", Stage::STORYBOARD => "storyboard", Stage::QC => "kontrol mutu", Stage::MODEL => "model 3D", Stage::RENDER => "render",
+            Stage::IDEA => "ide", Stage::SCRIPT => "naskah", Stage::STORYBOARD => "storyboard", Stage::QC => "kontrol mutu", Stage::MODEL => "gambar benda", Stage::RENDER => "render",
             Stage::APPROVAL => "izin pemilik", Stage::READY => "siap tayang", Stage::UPLOADING => "unggah", Stage::LIVE => "tayang", Stage::SHARE => "siap dibagikan", Stage::FAILED => "gagal",
         }
     }
@@ -532,10 +551,12 @@ impl Job {
     pub fn post(&self) -> Option<Script> {
         let mut s = self.script.clone()?;
         let names: std::collections::BTreeSet<&String> = self.credits.values().collect();
-        if !names.is_empty() { s.caption = format!("{}\n\nModel 3D: {}", s.caption.trim(), names.into_iter().cloned().collect::<Vec<_>>().join("; ")) }
+        if !names.is_empty() { s.caption = format!("{}{}{}", s.caption.trim(), CREDITS[usize::from(self.models.values().any(|f| f.ends_with(".svg")))], names.into_iter().cloned().collect::<Vec<_>>().join("; ")) }
         Some(s)
     }
 }
+/// Pembuka daftar pembuat benda di caption: model 3D, lalu gambar 2D.
+pub const CREDITS: [&str; 2] = ["\n\nModel 3D: ", "\n\nGambar benda: "];
 impl Platform { pub fn video_name(self) -> &'static str { match self.media { Media::YOUTUBE => "Shorts", Media::TIKTOK => "Video", Media::INSTAGRAM | Media::FACEBOOK => "Reels" } } }
 
 impl AppState {
@@ -562,10 +583,12 @@ impl Channel {
     pub fn audience(&self) -> &str { if self.settings.audience == ChannelSettings::default().audience && self.viewer() != Viewer::UMUM { self.viewer().label() } else { &self.settings.audience } }
     /// Berkas logo untuk videonya; None bila dimatikan atau belum ada gambarnya.
     pub fn badge(&self) -> Option<&str> { if !self.settings.logo { return None } [&self.logo, &self.avatar].into_iter().find(|f| !f.is_empty() && std::path::Path::new(f.as_str()).exists()).map(String::as_str) }
-    /// Digambar sebagai kartun 2D.
+    /// Film ninja 2D yang seluruhnya digambar; tampilan bawaan semua channel.
+    pub fn anime(&self) -> bool { matches!(self.settings.style, Style::OTOMATIS | Style::ANIME) }
+    /// Benda dan karakter 3D yang digambar sebagai kartun.
     pub fn flat(&self) -> bool { self.settings.style == Style::DATAR }
     pub fn neon(&self) -> bool {
-        match self.settings.style { Style::NEON => true, Style::DUNIA | Style::DATAR => false, Style::OTOMATIS => self.viewer() != Viewer::ANAK && self.genre() != Genre::CERITA }
+        self.settings.style == Style::NEON
     }
     /// Aturan isi untuk jenis penontonnya; ikut dibaca semua yang membuat videonya.
     pub fn manner(&self) -> &'static str {

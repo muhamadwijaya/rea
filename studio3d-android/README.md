@@ -1,7 +1,7 @@
 # Studio 3D
 
 Aplikasi Android yang menjalankan "perusahaan" karyawan AI: meriset tren, memilih jam tayang, menulis naskah,
-menyutradarai adegan 3D, merender video vertikal di ponsel, lalu menayangkannya ke YouTube Shorts, TikTok,
+menyutradarai film animasinya (ninja 2D atau 3D), merender video vertikal di ponsel, lalu menayangkannya ke YouTube Shorts, TikTok,
 Instagram Reels, dan Facebook Reels. Ada juga tab Clipper untuk memotong video panjang dan membuat video afiliasi.
 Tidak ada server perantara; semua berjalan di ponsel.
 
@@ -12,6 +12,7 @@ Tidak ada server perantara; semua berjalan di ponsel.
 | Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Semua AI yang terhubung bekerja bersamaan: model gratis OpenRouter, DeepSeek lewat OpenCode, Antigravity, dan Gemini. Yang gagal langsung digantikan yang lain. Saat jatah OpenRouter habis, Claude Code memimpin lewat login langganan pemilik |
 | Strategi target pemilik, memahami tautan, melatih tim | Claude Code bila sudah masuk; selain itu model gratis |
 | Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio. Suara dan mesinnya (TTS, Live, TTS ringan, suara ponsel) didengar dulu di tab Atur. Bila mesin pilihan habis jatahnya, video memakai mesin Gemini lain, menunggu, atau memakai suara ponsel, sesuai pilihan pemilik |
+| Gambar benda 2D yang sesuai naskah | Pustaka vektor gratis lewat Iconify (Noto, Fluent, Twemoji, dan lainnya); yang tidak ada digambar AI sebagai SVG |
 | Mencari benda 3D yang sesuai naskah | Gudang model gratis (3dassets.dev dan asset-gate); Gemini memilih dengan melihat gambarnya |
 | Membuat benda yang tidak ada di gudang | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
@@ -25,7 +26,7 @@ merendernya.
 
 ## Memasang
 
-1. Pasang APK, buka **Pengaturan > Buat video contoh** untuk menguji mesin 3D tanpa kunci apa pun.
+1. Pasang APK, buka **Pengaturan > Buat video contoh** untuk menguji mesin videonya tanpa kunci apa pun.
 2. Di Pengaturan, tekan **Masuk dengan OpenRouter** dan isi kunci Google AI Studio. Keduanya gratis.
 3. Tekan **Izinkan kerja tanpa henti** supaya Android tidak menunda tim.
 4. Opsional: buka **Bengkel 3D**, tekan **Pasang bengkel**, lalu **Masuk ke Claude**. Tanpa bengkel, video memakai
@@ -108,7 +109,7 @@ direkrut pemilik untuk semua tim.
    Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
    Penulis menetapkan daftar bendanya, lalu sutradara dan pembuat model hanya boleh memakai daftar itu.
    Geraknya dihitung `motion.rs`: benda dirakit, diurai, ditumpuk, memilin, terbang, menggelinding, dan cara masuk serta perpindahan
-   kameranya berganti tiap adegan. Gaya bawaannya menara neon; bisa diganti dunia 3D cerah di tab Atur.
+   kameranya berganti tiap adegan. Gaya bawaannya film ninja 2D; gaya 3D bisa dipilih di tab Atur.
 3. Setiap adegan menyebut nama bendanya. Pembuat model bertanya ke tim gudang dulu (`company/scout.rs`): yang pernah dipakai
    langsung dipakai lagi, lalu gudang dan sumber gratis dicari, lalu GitHub. AI memilih calon yang benar dengan melihat gambarnya.
    Yang benar-benar tidak ada dibuat Claude di Blender memakai panduan `core/src/panduan3d.md` dan bagian siap pakai
@@ -201,7 +202,10 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 
 - Satu adegan bisa berisi sampai 12 tokoh yang mengobrol, memegang dan menggotong benda, menari, atau bertarung. Sutradara 3D yang
   menentukan jumlah dan interaksinya menurut naskah (`core/src/troupe.rs`, `media/Cast.kt`).
-- Gaya video per channel bisa 3D atau 2D. Yang 2D memakai panggung yang sama dengan warna rata dan garis tepi (`core/src/toon.rs`).
+- Gaya bawaan semua channel adalah film ninja 2D (`core/src/anime/`): 20 tempat luas berlapis, 16 lakon, 7 tokoh asli, dan kamera yang mengikuti pemain serta menyorot benda tepat saat diucapkan. Seluruhnya digambar Rust, tanpa mesin 3D.
+- Tokohnya dibuat sendiri; karakter anime milik orang lain tidak dipakai. Karakter 3D unggahan hanya tampil di gaya 3D.
+- Benda 3D yang menutupi hampir seluruh layar diganti benda bawaan sebelum dirender.
+- Gaya 3D tetap bisa dipilih per channel. Kartun dari model 3D memakai panggung yang sama dengan warna rata dan garis tepi (`core/src/toon.rs`).
 - Foto profil channel tampil bundar di pojok kanan atas dari awal sampai akhir video. Gambarnya bisa diganti di tab Atur.
 
 ## Batasan
@@ -248,6 +252,7 @@ gradle :app:assembleRelease
 - Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
 - `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan.
+- `cargo run --example lembar` dan `--example film` menggambar contoh film 2D di komputer.
 - `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.
   Taruh APK di `/data/local/tmp/r.apk` dan isi `lib/<abi>`-nya di `/data/local/tmp/lib`, lalu:
   `cd /data/local/tmp; LD_LIBRARY_PATH=lib CLASSPATH=r.apk app_process -Djava.library.path=/data/local/tmp/lib / id.studio3d.app.Peraga /data/local/tmp/r.apk /data/local/tmp/peraga 0 9 11`
@@ -266,6 +271,9 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | openusd, pembaca USDZ | github.com/mxpv/openusd | MIT; `core_schemas.rs`-nya Tomorrow Open Source Technology License 1.0; salinan di `core/data/openusd-LICENSE` |
 | Model 3dassets.dev | 3dassets.dev | CC0 |
 | Model asset-gate (Google Poly, Kenney, dan lain-lain) | assets.codepawl.com | CC0 atau CC BY; pembuatnya disebut di caption |
+| Noto Emoji, Fluent Emoji, Flat Color Icons | api.iconify.design | Apache-2.0 dan MIT; diunduh saat dipakai |
+| Twemoji, Emoji One, Streamline Emojis | api.iconify.design | CC BY 4.0; diunduh saat dipakai, disebut di caption |
+| resvg, tiny-skia | github.com/linebender/resvg | Apache-2.0 / MIT, BSD-3-Clause |
 | Asia 3D Assets | github.com/PandhuWibowo/asia-3d-assets | CC-BY 4.0; diunduh saat dipakai, pembuatnya disebut di caption |
 | Daftar nama CC0-Public-Domain-Models | github.com/Papyszoo/CC0-Public-Domain-Models | CC0 1.0; modelnya diunduh saat dipakai |
 | PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |

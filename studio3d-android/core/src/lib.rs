@@ -1,6 +1,8 @@
 //! Inti Studio 3D. Alur perusahaan, AI, media sosial, audio, mesh, bengkel, dan simulasi kantor ada di sini;
 //! Kotlin hanya memegang layar dan bagian yang memang hanya disediakan Android.
 #![allow(clippy::too_many_arguments)]
+pub mod anime;
+pub mod icons;
 pub mod app;
 pub mod archive;
 pub mod audio;

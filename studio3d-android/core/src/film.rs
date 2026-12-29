@@ -1,4 +1,5 @@
 //! Persiapan video: suara, musik, dan lini masa dihitung di sini; ponsel tinggal menggambar tiap frame.
+use crate::anime::{self, Reel, Scene, Show};
 use crate::audio::{self, RATE};
 use crate::base::*;
 use crate::company::Crew;
@@ -7,6 +8,7 @@ use crate::model::*;
 use crate::net::{query, Net, Req};
 use crate::library::{Library, Repo};
 use crate::depot::Depot;
+use crate::icons::Icons;
 use crate::shelf::{Find, Shelf};
 use crate::social::{trends, YouTube};
 use crate::store::Store;
@@ -25,7 +27,7 @@ const FPS: usize = 30;
 
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
-    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub library: Library, pub depot: Depot,
+    pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub icons: Icons, pub library: Library, pub depot: Depot,
     /// Alamat Google Sheet; lain hanya saat pengujian.
     pub sheets: String,
 }
@@ -122,12 +124,13 @@ impl Studio {
         let lines: Vec<String> = board.shots.iter().map(|s| s.narration.clone()).collect();
         let kept = out.with_extension("suara");
         let (clips, engine) = self.speak(&lines, c, &kept)?;
-        let mut voice = vec![]; let mut shots = vec![]; let (troupe, casts) = players(&self.store.get(), board, p);
+        let mut voice = vec![]; let mut shots = vec![]; let mut scenes = vec![]; let film = self.store.get().channel(p).anime(); let (troupe, casts) = players(&self.store.get(), board, p);
         for (i, clip) in clips.iter().enumerate() {
             let seconds = clip.len() as f32 / RATE as f32;
             let model = models.get(&(i as i64)).filter(|m| Path::new(m).exists());
             let words = time_words(&lines[i], seconds); let shot = &board.shots[i]; let long = (clip.len() + GAP) as f32 / RATE as f32;
             let extras = extra_files(shot, i, models); let cues = crate::shots::cues(shot, &words); let ready: Vec<bool> = extras.iter().map(Option::is_some).collect();
+            if film { let past = i.checked_sub(1).map(|k| &board.shots[k]); scenes.push(scene(shot, i, past, voice.len() as f32 / RATE as f32, long, photo.map(String::from).or_else(|| model.cloned()), &extras, &cues)) }
             shots.push(json!({"shot": shot, "start": voice.len() as f64 / RATE as f64, "seconds": long, "cuts": crate::shots::cuts(shot, i, long, &cues, &ready), "words": words, "model": model, "extras": extras, "cues": cues, "cast": casts[i]}));
             voice.extend_from_slice(clip); voice.resize(voice.len() + GAP, 0.0);
         }
@@ -137,8 +140,9 @@ impl Studio {
         std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(board.music, voice.len(), seed))))?;
         let (w, h, bitrate) = self.size();
         let began = std::time::Instant::now();
+        let reel = film.then(|| Reel { width: w, height: h, fps: FPS as u32, talk: talk.clone(), scenes, accent: accent(p), seed });
         let s = self.store.get(); let guide = s.mascot(p);
-        let done = self.host.on("film", json!({"shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "flat": s.channel(p).flat(), "troupe": troupe, "logo": s.channel(p).badge(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
+        let done = self.host.on("film", json!({"anime": reel, "shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "flat": s.channel(p).flat(), "troupe": troupe, "logo": s.channel(p).badge(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
         self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
@@ -168,6 +172,15 @@ fn players(s: &AppState, b: &Storyboard, p: Platform) -> (Vec<Value>, Vec<Vec<i6
     (all, casts)
 }
 
+/// Satu adegan film 2D. Berkas model 3D tidak bisa digambar di sini, jadi adegannya tampil tanpa benda itu.
+pub fn scene(shot: &Shot, i: usize, before: Option<&Shot>, start: f32, seconds: f32, main: Option<String>, extras: &[Option<&String>], cues: &[f32]) -> Scene {
+    let t = anime::take(shot, i); let fresh = before.is_none_or(|b| anime::take(b, i.saturating_sub(1)).place != t.place);
+    let items: Vec<Option<String>> = std::iter::once(main).chain(extras.iter().map(|x| x.cloned())).map(|f| f.filter(|f| !f.ends_with(".glb") && Path::new(f).exists())).collect();
+    let cues: Vec<f32> = std::iter::once(anime::arrival(t.act)).chain(cues.iter().copied()).collect(); let ready: Vec<bool> = items.iter().map(Option::is_some).collect();
+    let views = anime::views(&t, i, fresh, seconds, &cues, &ready);
+    Scene { start, seconds, cast: anime::cast(shot, t.act, i), take: t, action: shot.action, effect: shot.effect, items, cues, views }
+}
+
 /// Berkas benda tambahan satu adegan, urut menurut naskahnya; None bila modelnya tidak ada.
 fn extra_files<'a>(shot: &Shot, i: usize, models: &'a BTreeMap<i64, String>) -> Vec<Option<&'a String>> {
     (0..shot.extras.len().min(EXTRAS)).map(|k| models.get(&slot(i, k)).filter(|m| Path::new(m).exists())).collect()
@@ -189,7 +202,7 @@ fn unpack(b: &[u8], mark: u64) -> Option<(VoiceEngine, Vec<Vec<f32>>)> {
 }
 
 /// Nama berkas dari nama benda.
-fn slug(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-").chars().take(60).collect() }
+pub(crate) fn slug(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-").chars().take(60).collect() }
 
 /// Penanda isi yang tetap antarversi aplikasi.
 fn fingerprint(parts: &[&str]) -> u64 { parts.join("\n").bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)) }
@@ -313,6 +326,17 @@ impl Crew for Studio {
         if own.iter().any(|f| crate::shelf::sure(want, &f.title)) { return own }
         own.extend(self.shelf.search(want)); own.truncate(5); own
     }
+    fn drawing(&self, name: &str, strict: bool) -> Option<(String, String)> {
+        if let Some(x) = self.icons.again(name) { return Some(x) }
+        let x = self.icons.find(name, strict)?; if strict { self.icons.keep(name, &x.0, &x.1) } Some(x)
+    }
+    fn remember_drawing(&self, name: &str, svg: &str) { self.icons.keep(name, svg, "") }
+    fn forget_drawing(&self, name: &str) { self.icons.forget(name) }
+    fn keep_drawing(&self, job: &Job, slot: i64, svg: &str) -> Res<String> {
+        let dir = self.workshop.models_of(&job.id); std::fs::create_dir_all(&dir)?;
+        // Nama barunya ikut isinya, supaya pengganti yang ditolak editor terlihat sebagai berkas lain.
+        let f = dir.join(format!("gambar{}-{:x}.svg", slot + 1, fingerprint(&[svg]))); std::fs::write(&f, svg)?; Ok(f.display().to_string())
+    }
     fn material(&self, name: &str) -> Option<Vec<u8>> { self.depot.material(&self.store.get().assets, name) }
     fn stock(&self, kind: AssetPart, most: usize) -> Vec<String> { self.depot.names(&self.store.get().assets, kind, most) }
     fn picture(&self, f: &Find) -> Option<Vec<u8>> { self.shelf.picture(f) }
@@ -348,6 +372,13 @@ impl Crew for Studio {
         let Some(b) = &job.storyboard else { return vec![] };
         let s = self.store.get();
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
+        if s.channel(job.platform).anime() {
+            // Digambar langsung di sini, tanpa mesin 3D ponsel. Saatnya dipilih ketika bendanya sedang disorot.
+            const W: u32 = 360; const H: u32 = 640;
+            let scenes = b.shots.iter().enumerate().map(|(i, x)| scene(x, i, i.checked_sub(1).map(|k| &b.shots[k]), 0.0, 4.0, photo.map(String::from).or_else(|| job.models.get(&(i as i64)).cloned()), &[], &[])).collect();
+            let show = Show::new(Reel { width: W, height: H, fps: FPS as u32, talk: vec![], scenes, accent: accent(job.platform), seed: fingerprint(&[&job.id]) }); let mut page = vec![0u8; (W * H * 4) as usize];
+            return (0..b.shots.len()).filter_map(|i| { show.scene(i, 2.1, 0.4, &mut page); let rgb: Vec<u8> = page.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect(); let mut out = vec![]; image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode(&rgb, W, H, image::ExtendedColorType::Rgb8).ok().map(|_| out) }).collect();
+        }
         let (troupe, casts) = players(&s, b, job.platform);
         let shots: Vec<Value> = b.shots.iter().enumerate().map(|(i, x)| json!({"shot": x, "start": 0, "seconds": 4, "words": [], "model": job.models.get(&(i as i64)).filter(|m| Path::new(m).exists()), "extras": extra_files(x, i, &job.models), "cast": casts[i]})).collect();
         let Ok(dir) = self.dir(&format!("tinjau-{}", job.id)) else { return vec![] };

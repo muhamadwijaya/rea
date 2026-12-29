@@ -37,8 +37,15 @@ object Peraga {
     private val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
 
     @JvmStatic fun main(a: Array<String>) {
-        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "hidup") live(a[0], dir) else if (a[2] == "ramai") crowds(a[0], dir, a.drop(3)) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
+        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "hidup") live(a[0], dir) else if (a[2] == "film") film(dir, a[3]) else if (a[2] == "ramai") crowds(a[0], dir, a.drop(3)) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
         System.out.flush(); Runtime.getRuntime().halt(0)
+    }
+
+    /** Film 2D sungguhan sampai menjadi MP4, dari rencana yang sama dengan kiriman inti Rust. */
+    private fun film(dir: File, plan: String) {
+        val t0 = System.nanoTime(); val f = id.studio3d.app.core.AppJson.decodeFromString<id.studio3d.app.media.Film>(File(dir, plan).readText())
+        id.studio3d.app.media.Filmer(ContextWrapper(null)).shoot(f, { false }) { p -> if (p % 20 == 0) println("$p%") }
+        println("${f.out}: ${File(f.out).length() / 1024} KB, ${f.talk.size} gambar dalam ${(System.nanoTime() - t0) / 1_000_000_000} detik")
     }
 
     private fun strip(n: Int, file: File, draw: (Int) -> Unit) {

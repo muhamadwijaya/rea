@@ -12,6 +12,7 @@ use crate::net::Net;
 use crate::roster;
 use crate::schedule;
 use crate::sandbox::Sandbox;
+use crate::icons::Icons;
 use crate::shelf::Shelf;
 use crate::social::*;
 use crate::store::Store;
@@ -20,19 +21,19 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, /** Gambar benda 2D. */ pub icons: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), icons: "https://api.iconify.design".into(), poll: 5000,
         }
     }
 }
@@ -75,11 +76,11 @@ impl App {
         brain.mates = vec![Arc::new(OpenCode::new(workshop.clone())), Arc::new(Antigravity(workshop.clone()))];
         let brain = Arc::new(brain);
         let shelf = Shelf { net: Net::new(1), gate: l.gate.clone(), assets: l.assets.clone(), dir: setup.files.join("gudang") };
-        let depot = Depot { net: Net::new(2), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), haven: l.haven.clone(), cg: l.cg.clone(), dir: setup.files.join("aset") };
+        let files = setup.files.clone(); let depot = Depot { net: Net::new(2), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), haven: l.haven.clone(), cg: l.cg.clone(), dir: setup.files.join("aset") };
         depot.tidy();
         // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
         if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
-        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
         let mut socials: Socials = [
             (Platform::TIKTOK, tiktok.clone() as Arc<dyn Social>),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -223,7 +224,11 @@ impl App {
                 self.store.update(|s| s.products.retain(|p| p.id != id()))
             }
             "affiliate" => c.order_affiliate(&id(), a["shareTo"].text().as_deref()),
-            "sample" => { let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &BTreeMap::new(), None, out.as_ref())?; }
+            "sample" => {
+                let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); let mut models = BTreeMap::new();
+                if s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
+                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &models, None, out.as_ref())?;
+            }
             // Hanya dipakai layar uji debug.
             "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), a["out"].text().unwrap_or_default().as_ref())?; }
 
@@ -294,17 +299,29 @@ impl App {
 }
 
 /// Video contoh yang bisa dibuat tanpa akun apa pun.
+/// Benda untuk video contoh saat tampilannya film 2D.
+const VENUS: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><circle cx='100' cy='100' r='92' fill='#C9772B'/><path d='M100 8 A92 92 0 0 1 188 128 A100 100 0 0 1 40 30 A92 92 0 0 1 100 8 Z' fill='#EFA94A'/><path d='M14 78 Q60 62 104 80 T190 76 L192 96 Q150 108 104 96 T10 100 Z' fill='#F7D08A'/><path d='M22 138 Q70 122 120 138 T180 142 L170 160 Q120 150 90 154 T34 160 Z' fill='#A85A1C'/><path d='M66 24 Q110 40 160 34 L170 44 Q116 56 52 36 Z' fill='#FBE3B2'/></svg>";
+const SUN: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><path d='M100 0 L116 34 L146 10 L148 48 L188 44 L166 76 L200 96 L166 116 L188 150 L150 148 L146 190 L116 162 L100 200 L82 164 L52 190 L50 150 L10 154 L34 118 L0 100 L34 78 L12 44 L50 48 L54 10 L84 34 Z' fill='#F2801E'/><circle cx='100' cy='100' r='62' fill='#FFC52E'/><path d='M100 38 A62 62 0 0 1 160 116 A70 70 0 0 1 60 52 A62 62 0 0 1 100 38 Z' fill='#FFE680'/></svg>";
+const GIFT: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><rect x='22' y='84' width='156' height='110' rx='8' fill='#B8243A'/><rect x='100' y='84' width='78' height='110' rx='8' fill='#E0364F'/><rect x='12' y='56' width='176' height='38' rx='8' fill='#F0506A'/><rect x='84' y='56' width='32' height='138' fill='#FFC52E'/><path d='M100 56 C60 0 20 30 52 54 Z' fill='#FFD96A'/><path d='M100 56 C140 0 180 30 148 54 Z' fill='#FFC52E'/></svg>";
+
 pub fn sample() -> Storyboard {
     use {CameraMove as C, Mood as M, Move as G, Prop as P, Setting3D as S};
     use {Action as A, Effect as E, Presenter as R};
     let shot = |narration: &str, headline: &str, setting, subject, action, effect, robot, camera, props: &[P]| Shot {
-        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot, extras: vec![], play: Play::TIDAK_ADA, cast: vec![],
+        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot, extras: vec![], play: Play::TIDAK_ADA, cast: vec![], take: None,
     };
     let crowd = |mut s: Shot, play: Play, n: usize| { s.play = play; s.cast = ROBOTS.iter().take(n).map(|r| r.0.into()).collect(); s };
-    Storyboard { music: MusicMood::CERIA, shots: vec![
+    let film = |mut s: Shot, place, hour, act, face, lens, who: &[&str]| { s.take = Some(Take { place, hour, act, face, lens }); s.cast.extend(who.iter().map(|w| w.to_string())); s };
+    let mut b = Storyboard { music: MusicMood::CERIA, shots: vec![
         shot("Satu hari di planet Venus lebih lama dari satu tahunnya! Kok bisa?", "VENUS", S::LUAR_ANGKASA, P::PLANET, A::MEMBESAR, E::KILAU, R::DI_SAMPING, C::MENDEKAT, &[P::JAM, P::TANDA_TANYA]),
         crowd(shot("Venus berputar sangat lambat. Sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "BERPUTAR LAMBAT", S::LUAR_ANGKASA, P::PLANET, A::BERPUTAR, E::DEBU, R::TIDAK_ADA, C::ORBIT, &[P::JAM_PASIR, P::BUMI]), Play::MEMERIKSA, 5),
         shot("Padahal mengelilingi matahari cuma dua ratus dua puluh lima hari.", "MENGELILINGI MATAHARI", S::LUAR_ANGKASA, P::MATAHARI, A::MENGORBIT, E::API, R::TIDAK_ADA, C::TURUN_DARI_ATAS, &[P::PLANET, P::BUMI]),
         crowd(shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, P::KADO, A::MELOMPAT, E::CONFETTI, R::DI_SAMPING, C::MENJAUH, &[P::BALON, P::BINTANG, P::KEMBANG_API]), Play::BERSORAK, 8),
-    ] }
+    ] };
+    let (t, all) = ((Hour::SIANG, Hour::PAGI, Hour::SENJA), std::mem::take(&mut b.shots)); let mut all = all.into_iter(); let mut next = || all.next().expect("empat adegan");
+    b.shots = vec![
+        film(next(), Place::DESA, t.0, Act::MENDARAT, Face::KAGET, Lens::LUAS, &["Raka"]), film(next(), Place::ANGKASA, t.0, Act::MENUNJUK, Face::SERIUS, Lens::IKUTI, &["Guru Arga", "Raka"]),
+        film(next(), Place::TEBING, t.2, Act::LARI, Face::SERIUS, Lens::IKUTI, &["Raka", "Sela"]), film(next(), Place::KUIL, t.1, Act::BERSORAK, Face::SENANG, Lens::ATAS, &["Raka", "Sela", "Bima"]),
+    ];
+    b
 }
