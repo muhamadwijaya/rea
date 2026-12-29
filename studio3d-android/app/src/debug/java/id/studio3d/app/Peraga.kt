@@ -37,7 +37,7 @@ object Peraga {
     private val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
 
     @JvmStatic fun main(a: Array<String>) {
-        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
+        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "hidup") live(a[0], dir) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
         System.out.flush(); Runtime.getRuntime().halt(0)
     }
 
@@ -48,6 +48,22 @@ object Peraga {
             reader.acquireLatestImage()?.use { img -> val p = img.planes[0]; Canvas(sheet).drawBitmap(Bitmap.createBitmap(p.rowStride / 4, H, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(p.buffer) }, W * k * 1f, 0f, null) }
         }
         file.outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }; println(file.name)
+    }
+
+    /** Kantor di thread-nya sendiri: dibuka, dilihat, permukaannya dilepas dan dipasang lagi, lalu ditutup. */
+    private fun live(apk: String, dir: File) {
+        val assets = AssetManager::class.java.getDeclaredConstructor().newInstance(); AssetManager::class.java.getMethod("addAssetPath", String::class.java).invoke(assets, apk)
+        val app = object : ContextWrapper(null) { override fun getAssets() = assets; override fun getApplicationContext() = this }
+        val sim = Native.officeOpen(10, 7); val room = id.studio3d.app.media.LiveOffice(app, sim, 10, 0xEC4647, { f -> android.os.Handler(android.os.Looper.myLooper()!!).postDelayed({ f.doFrame(System.nanoTime()) }, 16) }) { 60f }
+        fun wait(s: Int, ok: () -> Boolean): Boolean { repeat(s * 10) { if (ok()) return true; Thread.sleep(100) }; return false }
+        val t0 = System.currentTimeMillis(); println("siap ${wait(400) { room.ready || room.failed }} gagal ${room.failed} dalam ${System.currentTimeMillis() - t0} ms")
+        room.surface(reader.surface); room.resize(W, H); room.start(); val cpu = android.os.Process.getElapsedCpuTime()
+        println("gambar ${wait(200) { room.look != null }}"); wait(120) { room.fps > 0 }; println("fps ${room.fps}, cpu ${android.os.Process.getElapsedCpuTime() - cpu} ms")
+        room.surface(null); println("dilepas"); Thread.sleep(500); reader.acquireLatestImage()?.close(); room.surface(reader.surface)
+        val before = room.frame; println("lanjut ${wait(200) { room.frame > before }}")
+        strip(1, File(dir, "hidup.png")) { wait(20) { reader.acquireLatestImage()?.use { true } == true }; Thread.sleep(3_000) }
+        // Simulasi ditutup lebih dulu, seperti saat jumlah meja berubah; thread-nya harus bertahan.
+        Native.officeClose(sim); Thread.sleep(1_500); room.close(); Thread.sleep(1_500); println("ditutup rapi")
     }
 
     /** Urutan satu adegan dari datang sampai pergi, untuk melihat koreografinya. Isi tiap permintaan: GERAK,BENDA,neon|cerah. */

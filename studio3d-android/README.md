@@ -70,6 +70,26 @@ ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu
   tim yang bersangkutan saja. Bisa dimatikan di Pengaturan untuk menghemat kuota.
 - Ruang kantor pusat berisi direktur utama, keempat direktur channel, dan staf umum. Anggota tim ada di ruang channel-nya.
 
+- Kantor berjalan di thread sendiri dan mengikuti layar sampai 120 Hz. Bila dua detik berturut-turut di bawah 72 gambar per detik,
+  mutu bayangan sudut, penghalus tepi, lalu resolusinya diturunkan sendiri. Angkanya tampil di pojok ruangan.
+- Kantor yang dimatikan berhenti seluruhnya: tidak ada tugas AI, percakapan, peramban, film, atau simulasi. Tugas AI yang terlanjur
+  terkirim saat tombolnya ditekan tetap selesai satu kali.
+
+## Beberapa channel YouTube
+
+- Tombol **+** di halaman YouTube membuat channel dengan akun, tim, jadwal, dan analitik sendiri (`Platform` di `model.rs`).
+- Penonton dan tipe konten bisa dipilih, atau dikenali tim dari isi channel-nya. Channel anak ditandai "dibuat untuk anak-anak",
+  memakai dunia cerah, dan tidak pernah memuat tautan belanja.
+- Semua channel yang memakai Client ID yang sama berbagi jatah harian API YouTube.
+
+## Tautan afiliasi dari Google Sheet
+
+- Tempel tautan sheet di Clipper, tab Afiliasi. Sheet-nya harus bisa dilihat siapa saja yang memiliki link. Baris baru terbaca dalam
+  20 detik selama aplikasi terbuka, dan sekitar 15 menit saat ditutup.
+- Barangnya dikenali dari halaman tokonya. Yang tidak terbaca ditandai supaya pemilik mengisi kolom Nama.
+- Tautan yang ditonton tetapi tidak laku, atau sepi, diserahkan ke Tim Rekonstruksi yang memilih pembeli dan sudut baru, paling banyak
+  beberapa putaran. Angka terjual hanya diketahui dari kolom Terjual, karena toko tidak memberikannya ke aplikasi.
+
 ## Pemisahan tim
 
 Tiap channel punya direktur, arah khas (`roster::direction`), niche, ide, playbook, dan pelajaran sendiri. Setiap tugas AI menyebut
@@ -84,9 +104,13 @@ direkrut pemilik untuk semua tim.
 2. Tiap baris naskah punya satu benda utama dan sampai tiga benda lain yang ikut diucapkan. Benda tambahan muncul tepat saat
    namanya terdengar, dan kamera berpindah menyorotnya (`shots.rs`). Satu sudut kamera paling lama tiga detik.
    Kalimat tentang cara kerja diperagakan dengan penampang yang bagiannya bergerak: berputar, naik turun, atau mengalir.
-   Tempatnya salah satu dari 17 ruang dan alam yang luas (`place.rs`), misalnya dapur, laboratorium, bawah laut, atau dalam tubuh.
+   Tempatnya salah satu dari 18 ruang dan alam yang luas (`place.rs`), misalnya dapur, laboratorium, bawah laut, atau dalam tubuh.
    Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
-3. Setiap adegan menyebut nama bendanya. Benda itu dicari di gudang model gratis, dan AI memilih calon yang benar dengan
+   Penulis menetapkan daftar bendanya, lalu sutradara dan pembuat model hanya boleh memakai daftar itu.
+   Geraknya dihitung `motion.rs`: benda dirakit, diurai, ditumpuk, memilin, terbang, menggelinding, dan cara masuk serta perpindahan
+   kameranya berganti tiap adegan. Gaya bawaannya menara neon; bisa diganti dunia 3D cerah di tab Atur.
+3. Setiap adegan menyebut nama bendanya. Benda utama dibuat Claude di Blender lebih dulu bila tersedia, lalu disimpan supaya video
+   berikutnya memakainya tanpa token. Selain itu, bendanya dicari di gudang model gratis, dan AI memilih calon yang benar dengan
    melihat gambarnya. Yang tidak ada dibuat Claude di bengkel memakai panduan pemodelan `core/src/panduan3d.md`, atau
    disusun Desainer Model dari bentuk dasar. Pembuat model yang wajib disebut ditulis otomatis di caption.
 4. Sebelum dirender, satu gambar dari tiap adegan diperiksa terhadap kalimatnya. Benda yang tidak nyambung diganti, satu putaran.
@@ -168,7 +192,7 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 - OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
 - Pemeriksaan gambar memakai Gemini, jadi butuh kunci Google AI Studio. Tanpa itu benda dipilih dari namanya saja.
 - Gudang model adalah layanan pihak lain dan bisa berhenti; bila tidak terjangkau, aplikasi memakai Claude dan properti bawaan.
-- Claude Code memakai jatah langganan Claude; maksimal dua benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
+- Claude Code memakai jatah langganan Claude; maksimal tiga benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
 - Isi tugas yang dikirim ke tingkat gratis Google AI Studio boleh dipakai Google untuk menyempurnakan produknya.
 - Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.

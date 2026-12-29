@@ -167,7 +167,8 @@ fun rememberRoom(key: String, platform: Platform?, staff: List<Employee>, workin
     val room = remember(key, count) {
         val floor = Floor.of(key, count) { seat(emptyList(), staff, working, count) }.apply { comeBack() }
         // Tanpa mesin 3D halaman tetap berguna: daftar tugas dan aktivitas ada di bawahnya.
-        val scene = if (count == 0) null else LiveOffice(context, floor.sim, count, accent, (context.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY))?.refreshRate ?: 60f)
+        val display = context.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val scene = if (count == 0) null else LiveOffice(context, floor.sim, count, accent) { display?.refreshRate ?: 60f }
         // WebView bisa tidak ada atau sedang diperbarui sistem; kantornya tetap terbuka.
         val browser = if (scene == null || !state.company.liveScreens) null else runCatching { Browser(context) }.getOrNull()
         val cinema = if (scene == null || !state.company.liveScreens) null else Cinema(context)
@@ -289,7 +290,8 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
 private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, state: AppState, note: String) {
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    val busy by rememberUpdatedState(BooleanArray(room.seats.size) { room.seats[it].id in working })
+    // Larik baru di tiap susunan akan memicu susunan berikutnya tanpa henti, jadi yang dibandingkan isinya.
+    val at = room.seats.map { it.id in working }
     val jobs by rememberUpdatedState(working)
     val data by rememberUpdatedState(state)
     val words by rememberUpdatedState(note)
@@ -366,7 +368,7 @@ private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, 
             }
         }
     }
-    LaunchedEffect(busy) { scene.busy = busy }
+    LaunchedEffect(scene, at) { scene.busy = at.toBooleanArray() }
     LaunchedEffect(scene, room.open) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             scene.start()

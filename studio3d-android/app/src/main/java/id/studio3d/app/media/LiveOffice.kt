@@ -28,7 +28,11 @@ class OfficeLook(val heads: FloatArray, val says: IntArray, val desk: BooleanArr
  * tidak menunggu 3D dan sebaliknya. Mutunya turun sendiri bila GPU tidak sanggup mencapai [GOAL] gambar per detik.
  */
 @Stable
-class LiveOffice(context: Context, sim: Long, private val people: Int, accent: Int, private val hertz: Float) {
+class LiveOffice(
+    context: Context, sim: Long, private val people: Int, accent: Int,
+    /** Memanggil balik pada gambar berikutnya; layar yang menentukan iramanya. */ private val beat: (Choreographer.FrameCallback) -> Unit = { Choreographer.getInstance().postFrameCallback(it) },
+    /** Laju layar saat ini; ponsel bisa menurunkannya sendiri. */ private val hertz: () -> Float,
+) {
     private var scene: Office3D? = null
     var ready by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
@@ -56,7 +60,7 @@ class LiveOffice(context: Context, sim: Long, private val people: Int, accent: I
         val app = context.applicationContext
         post.post {
             if (closed) return@post
-            try { scene = Office3D(app, sim, people, accent, hertz); ready = true } catch (e: Throwable) { android.util.Log.w("Kantor", "Mesin 3D tidak tersedia", e); failed = true }
+            try { scene = Office3D(app, sim, people, accent, hertz()); ready = true } catch (e: Throwable) { android.util.Log.w("Kantor", "Mesin 3D tidak tersedia", e); failed = true }
         }
     }
 
@@ -65,11 +69,12 @@ class LiveOffice(context: Context, sim: Long, private val people: Int, accent: I
         fun reset() { last = 0; count = 0; since = 0; low = 0 }
         override fun doFrame(now: Long) {
             if (!running || closed) return
-            Choreographer.getInstance().postFrameCallback(this)
+            beat(this)
             val s = scene ?: return
             val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.1f); last = now
             s.turn = turn; s.tilt = tilt; s.zoom = reach; s.focus = focus
-            s.step(dt, busy)
+            // Saat jumlah mejanya berubah, simulasi lama ditutup lebih dulu daripada ruangannya.
+            try { s.step(dt, busy) } catch (e: IllegalStateException) { running = false; return }
             if (s.render(now)) count++
             look = s.look(); frame = now
             if (since == 0L) { since = now; return }
@@ -77,13 +82,13 @@ class LiveOffice(context: Context, sim: Long, private val people: Int, accent: I
             val rate = count * 1e9f / (now - since); count = 0; since = now
             fps = rate.toInt()
             // Turun bila dua detik berturut-turut di bawah sasaran, dan naik lagi hanya setelah lama lancar supaya tidak bolak-balik.
-            val goal = minOf(GOAL, hertz * 0.94f)
+            val goal = minOf(GOAL, hertz() * 0.94f)
             if (rate < goal) { high = 0; if (++low >= 2) { low = 0; s.quality(s.level + 1) } } else { low = 0; if (++high >= 45 && s.level > 0 && !tried) { high = 0; tried = true; s.quality(s.level - 1) } }
         }
         private var tried = false
     }
 
-    fun start() { post.post { if (!running && !closed) { running = true; tick.reset(); Choreographer.getInstance().postFrameCallback(tick) } } }
+    fun start() { post.post { if (!running && !closed) { running = true; tick.reset(); beat(tick) } } }
     fun stop() { post.post { running = false } }
 
     /** Permukaannya milik tampilan, jadi penghapusannya ditunggu sampai mesin 3D benar-benar melepasnya. */

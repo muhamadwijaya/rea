@@ -46,10 +46,12 @@ import kotlinx.serialization.json.jsonPrimitive
 @Composable
 fun ChannelSwitch(app: StudioApp, state: AppState, p: Platform, onOpen: (Platform) -> Unit) {
     var adding by rememberSaveable { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+      Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (c in state.channels.filter { it.platform.media == Media.YOUTUBE })
             FilterChip(c.platform == p && !adding, { adding = false; onOpen(c.platform) }, { Text(state.called(c.platform) + if (c.settings.enabled) "" else " (mati)") })
-        FilterChip(adding, { adding = !adding }, { Text("Channel baru") }, leadingIcon = { Icon(Icons.Filled.Add, "Tambah channel") })
+      }
+      androidx.compose.material3.IconButton({ adding = !adding }) { Icon(Icons.Filled.Add, "Tambah channel") }
     }
     if (adding) NewChannel(app) { adding = false; onOpen(it) }
 }

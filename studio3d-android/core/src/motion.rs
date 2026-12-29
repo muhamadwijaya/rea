@@ -110,7 +110,7 @@ pub fn parts(how: Split, t: f32, seconds: f32, centers: &[[f32; 3]]) -> Vec<[f32
     // Yang paling bawah dipasang lebih dulu, seperti membangun sungguhan.
     let mut order: Vec<usize> = (0..n).collect(); order.sort_by(|a, b| centers[*a][1].total_cmp(&centers[*b][1]));
     let mut rank = vec![0usize; n]; for (k, i) in order.into_iter().enumerate() { rank[i] = k }
-    let long = (seconds * 0.42).clamp(0.5, 1.9);
+    let long = (seconds * 0.26).clamp(0.4, 1.1);
     centers.iter().enumerate().map(|(i, c)| {
         let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
         // Bagian di tengah tidak punya arah sendiri, jadi disebar merata menurut nomornya.

@@ -95,7 +95,7 @@ impl Mesh {
     pub fn sphere(&mut self, color: u32, r: f32) -> &mut Self { self.ball(color, r, 12) }
     pub fn ring(&mut self, color: u32, r: f32, thick: f32) -> &mut Self {
         let p: Vec<_> = (0..=8).map(|i| { let a = 2.0 * PI * i as f32 / 8.0; (r + thick * a.cos(), thick * a.sin()) }).collect();
-        self.lathe(color, &p, 24)
+        self.lathe(color, &p, if r < 1.0 { 24 } else { 80 })
     }
     /// Setengah lingkaran pipa yang berdiri seperti pelangi, menghadap kamera.
     pub fn bend(&mut self, color: u32, r: f32, thick: f32) -> &mut Self {

@@ -269,7 +269,7 @@ fn tower(m: &mut Mesh, accent: u32, seed: u32, d: &mut Dice) {
     // Dua garis cahaya yang memilin berlawanan.
     for (r, c, way) in [(0.78, 0x2BD4FF, 1.0f32), (1.05, 0x5B6CFF, -1.0)] { let n = 420; for k in 0..n {
         let a = way * k as f32 * 0.3; let step = (high - low) / n as f32; let long = 0.3 * r * 1.06;
-        m.at(r * a.cos(), low + k as f32 * step, back + r * a.sin()).tilt(way * (step / long).atan().to_degrees()).turn(90.0 - a.to_degrees()).boxy(glow(c), long, 0.03, 0.03);
+        m.at(r * a.cos(), low + k as f32 * step, back + r * a.sin()).tilt(-way * (step / long).atan().to_degrees()).turn(90.0 - a.to_degrees()).boxy(glow(c), long, 0.03, 0.03);
     } }
     // Kartu tempat benda utama berdiri.
     let c = hue(0);

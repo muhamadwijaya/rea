@@ -109,7 +109,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     prayers(state, p)
                     item { WishBox(app, state, p) }
                     item {
-                        Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }) { Text("Buat video sekarang") } }) {
+                        Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }, enabled = ch.settings.enabled) { Text(if (ch.settings.enabled) "Buat video sekarang" else "Kantor mati") } }) {
                             if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
                         }
                     }

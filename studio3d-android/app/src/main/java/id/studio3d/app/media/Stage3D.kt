@@ -543,7 +543,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for ((k, p) in pills.withIndex()) {
             val g = guests.getOrNull(k); if (p == null || g == null) continue
             val pop = popIn((t - g.cue - 0.12f) / 0.3f); val at = floatArrayOf(g.x, g.high * 2 + 0.16f, g.z, 1f); val r = FloatArray(4); Matrix.multiplyMV(r, 0, project, 0, at, 0)
-            val on = pop > 0.01f && r[3] > 0.2f && (t < seconds - 0.25f || last); val high = 0.036f * pop
+            val on = pop > 0.01f && r[3] > 0.2f && (t < seconds - 0.25f || last); val high = 0.046f * pop
             // Lebar layar lebih sempit daripada tingginya, jadi lebarnya dikoreksi supaya tulisannya tidak gepeng.
             val wide = high * p.ratio * height / width; val x = (r[0] / r[3]).coerceIn(-0.96f + wide, maxOf(-0.96f + wide, 0.96f - wide)); val y = (r[1] / r[3]).coerceIn(-0.3f, 0.5f)
             Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, if (on) x else 9f, y, 0.2f); Matrix.scaleM(m, 0, wide.coerceAtLeast(1e-4f), high.coerceAtLeast(1e-4f), 1f)

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import id.studio3d.app.core.args
 import id.studio3d.app.core.*
 import id.studio3d.app.media.Cinema
 import id.studio3d.app.media.Page
@@ -28,6 +29,7 @@ import id.studio3d.app.media.Show
 import id.studio3d.app.ui.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -172,6 +174,28 @@ class ScreensTest {
         rule.onNodeWithText("Butuh Animator Air").assertIsDisplayed(); rule.onNodeWithText("Kabulkan").assertExists(); shot("doa")
         page.value = 1; rule.onNodeWithText("Tim proyek: Sari, Bayu, Dewi").assertExists(); rule.onNodeWithText("Lihat pembagian tugas").performClick()
         rule.onNodeWithText("Pakai cahaya senja", substring = true).assertExists(); shot("proyek")
+    }
+
+    @Test fun `channel youtube kedua punya halaman dan jenisnya sendiri`() {
+        val second = Platform.parse(kotlinx.coroutines.runBlocking { app.core.call("addChannel", args("title" to "Dongeng Kancil", "niche" to "dongeng hewan", "viewer" to "ANAK", "genre" to "CERITA")) }.jsonPrimitive.content)!!
+        assertEquals("YOUTUBE_2", second.name)
+        val open = androidx.compose.runtime.mutableStateOf(Platform.YOUTUBE)
+        show { val s by app.core.state.collectAsState(); if (s.has(open.value)) ChannelPage(app, open.value, s, emptyMap(), emptyMap()) { open.value = it } }
+        rule.waitUntil(10_000) { app.core.state.value.has(second) }
+        rule.onNodeWithText("Dongeng Kancil", substring = true).performClick(); rule.waitForIdle(); assertEquals(second, open.value)
+        rule.onNodeWithText("Atur").performClick(); shot("channel-kedua")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Gaya video")); rule.onNodeWithText("tidak memuat tautan belanja", substring = true).assertExists(); shot("channel-jenis")
+    }
+
+    @Test fun `tautan dari sheet tampil menurut keadaannya`() {
+        fun item(id: String, name: String, state: id.studio3d.app.core.LinkState, sold: Long, why: String, target: String = "") = Product(id, name, AffiliateStore.SHOPEE, "https://s.shopee.co.id/$id", "f", price = "Rp89.000", sheet = true, state = state, sold = sold, why = why, target = target, rounds = if (target.isEmpty()) 0 else 1)
+        val s = sample().run { copy(company = company.copy(sheet = "https://docs.google.com/spreadsheets/d/abc/edit"), sheet = id.studio3d.app.core.SheetState(at = now, rows = 3), products = listOf(
+            item("a", "Lampu Tidur Proyektor", id.studio3d.app.core.LinkState.BARU, -1, ""), item("b", "Botol Minum Lipat", id.studio3d.app.core.LinkState.DIREKONSTRUKSI, 0, "Ditonton 4.200 kali tetapi belum ada yang membeli", "pendaki pemula yang tasnya sempit"),
+            item("c", "Rak Bumbu Putar", id.studio3d.app.core.LinkState.TAYANG, 18, "Laku"))) }
+        show { ClipperPage(app, s, emptyMap()) }
+        rule.onNodeWithText("Afiliasi").performClick(); shot("sheet")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Botol Minum Lipat")); shot("sheet-tautan")
+        rule.onNodeWithText("pendaki pemula", substring = true).assertExists()
     }
 
     @Test fun `aset 3d dari ponsel masuk gudang tim`() {
