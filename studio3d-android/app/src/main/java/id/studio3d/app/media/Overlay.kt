@@ -1,16 +1,19 @@
 package id.studio3d.app.media
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import id.studio3d.app.core.WordTime
 
 /** Menggambar teks dan headline; hanya menggambar ulang bila isinya berubah. */
-class Overlay(val width: Int, val height: Int, private val accent: Int, private val neon: Boolean = false, private val brand: String = "", private val total: Int = 0) {
+class Overlay(val width: Int, val height: Int, private val accent: Int, private val neon: Boolean = false, private val brand: String = "", private val total: Int = 0, /** Berkas ikon channel, tampil terus di pojok kanan atas. */ logo: String? = null) {
     val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
     private var last: Any? = null
@@ -20,6 +23,16 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         strokeJoin = Paint.Join.ROUND
     }
 
+    /** Ikonnya dipotong bulat dengan tepi putih tipis, seperti foto profil. */
+    private val badge: Bitmap? = logo?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }?.let { raw ->
+        val side = (width * LOGO).toInt(); val ring = side * 0.05f; val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888); val c = Canvas(out); val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        p.color = Color.WHITE; c.drawCircle(side / 2f, side / 2f, side / 2f, p)
+        val least = minOf(raw.width, raw.height).toFloat(); val k = (side - ring * 2) / least
+        p.shader = BitmapShader(raw, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate((side - raw.width * k) / 2, (side - raw.height * k) / 2) }) }
+        c.drawCircle(side / 2f, side / 2f, side / 2f - ring, p); out
+    }
+    private val right = width * 0.045f
+
     fun draw(words: List<WordTime>, t: Float, headline: String, index: Int = 0): Boolean {
         val active = words.indexOfFirst { t < it.end }.let { if (it < 0) words.lastIndex else it }
         // Judul neon datang dalam beberapa gambar pertama; sesudahnya hanya digambar ulang saat katanya berganti.
@@ -28,6 +41,7 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         if (key == last) return false
         last = key
         bitmap.eraseColor(0)
+        badge?.let { canvas.drawBitmap(it, width - right - it.width, height * 0.04f, null) }
         if (neon) title(headline.trim().uppercase(), index, enter) else if (headline.isNotBlank()) headline(headline.uppercase())
         if (active >= 0) {
             val from = active / 3 * 3
@@ -74,7 +88,7 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         val warm = index % 2 == 0; val hot = if (warm) 0xFFFF9A3D.toInt() else 0xFF35D6FF.toInt(); val deep = if (warm) 0xFFFF5A2E.toInt() else 0xFF3F7BFF.toInt()
         paint.style = Paint.Style.FILL; paint.letterSpacing = 0.22f; paint.textSize = width * 0.031f; paint.color = 0xFFFF9A3D.toInt()
         val y = height * 0.105f; canvas.drawText(if (total > 0) "%02d / %02d".format(index + 1, total) else "%02d".format(index + 1), left, y, paint); paint.letterSpacing = 0f
-        if (brand.isNotBlank()) { paint.textSize = width * 0.032f; paint.color = 0xCCFFFFFF.toInt(); val b = brand.take(24); canvas.drawText(b, width - left - paint.measureText(b), y, paint) }
+        if (brand.isNotBlank()) { paint.textSize = width * 0.032f; paint.color = 0xCCFFFFFF.toInt(); val b = brand.take(24); canvas.drawText(b, (if (badge != null) width - right - badge.width - width * 0.02f else width - left) - paint.measureText(b), if (badge != null) height * 0.04f + badge.height / 2f + paint.textSize * 0.35f else y, paint) }
         if (s.isEmpty()) return
         // Dibagi di jarak antarkata yang paling mendekati tengah.
         val words = s.split(Regex("\\s+")); val cut = (1 until words.size).minByOrNull { k -> kotlin.math.abs(words.take(k).sumOf { it.length + 1 } - s.length / 2) } ?: 0
@@ -93,7 +107,7 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
     private fun headline(s: String) {
         fit(s, width * 0.13f, width * 0.76f)
         val w = paint.measureText(s)
-        val y = height * 0.17f
+        val y = height * if (badge != null) 0.2f else 0.17f
         val pad = paint.textSize * 0.35f
         paint.style = Paint.Style.FILL
         paint.color = accent
@@ -102,4 +116,6 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         paint.color = Color.WHITE
         canvas.drawText(s, left, y - pad * 0.1f, paint)
     }
+
+    private companion object { /** Bagian dari lebar video. */ const val LOGO = 0.12f }
 }

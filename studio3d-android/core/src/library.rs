@@ -132,6 +132,12 @@ impl Library {
         match (index, lost) { (Ok(mut v), _) => { v.append(&mut found); Ok(v) } (Err(_), Some(e)) if found.is_empty() => Err(e), _ => Ok(found) }
     }
 
+    /// Repositori biasa di GitHub, bintang terbanyak lebih dulu. Dipakai mencari gudang model 3D dan menyegarkan saran skill.
+    pub fn repos(&self, want: &str) -> Res<Vec<Repo>> {
+        let v = self.ask(&format!("/search/repositories?{}", query(&[("q", &format!("{want} archived:false")), ("sort", "stars"), ("per_page", "30")])))?;
+        Ok(v["items"].items().iter().filter_map(repo).collect())
+    }
+
     /// Daftar panduan di satu repositori; isinya baru dibaca saat dipelajari.
     pub fn open(&self, link: &str) -> Res<Skill> {
         let (owner, name, branch, path) = place(link)?;

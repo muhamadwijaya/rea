@@ -84,7 +84,7 @@ fun AssetPage(app: StudioApp, state: AppState) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
                 Text("Aset 3D", style = MaterialTheme.typography.headlineLarge)
                 val done = state.assets.filter { it.stage == AssetStage.DONE }
-                Note(if (done.isEmpty()) "Isi gudang ini dengan model, material, dan partikel pilihanmu." else "${done.sumOf { it.models }} model, ${done.sumOf { it.materials }} material, ${done.sumOf { it.particles }} partikel siap dipakai tim", Modifier.padding(top = 6.dp))
+                Note(if (done.isEmpty()) "Tim gudang sedang mendaftar pustaka model gratis. Kamu juga bisa menambah sendiri." else "${done.sumOf { it.models }} model, ${done.sumOf { it.materials }} material, ${done.sumOf { it.particles }} partikel siap dipakai tim", Modifier.padding(top = 6.dp))
             }
         }
         item {
@@ -101,7 +101,18 @@ fun AssetPage(app: StudioApp, state: AppState) {
                 }
             }
         }
-        item { Section("Isi gudang") { if (state.assets.isEmpty()) Panel { Body("Belum ada. Tim masih memakai gudang gratis dan membuat bendanya sendiri.", color = Muted) } } }
+        item {
+            Section("Tim gudang") {
+                Panel {
+                    for (e in state.staff.filter { it.role == Role.SCOUT }) Body("${e.name}, ${e.title}. ${e.skills.size} skill")
+                    Toggle("Cari model sendiri di GitHub", "Pustaka model gratis didaftar dan diperbarui otomatis, dan repositori baru dicari tiap hari. Hanya yang lisensinya bebas dipakai", state.company.scouting) { v ->
+                        app.core.company { it.copy(scouting = v) }
+                    }
+                    Note("Desainer model wajib bertanya ke tim ini dulu. Model baru hanya dibuat bila gudang dan GitHub tidak punya. Yang sudah pernah dipakai disimpan dan langsung dipakai lagi.")
+                }
+            }
+        }
+        item { Section("Isi gudang") { if (state.assets.isEmpty()) Panel { Body("Belum ada. Tim gudang mengisinya pada putaran kerja berikutnya.", color = Muted) } } }
         items(state.assets, key = { it.id }) { AssetCard(app, it) { link -> browse(link) } }
         item {
             Section("Sumber gratis") {
@@ -118,7 +129,7 @@ fun AssetPage(app: StudioApp, state: AppState) {
             Section("Yang memakainya") {
                 Panel {
                     for (p in state.platforms) { val team = listOfNotNull(state.employee(p, Role.DIRECTOR), state.employee(p, Role.MODELER) ?: state.employee(null, Role.MODELER)); if (team.isNotEmpty()) Body("${p.label}: ${team.joinToString { "${it.name} (${it.title})" }}") }
-                    Note("Saat naskah menyebut sebuah benda, tim mencari di gudang ini dulu, lalu gudang gratis. Nama berkas berbahasa Inggris paling mudah ditemukan.")
+                    Note("Saat naskah menyebut sebuah benda, tim mencari di gudang ini dulu, lalu gudang gratis lain dan GitHub, dan terakhir baru membuat sendiri. Nama berkas berbahasa Inggris paling mudah ditemukan.")
                 }
             }
         }
@@ -137,7 +148,7 @@ private fun AssetCard(app: StudioApp, a: Asset, open: (String) -> Unit) = Panel(
             Note(if (a.license.isNotEmpty()) "Lisensi ${a.license}" else "Lisensinya tidak tertulis. Pastikan boleh dipakai di video yang menghasilkan uang.")
         }
     }
-    if (a.note.isNotEmpty()) Note("Catatanmu: ${a.note}")
+    if (a.auto) Note("Ditambahkan tim gudang" + if (a.note.isEmpty()) "" else ". ${a.note}") else if (a.note.isNotEmpty()) Note("Catatanmu: ${a.note}")
     Row {
         if (a.url.isNotEmpty()) TextButton({ open(a.url) }) { Text("Buka sumber") }
         if (a.stage == AssetStage.DONE && a.models == 1) TextButton({ app.core.send("addThing", args("asset" to a.id, "folder" to File(app.filesDir, "kantor").path, "room" to "kantor", "title" to a.title)) }) { Text("Taruh di kantor") }

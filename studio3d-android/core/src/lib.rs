@@ -36,4 +36,6 @@ pub mod usdz;
 pub mod social;
 pub mod store;
 pub mod transcript;
+pub mod troupe;
+pub mod toon;
 pub mod workshop;

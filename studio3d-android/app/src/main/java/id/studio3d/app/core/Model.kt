@@ -64,7 +64,7 @@ enum class Genre(val label: String) {
     OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
     KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
 }
-enum class Style(val label: String) { OTOMATIS("Otomatis"), DUNIA("Dunia 3D cerah"), NEON("Menara neon") }
+enum class Style(val label: String) { OTOMATIS("Otomatis"), DUNIA("Dunia 3D cerah"), NEON("Menara neon"), DATAR("Kartun 2D") }
 /** Yang dikenali tim tentang sebuah channel. [kids]: ditandai untuk anak-anak di YouTube. */
 @Serializable data class Nature(val viewer: Viewer = Viewer.OTOMATIS, val genre: Genre = Genre.OTOMATIS, val niche: String = "", val why: String = "", val kids: Boolean = false, val at: Long = 0)
 
@@ -85,6 +85,7 @@ enum class Role(val title: String) {
     CLIPPER("Editor Klip"),
     AFFILIATE("Manajer Afiliasi"),
     REBUILDER("Tim Rekonstruksi"),
+    SCOUT("Pemburu Aset 3D"),
 }
 
 /** Satu karyawan. [jobDesk] ikut masuk ke instruksi AI, jadi mengeditnya mengubah cara kerja agen. */
@@ -143,6 +144,9 @@ enum class Prop {
 /** Peran robot di satu adegan. */
 @Serializable enum class Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
 
+/** Yang dilakukan para karakter bersama-sama di satu adegan; lihat core/src/troupe.rs. */
+@Serializable enum class Play { TIDAK_ADA, MENGOBROL, MEMEGANG, MENYERAHKAN, MENGGOTONG, BERTARUNG, MENGEJAR, BERSORAK, MENARI, BERBARIS, TERKEJUT, MEMERIKSA }
+
 @Serializable enum class MusicMood { CERIA, TEGANG, SANTAI, EPIK }
 
 @Serializable
@@ -165,6 +169,8 @@ data class Shot(
     val robot: Presenter = Presenter.UTAMA,
     /** Benda lain yang ikut diucapkan; muncul saat kata [Extra.say] terdengar. */
     val extras: List<Extra> = emptyList(),
+    val play: Play = Play.TIDAK_ADA,
+    val cast: List<String> = emptyList(),
 )
 
 @Serializable data class Extra(val find: String, val hero: String, val say: String)
@@ -295,6 +301,8 @@ data class Job(
     val models: Map<Int, String> = emptyMap(),
     /** Nomor shot ke pembuat model yang wajib disebut di caption. */
     val credits: Map<Int, String> = emptyMap(),
+    /** Nomor benda ke asal modelnya: nama, pustaka, dan lisensi. */
+    val sources: Map<Int, String> = emptyMap(),
     val pushes: Int = 0,
     /** Suara yang benar-benar dipakai di videonya. */
     val voice: String = "",
@@ -331,6 +339,8 @@ data class Job(
 @Serializable data class Asset(
     val id: String = "", val at: Long = 0, val url: String = "", val title: String = "", val note: String = "", val stage: AssetStage = AssetStage.DONE, val error: String = "",
     val license: String = "", val credit: String = "", val models: Int = 0, val materials: Int = 0, val particles: Int = 0, val some: List<String> = emptyList(), val used: Int = 0,
+    /** Didaftar sendiri oleh tim gudang. */
+    val auto: Boolean = false,
 )
 
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
@@ -372,6 +382,10 @@ data class ChannelSettings(
     val viewer: Viewer = Viewer.OTOMATIS,
     val genre: Genre = Genre.OTOMATIS,
     val style: Style = Style.OTOMATIS,
+    /** Robot bawaan yang boleh meramaikan video. */
+    val crowd: Int = 6,
+    /** Ikon channel tampil di pojok kanan atas sepanjang video. */
+    val logo: Boolean = true,
 )
 
 @Serializable
@@ -390,6 +404,9 @@ data class Channel(
     val nature: Nature = Nature(),
     /** Nama dari pemilik, dipakai sebelum akunnya terhubung. */
     val title: String = "",
+    /** Logo pilihan pemilik, dan foto profil akunnya yang dipakai bila tidak ada pilihan. */
+    val logo: String = "",
+    val avatar: String = "",
 )
 
 @Serializable data class LogEntry(val at: Long, val employeeId: String?, val platform: Platform?, val text: String, val isError: Boolean = false)
@@ -412,6 +429,8 @@ data class CompanySettings(
     val claudeModel: String = "sonnet",
     /** Tim mencari dan mempelajari repositori keahlian sendiri dari tautan pemilik. */
     val selfTaught: Boolean = true,
+    /** Tim gudang mencari repositori model 3D gratis di GitHub sendiri. */
+    val scouting: Boolean = true,
     val country: String = "ID",
     val language: String = "Bahasa Indonesia",
     val fullHd: Boolean = true,
@@ -443,7 +462,10 @@ data class CompanySettings(
 data class Skill(
     val id: String = "", val url: String = "", val title: String = "", val about: String = "", val license: String = "", val stars: Int = 0,
     val files: List<String> = emptyList(), val auto: Boolean = false, val at: Long = 0, val notes: Map<String, Study> = emptyMap(),
+    val used: Int = 0, val usedAt: Long = 0,
 )
+/** Skill yang disarankan untuk satu jabatan. [sure]: sudah diperiksa sejak dari aplikasinya. */
+@Serializable data class Tip(val id: String = "", val want: String = "", val about: String = "", val license: String = "", val stars: Int = 0, val sure: Boolean = false)
 @Serializable data class Study(val text: String = "", val error: String = "", val tries: Int = 0)
 /** Hasil pencarian di GitHub. */
 @Serializable data class Repo(val id: String, val about: String = "", val url: String = "", val license: String = "", val stars: Int = 0, val installs: Int = 0)
@@ -507,8 +529,11 @@ data class AppState(
     val assets: List<Asset> = emptyList(),
     val things: List<Thing> = emptyList(),
     val skills: List<Skill> = emptyList(),
+    val tips: Map<String, List<Tip>> = emptyMap(),
     /** Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel. */
     val mascots: Map<String, String> = emptyMap(),
+    /** Pemain tambahan di dalam video; kuncinya sama dengan [mascots]. */
+    val casts: Map<String, List<String>> = emptyMap(),
     /** Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya. */
     val figures: Map<String, Figure> = emptyMap(),
     val trainedAt: Long = 0,

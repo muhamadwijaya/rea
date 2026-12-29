@@ -33,17 +33,19 @@ class Film(
     val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val out: String,
     /** Gambar partikel milik pemilik menurut nama efeknya. */ val sprites: Map<String, String> = emptyMap(),
     /** Gaya menara neon, dengan nama channel di pojoknya. */ val neon: Boolean = false, val brand: String = "",
+    /** Digambar sebagai kartun 2D. */ val flat: Boolean = false, val troupe: List<Player> = emptyList(), val logo: String? = null,
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
     val shots: List<FilmShot>, val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val dir: String,
     /** Hanya pemandunya yang tampil, menghadap kamera; untuk mengenali siapa dia. */
-    val alone: Boolean = false, val neon: Boolean = false,
+    val alone: Boolean = false, val neon: Boolean = false, val flat: Boolean = false, val troupe: List<Player> = emptyList(),
 )
 /** [extras] model tiap benda tambahan dan [cues] detik munculnya, [cuts] pergantian sudut kamera; semuanya dihitung core/src/shots.rs. */
 @Serializable class FilmShot(
     val shot: Shot, val start: Float, val seconds: Float, val words: List<WordTime>, val model: String? = null,
     val extras: List<String?> = emptyList(), val cues: List<Float> = emptyList(), val cuts: List<Angle> = emptyList(),
+    /** Nomor pemain di [Film.troupe]; -1 pemandunya. */ val cast: List<Int> = emptyList(),
 ) {
     fun files() = extras.map { it?.let(::File)?.takeIf { f -> f.exists() }?.readBytes() }
 }
@@ -73,7 +75,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
         val reader = ImageReader.newInstance(STILL_W, STILL_H, PixelFormat.RGBA_8888, 2)
         val files = mutableListOf<JsonPrimitive>()
         try {
-            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size, gentle, plan.neon)
+            val stage = Stage3D(reader.surface, STILL_W, STILL_H, context.assets.open("robot.glb").use { it.readBytes() }, plan.accent, plan.photo?.let(::photo), plan.mascot?.let(::read), plan.size, gentle, plan.neon, plan.flat).apply { players = plan.troupe }
             try {
                 stage.setOverlay(Bitmap.createBitmap(STILL_W, STILL_H, Bitmap.Config.ARGB_8888))
                 for ((i, s) in plan.shots.withIndex()) {
@@ -127,9 +129,9 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             val surface = codec.createInputSurface()
             codec.start()
             val sink = Sink(codec, muxer, audio)
-            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle, film.neon).apply { sprites = film.sprites }
+            val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle, film.neon, film.flat).apply { sprites = film.sprites; players = film.troupe }
             try {
-                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size)
+                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size, film.logo)
                 var index = -1
                 for ((f, talk) in film.talk.withIndex()) {
                     if (stopped()) throw IOException("Render dihentikan")

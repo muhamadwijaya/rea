@@ -64,7 +64,7 @@ impl App {
         let door = Box::new(move |p: Platform| Arc::new(YouTube::new(k.clone(), &api, &auth, p)));
         let tubes: HashMap<Platform, Arc<YouTube>> = store.get().channels.iter().map(|c| c.platform).filter(|p| p.media == Media::YOUTUBE).map(|p| (p, door(p))).collect();
         let youtube = tubes[&Platform::YOUTUBE].clone();
-        let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll));
+        let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll, { let h = host.clone(); Box::new(move |act, post| h.on("tiktok", json!({"act": act, "post": post}))) }));
         let meta = Arc::new(Meta::new(keys, &l.graph, l.poll));
         let h = host.clone();
         let dns = Box::new(move || h.on("dns", Value::Null).map(|v| v.items().iter().filter_map(|x| x.text()).collect()).unwrap_or_default());
@@ -90,7 +90,7 @@ impl App {
 
     /// Setelah masuk, namanya dibaca supaya pemilik tahu akun mana yang terhubung.
     fn verify(&self, p: Platform) -> Res<Value> {
-        let name = self.company.social(p).account()?.name;
+        let account = self.company.social(p).account()?; self.company.badge(p, &account); let name = account.name;
         self.store.update(|s| s.channel_mut(p).account_name = name.clone());
         Ok(json!(name))
     }
@@ -135,6 +135,7 @@ impl App {
                 return Ok(v);
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(Job::post).map(|x| full_caption(&x, 2200)))),
+            "webPost" => { let s = self.store.get(); return Ok(web_post(&c.post_of(s.job(&id()).ok_or_else(|| fail("Pekerjaan sudah dihapus"))?)?)) }
             "tick" => return Ok(json!(c.tick())),
             // Aplikasinya sempat mati mendadak; proses yang baru melaporkan sebabnya.
             "fell" => { let why: String = get(a, "why")?; self.store.log(format!("Aplikasi sempat tertutup: {}. Sudah dibuka lagi dan pekerjaan tim dilanjutkan.", take(&why, 200)), None, None, true) }
@@ -152,7 +153,7 @@ impl App {
             "answer" => c.answer(&id(), get(a, "yes")?, a["note"].as_str().unwrap_or(""))?,
             "addAsset" => self.add_asset(a["url"].as_str().unwrap_or(""), a["file"].as_str().unwrap_or(""), a["name"].as_str().unwrap_or(""), a["note"].as_str().unwrap_or(""))?,
             "retryAsset" => { let old = self.store.get().assets.iter().find(|x| x.id == id()).cloned().ok_or_else(|| fail("Aset itu sudah dihapus"))?; self.store.update(|s| s.assets.retain(|x| x.id != old.id)); self.add_asset(&old.url, "", "", &old.note)? }
-            "removeAsset" => { self.store.update(|s| s.assets.retain(|x| x.id != id())); self.studio.depot.remove(&id()) }
+            "removeAsset" => { self.store.update(|s| { let away: Vec<String> = s.assets.iter().filter(|x| x.id == id() && !x.url.is_empty()).map(|x| x.url.clone()).collect(); s.gone.extend(away); s.assets.retain(|x| x.id != id()) }); self.studio.depot.remove(&id()) }
             "addThing" => {
                 let mut file: String = a["file"].text().unwrap_or_default(); let asset = a["asset"].text().unwrap_or_default();
                 if !asset.is_empty() { let from = self.studio.depot.first(&asset)?; let to = std::path::Path::new(&get::<String>(a, "folder")?).join(format!("{}.unggahan", random_hex(8))); if let Some(d) = to.parent() { std::fs::create_dir_all(d)? } std::fs::copy(from, &to)?; file = to.to_string_lossy().into(); }
@@ -173,6 +174,9 @@ impl App {
             "rename" => c.rename(&id(), &get::<String>(a, "name")?)?,
             "prepare" => return Ok(c.prepare(&get::<String>(a, "file")?, a["title"].as_str().unwrap_or(""))?),
             "forget" => c.forget(&get::<String>(a, "file")?),
+            "logo" => c.logo(get(a, "platform")?, &get::<String>(a, "file")?),
+            "cast" => c.enlist(get(a, "platform")?, &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
+            "uncast" => c.dismiss_actor(get(a, "platform")?, &get::<String>(a, "file")?),
             "mascot" => c.mascot(get(a, "platform")?, &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
             "character" => c.character(&id(), &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
             "recognize" => return Ok(json!(c.recognize(&get::<String>(a, "file")?, a["hint"].as_str().unwrap_or(""))?)),
@@ -263,9 +267,9 @@ impl App {
             "disconnect" => {
                 let p: Platform = get(a, "platform")?;
                 let own = YouTube::key(p);
-                let gone: &[&str] = match p.media { Media::YOUTUBE => &[&own], Media::TIKTOK => &["tt.refresh"], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
+                let gone: &[&str] = match p.media { Media::YOUTUBE => &[&own], Media::TIKTOK => &["tt.refresh", TT_WEB], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
                 self.host.on("secrets", json!(gone.iter().map(|k| (*k, Value::Null)).collect::<BTreeMap<_, _>>()))?;
-                self.store.update(|s| for x in &mut s.channels { if x.platform == p || (gone.len() > 1 && matches!(x.platform.media, Media::INSTAGRAM | Media::FACEBOOK)) { x.account_name.clear() } });
+                self.store.update(|s| for x in &mut s.channels { if x.platform == p || matches!((p.media, x.platform.media), (Media::INSTAGRAM | Media::FACEBOOK, Media::INSTAGRAM | Media::FACEBOOK)) { x.account_name.clear(); let _ = std::fs::remove_file(std::mem::take(&mut x.avatar)); x.face.clear() } });
             }
 
             "setUp" => self.workshop.set_up(get::<Need>(a, "need")?),
@@ -291,12 +295,13 @@ pub fn sample() -> Storyboard {
     use {CameraMove as C, Mood as M, Move as G, Prop as P, Setting3D as S};
     use {Action as A, Effect as E, Presenter as R};
     let shot = |narration: &str, headline: &str, setting, subject, action, effect, robot, camera, props: &[P]| Shot {
-        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot, extras: vec![],
+        narration: narration.into(), headline: headline.into(), setting, r#move: if robot == R::UTAMA { G::MELAMBAI } else { G::MENGANGGUK }, mood: M::NETRAL, camera, props: props.to_vec(), hero: String::new(), find: String::new(), subject, action, effect, robot, extras: vec![], play: Play::TIDAK_ADA, cast: vec![],
     };
+    let crowd = |mut s: Shot, play: Play, n: usize| { s.play = play; s.cast = ROBOTS.iter().take(n).map(|r| r.0.into()).collect(); s };
     Storyboard { music: MusicMood::CERIA, shots: vec![
         shot("Satu hari di planet Venus lebih lama dari satu tahunnya! Kok bisa?", "VENUS", S::LUAR_ANGKASA, P::PLANET, A::MEMBESAR, E::KILAU, R::DI_SAMPING, C::MENDEKAT, &[P::JAM, P::TANDA_TANYA]),
-        shot("Venus berputar sangat lambat. Sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "BERPUTAR LAMBAT", S::LUAR_ANGKASA, P::PLANET, A::BERPUTAR, E::DEBU, R::TIDAK_ADA, C::ORBIT, &[P::JAM_PASIR, P::BUMI]),
+        crowd(shot("Venus berputar sangat lambat. Sekali putaran butuh dua ratus empat puluh tiga hari bumi.", "BERPUTAR LAMBAT", S::LUAR_ANGKASA, P::PLANET, A::BERPUTAR, E::DEBU, R::TIDAK_ADA, C::ORBIT, &[P::JAM_PASIR, P::BUMI]), Play::MEMERIKSA, 5),
         shot("Padahal mengelilingi matahari cuma dua ratus dua puluh lima hari.", "MENGELILINGI MATAHARI", S::LUAR_ANGKASA, P::MATAHARI, A::MENGORBIT, E::API, R::TIDAK_ADA, C::TURUN_DARI_ATAS, &[P::PLANET, P::BUMI]),
-        shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, P::KADO, A::MELOMPAT, E::CONFETTI, R::DI_SAMPING, C::MENJAUH, &[P::BALON, P::BINTANG, P::KEMBANG_API]),
+        crowd(shot("Jadi di sana kamu ulang tahun sebelum harimu selesai!", "ULANG TAHUN", S::PANGGUNG, P::KADO, A::MELOMPAT, E::CONFETTI, R::DI_SAMPING, C::MENJAUH, &[P::BALON, P::BINTANG, P::KEMBANG_API]), Play::BERSORAK, 8),
     ] }
 }

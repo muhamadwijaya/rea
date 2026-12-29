@@ -15,8 +15,9 @@ pub type PutSecret = Arc<dyn Fn(&[(&str, Option<String>)]) + Send + Sync>;
 pub struct Keys { pub get: Secret, pub put: PutSecret }
 
 pub struct Published { pub id: String, pub url: String, pub note: Option<String> }
-#[derive(Serialize)]
-pub struct Account { pub name: String, pub followers: i64 }
+/// icon: alamat foto profilnya, kosong bila platformnya tidak memberi.
+#[derive(Serialize, Default)]
+pub struct Account { pub name: String, pub followers: i64, pub icon: String }
 /// Yang tertulis di akunnya: penjelasan dan judul videonya. kids: ditandai platformnya sebagai konten anak.
 #[derive(Default)]
 pub struct About { pub text: String, pub titles: Vec<String>, pub kids: bool }
@@ -29,6 +30,8 @@ pub trait Social: Send + Sync {
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published>;
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>>;
     fn account(&self) -> Res<Account>;
+    /// Angka dan profilnya bisa dibaca. TikTok yang hanya login di dalam aplikasi bisa menerbitkan tetapi tidak memberi angka.
+    fn counted(&self) -> bool { self.connected() }
     /// Bahan untuk mengenali channel ini untuk siapa; kosong bila platformnya tidak memberi.
     fn about(&self) -> Res<About> { Ok(About::default()) }
     /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
@@ -165,7 +168,7 @@ impl Social for YouTube {
         let r = self.get("channels", &[("part", "snippet,statistics"), ("mine", "true")])?;
         let c = &r["items"][0];
         if c.is_null() { return Err(refused("Akun Google ini belum punya channel YouTube")) }
-        Ok(Account { name: c["snippet"]["title"].text().unwrap_or("YouTube".into()), followers: c["statistics"]["subscriberCount"].long() })
+        Ok(Account { name: c["snippet"]["title"].text().unwrap_or("YouTube".into()), followers: c["statistics"]["subscriberCount"].long(), icon: ["high", "medium", "default"].iter().find_map(|k| c["snippet"]["thumbnails"][*k]["url"].text()).unwrap_or_default() })
     }
 
     fn about(&self) -> Res<About> {
@@ -181,7 +184,15 @@ impl Social for YouTube {
 
 // ---------------------------------------------------------------- TikTok
 
-pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token }
+/// Jendela TikTok di dalam aplikasi: "fill" memasukkan video dan keterangannya, "press" menekan Post.
+pub type Window = Box<dyn Fn(&str, Value) -> Res<Value> + Send + Sync>;
+pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token, window: Window }
+/// Penanda bahwa pemilik sudah login di jendela TikTok. Cookie-nya sendiri tetap di WebView dan tidak pernah dibaca inti ini.
+pub const TT_WEB: &str = "tt.web";
+/// Kode penolakan: videonya belum terkirim dan perlu tangan pemilik.
+pub const BY_HAND: &str = "by_hand";
+/// Yang diisikan ke halaman unggah TikTok Studio, dipakai tim maupun jendela yang dibuka pemilik.
+pub fn web_post(post: &Post) -> Value { json!({"video": post.video, "caption": full_caption(&post.script, 2200), "privacy": post.privacy, "ai": post.ai, "ad": post.ad}) }
 pub const TIKTOK_REDIRECT: &str = "http://127.0.0.1:3455/callback/";
 const TIKTOK_SCOPES: &str = "user.info.basic,user.info.stats,video.list,video.publish";
 /// Privasi channel yang mengirim video ke kotak masuk TikTok, lalu pemilik menerbitkannya sendiri. Aturan audit Direct Post tidak berlaku di sini.
@@ -190,7 +201,23 @@ pub const DRAFT: &str = "draft";
 pub fn hex_sha256(s: &str) -> String { hex(&Sha256::digest(s.as_bytes())) }
 
 impl TikTok {
-    pub fn new(keys: Keys, api: &str, poll: i64) -> TikTok { TikTok { net: Net::new(3), keys, api: api.into(), poll, token: Token::default() } }
+    pub fn new(keys: Keys, api: &str, poll: i64, window: Window) -> TikTok { TikTok { net: Net::new(3), keys, api: api.into(), poll, token: Token::default(), window } }
+    pub fn web(&self) -> bool { (self.keys.get)(TT_WEB).is_some() }
+
+    /// Lewat akun yang login di dalam aplikasi, tanpa API. Apa pun yang tidak dikenali di halamannya berhenti sebelum Post ditekan.
+    fn post_web(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        let by_hand = |r: &Value| Fail { kind: Kind::Refused(BY_HAND.into()), text: r["note"].text().unwrap_or("Halaman TikTok tidak bisa diisi otomatis".into()) };
+        let r = (self.window)("fill", web_post(post))?;
+        if r["state"] != "ready" { return Err(by_hand(&r)) }
+        commit();
+        let r = (self.window)("press", Value::Null).map_err(|e| unknown(e.text))?;
+        match r["state"].text().as_deref() {
+            Some("posted") => Ok(Published { id: format!("web-{}", now()), url: String::new(), note: None }),
+            // Tombolnya belum sempat ditekan, jadi pasti belum terbit.
+            Some("untouched") => Err(by_hand(&r)),
+            _ => Err(unknown("TikTok tidak memberi kepastian videonya sudah terbit")),
+        }
+    }
     fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client key dan secret TikTok belum diisi")) }
 
     /// Login Kit untuk desktop: browser kembali ke server kecil di 127.0.0.1 ponsel ini.
@@ -297,10 +324,16 @@ pub fn await_code(server: &std::net::TcpListener, whose: &str, state: Option<&st
 const CHUNK: u64 = 32_000_000;
 
 impl Social for TikTok {
-    fn connected(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
+    fn connected(&self) -> bool { self.web() || self.counted() }
+    fn counted(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
-        if post.privacy == DRAFT { return self.draft(post, commit) }
+        if post.privacy == DRAFT {
+            // Pemilik memilih menerbitkan sendiri; tanpa API videonya menunggu di jendela TikTok dalam aplikasi.
+            if !self.counted() { return Err(Fail { kind: Kind::Refused(BY_HAND.into()), text: String::new() }) }
+            return self.draft(post, commit)
+        }
+        if self.web() { return self.post_web(post, commit) }
         let creator = self.post("/v2/post/publish/creator_info/query/", json!({}))?;
         let level = if post.privacy == "public" { "PUBLIC_TO_EVERYONE" } else { "SELF_ONLY" };
         if !creator["privacy_level_options"].items().iter().any(|v| v == level) { return Err(refused(format!("Akun TikTok ini tidak mengizinkan privasi {level}"))) }
@@ -343,9 +376,9 @@ impl Social for TikTok {
     }
 
     fn account(&self) -> Res<Account> {
-        let r = self.net.send(Req::get(format!("{}/v2/user/info/?fields=open_id,display_name,follower_count", self.api)).header("Authorization", self.bearer()?))?.json;
+        let r = self.net.send(Req::get(format!("{}/v2/user/info/?fields=open_id,display_name,avatar_url,follower_count", self.api)).header("Authorization", self.bearer()?))?.json;
         let u = &r["data"]["user"];
-        Ok(Account { name: u["display_name"].text().unwrap_or("TikTok".into()), followers: u["follower_count"].long() })
+        Ok(Account { name: u["display_name"].text().unwrap_or("TikTok".into()), followers: u["follower_count"].long(), icon: u["avatar_url"].text().unwrap_or_default() })
     }
 }
 
@@ -448,8 +481,8 @@ impl Social for Instagram {
         }).collect()
     }
     fn account(&self) -> Res<Account> {
-        let r = self.0.read(&self.id()?, &[("fields", "username,followers_count")])?;
-        Ok(Account { name: format!("@{}", r["username"].text().unwrap_or_default()), followers: r["followers_count"].long() })
+        let r = self.0.read(&self.id()?, &[("fields", "username,followers_count,profile_picture_url")])?;
+        Ok(Account { name: format!("@{}", r["username"].text().unwrap_or_default()), followers: r["followers_count"].long(), icon: r["profile_picture_url"].text().unwrap_or_default() })
     }
 }
 
@@ -488,8 +521,8 @@ impl Social for Facebook {
         }).collect()
     }
     fn account(&self) -> Res<Account> {
-        let r = self.0.read(&self.page()?, &[("fields", "name,followers_count")])?;
-        Ok(Account { name: r["name"].text().unwrap_or("Facebook".into()), followers: r["followers_count"].long() })
+        let r = self.0.read(&self.page()?, &[("fields", "name,followers_count,picture.type(large){url}")])?;
+        Ok(Account { name: r["name"].text().unwrap_or("Facebook".into()), followers: r["followers_count"].long(), icon: r["picture"]["data"]["url"].text().unwrap_or_default() })
     }
 }
 

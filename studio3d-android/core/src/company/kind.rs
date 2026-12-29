@@ -81,12 +81,12 @@ impl Company {
         ensure(!s.on(p), "Matikan kantor channel ini dulu")?;
         let team = format!("{}-", p.name()); ensure(!self.store.working().keys().any(|k| k.starts_with(&team)), "Timnya sedang membereskan pekerjaan terakhir. Coba lagi sebentar")?;
         for j in s.jobs.iter().filter(|j| j.platform == p) { drop_files(j) }
-        let faces: Vec<String> = s.staff.iter().filter(|e| e.platform == Some(p)).map(|e| e.character.clone()).chain(s.mascots.get(&p.name()).cloned()).collect();
+        let faces: Vec<String> = s.staff.iter().filter(|e| e.platform == Some(p)).map(|e| e.character.clone()).chain(s.mascots.get(&p.name()).cloned()).chain(s.casts.get(&p.name()).cloned().into_iter().flatten()).collect();
         self.store.update(|s| {
             let gone: Vec<String> = s.staff.iter().filter(|e| e.platform == Some(p)).map(|e| e.id.clone()).collect();
             s.channels.retain(|c| c.platform != p); s.staff.retain(|e| e.platform != Some(p)); s.jobs.retain(|j| j.platform != p);
             s.talks.retain(|t| !gone.contains(&t.from) && !gone.contains(&t.to)); s.desks.retain(|k, _| !gone.contains(k));
-            s.lessons.retain(|l| l.platform != Some(p)); s.prayers.retain(|x| x.platform != Some(p)); s.log.retain(|l| l.platform != Some(p)); s.mascots.remove(&p.name());
+            s.lessons.retain(|l| l.platform != Some(p)); s.prayers.retain(|x| x.platform != Some(p)); s.log.retain(|l| l.platform != Some(p)); s.mascots.remove(&p.name()); s.casts.remove(&p.name());
             for v in s.products.iter_mut().map(|x| &mut x.platforms).chain(s.sources.iter_mut().map(|x| &mut x.platforms)).chain(s.wishes.iter_mut().map(|x| &mut x.platforms)) { v.retain(|x| *x != p) }
             s.company.sheet_platforms.retain(|x| *x != p); s.strategy = None;
         });

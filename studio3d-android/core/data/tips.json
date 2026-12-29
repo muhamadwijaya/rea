@@ -1,0 +1,79 @@
+{
+"DIRECTOR_GENERAL": [
+  {"id": "wondelai/skills", "want": "business growth strategy", "about": "Cara berpikir bisnis dan strategi produk dari buku-buku ternama", "stars": 4557, "license": "MIT", "sure": true},
+  {"id": "coreyhaines31/marketingskills", "want": "pricing launch strategy", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true}
+],
+"CHANNEL_HEAD": [
+  {"id": "ScrapeCreators/social-media-research-skills", "want": "competitor outlier research", "about": "Riset media sosial: video yang meledak, isi komentar, dan membedah channel pesaing", "stars": 10341, "license": "MIT", "sure": true},
+  {"id": "blacktwist/social-media-skills", "want": "content strategy", "about": "Strategi, jadwal, dan analisis konten media sosial", "stars": 731, "license": "MIT", "sure": true},
+  {"id": "coreyhaines31/marketingskills", "want": "content strategy", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true}
+],
+"TREND": [
+  {"id": "ScrapeCreators/social-media-research-skills", "want": "outlier posts trends", "about": "Riset media sosial: video yang meledak, isi komentar, dan membedah channel pesaing", "stars": 10341, "license": "MIT", "sure": true},
+  {"id": "social-media-skills/skills", "want": "trend ideas", "about": "Strategi, naskah, desain, dan pertumbuhan tiap platform", "stars": 725, "license": "MIT", "sure": true}
+],
+"TIMING": [
+  {"id": "blacktwist/social-media-skills", "want": "posting schedule analytics", "about": "Strategi, jadwal, dan analisis konten media sosial", "stars": 731, "license": "MIT", "sure": true},
+  {"id": "social-media-skills/skills", "want": "posting cadence", "about": "Strategi, naskah, desain, dan pertumbuhan tiap platform", "stars": 725, "license": "MIT", "sure": true}
+],
+"WRITER": [
+  {"id": "blader/humanizer", "want": "natural writing", "about": "Membuat tulisan terdengar seperti orang, bukan mesin", "stars": 85554, "license": "MIT", "sure": true},
+  {"id": "UnderleveledBuilder/awesome-short-drama-skills", "want": "hook short script", "about": "Naskah dan alur drama pendek", "stars": 3800, "license": "CC0-1.0", "sure": true},
+  {"id": "coreyhaines31/marketingskills", "want": "copywriting hooks", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true}
+],
+"DIRECTOR": [
+  {"id": "Vincentwei1021/video-shotcraft", "want": "cinematic shots", "about": "Teknik menyusun shot sinematik untuk video pendek", "stars": 29732, "license": "Apache-2.0", "sure": true},
+  {"id": "iart-ai/motion-skills", "want": "explainer kinetic typography", "about": "Motion graphics: tulisan bergerak, penjelasan visual, dan pergantian adegan", "stars": 3877, "license": "MIT", "sure": true},
+  {"id": "viettranx/3dviz-pro-max", "want": "3d scene composition", "about": "Mengubah gagasan menjadi adegan 3D yang indah", "stars": 1931, "license": "MIT", "sure": true},
+  {"id": "howseen-ai/claude-motion-design", "want": "motion timing", "about": "Prinsip gerak dan tempo animasi", "stars": 991, "license": "MIT", "sure": true},
+  {"id": "heygen-com/hyperframes", "want": "transitions captions", "about": "Menyusun adegan, teks, dan transisi video", "stars": 115952, "license": "Apache-2.0", "sure": true}
+],
+"QC": [
+  {"id": "AgriciDaniel/claude-shorts", "want": "hook scoring", "about": "Menilai dan memilih momen terkuat untuk video pendek", "stars": 1033, "license": "MIT", "sure": true},
+  {"id": "blader/humanizer", "want": "review ai writing", "about": "Membuat tulisan terdengar seperti orang, bukan mesin", "stars": 85554, "license": "MIT", "sure": true},
+  {"id": "heygen-com/hyperframes", "want": "captions quality", "about": "Menyusun adegan, teks, dan transisi video", "stars": 115952, "license": "Apache-2.0", "sure": true}
+],
+"RENDER": [
+  {"id": "CloudAI-X/threejs-skills", "want": "lighting materials performance", "about": "Animasi, cahaya, dan bahan benda 3D", "stars": 5825, "license": "MIT", "sure": true},
+  {"id": "echris6/motion-video-kit", "want": "render video", "about": "Merakit video gerak yang rapi", "stars": 1554, "license": "MIT", "sure": true}
+],
+"PUBLISHER": [
+  {"id": "AgriciDaniel/claude-seo", "want": "title description keywords", "about": "Judul, deskripsi, dan kata kunci yang mudah ditemukan", "stars": 37201, "license": "MIT", "sure": true},
+  {"id": "blacktwist/social-media-skills", "want": "publishing", "about": "Strategi, jadwal, dan analisis konten media sosial", "stars": 731, "license": "MIT", "sure": true}
+],
+"ANALYST": [
+  {"id": "coreyhaines31/marketingskills", "want": "analytics ab test", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true},
+  {"id": "ScrapeCreators/social-media-research-skills", "want": "performance analysis", "about": "Riset media sosial: video yang meledak, isi komentar, dan membedah channel pesaing", "stars": 10341, "license": "MIT", "sure": true}
+],
+"SPECIALIST": [
+  {"id": "ScrapeCreators/social-media-research-skills", "want": "outlier posts trends", "about": "Riset media sosial: video yang meledak, isi komentar, dan membedah channel pesaing", "stars": 10341, "license": "MIT", "sure": true},
+  {"id": "social-media-skills/skills", "want": "platform growth", "about": "Strategi, naskah, desain, dan pertumbuhan tiap platform", "stars": 725, "license": "MIT", "sure": true}
+],
+"MODELER": [
+  {"id": "arjun988/blender-skills", "want": "modeling hard surface materials", "about": "94 teknik Blender: bentuk, bahan, rakitan, dan ekspor", "stars": 10182, "license": "MIT", "sure": true},
+  {"id": "EL4CTEO/blender-skills", "want": "geometry modeling export", "about": "Alur kerja Blender profesional", "stars": 8103, "license": "MIT", "sure": true},
+  {"id": "TiElixir/blender-anything", "want": "python modeling", "about": "Membuat hampir semua benda di Blender lewat skrip", "stars": 2760, "license": "MIT", "sure": true},
+  {"id": "wzyn20051216/solidworks-automation-skill", "want": "assembly parts gears", "about": "Desain teknik: rakitan, baut, roda gigi, dan toleransi", "stars": 3711, "license": "MIT", "sure": true},
+  {"id": "BaratiLab/mechanical-engineering-skills", "want": "mechanical parts dimensions", "about": "Dasar rancang mesin dan ukuran part yang benar", "stars": 545, "license": "MIT", "sure": true}
+],
+"CLIPPER": [
+  {"id": "AgriciDaniel/claude-shorts", "want": "hook scoring", "about": "Menilai dan memilih momen terkuat untuk video pendek", "stars": 1033, "license": "MIT", "sure": true},
+  {"id": "kurbaitaev/ghost-editor", "want": "motion captions", "about": "Gaya potongan, teks, dan adegan gerak untuk video vertikal", "stars": 1714, "license": "MIT", "sure": true},
+  {"id": "Vincentwei1021/video-shotcraft", "want": "pacing cuts", "about": "Teknik menyusun shot sinematik untuk video pendek", "stars": 29732, "license": "Apache-2.0", "sure": true}
+],
+"AFFILIATE": [
+  {"id": "Affitor/affiliate-skills", "want": "affiliate product angle", "about": "50 teknik pemasaran afiliasi yang berbasis data", "stars": 886, "license": "MIT", "sure": true},
+  {"id": "coreyhaines31/marketingskills", "want": "conversion copywriting", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true},
+  {"id": "zubair-trabzada/ai-marketing-claude", "want": "sales angle", "about": "Audit pemasaran dan sudut jual", "stars": 3084, "license": "MIT", "sure": true}
+],
+"REBUILDER": [
+  {"id": "coreyhaines31/marketingskills", "want": "conversion rate optimization", "about": "Copywriting, SEO, analitik, dan konversi penjualan", "stars": 69231, "license": "MIT", "sure": true},
+  {"id": "Affitor/affiliate-skills", "want": "affiliate product angle", "about": "50 teknik pemasaran afiliasi yang berbasis data", "stars": 886, "license": "MIT", "sure": true}
+],
+"SCOUT": [
+  {"id": "arjun988/blender-skills", "want": "asset library import gltf", "about": "94 teknik Blender: bentuk, bahan, rakitan, dan ekspor", "stars": 10182, "license": "MIT", "sure": true},
+  {"id": "CloudAI-X/threejs-skills", "want": "gltf loading optimization", "about": "Animasi, cahaya, dan bahan benda 3D", "stars": 5825, "license": "MIT", "sure": true},
+  {"id": "EL4CTEO/blender-skills", "want": "asset organization cleanup", "about": "Alur kerja Blender profesional", "stars": 8103, "license": "MIT", "sure": true},
+  {"id": "viettranx/3dviz-pro-max", "want": "choosing 3d models", "about": "Mengubah gagasan menjadi adegan 3D yang indah", "stars": 1931, "license": "MIT", "sure": true}
+]
+}

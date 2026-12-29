@@ -109,9 +109,10 @@ direkrut pemilik untuk semua tim.
    Penulis menetapkan daftar bendanya, lalu sutradara dan pembuat model hanya boleh memakai daftar itu.
    Geraknya dihitung `motion.rs`: benda dirakit, diurai, ditumpuk, memilin, terbang, menggelinding, dan cara masuk serta perpindahan
    kameranya berganti tiap adegan. Gaya bawaannya menara neon; bisa diganti dunia 3D cerah di tab Atur.
-3. Setiap adegan menyebut nama bendanya. Benda utama dibuat Claude di Blender lebih dulu bila tersedia, lalu disimpan supaya video
-   berikutnya memakainya tanpa token. Selain itu, bendanya dicari di gudang model gratis, dan AI memilih calon yang benar dengan
-   melihat gambarnya. Yang tidak ada dibuat Claude di bengkel memakai panduan pemodelan `core/src/panduan3d.md`, atau
+3. Setiap adegan menyebut nama bendanya. Pembuat model bertanya ke tim gudang dulu (`company/scout.rs`): yang pernah dipakai
+   langsung dipakai lagi, lalu gudang dan sumber gratis dicari, lalu GitHub. AI memilih calon yang benar dengan melihat gambarnya.
+   Yang benar-benar tidak ada dibuat Claude di Blender memakai panduan `core/src/panduan3d.md` dan bagian siap pakai
+   `core/src/perkakas.py` (papan sirkuit, chip, roda gigi, baut, pipa, dan lain-lain), disimpan untuk video berikutnya, atau
    disusun Desainer Model dari bentuk dasar. Pembuat model yang wajib disebut ditulis otomatis di caption.
 4. Sebelum dirender, satu gambar dari tiap adegan diperiksa terhadap kalimatnya. Benda yang tidak nyambung diganti, satu putaran.
 5. Editor yang menemukan kesalahan langsung menulis versi benarnya. Setelah perbaikan kedua video diteruskan; topik yang
@@ -128,6 +129,12 @@ direkrut pemilik untuk semua tim.
 
 - Tab **Aset 3D** menerima repositori GitHub, tautan Poly Haven dan ambientCG, halaman unduhan, serta berkas GLB, glTF, USDZ, ZIP,
   dan gambar. Isi repositori hanya didaftar; berkasnya diunduh saat dibutuhkan.
+- Tim gudang (tiga orang) mendaftar sendiri pustaka gratis (Papyszoo, mint.gg, ToxSam, Vuena, dan Asia 3D yang berisi benda Indonesia),
+  memperbaruinya tiap minggu, dan dua kali sehari mencari repositori baru di GitHub menurut 50 kelompok benda bergiliran. Yang dihapus
+  pemilik tidak ditambahkan lagi. Bisa dimatikan di tab ini.
+- Hanya lisensi yang membolehkan pemakaian komersial yang diterima. Bila lisensi sebuah pustaka berubah menjadi terbatas, pustakanya dicabut.
+- Model diunduh satu per satu saat dipakai, lalu diperiksa: utuh, bergambar lengkap, dan paling banyak 700.000 segitiga. Simpanannya
+  dibatasi 1,5 GB; yang paling lama tidak dipakai dibuang lebih dulu. Tiap video mencatat asal dan lisensi modelnya.
 - Tim 3D mencari di gudang ini dulu, lalu gudang gratis. Material bertekstur menempel pada benda buatan tim, dan gambar partikel
   menggantikan partikel bawaan.
 - Situs yang menolak unduhan otomatis atau butuh login perlu diunduh lewat peramban, lalu dipilih dengan Tambah berkas.
@@ -162,7 +169,10 @@ Di tab **Tim**, tekan **Ubah** pada karyawan.
   yang bisa mengoperasikan Blender.
 - **Skill**: cari repositori di GitHub atau tempel tautannya (boleh langsung ke satu folder). Hanya berkas panduan `.md` yang
   dibaca, lalu diringkas AI menjadi paling banyak 14 teknik per jabatan. Skrip di repositori tidak diunduh atau dijalankan, dan
-  teknik yang memuat alamat, perintah terminal, atau akses berkas dibuang. Satu orang memegang paling banyak empat repositori.
+  teknik yang memuat alamat, perintah terminal, atau akses berkas dibuang. Satu orang memegang paling banyak empat repositori,
+  kecuali tim gudang yang tidak dibatasi; tiap tugas hanya membawa empat catatan yang paling cocok supaya tokennya tidak membengkak.
+- **Saran**: daftar per jabatan di `core/data/tips.json`, diperbarui tiap hari dari GitHub (minimal 500 bintang, lisensi bebas). Jabatan
+  yang belum punya skill dipasangkan satu, dan kartunya menunjukkan berapa tugas yang memakainya.
 - **Otomatis**: tim hanya mengambil sendiri repositori berlisensi bebas dengan minimal lima bintang, paling banyak dua per tautan.
 - Tidak butuh akun GitHub. Bila API GitHub membatasi (60 permintaan per jam per alamat internet, sering habis di jaringan seluler),
   arsip repositorinya diunduh langsung dan hanya berkas `.md`-nya yang disimpan; paling banyak 80 MB dibaca. Pencarian juga memakai
@@ -187,6 +197,13 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 - Hewan, kendaraan, dan benda digerakkan sebagai satu badan.
 - Pemilik bertanggung jawab atas hak pakai karakternya.
 
+## Banyak tokoh, video 2D, dan logo
+
+- Satu adegan bisa berisi sampai 12 tokoh yang mengobrol, memegang dan menggotong benda, menari, atau bertarung. Sutradara 3D yang
+  menentukan jumlah dan interaksinya menurut naskah (`core/src/troupe.rs`, `media/Cast.kt`).
+- Gaya video per channel bisa 3D atau 2D. Yang 2D memakai panggung yang sama dengan warna rata dan garis tepi (`core/src/toon.rs`).
+- Foto profil channel tampil bundar di pojok kanan atas dari awal sampai akhir video. Gambarnya bisa diganti di tab Atur.
+
 ## Batasan
 
 - OpenRouter: 50 panggilan gratis per hari, atau 1.000 bila akunnya pernah membeli kredit $10. Satu video memakai 6-9.
@@ -208,6 +225,7 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 |---|---|---|
 | YouTube | OAuth Client "TVs and Limited Input devices", YouTube Data API v3 aktif | Proyek API yang belum diaudit bisa membuat video terkunci privat; aplikasi mencatatnya bila terjadi |
 | TikTok | Login Kit (Desktop) + Content Posting API, redirect `http://127.0.0.1:3455/callback/`, scope `user.info.basic,user.info.stats,video.list,video.publish` | Pakai Sandbox dengan akunmu sebagai Target user. Alamat 127.0.0.1 diisi di Redirect URI milik Login Kit; Web/Desktop URL harus situs https. Sebelum lolos audit hanya bisa memposting privat, dari akun yang privat. Privasi "Draf" tidak memakai Direct Post: video dikirim ke kotak masuk TikTok (scope tambahan `video.upload`) atau dibagikan dari ponsel, lalu pemilik menerbitkannya sendiri |
+| TikTok tanpa API | Login di jendela TikTok dalam aplikasi | Bukan jalur resmi. Halaman TikTok Studio diisi oleh `assets/tiktok.js` lewat layar maya. Login ulang, verifikasi, label AI yang tidak ditemukan, atau perubahan halaman menghentikannya sebelum Post ditekan, lalu pemilik menyelesaikan di jendelanya. Tidak ada angka performa. TikTok bisa membatasi akun yang diotomatiskan |
 | Instagram | Akun profesional yang tertaut ke Halaman Facebook, user access token Meta | Selalu publik; tidak ada opsi privat |
 | Facebook | Halaman (bukan profil), user access token Meta; tambahkan izin `business_management` bila Halamannya milik portofolio bisnis | Maksimal 30 Reels per 24 jam |
 
@@ -229,6 +247,7 @@ gradle :app:assembleRelease
 - `core/data/agency.json` dibuat dari repositori The Agency oleh `core/tools/agency.py`.
 - Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
+- `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan.
 - `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.
   Taruh APK di `/data/local/tmp/r.apk` dan isi `lib/<abi>`-nya di `/data/local/tmp/lib`, lalu:
   `cd /data/local/tmp; LD_LIBRARY_PATH=lib CLASSPATH=r.apk app_process -Djava.library.path=/data/local/tmp/lib / id.studio3d.app.Peraga /data/local/tmp/r.apk /data/local/tmp/peraga 0 9 11`
@@ -247,6 +266,8 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | openusd, pembaca USDZ | github.com/mxpv/openusd | MIT; `core_schemas.rs`-nya Tomorrow Open Source Technology License 1.0; salinan di `core/data/openusd-LICENSE` |
 | Model 3dassets.dev | 3dassets.dev | CC0 |
 | Model asset-gate (Google Poly, Kenney, dan lain-lain) | assets.codepawl.com | CC0 atau CC BY; pembuatnya disebut di caption |
+| Asia 3D Assets | github.com/PandhuWibowo/asia-3d-assets | CC-BY 4.0; diunduh saat dipakai, pembuatnya disebut di caption |
+| Daftar nama CC0-Public-Domain-Models | github.com/Papyszoo/CC0-Public-Domain-Models | CC0 1.0; modelnya diunduh saat dipakai |
 | PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |
 
 Diunduh ke ponsel hanya bila bengkel dipasang: Ubuntu Base dan Blender (GPL) dari arsip Ubuntu, SolidCraft,

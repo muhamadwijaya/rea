@@ -45,7 +45,9 @@ class Browser(context: Context) {
     /** Membuka alamat yang belum ada atau sudah lama, satu tiap panggilan. */
     suspend fun visit(urls: List<String>) {
         val now = System.currentTimeMillis()
-        val url = urls.firstOrNull { u -> pages[u].let { it == null || now - it.at > FRESH } && now - (failed[u] ?: 0) > RETRY } ?: return
+        // Setelah pemilik login, layar kantor tidak menjelajahi TikTok memakai akunnya.
+        val own = TikTok.signedIn()
+        val url = urls.firstOrNull { u -> !(own && "tiktok.com" in u) && pages[u].let { it == null || now - it.at > FRESH } && now - (failed[u] ?: 0) > RETRY } ?: return
         if (dead || view.width == 0) return
         // Hampir tembus pandang, bukan nol: tampilan yang tidak digambar membuat skrip halaman ikut berhenti.
         view.alpha = 0.01f

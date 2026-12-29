@@ -156,6 +156,8 @@ impl Net {
         let code = a.status().as_u16();
         let kind = a.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         if code == 416 { return Ok(kind) }
+        // Server yang sedang sibuk dicoba lagi setelah jeda yang dimintanya.
+        if [429, 502, 503, 504].contains(&code) { let wait = a.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).unwrap_or(0); sleep(wait.min(30) as i64 * 1000); return Err(unknown(format!("{label} belum bisa diunduh: HTTP {code}"))) }
         if !(200..300).contains(&code) { return Err(refused(format!("{label} tidak bisa diunduh: HTTP {code}"))) }
         let append = code == 206;
         let mut got = if append { have } else { 0 };

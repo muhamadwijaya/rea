@@ -38,6 +38,15 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
     private val app get() = application as StudioApp
     private val dir get() = getExternalFilesDir(null)!!
 
+    /** Menerbitkan ke halaman tiruan lewat jendela maya yang sama dengan yang dipakai di ponsel. */
+    private suspend fun tiktok() {
+        val page = File(dir, "tiktok.html").readBytes(); val video = File(dir, "video.mp4").apply { writeBytes(ByteArray(300_000)) }
+        id.studio3d.app.media.TikTok.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { android.webkit.CookieManager.getInstance().run { setCookie("https://www.tiktok.com", "sessionid=0123456789abcdef; path=/; secure"); flush() } }
+        val desk = id.studio3d.app.media.TikTokDesk(app); val post = AppJson.encodeToJsonElement(id.studio3d.app.media.WebPost(video.path, "Kenapa laut asin?\n\n#laut", "private", true, false))
+        Log.i("UJI", "isi ${desk.run("fill", post) { false }}"); Log.i("UJI", "tekan ${desk.run("press", kotlinx.serialization.json.JsonNull) { false }}")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CoroutineScope(Dispatchers.Default).launch {
@@ -55,6 +64,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                     "model" -> shoot(scenes().run { copy(shots = shots.take(2)) }, mapOf("0" to File(dir, "model.glb").path, "1" to File(dir, "model.glb").path))
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
+                    "tiktok" -> tiktok()
                     "gudang" -> shelf()
                     "tokoh" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { figures() } }
                     "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }

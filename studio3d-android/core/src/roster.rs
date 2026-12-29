@@ -22,6 +22,7 @@ fn skill(p: Option<Platform>, r: Role) -> &'static str {
         (Role::CLIPPER, _) => "marketing-short-video-editing-coach",
         (Role::AFFILIATE, _) => "paid-media-creative-strategist",
         (Role::REBUILDER, _) => "marketing-growth-hacker",
+        (Role::SCOUT, _) => "technical-artist",
         (Role::CHANNEL_HEAD, Some(Platform { media: Media::YOUTUBE, .. })) => "marketing-video-optimization-specialist",
         (Role::CHANNEL_HEAD, Some(Platform { media: Media::TIKTOK, .. })) => "marketing-tiktok-strategist",
         (Role::CHANNEL_HEAD, Some(Platform { media: Media::INSTAGRAM, .. })) => "marketing-instagram-curator",
@@ -66,6 +67,13 @@ const TEAM: [(Role, &str); 10] = [
     (Role::MODELER, "Membangun benda 3D khusus tiap video di bengkel lewat Claude Code, lalu menyerahkannya ke Teknisi Render."),
 ];
 
+/// Tim gudang 3D melayani semua channel. Pembuat model bertanya ke sini dulu sebelum membuat apa pun.
+const SCOUTS: [(&str, &str, &str, &str); 3] = [
+    ("scout", "Kala", "Kepala Gudang 3D", "Menjawab permintaan benda dari pembuat model: mencari di gudang, memilih yang paling mirip dengan naskah, dan hanya bila benar-benar tidak ada mengizinkan modelnya dibuat dari nol."),
+    ("scout-hunter", "Elang", "Pemburu Aset GitHub", "Mencari repositori model 3D gratis berlisensi bebas di GitHub setiap hari, dan mencari khusus saat ada benda yang belum dimiliki gudang."),
+    ("scout-keeper", "Tara", "Pustakawan Aset 3D", "Mendaftar isi tiap repositori, memperbaruinya tiap minggu, dan menyimpan model yang sudah pernah dipakai supaya bisa dipakai lagi."),
+];
+
 fn person(id: String, platform: Option<Platform>, role: Role, name: &str, desk: &str, now: i64) -> Employee {
     Employee { id, platform, role, name: name.into(), title: role.label().into(), job_desk: desk.into(), hired_at: now, skill: skill(platform, role).into(), ..Default::default() }
 }
@@ -77,6 +85,7 @@ pub fn initial(on: &[Platform], now: i64) -> Vec<Employee> {
         person("affiliate".into(), None, Role::AFFILIATE, "Vina", "Menyusun sudut jual yang jujur untuk produk afiliasi dan membagi videonya ke tiap platform.", now),
         person("rebuilder".into(), None, Role::REBUILDER, "Bastian", "Membedah tautan afiliasi yang tidak laku: mencari siapa pembeli sebenarnya, mengganti sudut cerita dan channel tujuannya, lalu menyerahkannya lagi ke tim.", now),
     ];
+    for (id, name, title, desk) in SCOUTS { all.push(Employee { title: title.into(), ..person(id.into(), None, Role::SCOUT, name, desk, now) }) }
     for (i, p) in on.iter().enumerate() {
         // Empat tim pertama memakai nama tetap; tim channel tambahan bergiliran dari daftar yang sama dengan nama belakang channelnya.
         let first = Platform::FIRST.iter().position(|x| x == p); let names = NAMES[first.unwrap_or(i % 4)];

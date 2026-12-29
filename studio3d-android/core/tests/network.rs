@@ -4,7 +4,7 @@ use common::*;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use studio::base::*;
 use studio::brain::{decide, free_models, Brain, Choice, Claude, FreeBrain, Mate, Said, Tired};
 use studio::company::Brief;
@@ -46,7 +46,7 @@ fn tiktok_menyimpan_refresh_token_baru_dan_mengambil_id_publik() {
         _ => ok(r#"{"data":{"status":"PUBLISH_COMPLETE","publicaly_available_post_id":[7123]},"error":{"code":"ok"}}"#),
     });
     let (k, map) = keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "lama")]);
-    let out = TikTok::new(k, &s.url, 1).publish(&post(&Dir::new(), "public", false), &|| ()).unwrap();
+    let out = TikTok::new(k, &s.url, 1, shut()).publish(&post(&Dir::new(), "public", false), &|| ()).unwrap();
     assert_eq!(out.url, "https://www.tiktok.com/@robo/video/7123"); assert_eq!(map.lock().unwrap()["tt.refresh"], "baru");
     assert_eq!(s.all().iter().find(|q| q.path == "/up").unwrap().headers["content-range"], "bytes 0-999/1000");
 }
@@ -58,7 +58,7 @@ fn tiktok_belum_diaudit_memberi_petunjuk_sebelum_mengunggah() {
         p if p.contains("creator_info") => ok(r#"{"data":{"privacy_level_options":["PUBLIC_TO_EVERYONE"]},"error":{"code":"ok"}}"#),
         _ => ok(r#"{"error":{"code":"unaudited_client_can_only_post_to_private_accounts","message":"x"}}"#).code(403),
     });
-    let tt = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1);
+    let tt = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1, shut());
     let e = tt.publish(&post(&Dir::new(), "public", false), &|| panic!("tidak boleh lanjut")).err().unwrap();
     assert!(e.text.contains("audit")); assert!(matches!(e.kind, Kind::Refused(_)));
 }
@@ -74,7 +74,7 @@ fn video_besar_dikirim_ke_tiktok_per_potongan() {
     });
     let d = Dir::new(); let p = post(&d, "private", false);
     std::fs::File::create(&p.video).unwrap().set_len(70_000_000).unwrap();
-    TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1).publish(&p, &|| ()).unwrap();
+    TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1, shut()).publish(&p, &|| ()).unwrap();
     let all = s.all();
     let info = all.iter().find(|q| q.path.contains("video/init")).unwrap().json()["source_info"].clone();
     assert_eq!((info["chunk_size"].as_u64(), info["total_chunk_count"].as_u64()), (Some(32_000_000), Some(2)));
@@ -557,8 +557,31 @@ fn berkas_zip_halaman_dan_tautan_buntu() {
 fn situs_aset_yang_sebenarnya() {
     if let Ok(f) = std::env::var("SSL_CERT_FILE") { studio::net::trust(&std::fs::read_to_string(f).unwrap()) }
     let d = Dir::new(); let p = studio::depot::Depot { net: studio::net::Net::new(1), api: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), dir: d.file("aset") };
+    let a = p.open("https://github.com/Papyszoo/CC0-Public-Domain-Models", "").unwrap(); println!("papyszoo {}", a.models); for w in ["rocket", "burger", "barrel"] { let f = p.search(&[a.clone()], w); println!("{w}: {:?}", f.iter().map(|x| &x.title).collect::<Vec<_>>()); let g = p.model(&f[0].id).unwrap(); assert!(studio::mesh::usable(&g)); assert!(p.net.send(studio::net::Req::get(f[0].thumb.clone())).unwrap().body.len() > 500) }
+    // Katalognya asli; hanya daftar berkas API GitHub yang ditiru, karena jatahnya kecil.
+    let s = Server::new(|_, q| if q.path.contains("/git/trees/") { ok(json!({"tree": [{"type": "blob", "path": "catalog.json", "size": 9}]}).to_string()) } else { ok(r#"{"license":{"spdx_id":"CC0-1.0"}}"#) });
+    let q = studio::depot::Depot { api: s.url.clone(), net: studio::net::Net::new(1), raw: p.raw.clone(), pack: p.pack.clone(), haven: p.haven.clone(), cg: p.cg.clone(), dir: d.file("lain") };
+    let t = std::time::Instant::now(); let m = q.open("https://github.com/mintdotgg/free-3d-models", "").unwrap(); assert!(m.models > 5000, "{m:?}"); println!("mint {} model, {:?}", m.models, t.elapsed());
+    let t = std::time::Instant::now(); let f = q.search(&[m], "coffee machine"); println!("{:?} {:?}", f.iter().map(|x| (&x.title, &x.about)).collect::<Vec<_>>(), t.elapsed()); assert!(studio::mesh::usable(&q.model(&f[0].id).unwrap()));
     let a = p.open("https://polyhaven.com/a/ArmChair_01", "").unwrap(); println!("{a:?}"); let f = p.search(&[a], "arm chair"); let g = p.model(&f[0].id).unwrap(); println!("{} bait", std::fs::metadata(&g).unwrap().len());
     let a = p.open("https://ambientcg.com/view?id=Wood049", ""); println!("{a:?}"); a.unwrap(); println!("{} bait bata", p.material(&[], "brick").unwrap().len());
+}
+
+/// Pustaka bawaan yang isinya berkas: TREES=folder berisi daftar berkasnya (`git ls-tree -r --name-only HEAD > nama.txt`) cargo test --test network -- --ignored pustaka_berkas
+#[test]
+#[ignore]
+fn pustaka_berkas_yang_sebenarnya() {
+    if let Ok(f) = std::env::var("SSL_CERT_FILE") { studio::net::trust(&std::fs::read_to_string(f).unwrap()) }
+    let trees = std::env::var("TREES").unwrap(); let d = Dir::new();
+    let s = Server::new(move |_, q| if let Some(n) = q.path.split("/git/trees/").next().filter(|_| q.path.contains("/git/trees/")).and_then(|p| p.rsplit('/').next()) {
+        let all: Vec<Value> = std::fs::read_to_string(format!("{trees}/{n}.txt")).unwrap().lines().map(|l| json!({"type": "blob", "path": l, "size": 9})).collect(); ok(json!({"tree": all}).to_string())
+    } else { ok(r#"{"license":{"spdx_id":"CC-BY-4.0"}}"#) });
+    let q = studio::depot::Depot { api: s.url.clone(), net: studio::net::Net::new(2), raw: "https://raw.githubusercontent.com".into(), pack: String::new(), haven: String::new(), cg: String::new(), dir: d.file("lain") }; let mut bad = vec![];
+    for (url, words) in [("PandhuWibowo/asia-3d-assets", vec!["bakso cart", "angkot", "monas", "warung", "gong", "police officer", "becak"]), ("Vuena/free-game-assets-mega-starter-cc0", vec!["fox", "owl"]), ("Vuena/free-low-poly-characters-cc0", vec!["wizard", "astronaut"])] {
+        let a = q.open(&format!("https://github.com/{url}"), "").unwrap(); println!("{url}: {} model, {} material, {} partikel", a.models, a.materials, a.particles); let own = [studio::model::Asset { auto: true, ..a }];
+        for w in words { match q.search(&own, w).first() { None => bad.push(format!("{w}: tidak ditemukan")), Some(f) => match q.model(&f.id) { Ok(g) => println!("  {w}: {} {} KB", f.title, std::fs::metadata(g).unwrap().len() / 1024), Err(e) => bad.push(format!("{w}: {e}")) } } }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
@@ -570,11 +593,11 @@ fn draf_tiktok_masuk_kotak_masuk_tanpa_direct_post() {
         p if p.contains("status/fetch") => ok(r#"{"data":{"status":"SEND_TO_USER_INBOX"},"error":{"code":"ok"}}"#),
         p => panic!("tidak boleh memanggil {p}"),
     });
-    let tt = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1);
+    let tt = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1, shut());
     let out = tt.publish(&post(&Dir::new(), "draft", false), &|| ()).unwrap(); assert_eq!((out.id.as_str(), out.url.as_str()), ("d1", ""));
     assert!(tt.landed("d1").unwrap().is_none(), "belum diterbitkan pemilik");
     let s = Server::new(|_, q| if q.path.starts_with("/v2/oauth") { ok(r#"{"access_token":"T","expires_in":86400}"#) } else { ok(r#"{"error":{"code":"scope_not_authorized","message":"x"}}"#).code(401) });
-    let e = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1).publish(&post(&Dir::new(), "draft", false), &|| panic!("tidak boleh lanjut")).err().unwrap();
+    let e = TikTok::new(keys(&[("tt.client_key", "k"), ("tt.client_secret", "s"), ("tt.refresh", "r")]).0, &s.url, 1, shut()).publish(&post(&Dir::new(), "draft", false), &|| panic!("tidak boleh lanjut")).err().unwrap();
     assert!(e.text.contains("video.upload"), "{e}");
 }
 
@@ -631,3 +654,66 @@ fn mp4_dirapikan_untuk_reels_dan_alasan_penolakan_meta_terbaca() {
 #[test]
 #[ignore]
 fn rapikan_berkas() { studio::mp4::web_ready(std::env::var("MP4_IN").unwrap().as_ref()).unwrap() }
+
+// ---------------------------------------------------------------- TikTok tanpa API, gudang, dan saran skill
+
+/// Jendela TikTok yang tidak boleh terbuka.
+fn shut() -> Window { Box::new(|_, _| panic!("jalur API tidak membuka jendela TikTok")) }
+
+#[test]
+fn tiktok_yang_login_di_aplikasi_terbit_tanpa_api_dan_tidak_pernah_dobel() {
+    let run = |fill: Value, press: Result<Value, ()>, privacy: &str| {
+        let acts = Arc::new(Mutex::new(Vec::<String>::new())); let (a, b) = (acts.clone(), acts.clone());
+        let w: Window = Box::new(move |act, v| { a.lock().unwrap().push(act.into()); if act == "fill" { assert!(v["caption"].as_str().unwrap().contains('#') && v["ai"] == true); Ok(fill.clone()) } else { press.clone().map_err(|_| fail("jendelanya mati")) } });
+        let out = TikTok::new(keys(&[("tt.web", "1")]).0, "http://127.0.0.1:9", 1, w).publish(&post(&Dir::new(), privacy, false), &|| b.lock().unwrap().push("commit".into())); let acts = acts.lock().unwrap().clone(); (out, acts)
+    };
+    let (ok, acts) = run(json!({"state": "ready"}), Ok(json!({"state": "posted"})), "public"); assert!(ok.unwrap().id.starts_with("web-")); assert_eq!(acts, ["fill", "commit", "press"]);
+    let hand = |e: studio::base::Fail| matches!(e.kind, Kind::Refused(c) if c == BY_HAND);
+    let (e, acts) = run(json!({"state": "login", "note": "minta login"}), Err(()), "public"); let e = e.err().unwrap(); assert_eq!(e.text, "minta login"); assert!(hand(e)); assert_eq!(acts, ["fill"], "belum ada yang ditekan");
+    let (e, _) = run(json!({"state": "ready"}), Ok(json!({"state": "untouched"})), "public"); assert!(hand(e.err().unwrap()));
+    // Setelah Post mungkin tertekan, nasibnya tidak diketahui dan tidak boleh diulang sendiri.
+    for press in [Err(()), Ok(json!({"state": "unsure"}))] { let (e, _) = run(json!({"state": "ready"}), press, "public"); assert!(matches!(e.err().unwrap().kind, Kind::Unknown)) }
+    let (e, acts) = run(json!({"state": "ready"}), Err(()), "draft"); assert!(hand(e.err().unwrap()) && acts.is_empty(), "draf diterbitkan pemilik sendiri");
+}
+
+#[test]
+fn katalog_model_di_repositori_terbaca_beserta_fotonya() {
+    let glb = studio::mesh::prop(studio::model::Prop::ROKET);
+    let s = Server::new(move |url, q| match q.path.split('?').next().unwrap() {
+        "/repos/a/b/git/trees/HEAD" => { let all = ["package.json", "data/katalog.json", "models/Red Robot.glb", "models/Red Robot_thumbnail.png", "fx/smoke_01.png"].map(|p| json!({"type": "blob", "path": p, "size": 9})); ok(json!({"tree": all}).to_string()) }
+        "/repos/a/b" => ok(r#"{"license":{"spdx_id":"CC0-1.0"}}"#), "/raw/a/b/HEAD/package.json" => panic!("bukan katalog"),
+        "/raw/a/b/HEAD/data/katalog.json" => ok(json!({"models": [
+            {"slug": "coffee-machine", "name": "Coffee Machine", "glbUrl": "https://cdn.contoh/x", "glbBytes": 900, "imageUrl": "https://cdn.contoh/x.webp", "description": "A shiny espresso machine with two cups"},
+            {"id": 7, "name": "Dompet", "model_file_url": "https://cdn.contoh/dompet.glb", "license": "CC-BY-NC"}, {"name": "tanpa berkas"}, {"name": "tidak aman", "glb": "http://cdn.contoh/y.glb"}]}).to_string()),
+        "/raw/a/b/HEAD/models/Red%20Robot.glb" => { let _ = url; ok(glb.clone()) }
+        _ => ok("").code(404),
+    });
+    let d = Dir::new(); let p = depot(&s, &d); let a = p.open("https://github.com/a/b", "").unwrap(); assert_eq!((a.models, a.particles, a.materials), (2, 1, 0), "foto robot bukan bahan, dan yang lisensinya terbatas dilewati");
+    let own = studio::model::Asset { auto: true, ..a.clone() }; let f = p.search(&[own.clone()], "coffee machine"); assert_eq!((f.len(), f[0].about.as_str(), f[0].thumb.as_str()), (1, "A shiny espresso machine with two cups", "https://cdn.contoh/x.webp"));
+    let r = p.search(&[own.clone()], "red robot"); assert!(r[0].thumb.ends_with("/models/Red%20Robot_thumbnail.png"), "{}", r[0].thumb); p.model(&r[0].id).unwrap();
+    // Mendaftar ulang tidak membuang model yang sudah diunduh dan tidak mengganti namanya di gudang.
+    let new = p.renew(&own).unwrap(); assert!(new.id == a.id && new.auto); p.model(&r[0].id).unwrap(); assert_eq!(s.all().iter().filter(|q| q.path.ends_with("Robot.glb")).count(), 1);
+    // Isi pustaka bawaan ikut di dalam aplikasi, jadi terdaftar tanpa jaringan.
+    let n = s.all().len(); let big = p.open("https://github.com/Papyszoo/CC0-Public-Domain-Models", "").unwrap(); assert!(big.models > 5000 && big.license == "CC0-1.0", "{}", big.models); assert_eq!(s.all().len(), n);
+    let both = [studio::model::Asset { auto: true, ..big }, studio::model::Asset { auto: false, ..a }]; let f = p.search(&both, "robot"); assert_eq!(f[0].title, "red robot", "pilihan pemilik di depan"); assert!(f.len() >= 3 && f[1].thumb.contains("/raw/Papyszoo/"), "{:?}", f.iter().map(|x| (&x.title, &x.thumb)).collect::<Vec<_>>());
+}
+
+#[test]
+fn model_gudang_yang_rusak_atau_terlalu_berat_ditolak_dan_simpanannya_dibatasi() {
+    use studio::mesh::{flaw, pack, unfit};
+    let good = studio::mesh::prop(studio::model::Prop::ROKET); assert_eq!(unfit(&good), None);
+    assert!(flaw(&good[..good.len() / 2]).is_some(), "terpotong"); assert!(flaw(b"version https://git-lfs.github.com/spec/v1").is_some());
+    let shape = |count: u64, long: u64, more: &str| pack(&format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{long}}}],"bufferViews":[{{"buffer":0,"byteLength":{long}}}],"accessors":[{{"bufferView":0,"componentType":5126,"type":"VEC3","count":{count}}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}]{more}}}"#), &vec![0u8; long as usize]);
+    assert_eq!(unfit(&shape(3, 36, "")), None); assert_eq!(flaw(&shape(300, 36, "")), Some("datanya terpotong"));
+    assert!(unfit(&shape(3, 36, r#","images":[{"uri":"kayu.png"}]"#)).unwrap().contains("gambarnya"));
+    assert!(unfit(&shape(2_400_000, 28_800_000, "")).unwrap().contains("terlalu berat"));
+    let glb = good.clone(); let s = Server::new(move |_, q| match q.path.split('?').next().unwrap() {
+        "/repos/a/b/git/trees/HEAD" => { let all = ["m/Kursi.glb", "m/Kursi_lod1.glb", "m/Kursi_far.glb", "m/Meja_lod2.glb", "m/Rusak.glb"].map(|p| json!({"type": "blob", "path": p, "size": 9})); ok(json!({"tree": all}).to_string()) }
+        "/repos/a/b" => ok(r#"{"license":{"spdx_id":"CC-BY-4.0"}}"#), "/raw/a/b/HEAD/m/Rusak.glb" => ok(glb[..900].to_vec()), x if x.ends_with(".glb") => ok(glb.clone()), _ => ok("").code(404),
+    });
+    let d = Dir::new(); let p = depot(&s, &d); let a = p.open("https://github.com/a/b", "").unwrap(); assert_eq!(a.models, 3, "versi kasar yang punya versi utuh dilewati: {:?}", a.some);
+    let own = [studio::model::Asset { auto: true, ..a }]; let id = |w: &str| p.search(&own, w)[0].id.clone();
+    assert!(p.model(&id("rusak")).is_err()); let one = p.model(&id("kursi")).unwrap(); let two = p.model(&id("meja lod")).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(9000); std::fs::File::options().append(true).open(&one).unwrap().set_modified(old).unwrap();
+    p.trim(std::fs::metadata(&two).unwrap().len()); assert!(!one.exists() && two.exists(), "yang lama tidak dipakai dibuang lebih dulu"); assert!(p.model(&id("kursi")).is_ok(), "diunduh lagi saat perlu");
+}

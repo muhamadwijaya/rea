@@ -59,7 +59,53 @@ pub fn steady(glb: &[u8]) -> Option<Vec<u8>> {
             list(a, "channels").push(json!({"sampler": s, "target": {"node": key.0, "path": key.1}}));
         }
     }
+    // Robot bawaan belum bisa memegang, bersorak, atau memanggul. x di sini ke arah luar badan.
+    const HOLD: [V; 2] = [[0.16, -0.75, 0.45], [-0.2, -0.05, 1.0]]; const LIFT: [V; 2] = [[0.62, 0.8, 0.1], [-0.12, 1.0, 0.05]]; const LOW: [V; 2] = [[0.8, 0.45, 0.25], [0.1, 1.0, 0.3]]; const HIGH: [V; 2] = [[0.45, 1.0, 0.1], [0.2, 1.0, 0.0]];
+    const TELL: [V; 2] = [[0.25, -0.8, 0.35], [0.35, 0.35, 0.9]]; const REST: [V; 2] = [[0.22, -1.0, 0.15], [0.05, -0.3, 1.0]]; const OPEN: [V; 2] = [[0.35, -0.8, 0.2], [0.8, 0.1, 0.7]];
+    gesture(&mut d, "Idle", "Talking", &[(0.0, [REST, TELL]), (0.45, [TELL, REST]), (0.9, [OPEN, OPEN]), (1.3, [TELL, REST]), (1.8, [REST, TELL])]);
+    gesture(&mut d, "Idle", "Holding", &[(0.0, [HOLD, HOLD])]);
+    gesture(&mut d, "Idle", "Cheer", &[(0.0, [LOW, HIGH]), (0.35, [HIGH, LOW]), (0.7, [LOW, HIGH])]);
+    gesture(&mut d, "Walking", "Carrying", &[(0.0, [LIFT, LIFT])]);
     Some(d.pack())
+}
+
+/// Gerak baru bernama [name]: sama dengan [from], tetapi lengan atas dan bawahnya diarahkan. [keys]: detik, lalu kedua arah itu untuk lengan kiri dan kanan.
+fn gesture(d: &mut Doc, from: &str, name: &str, keys: &[(f64, [[V; 2]; 2])]) -> Option<()> {
+    let mut a = d.j["animations"].as_array()?.iter().find(|a| a["name"] == from)?.clone(); a["name"] = json!(name);
+    let find = |d: &Doc, n: &str| (0..d.up.len()).find(|i| d.name(*i) == n);
+    let arms: Vec<[usize; 3]> = ["L", "R"].iter().filter_map(|s| Some([find(d, &format!("UpperArm.{s}"))?, find(d, &format!("LowerArm.{s}"))?, find(d, &format!("Palm2.{s}"))?])).collect(); if arms.len() != 2 { return None }
+    // Sikap awal gerak asalnya; badannya hampir tidak bergerak, jadi arah lengannya tetap benar sepanjang gerak.
+    let mut local = d.local.clone();
+    for n in 0..local.len() {
+        let (mut t, mut q, mut s) = split(&local[n]);
+        for c in a["channels"].as_array()? {
+            if c["target"]["node"].as_u64() != Some(n as u64) { continue }
+            let v = d.read(a["samplers"][c["sampler"].as_u64()? as usize]["output"].as_u64()? as usize)?;
+            match c["target"]["path"].as_str()? { "translation" => t = v.get(..3)?.try_into().ok()?, "scale" => s = v.get(..3)?.try_into().ok()?, "rotation" => q = [*v.get(3)?, v[0], v[1], v[2]], _ => {} }
+        }
+        let mut m = crate::usdz::turned(q); for i in 0..3 { for k in 0..3 { m[i * 4 + k] *= s[i] } } m[12..15].copy_from_slice(&t); local[n] = m;
+    }
+    let mut world = local.clone(); for &n in &d.order { if let Some(p) = d.up[n] { world[n] = mul(&local[n], &world[p]) } }
+    let out = if at(&world[arms[0][0]])[0] > at(&world[arms[1][0]])[0] { [1.0, -1.0] } else { [-1.0, 1.0] };
+    let toward = |m: &M, tip: V, want: V| { let p = at(m); let (a, b) = (unit(less(tip, p)), unit(want)); let c = cross(a, b); let angle = dot(c, c).sqrt().atan2(dot(a, b)).to_degrees(); if angle < 0.01 { return *m } mul(&mul(&mul(m, &shift(p.map(|x| -x))), &about(c, angle)), &shift(p)) };
+    let mut tracks: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    for (_, dirs) in keys { for (k, [upper, lower, palm]) in arms.iter().enumerate() {
+        let aim = |v: V| [v[0] * out[k], v[1], v[2]]; let above = world[d.up[*upper]?];
+        let one = toward(&world[*upper], at(&world[*lower]), aim(dirs[k][0])); let low = mul(&local[*lower], &one); let hand = at(&mul(&local[*palm], &low)); let two = toward(&low, hand, aim(dirs[k][1]));
+        for (n, m, p) in [(*upper, one, above), (*lower, two, one)] { let q = split(&mul(&m, &inverse(&p))).1; let v = tracks.entry(n).or_default(); let mut q = [q[1], q[2], q[3], q[0]]; if v.len() >= 4 && (0..4).map(|i| v[v.len() - 4 + i] * q[i]).sum::<f64>() < 0.0 { q = q.map(|x| -x) } v.extend(q) }
+    } }
+    let last = if keys.len() > 1 { keys.last()?.0 } else { 0.1 }; let times: Vec<f64> = if keys.len() > 1 { keys.iter().map(|k| k.0).collect() } else { vec![0.0, last] };
+    let time = d.floats(&times, "SCALAR", 1, None); let x = &mut d.j["accessors"][time]; x["min"] = json!([0.0]); x["max"] = json!([last as f32]);
+    // Dengan ayunan sendiri, sisa badannya dipotong sepanjang ayunan itu supaya putarannya tidak meloncat.
+    if keys.len() > 1 { let still: Vec<Json> = a["channels"].as_array()?.clone(); for c in still {
+        let i = c["sampler"].as_u64()? as usize; let path = c["target"]["path"].as_str()?; let kind = match path { "rotation" => "VEC4", "translation" | "scale" => "VEC3", _ => continue }; let each = if kind == "VEC4" { 4 } else { 3 };
+        let v = d.read(a["samplers"][i]["output"].as_u64()? as usize)?.get(..each)?.to_vec(); let all: Vec<f64> = keys.iter().flat_map(|_| v.clone()).collect(); let o = d.floats(&all, kind, each, None); a["samplers"][i] = json!({"input": time, "output": o, "interpolation": "LINEAR"});
+    } }
+    for (n, v) in tracks {
+        let v = if keys.len() > 1 { v } else { [v.clone(), v].concat() }; let o = d.floats(&v, "VEC4", 4, None); let s = list(&mut a, "samplers"); s.push(json!({"input": time, "output": o, "interpolation": "LINEAR"})); let i = s.len() - 1;
+        for c in list(&mut a, "channels") { if c["target"]["node"].as_u64() == Some(n as u64) && c["target"]["path"] == "rotation" { c["sampler"] = json!(i) } }
+    }
+    list(&mut d.j, "animations").push(a); Some(())
 }
 
 // ------------------------------------------------------------ Berkas glTF
@@ -69,7 +115,7 @@ pub(crate) struct Doc { pub j: Json, pub bin: Vec<u8>, pub up: Vec<Option<usize>
 pub(crate) struct Skin { pub mesh: usize, pub part: usize, pub node: usize, pub skin: Option<usize>, pub points: Vec<V>, pub hold: Vec<[(usize, f64); 4]> }
 
 impl Doc {
-    fn open(b: &[u8]) -> Option<Doc> {
+    pub fn open(b: &[u8]) -> Option<Doc> {
         let n = u32::from_le_bytes(b.get(12..16)?.try_into().ok()?) as usize; let end = 20usize.checked_add(n)?;
         let j: Json = serde_json::from_slice(b.get(20..end)?).ok()?;
         let bin = b.get(end + 8..).unwrap_or(&[]).to_vec();
@@ -145,7 +191,7 @@ impl Doc {
         }
         out
     }
-    fn pack(mut self) -> Vec<u8> { while self.bin.len() % 4 != 0 { self.bin.push(0) } self.j["buffers"][0]["byteLength"] = json!(self.bin.len()); crate::mesh::pack(&self.j.to_string(), &self.bin) }
+    pub fn pack(mut self) -> Vec<u8> { while self.bin.len() % 4 != 0 { self.bin.push(0) } self.j["buffers"][0]["byteLength"] = json!(self.bin.len()); crate::mesh::pack(&self.j.to_string(), &self.bin) }
 }
 pub(crate) fn list<'a>(j: &'a mut Json, key: &str) -> &'a mut Vec<Json> { if !j[key].is_array() { j[key] = json!([]) } j[key].as_array_mut().unwrap() }
 pub(crate) fn ids(j: &Json) -> Vec<usize> { j.as_array().into_iter().flatten().filter_map(|x| x.as_u64()).map(|x| x as usize).collect() }
@@ -577,6 +623,14 @@ impl Bones {
                     }
                 }
             }
+            // Kedua tangan menadah di depan dada; bendanya diletakkan di atasnya oleh troupe.rs.
+            "Holding" => { for s in 0..2 { let o = if s == 0 { 0.0 } else { 0.03 }; f.arms[s] = Arm { upper: [0.12, -0.82, 0.42 + w(1.0, o) * 0.03], fore: [-0.16, -0.06 + w(1.0, o) * 0.03, 1.0], twist: -70.0, curl: 26.0, ..Arm::default() } } f.chest[0] -= 3.0 }
+            "Cheer" => {
+                f.hip[1] = -0.02 + 0.02 * w(2.0, 0.0); f.chest = [-5.0, w(1.0, 0.0) * 5.0, 0.0]; f.head = [-6.0, w(1.0, 0.1) * 6.0, w(2.0, 0.0) * 3.0];
+                for s in 0..2 { let k = 0.5 + 0.5 * w(2.0, 0.25 * s as f64); f.arms[s] = ease(Arm { upper: [0.75, 0.35, 0.3], fore: [0.05, 1.0, 0.3], curl: 70.0, ..Arm::default() }, Arm { upper: [0.42, 1.0, 0.12], fore: [0.18, 1.0, 0.05], curl: 70.0, shrug: 10.0, ..Arm::default() }, k) }
+            }
+            // Berjalan sambil menyangga beban di atas kepala.
+            "Carrying" => { let mut f = self.walk(t, false); for a in &mut f.arms { *a = Arm { upper: [0.5, 0.8, 0.12], fore: [-0.1, 1.0, 0.08], wrist: 62.0, curl: 8.0, shrug: 8.0, ..Arm::default() } } f.chest = [-2.0, 0.0, f.chest[2]]; f.head = [2.0, 0.0, 0.0]; return f }
             _ => {}
         }
         if matches!(name, "Idle" | "Talking" | "Yes" | "No" | "Wave" | "ThumbsUp") { let arms = f.arms; self.habit(&mut f, 1.0); if name != "Idle" { let keep = |s: usize| name == "Talking" || (s == 1 && matches!(name, "Wave" | "ThumbsUp")); for s in 0..2 { if keep(s) { f.arms[s] = arms[s] } } } }
@@ -595,7 +649,7 @@ impl Bones {
         let has = |n: &str| own.iter().any(|a| a["name"] == n); let flies = self.who.flight != Flight::TIDAK_BISA;
         let walk = self.gait(false).1; let mut start: Option<Vec<(V, [f64; 4], V)>> = None;
         for (name, seconds, skip) in [("Idle", 6.0, has("Idle")), ("Walking", walk, false), ("Running", 0.62, false), ("Talking", 7.0, false), ("Working", 6.0, false), ("Seated", 6.0, false), ("Sitting", 6.0, false), ("Wave", 2.6, false), ("ThumbsUp", 2.4, false),
-            ("Yes", 1.8, false), ("No", 1.8, false), ("Dance", 2.0, has("Dance")), ("Jump", 1.2, false), ("Punch", 1.1, false), ("Death", 1.8, false), ("Hovering", 4.0, !flies), ("Flying", 2.0, !flies), ("Power", 2.4, self.who.power == Power::TIDAK_ADA)] {
+            ("Yes", 1.8, false), ("No", 1.8, false), ("Dance", 2.0, has("Dance")), ("Jump", 1.2, false), ("Punch", 1.1, false), ("Holding", 3.0, false), ("Cheer", 1.4, false), ("Carrying", walk, false), ("Death", 1.8, false), ("Hovering", 4.0, !flies), ("Flying", 2.0, !flies), ("Power", 2.4, self.who.power == Power::TIDAK_ADA)] {
             if skip { continue }
             let steps = (seconds * RATE).round() as usize;
             let frames: Vec<Vec<(V, [f64; 4], V)>> = (0..=steps).map(|i| { let g = self.pose(d, &self.act(name, i as f64 / steps as f64)); (0..g.len()).map(|n| split(&d.up[n].map_or(g[n], |p| mul(&g[n], &inverse(&g[p]))))).collect() }).collect();

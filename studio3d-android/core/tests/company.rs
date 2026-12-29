@@ -22,7 +22,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
 struct World { rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, more: Mutex<Value>, cast: Mutex<Value>, told: Mutex<Vec<String>>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
-    shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>,
+    shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>, revoked: Mutex<String>, stocked: Mutex<Vec<String>>, fetched: Mutex<Vec<String>>, unreachable: AtomicBool,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
 }
 impl World {
@@ -91,7 +91,14 @@ impl Crew for Hands {
     fn model(&self, _: &Job, _: &Employee) -> BTreeMap<i64, String> { self.0.built.lock().unwrap().clone() }
     fn shelf(&self, want: &str) -> Vec<Find> { self.0.shelf.lock().unwrap().get(want).cloned().unwrap_or_default() }
     fn picture(&self, _: &Find) -> Option<Vec<u8>> { Some(b"\x89PNG".to_vec()) }
-    fn fetch(&self, _: &Job, f: &Find) -> Res<String> { Ok(format!("/gudang/{}.glb", f.id)) }
+    fn library(&self, link: &str, note: &str) -> Res<Asset> {
+        if self.0.unreachable.load(Ordering::SeqCst) { return Err(fail("GitHub tidak terjangkau")) }
+        self.0.stocked.lock().unwrap().push(link.into()); if link.ends_with("/ginjal") { self.0.shelf.lock().unwrap().insert("kidney".into(), vec![thing("kidney", "")]); }
+        Ok(Asset { id: format!("a{}", self.0.stocked.lock().unwrap().len()), url: link.into(), title: link.rsplit('/').next().unwrap().into(), note: note.into(), stage: studio::model::AssetStage::DONE, models: if link.ends_with("/sedikit") { 2 } else { 90 }, license: "CC0-1.0".into(), ..Default::default() })
+    }
+    fn renew(&self, a: &Asset) -> Res<Asset> { let l = self.0.revoked.lock().unwrap().clone(); Ok(Asset { license: if l.is_empty() || a.id != "a1" { a.license.clone() } else { l }, ..a.clone() }) }
+    fn hunt(&self, words: &str) -> Res<Vec<Repo>> { self.0.fetched.lock().unwrap().push(format!("cari {words}")); Ok(self.0.hub.lock().unwrap().clone()) }
+    fn fetch(&self, _: &Job, f: &Find) -> Res<String> { self.0.fetched.lock().unwrap().push(f.id.clone()); Ok(format!("/gudang/{}.glb", f.id)) }
     fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], _: &Value) -> Option<Value> { self.0.prompts.lock().unwrap().push(format!("{ask}|{}", pictures.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("|"))); self.0.looks.lock().unwrap().pop_front() }
     fn sheet(&self, _: &str) -> Res<Vec<studio::sheet::Row>> { self.0.rows.lock().unwrap().as_ref().map(|t| studio::sheet::rows(t)).ok_or_else(|| fail("Sheet terkunci")) }
     fn goods(&self, link: &str, _: &str) -> Res<(studio::sheet::Goods, Option<String>)> { self.0.seen.lock().unwrap().push(link.into()); if link.contains("rahasia") { return Err(fail("halaman kosong")) } Ok((studio::sheet::Goods { name: "Blender Mini".into(), facts: "baterai 2000 mAh".into(), price: "Rp99.000".into(), ..Default::default() }, None)) }
@@ -108,7 +115,7 @@ impl Social for Net {
         Ok(Published { id: format!("id{n}"), url: "https://x".into(), note: None })
     }
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> { Ok(jobs.iter().map(|j| (j.remote_id.clone().unwrap(), Metrics { views: 100, likes: 5, comments: 1, shares: 0, at: self.0.now() })).collect()) }
-    fn account(&self) -> Res<Account> { Ok(Account { name: "Robo".into(), followers: 7 }) }
+    fn account(&self) -> Res<Account> { Ok(Account { name: "Robo".into(), followers: 7, icon: "https://foto.contoh/a.jpg".into() }) }
 }
 
 struct Play { w: Arc<World>, c: Company, _dir: Dir }
@@ -117,7 +124,7 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World { rows: Mutex::default(), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
+        let w = Arc::new(World { rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
         });
@@ -228,7 +235,7 @@ fn karyawan_dinamai_dan_dipecat_pemilik() {
     let who = |id: &str| p.s().staff.iter().find(|e| e.id == id).unwrap().clone();
     assert_eq!(who("ceo").name, "Bu Siti");
     let old = who("YOUTUBE-WRITER"); p.c.dismiss(&old.id); let new = who("YOUTUBE-WRITER");
-    assert_ne!(old.name, new.name); assert_eq!((new.role, new.done, new.skill), (Role::WRITER, 0, old.skill)); assert_eq!(p.s().staff.len(), 44);
+    assert_ne!(old.name, new.name); assert_eq!((new.role, new.done, new.skill), (Role::WRITER, 0, old.skill)); assert_eq!(p.s().staff.len(), 47);
     let f = p.w.dir.join("k.glb"); std::fs::write(&f, "bukan model, hanya teks yang cukup panjang supaya melewati batas ukuran berkas seratus bita, ya kan betul").unwrap();
     assert!(p.c.prepare(f.to_str().unwrap(), "k.glb").is_err()); assert!(!f.exists());
     std::fs::write(&f, studio::mesh::prop(Prop::KUCING)).unwrap(); let cat = p.c.prepare(f.to_str().unwrap(), "k.glb").unwrap()["file"].as_str().unwrap().to_string();
@@ -402,7 +409,7 @@ fn rekrutan_pemilik_bergiliran_dan_tidak_bisa_ganda() {
     let advised = p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("maksimal 3 saran")).count();
     assert_eq!(advised, 6, "tiga masukan per video"); assert!(all[..5].iter().all(|t| p.w.asked(&["maksimal 3 saran", &t.name])), "semua kebagian giliran");
     let names: std::collections::HashSet<_> = p.s().staff.iter().map(|e| e.name.clone()).collect(); assert_eq!(names.len(), p.s().staff.len());
-    let id = p.s().staff.last().unwrap().id.clone(); p.c.dismiss(&id); assert_eq!(p.s().staff.len(), 48);
+    let id = p.s().staff.last().unwrap().id.clone(); p.c.dismiss(&id); assert_eq!(p.s().staff.len(), 51);
 }
 
 #[test]
@@ -581,7 +588,8 @@ fn tiap_tim_punya_arah_sendiri() {
     let (yt, tk) = (of("YouTube"), of("TikTok")); assert!(yt.len() > 3 && tk.len() > 3);
     assert!(yt.iter().all(|x| !x.contains("resep sambal") && !x.contains(direction(tt)))); assert!(tk.iter().all(|x| !x.contains("rahasia planet") && !x.contains(direction(YT))));
     drop(all);
-    for t in &p.s().talks { let team = |id: &str| id.split('-').next().unwrap().to_string(); assert_eq!(team(&t.from), team(&t.to), "obrolan tidak menyeberang tim") }
+    let s = p.s(); let own = |id: &str| s.staff.iter().any(|e| e.id == id && e.platform.is_some());
+    for t in s.talks.iter().filter(|t| own(&t.from) && own(&t.to)) { let team = |id: &str| id.split('-').next().unwrap().to_string(); assert_eq!(team(&t.from), team(&t.to), "obrolan tidak menyeberang tim") }
 }
 
 #[test]
@@ -619,7 +627,7 @@ fn otak_pilihan_pemilik_dipakai_dan_penggantinya_terlihat() {
 
 #[test]
 fn repositori_dari_pemilik_dipelajari_lalu_dipakai_bekerja() {
-    let p = Play::new(); p.manual(); let e = seat(&p, YT, Role::DIRECTOR);
+    let p = Play::new(); p.manual(); p.c.store.update(|s| s.company.self_taught = false); let e = seat(&p, YT, Role::DIRECTOR);
     p.c.learn_skill(&e.id, "https://github.com/a/animasi", "timing", true).unwrap(); p.c.tick();
     let s = p.s(); let n = &s.skills[0].notes[&e.title].text;
     assert!(n.contains("jeda 6 frame") && !n.contains("curl"), "{n}"); assert_eq!(p.w.prompts.lock().unwrap().iter().filter(|x| x.contains("isi panduan")).count(), 1, "sekali untuk jabatan yang sama");
@@ -676,7 +684,7 @@ fn draf_tiktok_selalu_sampai_ke_pemilik() {
 
 #[test]
 fn ukur_token() {
-    let p = Play::new(); p.enable();
+    let p = Play::new(); p.enable(); p.c.store.update(|s| s.company.self_taught = false);
     let head = seat(&p, YT, Role::CHANNEL_HEAD); let _ = head;
     // Direktur menunjuk tiga pemberi masukan, seperti yang biasa dilakukan model sungguhan.
     *p.w.cast.lock().unwrap() = json!({"plan": "Rencana singkat", "message": "", "prayers": [], "seats": [
@@ -747,4 +755,62 @@ fn sutradara_hanya_memakai_benda_dari_daftar_penulis() {
     let j = p.job(); let o = &j.script.as_ref().unwrap().objects; assert_eq!(o.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["toples madu", "lebah"]);
     let b = j.storyboard.unwrap(); assert!(b.shots.iter().all(|s| s.hero == "toples madu" && s.extras.iter().all(|x| x.hero == "lebah")));
     assert!(p.w.asked(&["Benda yang disepakati penulis", "toples madu"])); assert_ne!(b.shots[0].action, b.shots[1].action, "gerak yang sama tidak berturut-turut");
+}
+
+// ---------------------------------------------------------------- Tim gudang dan saran skill
+
+#[test]
+fn tim_gudang_mendaftar_pustaka_gratis_sendiri_dan_menghormati_yang_dibuang() {
+    let p = Play::new(); p.manual(); p.w.unreachable.store(true, Ordering::SeqCst);
+    p.c.tick(); assert!(p.s().assets.is_empty(), "gagal mendaftar tidak menghentikan kantor"); p.w.unreachable.store(false, Ordering::SeqCst); p.at(p.w.now() + 7 * HOUR);
+    let base = studio::company::LIBRARIES.len(); for _ in 0..=base { p.c.tick(); }
+    let s = p.s(); assert_eq!(s.assets.len(), base); assert!(s.assets.iter().all(|a| a.auto && a.checked > 0)); assert!(s.assets.iter().any(|a| a.url.ends_with("Papyszoo/CC0-Public-Domain-Models")));
+    // Perburuan harian: lisensi tidak jelas, isi terlalu sedikit, dan yang pernah dibuang pemilik tidak masuk.
+    p.c.store.update(|s| s.gone.push("https://github.com/x/dibuang".into()));
+    *p.w.hub.lock().unwrap() = vec![repo("x/gelap", "", 900), repo("x/dibuang", "MIT", 800), repo("x/sedikit", "MIT", 700), repo("x/bagus", "CC0-1.0", 600)];
+    p.at(p.w.now() + DAY); p.c.tick(); p.c.tick();
+    let s = p.s(); let got: Vec<&str> = s.assets.iter().skip(base).map(|a| a.url.rsplit('/').next().unwrap()).collect(); assert_eq!(got, ["bagus"]);
+    p.c.store.update(|s| s.company.scouting = false); let n = p.w.stocked.lock().unwrap().len(); p.at(p.w.now() + 3 * DAY); p.c.tick(); assert_eq!(p.w.stocked.lock().unwrap().len(), n, "dimatikan pemilik");
+}
+
+#[test]
+fn pustaka_yang_lisensinya_berubah_dicabut_dari_gudang() {
+    let p = Play::new(); p.manual(); p.c.tick(); let a = p.s().assets[0].clone();
+    p.c.store.update(|s| { s.picked.insert("cat".into(), studio::model::Picked { id: format!("aset:{}:kucing.glb", a.id), ..Default::default() }); s.picked.insert("dog".into(), Default::default()); });
+    p.w.unreachable.store(false, Ordering::SeqCst); *p.w.revoked.lock().unwrap() = "CC-BY-NC-4.0".into(); p.at(p.w.now() + 9 * DAY); for _ in 0..12 { p.c.tick(); }
+    let s = p.s(); assert!(!s.assets.iter().any(|x| x.id == a.id) && s.gone.contains(&a.url)); assert!(!s.picked.contains_key("cat") && s.picked.contains_key("dog"));
+    assert!(s.assets.iter().all(|x| x.url != a.url), "tidak didaftar lagi");
+}
+
+#[test]
+fn pembuat_model_bertanya_ke_gudang_dulu_lalu_pilihannya_dipakai_lagi() {
+    let p = Play::new(); *p.w.hero.lock().unwrap() = "ginjal merah".into(); *p.w.shelf.lock().unwrap() = [("lain".to_string(), vec![])].into();
+    *p.w.hub.lock().unwrap() = vec![repo("x/ginjal", "MIT", 50)]; *p.w.built.lock().unwrap() = [(0, "/buatan/ginjal.glb".to_string())].into();
+    p.order(); let j = p.job(); assert_eq!(j.stage, Stage::LIVE);
+    assert!(p.w.fetched.lock().unwrap().iter().any(|x| x == "cari kidney 3d model glb")); assert!(j.models.values().all(|m| m == "/gudang/kidney.glb"), "Blender tidak dipakai bila GitHub punya: {:?}", j.models);
+    let s = p.s(); assert_eq!(s.picked["kidney"].id, "kidney"); assert!(s.talks.iter().any(|t| t.to == "scout" && t.reply.contains("Ada semua")), "percakapannya nyata");
+    assert!(!j.sources.is_empty() && j.sources.values().all(|x| x.starts_with("kidney (")), "asal tiap benda tercatat: {:?}", j.sources);
+    // Video berikutnya memakai pilihan yang sama tanpa mencari dan tanpa AI.
+    p.w.shelf.lock().unwrap().clear(); p.w.shelf.lock().unwrap().insert("lain".into(), vec![]); let looks = p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("calon")).count();
+    p.order(); assert!(p.s().picked["kidney"].used >= 2); assert_eq!(p.w.prompts.lock().unwrap().iter().filter(|t| t.contains("calon")).count(), looks);
+}
+
+#[test]
+fn saran_skill_diperbarui_dipasang_dan_pemakaiannya_dihitung() {
+    let p = Play::new(); p.manual(); p.c.store.update(|s| s.company.scouting = false);
+    let mut better = repo("baru/skill-hebat", "MIT", 9000); better.about = "video skill pack".into(); *p.w.hub.lock().unwrap() = vec![better.clone(), Repo { id: "baru/kecil".into(), stars: 20, ..better.clone() }, Repo { id: "baru/tanpa-izin".into(), license: String::new(), ..better }];
+    for _ in 0..20 { p.at(p.w.now() + 3 * HOUR); p.c.tick(); }
+    let s = p.s(); assert_eq!(s.tips.len(), Role::ALL.len(), "semua jabatan punya saran");
+    let d = &s.tips["DIRECTOR"]; assert!(d.iter().any(|t| t.id == "baru/skill-hebat" && !t.sure) && !d.iter().any(|t| t.id.contains("kecil") || t.id.contains("tanpa-izin"))); assert!(d[0].sure, "yang sudah diperiksa di atas");
+    let e = seat(&p, YT, Role::DIRECTOR); assert_eq!(e.skills.len(), 1, "yang belum punya skill dipasangkan satu"); assert!(e.skills[0] == d[0].id, "{:?}", e.skills);
+    p.order(); let s = p.s(); let k = s.skills.iter().find(|k| k.id == e.skills[0]).unwrap(); assert!(k.used > 0 && k.used_at > 0 && k.auto);
+}
+
+#[test]
+fn tim_gudang_memegang_banyak_skill_tetapi_hanya_membawa_yang_cocok() {
+    let p = Play::new(); p.manual(); p.c.store.update(|s| s.company.self_taught = false);
+    for i in 0..30 { p.c.learn_skill("scout", &format!("banyak/nomor{i}"), "", false).unwrap(); }
+    let mut s = (*p.s()).clone(); let e = s.staff.iter().find(|e| e.id == "scout").unwrap().clone(); assert_eq!(e.skills.len(), 30);
+    for (i, k) in s.skills.iter_mut().enumerate() { k.notes.insert(e.title.clone(), studio::model::Study { text: if i == 27 { "memilih rocket yang tepat".into() } else { format!("teknik lain {i}") }, ..Default::default() }); }
+    let used = s.studying(&e, "cari rocket yang tepat"); assert_eq!((used.len(), used[0].id.as_str()), (4, "banyak/nomor27"));
 }

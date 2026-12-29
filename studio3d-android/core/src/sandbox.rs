@@ -307,7 +307,7 @@ impl Sum {
     }
 }
 
-fn free_space(p: &Path) -> u64 {
+pub(crate) fn free_space(p: &Path) -> u64 {
     let Ok(c) = std::ffi::CString::new(p.to_string_lossy().as_bytes()) else { return 0 };
     // SAFETY: jalur berakhiran nol dan struct keluaran sah selama pemanggilan.
     unsafe { let mut s: libc::statvfs = std::mem::zeroed(); if libc::statvfs(c.as_ptr(), &mut s) == 0 { s.f_bavail as u64 * s.f_frsize as u64 } else { 0 } }

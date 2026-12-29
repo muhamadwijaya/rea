@@ -12,7 +12,9 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = 30
 try:
-    exec(compile(open(base + ".py").read(), name + ".py", "exec"), {"bpy": bpy, "math": math, "Vector": Vector, "mathutils": mathutils, "__name__": "__main__"})
+    tools = {"bpy": bpy, "math": math, "Vector": Vector, "mathutils": mathutils, "__name__": "__main__"}
+    exec(compile(open(os.path.join(here, "perkakas.py")).read(), "perkakas.py", "exec"), tools)
+    exec(compile(open(base + ".py").read(), name + ".py", "exec"), tools)
 except Exception:
     print("@@" + json.dumps({"error": traceback.format_exc(limit=-3)})); sys.exit(0)
 meshes = [o for o in scene.objects if o.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"}]
@@ -50,7 +52,7 @@ print("@@" + json.dumps({"size": [round(v, 3) for v in hi - lo], "bottom": round
 TOOL = {
     "name": "build_model",
     "description": "Runs a Blender 4.0 Python script from an empty scene, then exports <name>.glb and returns a preview image. "
-                   "bpy, math and Vector are already imported. Keyframed object, armature or shape-key animation is exported. Calling again with the same name replaces the model.",
+                   "bpy, math and Vector are already imported, and the ready-made parts listed in the guide (pcb, chip, gear, bolt, pipe, ...) are already defined. Keyframed object, armature or shape-key animation is exported. Calling again with the same name replaces the model.",
     "inputSchema": {"type": "object", "properties": {
         "name": {"type": "string", "pattern": "^model[0-9]+$"}, "script": {"type": "string", "description": "Python source"}}, "required": ["name", "script"]},
 }

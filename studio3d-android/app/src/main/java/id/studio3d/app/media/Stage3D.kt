@@ -15,6 +15,7 @@ import com.google.android.filament.Filament
 import com.google.android.filament.IndirectLight
 import com.google.android.filament.LightManager
 import com.google.android.filament.Texture
+import com.google.android.filament.ToneMapper
 import com.google.android.filament.TextureSampler
 import com.google.android.filament.View
 import com.google.android.filament.Viewport
@@ -33,6 +34,7 @@ import id.studio3d.app.core.Presenter
 import id.studio3d.app.core.Mood
 import id.studio3d.app.core.Move
 import id.studio3d.app.core.Native
+import id.studio3d.app.core.Play
 import id.studio3d.app.core.Prop
 import id.studio3d.app.core.Setting3D
 import id.studio3d.app.core.Shot
@@ -53,13 +55,13 @@ private class Look(val top: Int, val bottom: Int, val sun: Int, val lux: Float, 
 internal fun roomy(): Engine = Engine.Builder().config(Engine.Config().apply { minCommandBufferSizeMB = 8; commandBufferSizeMB = 24 }).build()
 
 /** Panggung 3D di atas Filament (mesin render PBR Google). Semua fungsi harus dipanggil dari satu thread yang sama. */
-class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null, mascot: ByteArray? = null, size: Float = 1f, private val gentle: Boolean = false, private val neon: Boolean = false) {
+class Stage3D(surface: Surface, private val width: Int, private val height: Int, robotGlb: ByteArray, private val accent: Int, private val photo: Bitmap? = null, mascot: ByteArray? = null, size: Float = 1f, private val gentle: Boolean = false, private val neon: Boolean = false, /** Kartun 2D: warna rata, garis tepi, dan kamera yang nyaris lurus. */ private val flat: Boolean = false) {
     /** Benda yang sedang dijelaskan. [size] menyamakan ukuran semua benda, [rank] nomor kembarannya dalam barisan. */
     private class Star(val root: Int, val size: Float, val center: FloatArray, val half: Float, val floats: Boolean, val rank: Int, val stretch: Float = 1f, val wide: Float = 0.7f)
     private class Grains(val asset: FilamentAsset, val each: Array<FilamentInstance?>, val effect: Effect, val size: Float)
 
     /** Benda tambahan yang muncul di detik [cue] pada tempatnya sendiri. */
-    private class Guest(val asset: FilamentAsset, val x: Float, val z: Float, val size: Float, val center: FloatArray, val high: Float, val wide: Float, val cue: Float, val moves: List<Int>)
+    private class Guest(val asset: FilamentAsset, val x: Float, val z: Float, val size: Float, val center: FloatArray, val high: Float, val wide: Float, val cue: Float, val moves: List<Int>, val y: Float = 0f)
 
     /** [center] titik tengah model asli yang diletakkan di (x, y, z). */
     private class Placed(
@@ -84,15 +86,16 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     // Bobot tulang tangan robot tidak berjumlah 1; tanpa normalisasi jari-jarinya melar.
     private val resources = ResourceLoader(engine, true)
     private val sun = entities.create()
-    private val grading = ColorGrading.Builder().saturation(1.22f).contrast(1.06f).build(engine)
+    private val grading = ColorGrading.Builder().run { if (flat) toneMapper(ToneMapper.Linear()) else saturation(1.22f).contrast(1.06f) }.build(engine)
     private var ambient: IndirectLight? = null
     private val textures = mutableListOf<Texture>()
 
     /** Pemandu pilihan pemilik; bila berkasnya tidak bisa dibuka, robot bawaan yang tampil. */
-    private val guest = mascot?.let { runCatching { load(it) }.getOrNull() }
+    private val guest = mascot?.let { runCatching { load(it, LINE) }.getOrNull() }
     private val puppet = guest?.let { Puppet.of(engine, loader, resources, scene, it) }
     private val motions = guest?.let(::Motions)
-    private val robot = guest ?: load(Native.steady(robotGlb))
+    private val machine = Native.steady(robotGlb)
+    private val robot = guest ?: load(machine, LINE)
     private val animator = robot.instance.animator
     private val clips = (0 until animator.animationCount).associateBy(animator::getAnimationName)
     private val robotScale: Float
@@ -127,11 +130,11 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         view.camera = camera
         view.antiAliasing = View.AntiAliasing.FXAA
         view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = !gentle; sampleCount = 4 }
-        view.bloomOptions = View.BloomOptions().apply { enabled = true; strength = if (neon) 0.2f else 0.07f }
+        view.bloomOptions = View.BloomOptions().apply { enabled = !flat; strength = if (neon) 0.2f else 0.07f }
         // Sudut dan celah menggelap seperti aslinya; tanpa ini benda tampak mengambang.
-        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = !gentle; radius = 0.45f; intensity = 1.3f; power = 1.2f; resolution = 0.5f; quality = View.QualityLevel.MEDIUM; lowPassFilter = View.QualityLevel.MEDIUM; upsampling = View.QualityLevel.HIGH }
+        view.ambientOcclusionOptions = View.AmbientOcclusionOptions().apply { enabled = !gentle && !flat; radius = 0.45f; intensity = 1.3f; power = 1.2f; resolution = 0.5f; quality = View.QualityLevel.MEDIUM; lowPassFilter = View.QualityLevel.MEDIUM; upsampling = View.QualityLevel.HIGH }
         view.setShadowType(if (gentle) View.ShadowType.PCF else View.ShadowType.DPCF)
-        view.vignetteOptions = View.VignetteOptions().apply { enabled = true; midPoint = 0.62f; roundness = 0.4f; feather = 0.75f; color = floatArrayOf(0f, 0f, 0f, 0.55f) }
+        view.vignetteOptions = View.VignetteOptions().apply { enabled = !flat; midPoint = 0.62f; roundness = 0.4f; feather = 0.75f; color = floatArrayOf(0f, 0f, 0f, 0.55f) }
         view.colorGrading = grading
         overlayView.scene = overlayScene
         overlayView.camera = overlayCamera
@@ -157,8 +160,11 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         scene.addEntity(sun)
     }
 
-    private fun load(glb: ByteArray): FilamentAsset {
-        val buffer = ByteBuffer.allocateDirect(glb.size).order(ByteOrder.nativeOrder()).put(glb).apply { flip() }
+    /** Bentuk kartun sebuah benda; [line] tebal garisnya, null untuk yang memang sudah berupa gambar. */
+    private fun dress(glb: ByteArray, line: Float?) = if (flat && line != null) Native.toon(glb, line) else glb
+
+    private fun load(source: ByteArray, line: Float? = null): FilamentAsset {
+        val glb = dress(source, line); val buffer = ByteBuffer.allocateDirect(glb.size).order(ByteOrder.nativeOrder()).put(glb).apply { flip() }
         val asset = checkNotNull(loader.createAsset(buffer)) { "Model 3D tidak bisa dimuat" }
         resources.loadResources(asset)
         asset.releaseSourceData()
@@ -170,7 +176,8 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     private fun texture(w: Int, h: Int, format: Texture.InternalFormat) = Texture.Builder().width(w).height(h).levels(1).sampler(Texture.Sampler.SAMPLER_2D)
         .format(format).build(engine).also { textures += it }
 
-    private fun bind(asset: FilamentAsset, texture: Texture) = asset.instance.materialInstances.forEach {
+    private fun bind(asset: FilamentAsset, texture: Texture) = bind(asset.instance.materialInstances, texture)
+    private fun bind(all: Array<MaterialInstance>, texture: Texture) = all.forEach {
         if (it.material.hasParameter("baseColorUvMatrix")) it.setParameter("baseColorUvMatrix", MaterialInstance.FloatElement.MAT3, floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), 0, 1)
         it.setParameter("baseColorMap", texture, TextureSampler(TextureSampler.MinFilter.LINEAR, TextureSampler.MagFilter.LINEAR, TextureSampler.WrapMode.CLAMP_TO_EDGE))
     }
@@ -182,7 +189,84 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         this.last = last; number = index; action = next.action; apart = false
         shot = next; puppet?.reset(); seconds = plan?.seconds ?: 4f
         cuts = plan?.cuts?.ifEmpty { null } ?: listOf(Angle(0f, next.camera, -1))
-        return build(next, index, file, plan?.files().orEmpty(), plan?.cues.orEmpty())
+        gather(plan?.cast.orEmpty()); val fine = build(next, index, file, plan?.files().orEmpty(), plan?.cues.orEmpty()); equip(next, file)
+        return fine
+    }
+
+    // ------------------------------------------------------------ Rombongan karakter
+
+    /** Semua pemain film ini, diisi sebelum adegan pertama. */
+    var players = emptyList<Player>()
+    private val faces = mutableListOf<FilamentAsset>()
+    /** Dimuat sekali untuk seluruh film, saat adegan ramai pertama datang. */
+    private val actors: List<Actor> by lazy {
+        val own = players.map { p -> p.file?.let { f -> runCatching { load(java.io.File(f).readBytes(), LINE) }.getOrNull() }?.let { a -> faces += a
+            val puppet = Puppet.of(engine, loader, resources, scene, a)
+            if (puppet != null) PuppetActor(puppet, a.entities, ROBOT_HEIGHT * p.size / puppet.tall, true) else Motions(a).let { BodyActor(engine, a.root, it, a.entities, ROBOT_HEIGHT * p.size / it.tall) } } }
+        // Dimuat satu per satu: kembaran dari satu berkas berbagi data ekspresi wajah yang rusak, sehingga kepalanya terlempar saat marah atau bicara.
+        val skin by lazy { dress(machine, LINE) }
+        own.mapIndexed { i, a -> a ?: load(skin).let { f -> faces += f; val x = f.instance; val unit = ROBOT_HEIGHT / (f.boundingBox.halfExtent[1] * 2)
+            val c = linear(players[i].color); x.materialInstances.filter { it.name == "Main" }.forEach { it.setParameter("baseColorFactor", c[0], c[1], c[2], 1f) }
+            RobotActor(engine, f.root, f.entities, x.animator, unit * players[i].size)
+        } }
+    }
+    private val leader: Actor by lazy {
+        val k = robotScale / grown * grown.coerceIn(0.75f, 1.3f)
+        if (puppet != null) PuppetActor(puppet, IntArray(0), k, false) else if (motions != null) BodyActor(engine, robot.root, motions, IntArray(0), k) else RobotActor(engine, robot.root, robot.entities, animator, k)
+    }
+    private val grown = size
+    /** Pemain adegan ini, urut nomornya di koreografi. */
+    private var crew = emptyList<Actor>()
+    private var held: Items? = null
+    private var flashes: Items? = null
+    /** Geseran, kenaikan, dan ukuran benda utama serta setengah lebar panggung selama rombongan bermain. */
+    private var floor = floatArrayOf(0f, 0f, 1f, 0f)
+
+    private fun copies(source: ByteArray, into: Array<FilamentInstance?>, line: Float? = null): FilamentAsset? {
+        val glb = dress(source, line); val a = runCatching { loader.createInstancedAsset(ByteBuffer.allocateDirect(glb.size).order(ByteOrder.nativeOrder()).put(glb).apply { flip() }, into) }.getOrNull() ?: return null
+        resources.loadResources(a); a.releaseSourceData(); engine.flush(); return a
+    }
+
+    /** Yang tidak bermain di adegan ini dikeluarkan dari panggung, jadi tidak ikut membebani gambarnya. */
+    private fun gather(who: List<Int>) {
+        for (a in crew) if (a !== leader) scene.removeEntities(a.entities)
+        floor = floatArrayOf(0f, 0f, 1f, 0f); val most = if (gentle) 6 else 13
+        crew = if (who.isEmpty()) emptyList() else who.take(most).mapNotNull { if (it < 0) leader else actors.getOrNull(it) }
+        for (a in crew) { a.reset(); if (a !== leader) scene.addEntities(a.entities) }
+    }
+
+    /** Tiruan kecil benda utamanya untuk dipegang, dan kilatan untuk perkelahian. */
+    private fun equip(s: Shot, file: ByteArray?) {
+        for (x in listOfNotNull(held, flashes)) { scene.removeEntities(x.asset.entities); loader.destroyAsset(x.asset) }
+        held = null; flashes = null; if (crew.isEmpty()) return
+        val many = when (s.play) { Play.MEMEGANG, Play.BERBARIS -> crew.size; Play.MENYERAHKAN, Play.MENGEJAR -> 1; else -> 0 }
+        if (many > 0) {
+            // Model yang berat cukup dipegang beberapa orang saja.
+            val heavy = photoTexture == null && file != null && file.size > 3_000_000; val kin = arrayOfNulls<FilamentInstance>(if (heavy) minOf(many, 3) else many)
+            val glb = if (photoTexture != null) Native.mesh("quad", 0, 0) else file?.takeIf { it.size < 24_000_000 } ?: Native.mesh((if (s.subject == Prop.KHUSUS) Prop.BINTANG else s.subject).name, 0, 0)
+            copies(glb, kin, if (photoTexture != null) null else LINE)?.let { a ->
+                if (photoTexture != null) for (x in kin) bind(x!!.materialInstances, photoTexture)
+                scene.addEntities(a.entities); held = Items(engine, a, kin, if (photo != null) photo.width.toFloat() / photo.height else 1f)
+            }
+        }
+        if (s.play == Play.BERTARUNG) { val kin = arrayOfNulls<FilamentInstance>(crew.size / 2 + 1); copies(Native.mesh("bit:LEDAKAN|", 0, 0), kin)?.let { a ->
+            for (x in kin) for (m in x!!.materialInstances) m.setParameter("baseColorFactor", 3.2f, 2.1f, 0.6f, 0.95f)
+            engine.renderableManager.run { for (e in a.renderableEntities) getInstance(e).let { setCastShadows(it, false); setCulling(it, false) } }
+            scene.addEntities(a.entities); flashes = Items(engine, a, kin)
+        } }
+    }
+
+    private val sparks = mutableListOf<FloatArray>()
+    private fun direct(s: Shot, t: Float, talk: Float) {
+        val q = Native.motion(3, s.play.name, floatArrayOf(crew.size.toFloat(), t, seconds)); q.copyInto(floor, 0, 0, 4); held?.start(); sparks.clear()
+        for ((i, a) in crew.withIndex()) {
+            val o = 4 + i * 13; val k = (a.unit * q[o + 5]).coerceAtLeast(1e-5f); val clip = CLIPS[q[o + 6].toInt()]
+            Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, q[o], q[o + 1] + 0.02f, q[o + 2]); Matrix.rotateM(m, 0, q[o + 3], 0f, 1f, 0f); Matrix.rotateM(m, 0, q[o + 4], 0f, 0f, 1f); Matrix.scaleM(m, 0, k, k, k)
+            val mouth = if (a === leader) talk else if (clip == "Talking") 0.5f + 0.5f * sin(t * 13f + i) else 0f
+            a.show(m.copyOf(), clip, q[o + 7], t, mouth, floatArrayOf(if (s.play == Play.BERTARUNG || s.mood == Mood.MARAH) 0.8f else 0f, if (s.play == Play.TERKEJUT || clip == "Death") 0.8f else 0f, if (s.mood == Mood.SEDIH) 0.8f else 0f))
+            if (q[o + 12] == 1f) held?.put(q[o + 8], q[o + 9], q[o + 10], q[o + 11], q[o + 3]) else if (q[o + 12] == 2f) sparks += q.copyOfRange(o + 8, o + 12)
+        }
+        held?.finish()
     }
 
     /** Menyingkirkan benda lain dan mendudukkan kamera di depan pemandunya. */
@@ -195,20 +279,19 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for (p in pills.filterNotNull()) { overlayScene.removeEntities(p.quad.entities); loader.destroyAsset(p.quad); engine.destroyTexture(p.picture) }
         pieces = emptyList()
         val placed = mutableListOf<Placed>()
-        fun put(glb: ByteArray, x: Float, y: Float, z: Float, size: Float, floats: Boolean = false, delay: Float = -1f, orbit: Float = -1f, lively: Boolean = false) {
-            val a = load(glb)
+        fun put(glb: ByteArray, x: Float, y: Float, z: Float, size: Float, floats: Boolean = false, delay: Float = -1f, orbit: Float = -1f, lively: Boolean = false, line: Float = LINE) {
+            val a = load(glb, line)
             scene.addEntities(a.entities)
             placed += Placed(a, x, y, z, size, floats, delay, orbit = orbit, lively = lively)
         }
-        put(Native.mesh("place:${s.setting.name}", accent, index), 0f, 0f, 0f, 1f)
+        put(Native.mesh("place:${s.setting.name}", accent, index), 0f, 0f, 0f, 1f, line = PLACE_LINE)
         val leads = s.robot == Presenter.UTAMA
         // Barisan, tumpukan, dan pilinan memakai satu model yang digambar berkali-kali, jadi memorinya tidak berlipat.
         val copies = if (photoTexture != null) 1 else COPIES[s.action] ?: 1
         val kin = arrayOfNulls<FilamentInstance>(copies)
         fun many(glb: ByteArray): FilamentAsset? {
-            if (copies == 1) return runCatching { load(glb) }.getOrNull()
-            val a = runCatching { loader.createInstancedAsset(ByteBuffer.allocateDirect(glb.size).order(ByteOrder.nativeOrder()).put(glb).apply { flip() }, kin) }.getOrNull() ?: return null
-            resources.loadResources(a); a.releaseSourceData(); engine.flush(); return a
+            if (copies == 1) return runCatching { load(glb, LINE) }.getOrNull()
+            return copies(glb, kin, LINE)
         }
         val model = file?.let(::many)
         hero = model
@@ -222,7 +305,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             val size = minOf(high / (half[1] * 2).coerceAtLeast(1e-5f), wide / (maxOf(half[0], half[2] * 0.8f) * 2).coerceAtLeast(1e-5f))
             for (rank in 0 until copies) cast += Star(if (copies == 1) a.root else kin[rank]!!.root, size, box.center.copyOf(), half[1] * size, floats, rank, wide = maxOf(half[0], half[2] * 0.8f) * size)
         }
-        val crowd = more.any { it != null }; val high = if (leads) 0.85f else if (crowd) 1.5f else 1.7f; val wide = if (leads) 0.8f else if (crowd) 1.35f else 1.6f
+        val busy = crew.isNotEmpty(); val crowd = busy || more.any { it != null }; val high = if (leads) 0.85f else if (crowd) 1.5f else 1.7f; val wide = if (leads) 0.8f else if (crowd) 1.35f else 1.6f
         if (photoTexture != null) {
             // Foto produk menjadi benda utamanya.
             val board = load(Native.mesh("quad", 0, 0)); bind(board, photoTexture); scene.addEntities(board.entities); held += board
@@ -239,13 +322,13 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         heroWide = when (s.action) { Action.BERBARIS -> 1.3f; Action.SPIRAL -> 1f; else -> cast.maxOf { it.wide } }
         halo = if (!neon) null else load(Native.mesh("halo", PILLS[index % PILLS.size], 0)).also { h -> scene.addEntities(h.entities); engine.renderableManager.run { for (e in h.renderableEntities) getInstance(e).let { setCastShadows(it, false); setCulling(it, false) } } }
         // Benda tambahan mengapit benda utama; sisi pemandunya dikosongkan.
-        val free = when (s.robot) { Presenter.TIDAK_ADA -> listOf(-lead to 1f, lead to 1f, -lead to -1f); Presenter.DI_SAMPING -> listOf(-lead to 1f, lead to -1f, -lead to -1f); Presenter.UTAMA -> listOf(lead to -1f) }
+        val free = if (busy) listOf(-lead to -1f, lead to -1f) else when (s.robot) { Presenter.TIDAK_ADA -> listOf(-lead to 1f, lead to 1f, -lead to -1f); Presenter.DI_SAMPING -> listOf(-lead to 1f, lead to -1f, -lead to -1f); Presenter.UTAMA -> listOf(lead to -1f) }
         guests = more.take(free.size).mapIndexed { k, b ->
-            val a = b?.let { runCatching { load(it) }.getOrNull() } ?: return@mapIndexed null
+            val a = b?.let { runCatching { load(it, LINE) }.getOrNull() } ?: return@mapIndexed null
             val (x, z) = free[k]; val front = z > 0; val box = a.boundingBox; val half = box.halfExtent
             val size = minOf((if (front) 0.8f else 1.15f) / (half[1] * 2).coerceAtLeast(1e-5f), (if (front) 0.72f else 1f) / (maxOf(half[0], half[2]) * 2).coerceAtLeast(1e-5f))
             scene.addEntities(a.entities)
-            Guest(a, x * (if (front) 0.86f else 1.12f), if (front) 0.95f else -1.15f, size, box.center.copyOf(), half[1] * size, maxOf(half[0], half[2]) * size, cues.getOrElse(k) { 0.15f + k * 0.2f }, calm(a))
+            Guest(a, x * (if (front || busy) 0.86f else 1.12f), if (front) 0.95f else -1.15f, size, box.center.copyOf(), half[1] * size, maxOf(half[0], half[2]) * size, cues.getOrElse(k) { 0.15f + k * 0.2f }, calm(a), if (busy) 1.35f else 0f)
         }
 
         pills = if (!neon) emptyList() else guests.mapIndexed { k, g -> s.extras.getOrNull(k)?.say?.trim()?.takeIf { g != null && it.isNotEmpty() }?.let { pill(it, k) } }
@@ -289,7 +372,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         ambient = IndirectLight.Builder().reflections(reflections!!).irradiance(2, sh).intensity(look.lux * look.fill).build(engine)
         old?.let(engine::destroyTexture)
         // Mesin rendernya sendiri yang mengalikan warna ini dengan terangnya lingkungan.
-        view.fogOptions = View.FogOptions().apply { enabled = look.haze > 0f; distance = 9f; cutOffDistance = 58f; maximumOpacity = 0.85f; density = look.haze; heightFalloff = 0.02f; color = linear(look.fog); fogColorFromIbl = false }
+        view.fogOptions = View.FogOptions().apply { enabled = look.haze > 0f && !flat; distance = 9f; cutOffDistance = 58f; maximumOpacity = 0.85f; density = look.haze; heightFalloff = 0.02f; color = linear(look.fog); fogColorFromIbl = false }
         scene.indirectLight = ambient
         return file == null || model != null
     }
@@ -321,7 +404,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     }
 
     private fun scatter(effect: Effect, count: Int): Grains {
-        val glb = Native.mesh("bit:${effect.name}|${sprites[effect.name].orEmpty()}", 0, 0); val each = arrayOfNulls<FilamentInstance>(count)
+        val glb = dress(Native.mesh("bit:${effect.name}|${sprites[effect.name].orEmpty()}", 0, 0), if (effect in SOLID) 0f else null); val each = arrayOfNulls<FilamentInstance>(count)
         val asset = checkNotNull(loader.createInstancedAsset(ByteBuffer.allocateDirect(glb.size).order(ByteOrder.nativeOrder()).put(glb).apply { flip() }, each)) { "Partikel tidak bisa dimuat" }
         resources.loadResources(asset); asset.releaseSourceData(); scene.addEntities(asset.entities)
         val colors = TINTS[effect]
@@ -335,7 +418,10 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     /** Merender satu frame. [t] detik sejak awal shot, [progress] 0..1, [talk] kekerasan suara. */
     fun frame(t: Float, progress: Float, talk: Float, ptsNanos: Long) {
         val s = shot!!
-        pose(s, t, talk)
+        // Gambar kartun biasa digerakkan 12 gambar per detik, jadi badannya ikut melangkah begitu.
+        val beat = if (flat) kotlin.math.floor(t * 12f) / 12f else t
+        if (crew.isNotEmpty()) direct(s, beat, talk)
+        if (leader !in crew) pose(s, beat, talk)
         for (p in world) {
             val pop = if (p.delay < 0) 1f else popIn((t - p.delay) / 0.38f)
             val bob = if (p.floats) 0.07f * sin(t * 2.3f + p.x * 3) else 0f
@@ -352,12 +438,13 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         for (g in guests) if (g != null) {
             // Muncul saat disebut, melompat kecil sekali, lalu bergoyang pelan.
             val u = t - g.cue; val pop = popIn((u + 0.05f) / 0.4f).coerceAtLeast(0.001f); val hop = if (u in 0.35f..0.95f) 0.22f * sin((u - 0.35f) / 0.6f * PI.toFloat()) else 0f
-            transform(g.asset.root, g.x, g.high * pop + 0.01f + hop, g.z, g.size * pop, 14f * sin(t * 1.2f + g.x * 3), g.center)
+            transform(g.asset.root, g.x, g.y + g.high * pop + 0.01f + hop, g.z, g.size * pop, 14f * sin(t * 1.2f + g.x * 3), g.center)
             play(g.asset, g.moves, t)
         }
         aim(t); label(t)
         // Setelah kameranya diam di tempat, karena gambar partikel harus menghadap ke sana.
         for (g in grains) fly(g, t)
+        flashes?.let { f -> f.start(); for (x in sparks) f.put(x[0], x[1], x[2], x[3], camYaw, -camPitch, false); f.finish() }
         renderer.beginFrame(swapChain, ptsNanos)
         renderer.setPresentationTime(ptsNanos)
         renderer.render(view)
@@ -464,15 +551,15 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
 
     /** Gerak benda utama yang menggambarkan kejadian di kalimatnya; koreografinya dihitung inti Rust. */
     private fun act(x: Star, t: Float) {
-        val q = Native.motion(0, action.name, floatArrayOf(t, seconds, number.toFloat(), x.rank.toFloat(), x.half, x.wide, lead, if (shot!!.robot == Presenter.UTAMA) 1f else 0f, if (x.floats) 1f else 0f, if (x.stretch != 1f || photoTexture != null) 1f else 0f, if (last) 1f else 0f))
+        val q = Native.motion(0, action.name, floatArrayOf(t, seconds, number.toFloat(), x.rank.toFloat(), x.half, x.wide, lead, if (shot!!.robot == Presenter.UTAMA) 1f else 0f, if (x.floats) 1f else 0f, if (x.stretch != 1f || photoTexture != null || flat) 1f else 0f, if (last) 1f else 0f))
         Matrix.setIdentityM(m, 0)
-        Matrix.translateM(m, 0, q[0], q[1], q[2])
-        Matrix.rotateM(m, 0, q[6], 0f, 0f, 1f); Matrix.rotateM(m, 0, q[7], 1f, 0f, 0f); Matrix.rotateM(m, 0, q[5], 0f, 1f, 0f)
+        Matrix.translateM(m, 0, q[0] + floor[0], q[1] * floor[2] + floor[1], q[2])
+        Matrix.scaleM(m, 0, floor[2], floor[2], floor[2]); Matrix.rotateM(m, 0, q[6], 0f, 0f, 1f); Matrix.rotateM(m, 0, q[7], 1f, 0f, 0f); Matrix.rotateM(m, 0, q[5], 0f, 1f, 0f)
         Matrix.scaleM(m, 0, x.size * q[3] * x.stretch, x.size * q[4], x.size * q[3])
         Matrix.translateM(m, 0, -x.center[0], -x.center[1], -x.center[2])
         engine.transformManager.run { setTransform(getInstance(x.root), m) }
         // Kamera dan partikel mengikuti bendanya, tetapi tidak ikut keluar panggung saat ia datang dan pergi.
-        middle[0] += q[0].coerceIn(-0.7f, 0.7f) / stars.size; middle[1] += q[1].coerceIn(x.half * 0.5f, x.half + 1f) / stars.size
+        middle[0] += q[0].coerceIn(-0.7f, 0.7f) / stars.size; middle[1] += floor[1] / stars.size + q[1].coerceIn(x.half * 0.5f, x.half + 1f) / stars.size
     }
 
     /** Satu bagian benda: letak aslinya, letak induknya yang dibalik, dan titik tengahnya, semuanya di ruang model. */
@@ -542,7 +629,7 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     private fun label(t: Float) {
         for ((k, p) in pills.withIndex()) {
             val g = guests.getOrNull(k); if (p == null || g == null) continue
-            val pop = popIn((t - g.cue - 0.12f) / 0.3f); val at = floatArrayOf(g.x, g.high * 2 + 0.16f, g.z, 1f); val r = FloatArray(4); Matrix.multiplyMV(r, 0, project, 0, at, 0)
+            val pop = popIn((t - g.cue - 0.12f) / 0.3f); val at = floatArrayOf(g.x, g.y + g.high * 2 + 0.16f, g.z, 1f); val r = FloatArray(4); Matrix.multiplyMV(r, 0, project, 0, at, 0)
             val on = pop > 0.01f && r[3] > 0.2f && (t < seconds - 0.25f || last); val high = 0.046f * pop
             // Lebar layar lebih sempit daripada tingginya, jadi lebarnya dikoreksi supaya tulisannya tidak gepeng.
             val wide = high * p.ratio * height / width; val x = (r[0] / r[3]).coerceIn(-0.96f + wide, maxOf(-0.96f + wide, 0.96f - wide)); val y = (r[1] / r[3]).coerceIn(-0.3f, 0.5f)
@@ -614,7 +701,8 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         val leads = shot?.robot == Presenter.UTAMA; val guest = guests.getOrNull(cut.on - 1).takeIf { cut.on > 0 }
         // Sasaran beserta setengah lebar dan setengah tingginya.
         var tx = 0f; var ty = 0f; var tz = 0f; var wide = 0f; var high = 0f
-        if (guest != null) { tx = guest.x; tz = guest.z; ty = guest.high; wide = guest.wide * 1.25f; high = guest.high * 1.2f }
+        if (guest != null) { tx = guest.x; tz = guest.z; ty = guest.y + guest.high; wide = guest.wide * 1.25f; high = guest.high * 1.2f }
+        else if (crew.isNotEmpty()) { wide = floor[3] * if (cut.on == 0) 0.72f else 0.9f; high = maxOf(heroHigh * floor[2] + floor[1] / 2, 0.85f); ty = high * 0.92f }
         else if (cut.on == 0 && !leads) { tx = middle[0]; ty = middle[1]; wide = heroWide; high = heroHigh }
         else if (leads) { ty = 0.9f; wide = 0.85f; high = 1.0f }
         else { val beside = guests.any { it != null } || shot?.robot == Presenter.DI_SAMPING; ty = maxOf(heroHigh, middle[1] * 0.9f); wide = if (beside) maxOf(heroWide, 1.12f) else heroWide * 1.12f; high = heroHigh * 1.15f }
@@ -628,22 +716,27 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
             CameraMove.CLOSE_UP -> { yaw = mix(-12f, 10f); pitch = 8f; far = mix(0.84f, 0.76f) }
             CameraMove.GESER_SAMPING -> { yaw = mix(-15f, 15f); pitch = 9f; tx += mix(-0.14f, 0.14f) }
         }
+        // Sedikit dari atas, supaya barisan belakang rombongan tetap terlihat.
+        if (crew.isNotEmpty() && guest == null) { pitch = maxOf(pitch, 13f); if (cut.view == CameraMove.CLOSE_UP) far *= 1.15f }
         // Benda di belakang disorot dari sisi luar, supaya pemandu dan benda di depannya tidak menghalangi.
         if (guest != null && guest.z < 0) yaw = yaw * 0.4f + if (guest.x > 0) 22f else -22f
         // Kedatangan dan kepergian kamera menyambung satu adegan ke adegan berikutnya.
         val move = Native.motion(2, "", floatArrayOf(number.toFloat(), t, seconds, if (neon) 1f else 0f, if (last) 1f else 0f)); yaw += move[0]; far *= move[1]
-        camYaw = yaw; camPitch = pitch
-        val slope = kotlin.math.tan(Math.toRadians(FOV / 2)).toFloat()
+        if (flat) { yaw *= 0.14f; pitch = 3.5f + pitch * 0.25f }
+        camYaw = yaw; camPitch = pitch; val fov = if (flat) FLAT_FOV else FOV
+        val slope = kotlin.math.tan(Math.toRadians(fov / 2)).toFloat()
         val away = maxOf(wide / (slope * width / height), high / slope).coerceAtLeast(1.5f) * 1.08f * far + wide * 0.6f
         val a = Math.toRadians(yaw.toDouble()).toFloat(); val b = Math.toRadians(pitch.toDouble()).toFloat()
         // Sasaran diletakkan sedikit di atas tengah layar supaya tidak tertutup teks.
         ty -= away * slope * 0.1f; val lean = Math.toRadians(move[3].toDouble())
         val ex = tx + away * sin(a) * cos(b); val ey = (ty + away * sin(b)).coerceAtLeast(0.18f) + move[2]; val ez = tz + away * cos(a) * cos(b)
-        camera.setProjection(FOV, width.toDouble() / height, 0.1, 100.0, Camera.Fov.VERTICAL)
+        // Dari jauh dengan lensa sempit kedalamannya hilang; yang berada di depan panggung sudah dibuang di core/src/toon.rs.
+        val near = 0.1f
+        camera.setProjection(fov, width.toDouble() / height, near.toDouble(), 100.0, Camera.Fov.VERTICAL)
         camera.lookAt(ex.toDouble(), ey.toDouble(), ez.toDouble(), tx.toDouble(), (ty + move[2]).toDouble(), tz.toDouble(), kotlin.math.sin(lean) * cos(a), kotlin.math.cos(lean), -kotlin.math.sin(lean) * sin(a))
-        Matrix.setLookAtM(one, 0, ex, ey, ez, tx, ty + move[2], tz, kotlin.math.sin(lean).toFloat() * cos(a), kotlin.math.cos(lean).toFloat(), -kotlin.math.sin(lean).toFloat() * sin(a)); Matrix.perspectiveM(two, 0, FOV.toFloat(), width.toFloat() / height, 0.1f, 100f); Matrix.multiplyMM(project, 0, two, 0, one, 0)
+        Matrix.setLookAtM(one, 0, ex, ey, ez, tx, ty + move[2], tz, kotlin.math.sin(lean).toFloat() * cos(a), kotlin.math.cos(lean).toFloat(), -kotlin.math.sin(lean).toFloat() * sin(a)); Matrix.perspectiveM(two, 0, fov.toFloat(), width.toFloat() / height, near, 100f); Matrix.multiplyMM(project, 0, two, 0, one, 0)
         // Latar mengabur lembut di belakang sasaran, lebih terasa saat kamera dekat.
-        view.depthOfFieldOptions = View.DepthOfFieldOptions().apply { enabled = !gentle; cocScale = if (cut.on >= 0) BLUR * 1.6f else BLUR; maxApertureDiameter = 0.1f; maxBackgroundCOC = 20; maxForegroundCOC = 8 }
+        view.depthOfFieldOptions = View.DepthOfFieldOptions().apply { enabled = !gentle && !flat; cocScale = if (cut.on >= 0) BLUR * 1.6f else BLUR; maxApertureDiameter = 0.1f; maxBackgroundCOC = 20; maxForegroundCOC = 8 }
         camera.focusDistance = away
         camera.setExposure(16f, 1f / 125f, 100f)
         // Latar gradasi menempel di belakang pandangan kamera.
@@ -671,9 +764,9 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
     }
 
     fun close() {
-        puppet?.destroy()
+        puppet?.destroy(); if (crew.isNotEmpty() || faces.isNotEmpty()) for (a in actors) a.destroy()
         engine.flushAndWait()
-        for (a in world.map { it.asset } + bodies + grains.map { it.asset } + guests.mapNotNull { it?.asset } + listOfNotNull(halo) + pills.filterNotNull().map { it.quad } + robot + backdrop + overlay) loader.destroyAsset(a)
+        for (a in world.map { it.asset } + bodies + grains.map { it.asset } + guests.mapNotNull { it?.asset } + listOfNotNull(halo, held?.asset, flashes?.asset) + faces + pills.filterNotNull().map { it.quad } + robot + backdrop + overlay) loader.destroyAsset(a)
         for (p in pills.filterNotNull()) engine.destroyTexture(p.picture)
         ambient?.let(engine::destroyIndirectLight); reflections?.let(engine::destroyTexture)
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
@@ -714,6 +807,10 @@ class Stage3D(surface: Surface, private val width: Int, private val height: Int,
         /** Ukuran pemandu saat ia tokoh utama adegan. */
         const val LEADING = 0.88f
         const val FOV = 42.0
+        const val FLAT_FOV = 14.0
+        /** Tebal garis kartun: bagian dari ukuran benda, dan untuk tempatnya satuan panggung. */
+        const val LINE = 0.011f
+        const val PLACE_LINE = -0.014f
         /** Kekuatan kabur latar; lensa pada pencahayaan ini hampir tidak mengaburkan apa pun. */
         const val BLUR = 14f
         val ORIGIN = FloatArray(3)

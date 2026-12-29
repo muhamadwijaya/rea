@@ -208,7 +208,7 @@ impl Workshop {
         let list: String = wanted.iter().map(|(i, s)| format!("- model{}: {}. Dipakai saat narasi: \"{}\". Geraknya di layar: {}\n", i + 1, s.hero, s.narration, s.action.name())).collect();
         let (server, how) = match tool {
             Tool::BLENDER => {
-                std::fs::write(dir.join("server.py"), include_str!("blender_mcp.py"))?;
+                std::fs::write(dir.join("server.py"), include_str!("blender_mcp.py"))?; std::fs::write(dir.join("perkakas.py"), include_str!("perkakas.py"))?;
                 (json!({"command": "/usr/bin/python3", "args": ["-I", format!("{here}/server.py"), here]}), "Untuk tiap model panggil build_model sekali dengan skrip Blender Python lengkap:\n\
                     1. Bentuk menurut Panduan membentuk benda 3D sampai siluetnya langsung dikenali. Paling banyak 40.000 segitiga.\n\
                     2. Tinggi keseluruhan sekitar 1 satuan, berdiri di atas Z=0, bagian depan menghadap -Y.\n\

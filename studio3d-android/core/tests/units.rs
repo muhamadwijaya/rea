@@ -51,7 +51,7 @@ fn state_bertahan_dan_berkas_rusak_tidak_dibuang() {
     store(&f).update(|s| s.channel_mut(Platform::TIKTOK).account_name = "robo".into());
     assert_eq!(store(&f).get().channel(Platform::TIKTOK).account_name, "robo");
     std::fs::write(&f, "{rusak").unwrap();
-    assert_eq!(store(&f).get().staff.len(), 44);
+    assert_eq!(store(&f).get().staff.len(), 47);
     assert_eq!(std::fs::read_to_string(d.file("s.json.rusak")).unwrap(), "{rusak");
 }
 
@@ -65,7 +65,7 @@ fn data_lama_mendapat_karyawan_dan_keahlian_tanpa_menimpa_suntingan() {
     v["company"].as_object_mut().unwrap().remove("tool"); v["baru"] = 1.into();
     std::fs::write(&f, v.to_string()).unwrap();
     let s = store(&f).get();
-    assert_eq!(s.staff.len(), 44); assert_eq!(s.staff.iter().filter(|e| e.job_desk == "suntingan").count(), 4);
+    assert_eq!(s.staff.len(), 47); assert_eq!(s.staff.iter().filter(|e| e.job_desk == "suntingan").count(), 4);
     assert_eq!(s.company.tool, Tool::BLENDER);
     assert!(!d.file("s.json.rusak").exists());
 }
@@ -259,7 +259,7 @@ fn robot_tidak_membawa_sisa_gerak_sebelumnya() {
     let j = |b: &[u8]| { let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize; serde_json::from_slice::<serde_json::Value>(&b[20..20 + n]).unwrap() };
     let moved = |a: &serde_json::Value| a["channels"].as_array().unwrap().iter().filter(|c| c["target"]["path"] != "weights").map(|c| (c["target"]["node"].as_u64().unwrap(), c["target"]["path"].as_str().unwrap().to_string())).collect::<std::collections::BTreeSet<_>>();
     let all: Vec<_> = j(&out)["animations"].as_array().unwrap().iter().map(moved).collect();
-    assert!(all.len() == 14 && all.windows(2).all(|w| w[0] == w[1]), "tiap gerak menulis simpul yang sama");
+    assert!(all.len() == 18 && all.windows(2).all(|w| w[0] == w[1]), "tiap gerak menulis simpul yang sama");
     assert!(j(&glb)["animations"].as_array().unwrap().iter().map(moved).any(|m| m != all[0]), "berkas aslinya memang tidak seragam");
 }
 

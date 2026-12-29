@@ -49,7 +49,7 @@ import id.studio3d.app.core.Stage
 import id.studio3d.app.core.Working
 import kotlinx.coroutines.delay
 
-fun connected(p: Platform, secrets: Map<String, String>) = secrets.containsKey(
+fun connected(p: Platform, secrets: Map<String, String>) = p.media == Media.TIKTOK && SecretKeys.TT_WEB in secrets || secrets.containsKey(
     when (p.media) {
         Media.YOUTUBE -> SecretKeys.YT_REFRESH + if (p.number == 1) "" else ".${p.number}"
         Media.TIKTOK -> SecretKeys.TT_REFRESH

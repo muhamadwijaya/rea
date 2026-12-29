@@ -130,6 +130,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
             Panel {
                 Body("Mengganti robot pemandu di video semua channel. Tiap channel bisa punya karakter sendiri di tab Atur.")
                 ModelPicker(app, "pemandu", "", state.mascots[""].orEmpty(), state.figures[state.mascots[""]], "mascot", args("platform" to null), false, 0x5B6CFF) { s -> guides(s, null) }
+                Text("Pemain tambahan untuk semua channel", style = MaterialTheme.typography.titleMedium)
+                Actors(app, state, null)
             }
         }
         Section("Mesin 3D") {
@@ -156,7 +158,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
         }
         Section("Pelajaran tim") {
             Panel {
-                Toggle("Tim mencari keahlian sendiri", "Saat kamu mengirim tautan contoh, tim mencari repositori panduan di GitHub untuk keahlian yang belum dikuasai. Hanya yang lisensinya bebas dipakai", c.selfTaught) { v -> edit { it.copy(selfTaught = v) } }
+                Toggle("Tim mencari keahlian sendiri", "Jabatan yang belum punya skill dipasangkan satu dari daftar saran, dan tautan contoh darimu dicarikan panduannya di GitHub. Hanya yang lisensinya bebas dipakai", c.selfTaught) { v -> edit { it.copy(selfTaught = v) } }
                 Body(if (state.lessons.isEmpty()) "Belum ada pelajaran. Semua aktivitas disimpan di ponsel ini dan diringkas sekali sehari." else "${state.lessons.size} pelajaran dibaca tim sebelum bekerja" + if (state.trainedAt > 0) ", diringkas ${state.trainedAt.at("d MMM HH.mm")}." else ".")
                 for (l in state.lessons.take(6)) Body(l.text, color = Muted)
                 var training by remember { mutableStateOf<String?>(null) }

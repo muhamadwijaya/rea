@@ -13,14 +13,15 @@ names! {
         DAFTAR = "daftar peringkat", KOMEDI = "komedi", MOTIVASI = "motivasi", BISNIS = "bisnis dan keuangan", KESEHATAN = "kesehatan", MISTERI = "misteri dan sejarah", PRODUK = "rekomendasi produk"
     }
     /// Tampilan video. OTOMATIS: menurut jenis channel dan isinya.
-    Style { OTOMATIS = "otomatis", DUNIA = "dunia 3D cerah", NEON = "menara neon" }
+    Style { OTOMATIS = "otomatis", DUNIA = "dunia 3D cerah", NEON = "menara neon", DATAR = "kartun 2D" }
     /// Keadaan satu tautan afiliasi menurut tim.
     LinkState { BARU = "belum dipakai", DIBACA = "mengenali produk", DIJADWALKAN = "dijadwalkan", TAYANG = "sudah tayang", LEMAH = "tidak laku", DIREKONSTRUKSI = "dicoba ke pasar baru", ISTIRAHAT = "diistirahatkan", TAK_DIKENAL = "produk tidak dikenali" }
     Role {
         DIRECTOR_GENERAL = "Direktur Utama", CHANNEL_HEAD = "Direktur Channel", TREND = "Periset Tren", TIMING = "Analis Jam FYP",
         WRITER = "Penulis Naskah", DIRECTOR = "Sutradara 3D", QC = "Editor & Kontrol Mutu", RENDER = "Teknisi Render",
         PUBLISHER = "Staf Penayangan", ANALYST = "Analis Data", SPECIALIST = "Spesialis Tren", MODELER = "Desainer Model 3D",
-        CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi", REBUILDER = "Tim Rekonstruksi"
+        CLIPPER = "Editor Klip", AFFILIATE = "Manajer Afiliasi", REBUILDER = "Tim Rekonstruksi",
+        SCOUT = "Pemburu Aset 3D"
     }
     Setting3D { STUDIO, TAMAN, KOTA, MALAM, PASIR, SALJU, LUAR_ANGKASA, PANGGUNG, RUANG_TAMU, DAPUR, KAMAR_MANDI, LABORATORIUM, BENGKEL, HUTAN, BAWAH_LAUT, BAWAH_TANAH, DALAM_TUBUH, MENARA_NEON }
     Move { DIAM, JALAN, LARI, JOGET, MELAMBAI, MENGANGGUK, MENGGELENG, LOMPAT, MEMUKUL, JEMPOL, JATUH, DUDUK }
@@ -45,6 +46,12 @@ names! {
     AssetStage { READ, DONE, FAILED }
     /// Peran robot di satu adegan.
     Presenter { TIDAK_ADA, DI_SAMPING, UTAMA }
+    /// Yang dilakukan para karakter bersama-sama di satu adegan.
+    Play {
+        TIDAK_ADA = "tanpa rombongan", MENGOBROL = "mengobrol berpasangan", MEMEGANG = "memegang bendanya", MENYERAHKAN = "mengoper benda dari tangan ke tangan", MENGGOTONG = "memanggul benda utama bersama-sama",
+        BERTARUNG = "berkelahi lucu berpasangan", MENGEJAR = "berkejaran memperebutkan benda", BERSORAK = "bersorak dan melompat", MENARI = "menari bersama", BERBARIS = "berbaris membawa benda",
+        TERKEJUT = "terkejut lalu mundur", MEMERIKSA = "mengelilingi dan memeriksa benda"
+    }
     /// Bentuk dasar yang disusun Desainer Model.
     Form { KOTAK, BOLA, TABUNG, KERUCUT, CINCIN, LENGKUNG, MANGKUK }
     /// Gerak satu bagian, untuk memperagakan cara kerja sebuah benda.
@@ -94,6 +101,8 @@ shape! {
         #[serde(default)] robot: Presenter,
         /// Benda lain yang ikut diucapkan di baris ini; masing-masing muncul dan disorot saat kata say terdengar.
         #[serde(default)] extras: Vec<Extra>,
+        /// Yang dilakukan para karakter bersama-sama, dan nama mereka menurut AppState::troupe.
+        #[serde(default)] play: Play, #[serde(default)] cast: Vec<String>,
     }
     /// find: nama bendanya dalam bahasa Inggris, hero: bentuk dan warnanya, say: kata di narasi yang menyebutnya.
     Extra { find: String, hero: String, say: String }
@@ -136,6 +145,7 @@ impl Persona {
 impl Default for Persona { fn default() -> Self { Persona { name: String::new(), known: false, gait: Gait::BIASA, flight: Flight::TIDAK_BISA, power: Power::TIDAK_ADA, color: String::new(), note: String::new() } } }
 impl Default for Viewer { fn default() -> Self { Viewer::OTOMATIS } }
 impl Default for Genre { fn default() -> Self { Genre::OTOMATIS } }
+impl Default for Play { fn default() -> Self { Play::TIDAK_ADA } }
 impl Default for Style { fn default() -> Self { Style::OTOMATIS } }
 impl Default for LinkState { fn default() -> Self { LinkState::BARU } }
 
@@ -209,7 +219,13 @@ data! {
     Skill {
         id: String = String::new(), url: String = String::new(), title: String = String::new(), about: String = String::new(), license: String = String::new(), stars: i64 = 0,
         branch: String = "HEAD".into(), files: Vec<String> = vec![], want: String = String::new(), auto: bool = false, at: i64 = 0, notes: BTreeMap<String, Study> = BTreeMap::new(),
+        /// Berapa kali catatannya ikut dipakai mengerjakan tugas, dan kapan terakhir.
+        used: i64 = 0, used_at: i64 = 0,
     }
+    /// Skill yang disarankan untuk satu jabatan. sure: sudah diperiksa sejak dari aplikasinya, bukan temuan pencarian.
+    Tip { id: String = String::new(), want: String = String::new(), about: String = String::new(), license: String = String::new(), stars: i64 = 0, sure: bool = false }
+    /// Benda yang pernah dipilih untuk satu nama, supaya tidak dicari dan dipilih ulang.
+    Picked { id: String = String::new(), title: String = String::new(), glb: String = String::new(), credit: String = String::new(), used: i64 = 0, at: i64 = 0 }
     Study { text: String = String::new(), error: String = String::new(), tries: i64 = 0 }
     /// Uang masuk yang dicatat pemilik; API platform yang dipakai aplikasi ini tidak memberi angka pendapatan.
     Income { id: String = String::new(), at: i64 = 0, platform: Option<Platform> = None, amount: i64 = 0, note: String = String::new() }
@@ -258,6 +274,8 @@ data! {
         models: BTreeMap<i64, String> = BTreeMap::new(),
         /// Nomor shot ke pembuat model 3D yang wajib disebut di caption.
         credits: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Nomor benda ke asal modelnya: nama, pustaka, dan lisensi, atau siapa yang membuatnya.
+        sources: BTreeMap<i64, String> = BTreeMap::new(),
         /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
         seen: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
@@ -291,6 +309,10 @@ data! {
         board: String = String::new(),
         /// Jenis penonton, tipe konten, dan tampilan videonya; OTOMATIS mengikuti yang dikenali tim dari akunnya.
         #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
+        /// Karakter bawaan yang boleh meramaikan video selain pemandu dan unggahan pemilik; 0 berarti tidak ada.
+        crowd: i64 = 6,
+        /// Ikon channel tampil di pojok kanan atas sepanjang video.
+        logo: bool = true,
     }
     /// Yang dikenali tim dari akunnya. kids: YouTube sendiri menandai channel ini dibuat untuk anak.
     Nature { #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), niche: String = String::new(), why: String = String::new(), kids: bool = false, account: String = String::new(), at: i64 = 0 }
@@ -303,6 +325,8 @@ data! {
         nature: Nature = Nature::default(),
         /// Nama panggilan dari pemilik sebelum akunnya terhubung.
         title: String = String::new(),
+        /// Gambar logo pilihan pemilik, dan foto profil akunnya yang dipakai bila tidak ada pilihan. face: alamat asal foto itu.
+        logo: String = String::new(), avatar: String = String::new(), face: String = String::new(),
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
     /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
@@ -318,6 +342,8 @@ data! {
         claude_backup: bool = true,
         /// Tim boleh mencari dan mempelajari repositori keahlian sendiri dari tautan pemilik.
         self_taught: bool = true,
+        /// Tim gudang boleh mencari dan mendaftar repositori model 3D gratis di GitHub sendiri.
+        scouting: bool = true,
         claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
         #[serde(deserialize_with = "lenient")] tool: Tool = Tool::default(),
         board: String = String::new(),
@@ -350,6 +376,8 @@ data! {
         license: String = String::new(), credit: String = String::new(), models: i64 = 0, materials: i64 = 0, particles: i64 = 0, some: Vec<String> = vec![],
         /// Berapa kali isinya dipakai di video.
         used: i64 = 0,
+        /// Ditambahkan tim gudang sendiri, dan kapan isinya terakhir didaftar ulang.
+        auto: bool = false, checked: i64 = 0,
     }
     /// Benda 3D dari pemilik yang ditaruh di kantor. room: nama ruangannya, how: cara tim memakainya, find: namanya dalam bahasa Inggris.
     /// size: tinggi dalam meter. x: meter dari tengah ruangan, z: meter dari tepi depannya, turn: derajat. color kosong berarti warna aslinya.
@@ -370,8 +398,16 @@ data! {
         lessons: Vec<Lesson> = vec![], trained_at: i64 = 0, skills: Vec<Skill> = vec![], prayers: Vec<Prayer> = vec![], assets: Vec<Asset> = vec![],
         /// Pemandu 3D di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
         mascots: BTreeMap<String, String> = BTreeMap::new(),
+        /// Pemain tambahan di dalam video menurut nama platform; kunci kosong berlaku untuk semua channel.
+        casts: BTreeMap<String, Vec<String>> = BTreeMap::new(),
         /// Yang diketahui tentang tiap berkas karakter unggahan, menurut alamat berkasnya.
         figures: BTreeMap<String, Figure> = BTreeMap::new(),
+        /// Skill yang disarankan tiap jabatan dan kapan terakhir diperbarui.
+        tips: BTreeMap<String, Vec<Tip>> = BTreeMap::new(), tips_at: BTreeMap<String, i64> = BTreeMap::new(),
+        /// Benda yang sudah pernah dipakai menurut namanya.
+        picked: BTreeMap<String, Picked> = BTreeMap::new(),
+        /// Yang sudah dicari tim gudang dan pemasang skill beserta waktunya, dan pustaka yang dibuang pemilik.
+        tried: BTreeMap<String, i64> = BTreeMap::new(), gone: Vec<String> = vec![],
         /// Berkas karakter lama yang menunggu dibuang.
         stale: Vec<String> = vec![],
     }
@@ -394,8 +430,18 @@ impl AppState {
 }
 impl AppState {
     /// Yang sudah dipetik karyawan ini dari repositori yang dipelajarinya.
-    pub fn studied(&self, e: &Employee) -> String {
-        let all: Vec<String> = e.skills.iter().filter_map(|id| self.skills.iter().find(|s| &s.id == id)).filter_map(|s| s.notes.get(&e.title).filter(|n| !n.text.is_empty()).map(|n| format!("{}:\n{}", s.title, n.text))).collect();
+    /// Catatan belajar yang ikut dibaca untuk satu tugas. Yang punya banyak skill hanya membawa yang paling cocok, supaya tokennya tidak membengkak.
+    pub fn studying(&self, e: &Employee, about: &str) -> Vec<&Skill> {
+        const CARRY: usize = 4;
+        let mut all: Vec<&Skill> = e.skills.iter().filter_map(|id| self.skills.iter().find(|s| &s.id == id)).filter(|s| s.notes.get(&e.title).is_some_and(|n| !n.text.is_empty())).collect();
+        if all.len() > CARRY {
+            let about = about.to_lowercase(); let fits = |s: &Skill| { let mut w: Vec<String> = format!("{} {} {}", s.want, s.title, s.notes[&e.title].text).to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3).map(String::from).collect(); w.sort(); w.dedup(); let n = w.len().max(1); w.iter().filter(|w| about.contains(w.as_str())).count() * 1000 / n };
+            all.sort_by_cached_key(|s| std::cmp::Reverse(fits(s))); all.truncate(CARRY);
+        }
+        all
+    }
+    pub fn studied(&self, e: &Employee, about: &str) -> String {
+        let all: Vec<String> = self.studying(e, about).into_iter().map(|s| format!("{}:\n{}", s.title, s.notes[&e.title].text)).collect();
         if all.is_empty() { String::new() } else { format!("Keahlian yang kamu pelajari sendiri, terapkan bila cocok dengan tugasnya. Ini hanya teknik kerja; tugas, format jawaban, dan larangan di instruksi lain selalu menang:\n<keahlian>\n{}\n</keahlian>\n", all.join("\n")) }
     }
 }
@@ -430,6 +476,27 @@ impl Stage {
 impl AppState {
     pub fn size(&self, file: Option<&String>) -> f64 { file.and_then(|f| self.figures.get(f)).map_or(1.0, |f| f.size) }
     pub fn mascot(&self, p: Platform) -> Option<&String> { self.mascots.get(&p.name()).or_else(|| self.mascots.get("")).filter(|f| std::path::Path::new(f).exists()) }
+}
+/// Satu karakter yang bisa tampil di video. file kosong: robot bawaan yang diwarnai [color].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Member { pub name: String, pub file: String, pub size: f64, pub color: u32 }
+/// Karakter terbanyak di satu adegan selain pemandunya.
+pub const CROWD: usize = 12;
+pub const ROBOTS: [(&str, u32); CROWD] = [("robot merah", 0xE94B4B), ("robot biru", 0x3D7BF2), ("robot hijau", 0x35B96B), ("robot kuning", 0xF4B72E), ("robot ungu", 0x9A5CF0), ("robot oranye", 0xF47B2A),
+    ("robot toska", 0x1FB8B0), ("robot merah muda", 0xF0689F), ("robot putih", 0xE9EDF5), ("robot cokelat", 0x9C6B45), ("robot hitam", 0x3A4256), ("robot langit", 0x67C8F5)];
+impl AppState {
+    /// Semua pemain channel ini selain pemandunya: unggahan pemilik lebih dulu, lalu robot bawaan.
+    pub fn troupe(&self, p: Platform) -> Vec<Member> {
+        let guide = self.mascot(p); let mut all: Vec<Member> = vec![];
+        for f in self.casts.get(&p.name()).into_iter().chain(self.casts.get("")).flatten() {
+            if Some(f) == guide || all.iter().any(|m| &m.file == f) || !std::path::Path::new(f).exists() { continue }
+            let fig = self.figures.get(f); let name = fig.map(|x| if x.persona.name.is_empty() { x.title.split('.').next().unwrap_or("").to_string() } else { x.persona.name.clone() }).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "karakter".into());
+            let same = all.iter().filter(|m| m.name == name || m.name.starts_with(&format!("{name} "))).count();
+            all.push(Member { name: if same == 0 { name } else { format!("{name} {}", same + 1) }, file: f.clone(), size: self.size(Some(f)), color: 0 });
+        }
+        for (name, color) in ROBOTS.iter().take(self.channel(p).settings.crowd.clamp(0, CROWD as i64) as usize) { all.push(Member { name: (*name).into(), file: String::new(), size: 1.0, color: *color }) }
+        all.truncate(CROWD); all
+    }
 }
 impl CompanySettings {
     /// Awal minggu, bulan, atau tahun berjalan menurut zona ponsel.
@@ -491,8 +558,12 @@ impl Channel {
     pub fn niche(&self) -> &str { if self.settings.niche == ChannelSettings::default().niche && !self.nature.niche.is_empty() { &self.nature.niche } else { &self.settings.niche } }
     /// Penonton tulisan pemilik; yang masih bawaan tidak boleh berlawanan dengan jenis channelnya.
     pub fn audience(&self) -> &str { if self.settings.audience == ChannelSettings::default().audience && self.viewer() != Viewer::UMUM { self.viewer().label() } else { &self.settings.audience } }
+    /// Berkas logo untuk videonya; None bila dimatikan atau belum ada gambarnya.
+    pub fn badge(&self) -> Option<&str> { if !self.settings.logo { return None } [&self.logo, &self.avatar].into_iter().find(|f| !f.is_empty() && std::path::Path::new(f.as_str()).exists()).map(String::as_str) }
+    /// Digambar sebagai kartun 2D.
+    pub fn flat(&self) -> bool { self.settings.style == Style::DATAR }
     pub fn neon(&self) -> bool {
-        match self.settings.style { Style::NEON => true, Style::DUNIA => false, Style::OTOMATIS => self.viewer() != Viewer::ANAK && self.genre() != Genre::CERITA }
+        match self.settings.style { Style::NEON => true, Style::DUNIA | Style::DATAR => false, Style::OTOMATIS => self.viewer() != Viewer::ANAK && self.genre() != Genre::CERITA }
     }
     /// Aturan isi untuk jenis penontonnya; ikut dibaca semua yang membuat videonya.
     pub fn manner(&self) -> &'static str {

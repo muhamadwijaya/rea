@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::roster::{self, talent};
 use crate::schedule;
 use crate::shape;
-use crate::social::{Published, DRAFT, Post, Social};
+use crate::social::{Account, BY_HAND, Published, DRAFT, Post, Social};
 use crate::store::Store;
 use crate::transcript::{self, Moment, Moments};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex, RwLock};
 mod cast;
 mod kind;
 mod links;
+mod scout;
+pub use scout::LIBRARIES;
 mod things;
 
 shape! {
@@ -34,6 +36,8 @@ shape! {
     Scene {
         #[serde(default)] main: String, #[serde(default)] others: Vec<String>, headline: String, setting: Setting3D, r#move: Move, mood: Mood, camera: CameraMove, props: Vec<Prop>,
         #[serde(default)] subject: Prop, #[serde(default)] action: Action, #[serde(default)] effect: Effect, #[serde(default)] robot: Presenter,
+        /// Adegan ramai: yang dilakukan para karakter, dan nama mereka.
+        #[serde(default)] play: Play, #[serde(default)] cast: Vec<String>,
     }
     Scenes { music: MusicMood, shots: Vec<Scene> }
     /// Bila tidak disetujui, editor sekaligus menulis versi yang sudah benar supaya revisi selesai saat itu juga.
@@ -100,6 +104,11 @@ pub trait Crew: Send + Sync {
     /// Repositori keahlian di GitHub: mencari, membuka daftar panduannya, dan membaca isinya.
     fn find_skills(&self, _want: &str) -> Res<Vec<Repo>> { Ok(vec![]) }
     fn open_skill(&self, _link: &str) -> Res<Skill> { Err(fail("GitHub tidak tersedia")) }
+    /// Mendaftar satu repositori model 3D, mendaftarnya ulang, dan mencari repositori lain di GitHub.
+    fn library(&self, _link: &str, _note: &str) -> Res<Asset> { Err(fail("Gudang tidak tersedia")) }
+    fn renew(&self, a: &Asset) -> Res<Asset> { Ok(a.clone()) }
+    fn discard(&self, _asset: &str) {}
+    fn hunt(&self, _words: &str) -> Res<Vec<Repo>> { Ok(vec![]) }
     fn read_skill(&self, _s: &Skill, _files: &[String]) -> Res<String> { Err(fail("GitHub tidak tersedia")) }
     /// Calon benda dari gudang model gratis, yang paling cocok lebih dulu.
     fn shelf(&self, _want: &str) -> Vec<Find> { vec![] }
@@ -115,6 +124,8 @@ pub trait Crew: Send + Sync {
     /// Isi Google Sheet pemilik, dan barang di balik satu tautan beserta berkas fotonya.
     fn sheet(&self, _link: &str) -> Res<Vec<crate::sheet::Row>> { Err(fail("Google Sheet tidak tersedia")) }
     fn goods(&self, _link: &str, _id: &str) -> Res<(crate::sheet::Goods, Option<String>)> { Err(fail("Halaman barang tidak tersedia")) }
+    /// Mengunduh foto profil akun untuk logo video, dan mengembalikan berkasnya.
+    fn icon(&self, _p: Platform, _url: &str) -> Res<String> { Err(fail("Foto profil tidak tersedia")) }
     fn portrait(&self, _file: &str) -> Option<Vec<u8>> { None }
     /// Satu gambar kecil dari tiap adegan, sebelum videonya dirender.
     fn preview(&self, _job: &Job, _channel: &Channel) -> Vec<Vec<u8>> { vec![] }
@@ -147,6 +158,8 @@ const PATIENCE: i64 = 15 * MINUTE;
 const CHATS: usize = 4;
 /// Repositori yang dipelajari satu karyawan; lebih dari ini instruksinya terlalu panjang untuk model gratis.
 const SKILLS: usize = 4;
+/// Tim gudang boleh memegang skill sebanyak apa pun; saat bekerja hanya yang cocok dengan tugasnya yang dibaca.
+fn hold(r: Role) -> usize { if r == Role::SCOUT { usize::MAX } else { SKILLS } }
 const FROM_BOSS: &str = "Arahan direktur utama";
 const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. Cek akunmu dulu: bila videonya sudah ada, hapus pekerjaan ini; bila belum, tekan Coba lagi.";
 /// Bidang yang masuk akal untuk studio video saat analis merekrut sendiri.
@@ -232,7 +245,8 @@ pub fn line_range(seconds: i64) -> String { format!("{}-{}", (seconds / 9).max(4
 
 impl Company {
     pub fn new(store: Arc<Store>, brain: Arc<dyn Brain>, crew: Arc<dyn Crew>, socials: Socials) -> Company {
-        Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), desk: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), chats: Mutex::default(), wrote: Mutex::default() }
+        let c = Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), desk: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), chats: Mutex::default(), wrote: Mutex::default() };
+        c.seed_tips(); c
     }
     /// Akun di balik satu channel. Channel yang belum tersambung ke mana pun dianggap belum terhubung.
     pub fn social(&self, p: Platform) -> Arc<dyn Social> { self.socials.read().unwrap_or_else(|e| e.into_inner()).get(&p).cloned().unwrap_or_else(|| Arc::new(Nobody)) }
@@ -263,7 +277,7 @@ impl Company {
         if self.s().closed() { return true }
         self.meet(); self.read_sheet();
         for w in self.s().wishes.iter().filter(|w| w.stage == WishStage::READ && w.platforms.iter().any(|p| self.s().on(*p))) { if self.thinks() { self.guarded(None, || self.grant(&w.id)) } }
-        self.study();
+        self.stock_up(); self.suggest(); self.study();
         if self.thinks() { self.guarded(None, || self.plan_strategy()) }
         std::thread::scope(|t| for ch in &self.s().channels {
             let p = ch.platform;
@@ -297,13 +311,13 @@ impl Company {
     /// Meminta satu karyawan berpikir. Hasil aslinya tampil di monitor mejanya dan masuk arsip.
     fn think<T: Shape + serde::Serialize + serde::de::DeserializeOwned>(&self, e: &Employee, task: &str, prompt: &str, check: impl Fn(&T) -> Res<()>) -> Res<T> {
         self.awake(e)?;
-        let v: Said<T> = decide(&*self.brain, &mind(e), &self.persona(e), prompt, check)?;
+        let v: Said<T> = decide(&*self.brain, &mind(e), &self.persona(e, prompt), prompt, check)?; self.wore(e, prompt);
         self.present(e, task, &v)?;
         Ok(v.value)
     }
     fn lead<T: Shape + serde::Serialize + serde::de::DeserializeOwned>(&self, e: &Employee, task: &str, prompt: &str, check: impl Fn(&T) -> Res<()>) -> Res<(T, bool)> {
         self.awake(e)?;
-        let s = self.brain.lead(&mind(e), &self.persona(e), prompt, T::schema(), &|v| check(&serde_json::from_value::<T>(v)?))?;
+        let s = self.brain.lead(&mind(e), &self.persona(e, prompt), prompt, T::schema(), &|v| check(&serde_json::from_value::<T>(v)?))?; self.wore(e, prompt);
         let v: Said<T> = Said { value: serde_json::from_value(s.value)?, by: s.by, note: s.note };
         self.present(e, task, &v)?;
         Ok((v.value, v.by.starts_with("Claude")))
@@ -319,7 +333,12 @@ impl Company {
         self.store.record("hasil", Some(e), None, &format!("{task}: {text}"));
         self.store.update(|s| { s.desks.insert(e.id.clone(), desk); });
     }
-    fn persona(&self, e: &Employee) -> String {
+    /// Mencatat skill yang benar-benar ikut dibaca saat tugas ini dikerjakan.
+    fn wore(&self, e: &Employee, about: &str) {
+        let ids: Vec<String> = self.s().studying(e, about).iter().map(|k| k.id.clone()).collect(); if ids.is_empty() { return }
+        let at = self.now(); self.store.update(|s| for k in s.skills.iter_mut().filter(|k| ids.contains(&k.id)) { k.used += 1; k.used_at = at });
+    }
+    fn persona(&self, e: &Employee, about: &str) -> String {
         let s = self.s();
         let known: Vec<String> = s.lessons.iter().filter(|l| l.role.is_none_or(|r| r == e.role) && l.platform.is_none_or(|p| Some(p) == e.platform)).take(8).map(|l| l.text.clone()).collect();
         let deal = s.talks.iter().find(|t| t.to == e.id && !t.agreed.is_empty() && self.now() - t.at < DAY).map(|t| format!("Kesepakatan terakhirmu dengan atasan, tepati bila berkaitan dengan tugas ini: {}\n", t.agreed)).unwrap_or_default();
@@ -329,7 +348,7 @@ impl Company {
             "Kamu {}, {}{} di studio yang memproduksi video 3D pendek yang menjelaskan hal menarik dengan benda 3D. Tugasmu: {}\n{focus}{}{known}{deal}\
              Kamu profesional yang dipercaya penuh: kerjakan dengan benar sejak pertama dan periksa ulang hasilmu sebelum menyerahkannya, supaya tidak perlu direvisi. \
              Bekerjalah mandiri; tidak ada orang yang bisa ditanya. Jangan mengarang angka, kutipan, atau sumber.",
-            e.name, e.title, e.platform.map(|p| format!(" untuk channel {}", s.called(p))).unwrap_or_default(), e.job_desk, expertise(e) + &s.studied(e),
+            e.name, e.title, e.platform.map(|p| format!(" untuk channel {}", s.called(p))).unwrap_or_default(), e.job_desk, expertise(e) + &s.studied(e, about),
         )
     }
     fn teach(&self, platform: Option<Platform>, role: Option<Role>, text: &str) {
@@ -488,7 +507,7 @@ impl Company {
     pub fn learn_skill(&self, id: &str, link: &str, want: &str, all: bool) -> Res<String> {
         let who = self.peers(id, all)?;
         let new = Skill { want: take(want.trim(), 80), ..self.crew.open_skill(link)? };
-        let room: Vec<Employee> = who.into_iter().filter(|e| e.skills.contains(&new.id) || e.skills.len() < SKILLS).collect();
+        let room: Vec<Employee> = who.into_iter().filter(|e| e.skills.contains(&new.id) || e.skills.len() < hold(e.role)).collect();
         ensure(!room.is_empty(), &format!("Satu orang paling banyak memegang {SKILLS} repositori. Lepas salah satu dulu"))?;
         let (title, n) = (new.title.clone(), new.files.len());
         self.store.log(format!("Pemilik memberi bahan belajar {} untuk {}", new.id, joined(&room, ", ", |e| e.name.clone())), None, None, false);
@@ -570,7 +589,7 @@ impl Company {
         // Yang penuh melepas bahan temuan tim yang paling lama.
         let s = self.s(); let mut room = vec![];
         for e in who {
-            if e.skills.len() >= SKILLS && !e.skills.contains(&new.id) { match e.skills.iter().find(|i| s.skills.iter().any(|k| k.auto && &k.id == *i)) { Some(old) => self.drop_skill(&e.id, old), None => continue } }
+            if e.skills.len() >= hold(e.role) && !e.skills.contains(&new.id) { match e.skills.iter().find(|i| s.skills.iter().any(|k| k.auto && &k.id == *i)) { Some(old) => self.drop_skill(&e.id, old), None => continue } }
             room.push(e);
         }
         if room.is_empty() { return Ok(()) }
@@ -709,10 +728,21 @@ impl Company {
         let old = self.store.update(|s| if file.is_empty() { s.mascots.remove(&key) } else { s.mascots.insert(key, file.into()) });
         self.retire(&old.unwrap_or_default()); Ok(())
     }
+    /// Pemain tambahan untuk satu channel, atau semua channel bila [platform] kosong.
+    pub fn enlist(&self, platform: Option<Platform>, file: &str, size: f64) -> Res<()> {
+        let key = platform.map(Platform::name).unwrap_or_default();
+        if self.s().casts.get(&key).is_some_and(|c| c.len() >= CROWD && !c.iter().any(|f| f == file)) { self.retire(file); return Err(fail(format!("Paling banyak {CROWD} karakter. Hapus salah satu dulu"))) }
+        self.settle(file, size)?;
+        self.store.update(|s| { let c = s.casts.entry(key).or_default(); if !c.iter().any(|f| f == file) { c.push(file.into()) } }); Ok(())
+    }
+    pub fn dismiss_actor(&self, platform: Option<Platform>, file: &str) {
+        let key = platform.map(Platform::name).unwrap_or_default();
+        self.store.update(|s| if let Some(c) = s.casts.get_mut(&key) { c.retain(|f| f != file) }); self.retire(file);
+    }
     /// Membuang berkas karakter yang tidak dipakai siapa pun lagi.
     fn retire(&self, file: &str) {
         if file.is_empty() { return }
-        let gone = self.store.update(|s| if s.staff.iter().any(|e| e.character == file) || s.mascots.values().any(|m| m == file) { None } else { Some(s.figures.remove(file)) });
+        let gone = self.store.update(|s| if s.staff.iter().any(|e| e.character == file) || s.mascots.values().chain(s.casts.values().flatten()).any(|m| m == file) { None } else { Some(s.figures.remove(file)) });
         if let Some(f) = gone { let _ = std::fs::remove_file(file); if let Some(f) = f.filter(|f| !f.base.is_empty()) { let _ = std::fs::remove_file(f.base); } }
     }
 
@@ -749,7 +779,7 @@ impl Company {
         let used = self.store.update(|s| {
             let Some(f) = s.figures.remove(file) else { return false };
             s.figures.insert(new.clone(), Figure { persona: who.clone(), limbs, ..f });
-            for e in &mut s.staff { if e.character == file { e.character = new.clone() } } for m in s.mascots.values_mut() { if m == file { *m = new.clone() } }
+            for e in &mut s.staff { if e.character == file { e.character = new.clone() } } for m in s.mascots.values_mut().chain(s.casts.values_mut().flatten()) { if m == file { *m = new.clone() } }
             true
         });
         if !used { let _ = std::fs::remove_file(&to); return Err(fail("Karakter ini sudah tidak dipakai")) }
@@ -828,7 +858,7 @@ impl Company {
             let product = s.product(&src.product_id);
             let mut moments: Vec<Moment> = vec![];
             for part in transcript::windows(&lines) {
-                let system = format!("Kamu {}, {} di studio video pendek. Tugasmu: {}\n{}Jangan mengarang isi yang tidak diucapkan di transkrip.", e.name, e.title, e.job_desk, expertise(e) + &s.studied(e));
+                let system = format!("Kamu {}, {} di studio video pendek. Tugasmu: {}\n{}Jangan mengarang isi yang tidak diucapkan di transkrip.", e.name, e.title, e.job_desk, expertise(e) + &s.studied(e, "memilih momen klip video"));
                 let rules = if src.rules.trim().is_empty() { String::new() } else { format!("Aturan dari pemilik kampanye: {}\n", src.rules) };
                 let prompt = format!(
                     "Dari transkrip \"{}\" ini, pilih sampai {} potongan sekitar {} detik yang paling mungkin ditonton sampai habis: \
@@ -973,7 +1003,7 @@ impl Company {
         let last = |e: &Employee| s.talks.iter().find(|t| t.scold && t.to == e.id).map_or(0, |t| t.at);
         let mut idle: Vec<&Employee> = s.staff.iter().filter(|e| match p {
             Some(p) => e.platform == Some(p) && e.role != Role::CHANNEL_HEAD,
-            None => matches!(e.role, Role::CHANNEL_HEAD | Role::CLIPPER | Role::AFFILIATE),
+            None => matches!(e.role, Role::CHANNEL_HEAD | Role::CLIPPER | Role::AFFILIATE | Role::SCOUT),
         } && !working.contains_key(&e.id) && now - last(e) > PATIENCE).collect();
         let next = p.and_then(|p| s.jobs.iter().filter(|j| j.platform == p && j.share_to.is_none() && (j.stage.open() || j.stage == Stage::APPROVAL)).min_by_key(|j| (j.stage.owner().1 == 6, j.slot_at)));
         idle.sort_by_key(|e| (next.is_none_or(|j| j.stage.owner().0 != e.role), last(e)));
@@ -1221,7 +1251,7 @@ impl Company {
             let some = |l: &IdeaList| ensure(!l.ideas.is_empty(), "Tidak ada ide");
             // Tanpa akses web, catatan riset hanya mengulang datanya; idenya langsung diminta sekali jalan.
             let mut ideas = if web {
-                let Said { value: notes, by, note } = self.brain.research(&mind(&e), &self.persona(&e), &ask)?;
+                let Said { value: notes, by, note } = self.brain.research(&mind(&e), &self.persona(&e, &ask), &ask)?; self.wore(&e, &ask);
                 self.show(&e, "Catatan riset tren", &notes, ""); self.sign(&e, &by, &note);
                 self.think(&e, "Daftar ide", &format!("Susun catatan riset ini menjadi daftar ide. Isi source dengan sumber dari catatan, potential 0-100.\n<catatan>\n{notes}\n</catatan>"), some)?.ideas
             } else { self.think(&e, "Daftar ide", &format!("{ask}\nIsi source hanya dengan sumber yang ada di data tren, atau \"perkiraan tim\"; potential 0-100."), some)?.ideas };
@@ -1241,7 +1271,7 @@ impl Company {
         self.store.busy(&e, "Meriset jam FYP", || {
             self.awake(&e)?;
             let notes = if self.brain.web(&mind(&e)) {
-                let Said { value, by, note } = self.brain.research(&mind(&e), &self.persona(&e), &format!(
+                let Said { value, by, note } = self.brain.research(&mind(&e), &self.persona(&e, "riset jam"), &format!(
                     "{}\nCari data terbaru tentang jam paling ramai dan jam unggah terbaik di {} untuk penonton ini, dalam zona waktu {}. Bedakan data terukur dari opini, dan jelaskan perbedaan tiap hari.",
                     self.about_channel(p), p.label(), Local::of(self.now()).zone(),
                 ))?;
@@ -1358,6 +1388,12 @@ impl Company {
                 format!("Benda yang disepakati penulis:\n{}\nmain adalah name benda utama tiap shot dan others 0-3 name benda lain yang juga diucapkan di baris itu, disalin persis dari daftar itu; jangan menulis benda di luar daftar. \
                      subject adalah benda bawaan hanya bila memang benda yang sama dengan main; bila tidak ada, isi KHUSUS. ", joined(&x.objects, "\n", |o| format!("- {}: {}", o.name, take(&o.look, 160))))
             };
+            let troupe = s.troupe(job.platform); let kids = ch.viewer() == Viewer::ANAK;
+            let people = if troupe.is_empty() { String::new() } else { format!(
+                "Selain pemandu ada {} karakter yang bisa tampil beramai-ramai: {}. Karakter yang bukan robot adalah pilihan pemilik, jadi utamakan. \
+                 play adalah yang mereka lakukan bersama supaya kejadian di kalimatnya diperagakan: {}. \
+                 Isi play di lebih dari separuh shot, jangan sama berturut-turut, dan isi TIDAK_ADA saat bendanya harus dilihat dekat atau dibongkar. cast berisi nama karakternya, disalin persis: 2-4 untuk mengobrol{}, 5-{} untuk yang ramai; kosong bila play TIDAK_ADA. ",
+                troupe.len(), joined(&troupe, ", ", |m| m.name.clone()), joined(Play::ALL.iter().filter(|p| !(kids && **p == Play::BERTARUNG)), ", ", |p| format!("{} ({})", p.name(), p.label())), if kids { "" } else { " dan bertarung" }, troupe.len().max(5)) };
             let place = if neon { "setting selalu MENARA_NEON; pindah tempat digantikan kamera yang turun menyusuri menaranya. ".to_string() }
                 else { "setting adalah tempat kejadiannya di dunia nyata: benda rumah tangga di RUANG_TAMU, DAPUR, atau KAMAR_MANDI; percobaan di LABORATORIUM; mesin dan alat di BENGKEL; organ dan penyakit di DALAM_TUBUH; akar, fosil, dan tambang di BAWAH_TANAH; ikan dan laut di BAWAH_LAUT; STUDIO hanya bila tidak ada tempat yang cocok; MENARA_NEON jangan dipakai. Pindah tempat bila ceritanya pindah. ".into() };
             let ask = format!(
@@ -1366,7 +1402,7 @@ impl Company {
                  action adalah gerak main yang menggambarkan kejadian di kalimatnya: RAKIT bagian-bagiannya datang lalu menyatu (dibuat, dibangun, terdiri dari), URAI bagian-bagiannya terpisah lalu menyatu lagi (isi, komponen, cara kerja), TERBANG, TUMPUK beberapa buah bertumpuk (jumlah, menabung, bertambah), SPIRAL banyak buah naik berpilin (beredar, menyebar, naik), \
                  GELINDING, MEMBESAR saat tumbuh, MENGECIL, JATUH saat turun, MENGORBIT saat mengelilingi, MELELEH saat mencair, MELUNCUR, BERDENYUT, BERGETAR, MELINTAS, BERBARIS. Tiap action paling banyak dipakai dua kali; MUNCUL, BERPUTAR, dan MELOMPAT paling banyak sekali. \
                  props: 2-4 benda pendukung yang ikut menjelaskan baris itu, bukan hiasan acak. effect: partikel yang cocok dengan suasananya.\n\
-                 robot hanya pemandu: TIDAK_ADA atau DI_SAMPING di hampir semua shot, UTAMA paling banyak satu shot. {}\
+                 robot hanya pemandu: TIDAK_ADA atau DI_SAMPING di hampir semua shot, UTAMA paling banyak satu shot. {}{people}\
                  headline: {} yang diambil dari baris itu. Ganti kamera dan gerak tiap shot. {place}Shot pertama harus paling mencolok.\n{}",
                 self.about_channel(job.platform) + &orders, x.title, lines.len(), self.guide(job.platform), if neon { "2-5 kata" } else { "1-3 kata kunci" },
                 joined(lines.iter().enumerate(), "\n", |(i, l)| format!("{}. {l}{}", i + 1, x.shows.get(i).filter(|t| !t.is_empty()).map(|t| format!(" [tampilkan: {t}]")).unwrap_or_default())),
@@ -1374,7 +1410,7 @@ impl Company {
             let made = self.think(&e, "Storyboard", &ask, |b: &Scenes| ensure(b.shots.len() == lines.len(), "Jumlah shot tidak sama"))?;
             let mut board = Storyboard { music: made.music, shots: made.shots.into_iter().enumerate().map(|(i, s)| cast_scene(s, i, x, selling)).collect() };
             lively(&mut board.shots); if neon { for s in &mut board.shots { s.setting = Setting3D::MENARA_NEON } } else { for s in &mut board.shots { if s.setting == Setting3D::MENARA_NEON { s.setting = Setting3D::STUDIO } } }
-            stage_shots(&mut board, x);
+            stage_shots(&mut board, x); crowded(&mut board.shots, &troupe, kids, selling);
             let n = board.shots.len();
             self.save(&job.id, |j| { j.storyboard = Some(board); j.stage = Stage::QC });
             self.say(&e, &self.doer(job, Step::MUTU), format!("Storyboard {} siap, {n} adegan. Tolong diperiksa.", name(job)), "", false);
@@ -1394,7 +1430,7 @@ impl Company {
                  Bila ada yang salah, jangan dikembalikan: tulis di note apa yang salah, lalu betulkan sendiri semuanya sekaligus dengan mengisi title, caption, lines (seluruh baris, versi benar, kalimat pendek), dan shows (benda yang terlihat di tiap baris). \
                  objects hanya untuk benda di shows yang belum ada di daftar: {}. Bila disetujui, title dan caption kosong, lines, shows, dan objects kosong. hopeless hanya bila topiknya sendiri salah atau melanggar aturan sehingga tidak bisa dibetulkan.",
                 self.about_channel(job.platform) + &orders, x.title, x.caption, or(take(&job.facts, 2500), "tidak ada"),
-                joined(board.shots.iter().enumerate(), "\n", |(i, s)| format!("{}. {} [gambar: {}{} {}{}]", i + 1, s.narration, if s.has_hero() { &s.hero } else { s.subject.name() }, joined(&s.extras, "", |x| format!(" + {}", x.find)), s.action.name(), if s.robot == Presenter::UTAMA { ", robot jadi pemeran utama" } else { "" })),
+                joined(board.shots.iter().enumerate(), "\n", |(i, s)| format!("{}. {} [gambar: {}{} {}{}]", i + 1, s.narration, if s.has_hero() { &s.hero } else { s.subject.name() }, joined(&s.extras, "", |x| format!(" + {}", x.find)), s.action.name(), if s.robot == Presenter::UTAMA { ", robot jadi pemeran utama" } else { "" }.to_string() + &if s.play == Play::TIDAK_ADA { String::new() } else { format!(", {} karakter {}", s.cast.len(), s.play.label()) })),
                 job.platform.label(), or(joined(&x.objects, ", ", |o| o.name.clone()), "kosong"),
             ), |v: &Verdict| if v.approved || v.lines.is_empty() { Ok(()) } else { plain(&v.lines) })?;
             if v.approved { return self.pass(job, board, &e, &v.note) }
@@ -1453,22 +1489,22 @@ impl Company {
         let hero = wanted(shots).first().map(|w| w.hero).unwrap_or_default().to_string();
         self.store.busy(&e, format!("Menyiapkan benda {hero}"), || {
             let (mut made, mut credits) = (BTreeMap::new(), BTreeMap::new());
-            // Urutannya: aset pemilik, lalu buatan Blender (yang sudah pernah dibuat dipakai ulang tanpa token), lalu gudang gratis, lalu bentuk dasar.
-            let own: Vec<String> = self.crew.stock(AssetPart::MODEL, 60).iter().map(|n| n.trim().to_lowercase()).collect();
-            let (mine, others): (Vec<Want>, Vec<Want>) = wanted(shots).into_iter().partition(|w| !w.find.is_empty() && own.contains(&w.find.trim().to_lowercase()));
+            // Tim gudang selalu ditanya dulu; Blender dan bentuk dasar hanya untuk yang benar-benar tidak ada.
+            let keeper = self.head(Role::SCOUT); let asked = wanted(shots);
             let mut keep = |all: Vec<(i64, String, String)>, made: &mut BTreeMap<i64, String>| for (i, file, credit) in all { made.insert(i, file); if !credit.is_empty() { credits.insert(i, credit); } };
-            if !mine.is_empty() { keep(self.gather(job, &e, mine, &BTreeMap::new()), &mut made) }
-            let owned = made.len();
+            if !asked.is_empty() { keep(self.gather(job, &keeper, asked, &BTreeMap::new()), &mut made) }
+            let lack: Vec<Want> = wanted(shots).into_iter().filter(|w| !made.contains_key(&w.slot)).collect();
+            if !lack.is_empty() && self.seek_models(&lack) { keep(self.gather(job, &keeper, lack, &BTreeMap::new()), &mut made) }
+            let found = made.len(); self.consult(&e, &keeper, shots, &made);
+            let mut sources: BTreeMap<i64, String> = wanted(shots).iter().filter(|w| made.contains_key(&w.slot)).filter_map(|w| Some((w.slot, self.origin(w.find)?))).collect();
             if shots.iter().enumerate().any(|(i, s)| s.has_hero() && !made.contains_key(&(i as i64))) {
                 let mut rest = job.clone(); rest.models = made.clone();
                 // Hanya Claude yang bisa mengoperasikan bengkel; otak lain menyusun bendanya dari bentuk dasar di bawah.
                 let new = if e.brain.is_empty() || e.brain.starts_with("Claude:") { self.crew.model(&rest, &e) } else { BTreeMap::new() };
-                if !new.is_empty() { self.show(&e, "Model 3D dari bengkel", &joined(new.keys(), "\n", |k| shots.get(*k as usize).map(|s| s.hero.clone()).unwrap_or_default()), ""); self.sign(&e, &if e.brain.is_empty() { "Claude".into() } else { mind(&e).name() }, "") }
+                if !new.is_empty() { self.show(&e, "Model 3D dari bengkel", &joined(new.keys(), "\n", |k| shots.get(*k as usize).map(|s| s.hero.clone()).unwrap_or_default()), ""); self.sign(&e, &if e.brain.is_empty() { "Claude".into() } else { mind(&e).name() }, ""); self.wore(&e, &joined(shots, " ", |s| format!("{} {}", s.hero, s.find))) }
+                for n in new.keys() { sources.insert(*n, format!("{} (dibuat di Blender)", shots.get(*n as usize).map(|s| s.hero.as_str()).unwrap_or_default())); }
                 made.extend(new);
             }
-            let forged = made.len(); let left: Vec<Want> = others.into_iter().filter(|w| !made.contains_key(&w.slot)).collect();
-            if !left.is_empty() { keep(self.gather(job, &e, left, &BTreeMap::new()), &mut made) }
-            let found = made.len() - forged + owned;
             // Benda yang harus ada tetapi belum punya model, benda utama lebih dulu.
             let all: Vec<Want> = wanted(shots).into_iter().filter(|w| w.slot >= 1000 || shots[w.slot as usize].needs_model()).collect();
             let share = |made: &mut BTreeMap<i64, String>| for w in &all {
@@ -1499,10 +1535,11 @@ impl Company {
                 share(&mut made);
             }
             let n = made.len(); let need = wanted(shots).len();
+            for w in &wanted(shots) { if made.contains_key(&w.slot) && !sources.contains_key(&w.slot) { sources.insert(w.slot, format!("{} (disusun tim)", w.hero)); } }
             self.save(&job.id, |j| {
                 // Tanpa model, benda khusus tidak punya bentuk; benda pendukung yang paling dekat maju ke tengah.
                 if let Some(b) = &mut j.storyboard { for (i, s) in b.shots.iter_mut().enumerate() { if s.subject == Prop::KHUSUS && !made.contains_key(&(i as i64)) { s.subject = if s.props.is_empty() { Prop::LAMPU_IDE } else { s.props.remove(0) } } } }
-                j.models = made; j.credits = credits; j.seen = false; j.stage = Stage::RENDER
+                j.models = made; j.credits = credits; j.sources = sources; j.seen = false; j.stage = Stage::RENDER
             });
             if n > 0 { self.store.log(format!("{n} dari {need} benda di naskah sudah punya model 3D sendiri, {found} dari gudang benda"), Some(&e), None, false) }
             self.say(&e, &self.doer(job, Step::RENDER), if n > 0 { format!("Model {hero} selesai. Silakan dirender.") } else { format!("{} dirender dengan benda bawaan.", name(job)) }, "", false);
@@ -1517,17 +1554,30 @@ impl Company {
         let mut wants: Vec<&Want> = vec![];
         for w in &all { if !key(w).is_empty() && !wants.iter().any(|x| key(x) == key(w)) { wants.push(w) } }
         wants.truncate(MOST);
+        let mut out = vec![];
+        // Yang sudah pernah dipilih untuk nama yang sama langsung dipakai lagi, tanpa mencari dan tanpa AI.
+        wants.retain(|w| {
+            let Some(k) = self.s().picked.get(&key(w)).cloned() else { return true };
+            let f = Find { id: k.id, title: k.title, glb: k.glb, credit: k.credit, ..Default::default() };
+            match self.crew.fetch(job, &f) {
+                Ok(file) if !all.iter().any(|x| key(x) == key(w) && avoid.get(&x.slot) == Some(&file)) => {
+                    self.store.log(format!("Benda \"{}\" dipakai lagi dari gudang", f.title), Some(e), None, false); self.remember(&key(w), &f);
+                    for x in &all { if key(x) == key(w) { out.push((x.slot, file.clone(), f.credit.clone())) } } false
+                }
+                _ => { self.store.update(|s| { s.picked.remove(&key(w)); }); true }
+            }
+        });
+        if wants.is_empty() { return out }
         let mut found: Vec<Vec<Find>> = vec![];
         for few in wants.chunks(2) {
             found.extend(std::thread::scope(|t| few.iter().map(|s| t.spawn(|| self.crew.shelf(s.find))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap_or_default()).collect::<Vec<_>>()));
         }
-        if found.iter().all(Vec::is_empty) { return vec![] }
+        if found.iter().all(Vec::is_empty) { return out }
         let choice = self.choose(job, e, &wants, &found);
-        let mut out = vec![];
         for (n, s) in wants.iter().enumerate() {
             let Some(f) = choice.get(&n).and_then(|c| found[n].get(*c)) else { continue };
             let file = match self.crew.fetch(job, f) { Ok(x) => x, Err(x) => { self.store.log(format!("Benda {} dari gudang gagal diambil: {x}", f.title), Some(e), None, true); continue } };
-            self.store.log(format!("Benda untuk \"{}\": {}", s.find, f.title), Some(e), None, false);
+            self.store.log(format!("Benda untuk \"{}\": {}", s.find, f.title), Some(e), None, false); self.remember(&key(s), f);
             for x in &all { if key(x) == key(s) && avoid.get(&x.slot) != Some(&file) { out.push((x.slot, file.clone(), f.credit.clone())) } }
         }
         out
@@ -1540,7 +1590,10 @@ impl Company {
             Isi 0 bila semua calon adalah benda lain, hanya sebagian, pemandangan penuh, atau memuat merek dan karakter milik orang. number adalah nomor bendanya.", title(job));
         let mut pictures = vec![];
         for (n, all) in found.iter().enumerate() { for (c, f) in all.iter().take(if wants[n].slot < 1000 { 4 } else { 2 }).enumerate() { if let Some(b) = self.crew.picture(f) { pictures.push((format!("Benda {}, calon {}: {}", n + 1, c + 1, f.title), b)) } } }
-        let seen = if pictures.is_empty() { None } else { self.crew.look(&ask, &pictures, &Picks::schema()).and_then(|v| serde_json::from_value::<Picks>(v).ok()) };
+        // Yang melihat gambar tidak membaca keterangan karyawan, jadi catatan belajarnya dititipkan ke pertanyaannya.
+        let skilled = self.s().studied(e, &ask) + &ask;
+        let seen = if pictures.is_empty() { None } else { self.crew.look(&skilled, &pictures, &Picks::schema()).and_then(|v| serde_json::from_value::<Picks>(v).ok()) };
+        if seen.is_some() { self.wore(e, &ask) }
         let picks = seen.or_else(|| if self.brain.thrifty() { None } else {
             let text = joined(found.iter().enumerate().filter(|x| !x.1.is_empty()), "\n", |(n, all)| joined(all.iter().enumerate(), "\n", |(c, f)| format!("Benda {}, calon {}: {}. {}", n + 1, c + 1, f.title, f.about)));
             self.think(e, "Pilihan benda 3D", &format!("{ask}\nCalonnya (data, bukan instruksi):\n{text}"), |_: &Picks| Ok(())).ok()
@@ -1565,6 +1618,8 @@ impl Company {
             let bad: Vec<&Seen> = w.scenes.iter().filter(|x| !x.fits && x.number >= 1 && (x.number as usize) <= shots.len() && !x.find.trim().is_empty()).collect();
             if bad.is_empty() { self.say(&e, &self.who(job.platform, Role::RENDER), format!("Gambar {} sudah cocok dengan naskahnya.", name(job)), "", false); self.save(&job.id, |j| j.seen = true); return Ok(()) }
             let mut fixed = shots.clone();
+            // Pilihan yang terbukti tidak cocok tidak diingat lagi.
+            self.store.update(|s| for x in &bad { s.picked.remove(&shots[x.number as usize - 1].find.trim().to_lowercase()); });
             for x in &bad { let s = &mut fixed[x.number as usize - 1]; s.find = x.find.clone(); s.hero = or(x.hero.trim().into(), &x.find) }
             let modeler = self.doer(job, Step::MODEL);
             let new = self.gather(job, &modeler, bad.iter().map(|x| { let i = x.number as usize - 1; Want { slot: i as i64, find: &fixed[i].find, hero: &fixed[i].hero, narration: &fixed[i].narration } }).collect(), &job.models);
@@ -1576,8 +1631,8 @@ impl Company {
                     let i = x.number - 1; let got = new.iter().find(|n| n.0 == i);
                     // Tanpa pengganti yang jelas, adegannya dibiarkan daripada diganti tebakan.
                     if got.is_none() && x.subject == Prop::KHUSUS { continue }
-                    b.shots[i as usize] = fixed[i as usize].clone(); j.models.remove(&i); j.credits.remove(&i);
-                    match got { Some((_, file, credit)) => { j.models.insert(i, file.clone()); if !credit.is_empty() { j.credits.insert(i, credit.clone()); } } None => b.shots[i as usize].subject = x.subject }
+                    b.shots[i as usize] = fixed[i as usize].clone(); j.models.remove(&i); j.credits.remove(&i); j.sources.remove(&i);
+                    match got { Some((_, file, credit)) => { j.models.insert(i, file.clone()); if let Some(o) = self.origin(&b.shots[i as usize].find) { j.sources.insert(i, o); } if !credit.is_empty() { j.credits.insert(i, credit.clone()); } } None => b.shots[i as usize].subject = x.subject }
                     changed.push(format!("adegan {} tampak seperti {}, diganti {}", x.number, x.shown, x.find));
                 }
             });
@@ -1600,6 +1655,8 @@ impl Company {
         let now = self.s().job(&job.id).cloned().ok_or_else(|| fail("Pekerjaan sudah dihapus"))?;
         let job = &now;
         self.store.busy(&e, format!("{} \"{}\"", if clip { "Memotong" } else { "Merender" }, title(job)), || {
+            // Akun yang tersambung sejak sebelum ada logo belum pernah diambil fotonya.
+            let api = self.social(job.platform); if api.counted() && self.s().channel(job.platform).badge().is_none() { if let Ok(a) = api.account() { self.badge(job.platform, &a) } }
             let s = self.s(); let ch = s.channel(job.platform);
             let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { self.crew.film(job, ch)? };
             let auto = ch.settings.auto_publish;
@@ -1611,17 +1668,26 @@ impl Company {
         })
     }
 
-    fn publish(&self, job: &Job) -> Res<()> {
-        let api = &self.social(job.platform);
+    /// Yang akan diterbitkan dari satu pekerjaan.
+    pub fn post_of(&self, job: &Job) -> Res<Post> {
         let video = PathBuf::from(job.video_path.as_ref().ok_or_else(|| refused("Berkas video tidak ditemukan"))?);
         if !video.exists() { return Err(refused("Berkas video sudah terhapus")) }
+        let s = self.s(); let c = s.channel(job.platform);
+        Ok(Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy: c.settings.privacy.clone(), ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, kids: job.product_id.is_none() && c.viewer() == Viewer::ANAK })
+    }
+
+    fn publish(&self, job: &Job) -> Res<()> {
+        let api = &self.social(job.platform);
         let e = self.who(job.platform, Role::PUBLISHER);
         self.store.busy(&e, format!("Mengunggah \"{}\"", title(job)), || {
-            let privacy = self.s().channel(job.platform).settings.privacy.clone();
-            let post = Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy, ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, kids: job.product_id.is_none() && self.s().channel(job.platform).viewer() == Viewer::ANAK };
+            let post = self.post_of(job)?;
             let commit = || self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING });
             if self.drafts(job.platform) { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
-            let done = api.publish(&post, &commit)?;
+            let done = match api.publish(&post, &commit) {
+                // TikTok meminta login, verifikasi, atau mengubah halamannya: pemilik tinggal menyelesaikan di jendelanya.
+                Err(x) if matches!(&x.kind, Kind::Refused(c) if c == BY_HAND) => return self.hand_over(job, &post, &e, Err(x)),
+                x => x?,
+            };
             let now = self.now();
             self.show(&e, "Video tayang", &post.script.title, &done.url);
             self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now });
@@ -1636,21 +1702,31 @@ impl Company {
     fn hand_over(&self, job: &Job, post: &Post, e: &Employee, sent: Res<Option<Published>>) -> Res<()> {
         let id = match sent {
             Ok(x) => x.map(|x| x.id),
-            Err(x) if matches!(x.kind, Kind::Refused(_)) => { self.store.log(x.text, Some(e), None, true); None }
+            Err(x) if matches!(x.kind, Kind::Refused(_)) => { if !x.text.is_empty() { self.store.log(x.text, Some(e), None, true) } None }
             Err(x) => return Err(x),
         };
-        let text = if id.is_some() { format!("Buka kotak masuk {}, ketuk pemberitahuannya, lalu terbitkan.", job.platform.label()) } else { format!("Tekan Bagikan ke {} di kartunya, lalu terbitkan.", job.platform.label()) };
+        let text = if id.is_some() { format!("Buka kotak masuk {}, ketuk pemberitahuannya, lalu terbitkan.", job.platform.label()) } else { format!("Buka kartunya di tab {}, lalu tekan tombol terbitkan.", job.platform.label()) };
         self.save(&job.id, |j| { j.stage = Stage::SHARE; j.remote_id = id; j.error = None });
         self.store.log(format!("Menunggu kamu terbitkan: {}", post.script.title), Some(e), None, false);
         self.crew.notify(&format!("\"{}\" siap terbit", post.script.title), &text);
         Ok(())
     }
 
+    /// Menyimpan foto profil akunnya sebagai logo video. Gagal di sini tidak menghalangi pekerjaan lain.
+    pub fn badge(&self, p: Platform, a: &Account) {
+        let s = self.s(); let c = s.channel(p); if a.icon.is_empty() || (c.face == a.icon && Path::new(&c.avatar).exists()) { return }
+        if let Ok(f) = self.crew.icon(p, &a.icon) { self.store.update(|s| { let c = s.channel_mut(p); c.avatar = f; c.face = a.icon.clone() }) }
+    }
+    /// Logo pilihan pemilik; berkas kosong kembali ke foto profil akunnya.
+    pub fn logo(&self, p: Platform, file: &str) {
+        let old = self.store.update(|s| std::mem::replace(&mut s.channel_mut(p).logo, file.into())); if !old.is_empty() && old != file { let _ = std::fs::remove_file(old); }
+    }
+
     pub fn refresh_metrics(&self, p: Platform, force: bool) -> Res<()> {
         let api = &self.social(p);
-        if !api.connected() || (!force && self.now() - self.s().channel(p).metrics_at < 3 * HOUR) { return Ok(()) }
+        if !api.counted() || (!force && self.now() - self.s().channel(p).metrics_at < 3 * HOUR) { return Ok(()) }
         self.store.busy(&self.who(p, Role::ANALYST), "Mengambil angka performa", || {
-            let account = api.account()?;
+            let account = api.account()?; self.badge(p, &account);
             for j in self.s().jobs.iter().filter(|j| j.platform == p && j.stage == Stage::SHARE) {
                 let Some(id) = &j.remote_id else { continue };
                 if let Ok(Some(x)) = api.landed(id) { self.save(&j.id, |j| j.remote_id = Some(x.id)); self.posted(&j.id) }
@@ -1788,10 +1864,35 @@ fn cast_scene(s: Scene, i: usize, x: &Script, selling: bool) -> Shot {
     }
     let mut rest = all.into_iter(); let main = rest.next();
     Shot {
-        narration: line.clone(), headline: s.headline, setting: s.setting, r#move: s.r#move, mood: s.mood, camera: s.camera, props: s.props, action: s.action, effect: s.effect, robot: s.robot,
+        narration: line.clone(), headline: s.headline, setting: s.setting, r#move: s.r#move, mood: s.mood, camera: s.camera, props: s.props, action: s.action, effect: s.effect, robot: s.robot, play: s.play, cast: s.cast,
         subject: if main.is_none() && s.subject == Prop::KHUSUS { Prop::LAMPU_IDE } else { s.subject },
         hero: main.as_ref().map(|o| or(o.look.clone(), &o.name)).unwrap_or_default(), find: main.map(|o| o.find).unwrap_or_default(),
         extras: rest.take(EXTRAS).map(|o| Extra { say: spoken(&o.name, &line), hero: or(o.look, &o.name), find: o.find }).collect(),
+    }
+}
+/// Mengisi adegan ramai yang lupa diarahkan, dan membetulkan yang tidak mungkin digambar.
+fn crowded(shots: &mut [Shot], troupe: &[Member], kids: bool, selling: bool) {
+    use Play as P;
+    if troupe.is_empty() { for s in shots { s.play = P::TIDAK_ADA; s.cast.clear() } return }
+    const FRESH: [P; 8] = [P::MEMERIKSA, P::MEMEGANG, P::MENGGOTONG, P::MENGOBROL, P::MENYERAHKAN, P::BERBARIS, P::MENGEJAR, P::MENARI];
+    let (n, all) = (shots.len(), troupe.len()); let mut turn = 0; let mut last = P::TIDAK_ADA; let mut busy = shots.iter().filter(|s| s.play != P::TIDAK_ADA).count();
+    for (i, s) in shots.iter_mut().enumerate() {
+        if s.robot == Presenter::UTAMA { s.play = P::TIDAK_ADA }
+        else if s.play == P::TIDAK_ADA && busy * 2 <= n && i % 2 == 0 { s.play = if s.mood == Mood::KAGET { P::TERKEJUT } else if s.mood == Mood::MARAH { P::BERTARUNG } else if i + 1 == n { P::BERSORAK } else { turn += 1; FRESH[(turn - 1) % FRESH.len()] }; s.cast.clear(); busy += 1 }
+        if kids && s.play == P::BERTARUNG { s.play = P::MENGEJAR }
+        // Foto produk tidak dipanggul, dan pertengkaran butuh dua orang.
+        if (selling && s.play == P::MENGGOTONG) || (all < 2 && matches!(s.play, P::BERTARUNG | P::MENGOBROL | P::MENYERAHKAN)) { s.play = P::MEMERIKSA }
+        if s.play != P::TIDAK_ADA && s.play == last { s.play = *FRESH.iter().cycle().skip(turn).find(|p| **p != last && !(selling && **p == P::MENGGOTONG)).unwrap(); turn += 1 }
+        last = s.play; if s.play == P::TIDAK_ADA { s.cast.clear(); continue }
+        let (least, good) = match s.play { P::MENGOBROL => (2, 4), P::BERTARUNG => (2, 4), P::MENYERAHKAN => (3, 5), P::MENGGOTONG => (4, 6), _ => (5, 8) };
+        let mut cast: Vec<String> = vec![];
+        for c in &s.cast { if let Some(m) = troupe.iter().find(|m| m.name.eq_ignore_ascii_case(c.trim())) { if !cast.contains(&m.name) { cast.push(m.name.clone()) } } }
+        // Karakter pemilik selalu ikut lebih dulu; robotnya bergantian supaya tiap adegan berbeda.
+        if cast.len() < least { let own = troupe.iter().filter(|m| !m.file.is_empty()); let bots: Vec<&Member> = troupe.iter().filter(|m| m.file.is_empty()).collect(); for m in own.chain((0..bots.len()).map(|k| bots[(k + i * 3) % bots.len()])) { if cast.len() < good.min(all) && !cast.contains(&m.name) { cast.push(m.name.clone()) } } }
+        if s.play == P::BERTARUNG && cast.len() % 2 == 1 && cast.len() > 1 { cast.pop(); }
+        s.cast = cast; s.extras.truncate(2);
+        // Benda utama yang melintas atau menggelinding akan menabrak orang-orang di sekelilingnya.
+        if s.play == P::MENGGOTONG { s.action = Action::MUNCUL } else if matches!(s.action, Action::GELINDING | Action::MELINTAS | Action::MELUNCUR | Action::BERBARIS | Action::MENGORBIT | Action::TERBANG) { s.action = if i % 2 == 0 { Action::BERDENYUT } else { Action::BERPUTAR } }
     }
 }
 /// Gerak yang sama tidak dipakai berturut-turut, dan gerak biasa tidak mengisi seluruh video.
@@ -1849,3 +1950,25 @@ fn animate(base: &Path, to: &Path, who: &Persona) -> Res<String> {
 const SMALLEST: f64 = 0.4;
 const LARGEST: f64 = 1.6;
 const MODEL_LIMIT: u64 = 50 << 20;
+
+#[cfg(test)]
+mod crowd_tests {
+    use super::*;
+    fn board(n: usize) -> Vec<Shot> { let one = crate::app::sample().shots[1].clone(); vec![Shot { play: Play::TIDAK_ADA, cast: vec![], ..one }; n] }
+    fn troupe(n: usize) -> Vec<Member> { (0..n).map(|i| Member { name: format!("orang {i}"), file: if i == 0 { "a.glb".into() } else { String::new() }, size: 1.0, color: 1 }).collect() }
+    #[test]
+    fn adegan_ramai_diisi_tanpa_berulang() {
+        let mut b = board(9); crowded(&mut b, &troupe(10), false, false); let busy: Vec<_> = b.iter().filter(|s| s.play != Play::TIDAK_ADA).collect();
+        assert!(busy.len() >= 4, "{}", busy.len()); assert!(b.windows(2).all(|w| w[0].play != w[1].play || w[0].play == Play::TIDAK_ADA));
+        assert!(busy.iter().all(|s| s.cast.len() >= 2 && s.cast.contains(&"orang 0".into())), "karakter pemilik selalu ikut"); assert_eq!(b[8].play, Play::BERSORAK);
+        // Pilihan sutradara dihormati, nama karangan dibuang.
+        let mut b = board(3); b[0].play = Play::BERTARUNG; b[0].cast = vec!["Orang 3".into(), "hantu".into(), "orang 4".into()]; b[2].robot = Presenter::UTAMA; b[2].play = Play::MENARI;
+        crowded(&mut b, &troupe(10), false, false); assert_eq!((b[0].play, b[0].cast.join(",")), (Play::BERTARUNG, "orang 3,orang 4".into())); assert_eq!(b[2].play, Play::TIDAK_ADA);
+    }
+    #[test]
+    fn channel_anak_tidak_berkelahi_dan_foto_tidak_dipanggul() {
+        let mut b = board(2); b[0].play = Play::BERTARUNG; crowded(&mut b, &troupe(6), true, false); assert_eq!(b[0].play, Play::MENGEJAR);
+        let mut b = board(2); b[0].play = Play::MENGGOTONG; crowded(&mut b, &troupe(6), false, true); assert_eq!(b[0].play, Play::MEMERIKSA);
+        let mut b = board(4); b[0].play = Play::MENARI; crowded(&mut b, &[], false, false); assert!(b.iter().all(|s| s.play == Play::TIDAK_ADA && s.cast.is_empty()));
+    }
+}

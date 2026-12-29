@@ -31,7 +31,7 @@ import java.io.IOException
 @Serializable
 class Cut(
     val uri: String, val start: Double, val end: Double, val words: List<WordTime>, val crop: Boolean,
-    val width: Int, val height: Int, val bitrate: Int, val accent: Int, val out: String,
+    val width: Int, val height: Int, val bitrate: Int, val accent: Int, val out: String, val logo: String? = null,
 )
 
 /** Memotong video panjang menjadi klip 9:16 berteks dengan Media3 (encoder perangkat keras ponsel). */
@@ -45,7 +45,7 @@ class Clipper(private val context: Context) {
             MediaItem.ClippingConfiguration.Builder().setStartPositionMs((c.start * 1000).toLong()).setEndPositionMs((c.end * 1000).toLong()).build(),
         ).build()
         val frame = Presentation.createForWidthAndHeight(c.width, c.height, if (c.crop) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT)
-        val text = OverlayEffect(listOf(CaptionOverlay(c.words, Overlay(c.width, c.height, c.accent or (0xFF shl 24)))))
+        val text = OverlayEffect(listOf(CaptionOverlay(c.words, Overlay(c.width, c.height, c.accent or (0xFF shl 24), logo = c.logo))))
         export(EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), listOf(frame, text))).build(), File(c.out), c.bitrate, stopped)
     }
 

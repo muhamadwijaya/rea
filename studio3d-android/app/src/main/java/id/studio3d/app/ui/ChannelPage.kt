@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -135,6 +136,8 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                         Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
                         ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p), false, p.accent) { s -> guides(s, p) }
                     } }
+                    Section("Pemain tambahan") { Panel { Actors(app, state, p); Crowd(ch.settings.crowd) { v -> edit { it.copy(crowd = v) } } } }
+                    Section("Logo di video") { Panel { Badge(app, ch, ::edit) } }
                 } }
             }
         }
@@ -194,15 +197,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
 fun JobCard(app: StudioApp, job: Job) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val secrets by app.secrets.values.collectAsStateWithLifecycle()
+    val inside = job.shareTo == null && job.platform == Platform.TIKTOK && SecretKeys.TT_WEB in secrets
+    var window by remember(job.id) { mutableStateOf(false) }
+    if (window) TikTokWindow(app, job) { window = false }
     fun share() = scope.launch { shareVideo(context, job, runCatching { app.core.call("caption", args("id" to job.id)).jsonPrimitive.contentOrNull }.getOrNull().orEmpty()) }
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
         Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
         if (job.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE)) StageBar(job)
         Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
+        if (job.sources.isNotEmpty()) Note("Model 3D: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
         job.error?.let { Body(it, color = Danger) }
         if (job.stage == Stage.SHARE && job.shareTo == null) Body(
             if (job.remoteId != null) "Drafnya sudah dikirim ke kotak masuk ${job.platform.label}. Buka ${job.platform.label}, ketuk pemberitahuannya, tempel caption, lalu terbitkan."
+            else if (inside) "Tekan Terbitkan di sini. Video dan keterangannya terisi sendiri, tinggal tekan Post."
             else "Tekan Bagikan ke ${job.platform.label}. Caption ikut tersalin, tinggal tempel lalu terbitkan.", color = Muted)
         if (job.crew.isNotEmpty()) Members(job)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +219,8 @@ fun JobCard(app: StudioApp, job: Job) {
             if (job.stage == Stage.FAILED) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
             if (job.videoPath != null) {
                 OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
-                if (job.stage == Stage.SHARE) Button({ share() }) { Text("Bagikan ke ${job.shareTo ?: job.platform.label}") }
+                if (job.stage == Stage.SHARE && inside) Button({ window = true }) { Text("Terbitkan di sini") }
+                if (job.stage == Stage.SHARE && !inside) Button({ share() }) { Text("Bagikan ke ${job.shareTo ?: job.platform.label}") }
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
             if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
@@ -301,6 +311,16 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     Button({ work { try { val c = app.core.call("youtubeStart", args("platform" to p)); code = AppJson.decodeFromJsonElement(c); connect("youtubeWait", args("platform" to p, "code" to c)) } finally { code = null } } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan YouTube") }
                 }
                 Media.TIKTOK -> {
+                    var login by remember { mutableStateOf(false) }; var api by remember { mutableStateOf(false) }
+                    if (SecretKeys.TT_WEB in secrets) Body("Sudah masuk. Video diunggah lewat halaman TikTok Studio memakai akun ini, tanpa API.")
+                    else {
+                        Body("Masuk ke TikTok di dalam aplikasi, lalu videonya diterbitkan dari akun itu tanpa API dan tanpa audit.")
+                        Button({ login = true }) { Text("Login TikTok") }
+                    }
+                    Note("Ini bukan jalur resmi TikTok. TikTok melarang akses otomatis tanpa izin dan bisa membatasi akun, jadi pakai akun yang siap kamu tanggung risikonya. Bila TikTok meminta verifikasi, videonya menunggu dan kamu yang menyelesaikan.")
+                    if (login) TikTokWindow(app, null) { ok -> login = false; if (ok) message = "Login TikTok tersimpan di ponsel ini" }
+                    TextButton({ api = !api }) { Text(if (api) "Tutup jalur API" else "Pakai API resmi") }
+                    if (api) {
                     Body(
                         "Di developers.tiktok.com pilih Sandbox, tidak perlu Submit for review. Tambahkan Login Kit (Desktop) dan Content Posting API (nyalakan Direct Post), lalu tambahkan akun TikTok-mu di Target users. " +
                             "Alamat http://127.0.0.1:3455/callback/ diisi di Login Kit, bagian Redirect URI, bukan di Web/Desktop URL. Selama aplikasimu belum lolos audit TikTok, pakai privasi \"Draf\" di bawah untuk video publik. \"Pribadi\" hanya jalan bila akun TikTok-nya juga privat.",
@@ -308,6 +328,7 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     )
                     secret("Client key", SecretKeys.TT_KEY, false); secret("Client secret", SecretKeys.TT_SECRET)
                     Button({ work { connect("tiktokLogin") } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan TikTok") }
+                    }
                 }
                 else -> {
                     var token by remember { mutableStateOf("") }
@@ -355,8 +376,8 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             }
             if (p == Platform.TIKTOK) Note(when (s.privacy) {
                 "draft" -> "Tidak perlu audit. Saat jadwalnya tiba kamu diberi tahu, lalu tinggal menerbitkan dari TikTok. Supaya drafnya masuk sendiri ke kotak masuk TikTok, tambahkan izin video.upload di developers.tiktok.com lalu hubungkan akunnya lagi."
-                "private" -> "Akun TikTok-nya harus privat selama aplikasimu belum lolos audit."
-                else -> "Terbit publik otomatis hanya untuk aplikasi yang sudah lolos audit TikTok."
+                "private" -> "Lewat API, akun TikTok-nya harus privat selama aplikasimu belum lolos audit."
+                else -> "Lewat login di dalam aplikasi, video terbit publik tanpa audit. Lewat API, hanya untuk aplikasi yang sudah lolos audit TikTok."
             })
         }
     }

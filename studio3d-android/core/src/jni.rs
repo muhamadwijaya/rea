@@ -101,6 +101,9 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_motion(mut env: JNIEnv, 
         Ok(match what {
             0 => { need(11)?; let p = act(a, &Body { t: x[0], seconds: x[1], index: x[2] as u32, rank: x[3], half: x[4], wide: x[5], lead: x[6], leads: x[7] > 0.0, floats: x[8] > 0.0, flat: x[9] > 0.0, last: x[10] > 0.0 }); vec![p.x, p.y, p.z, p.sx, p.sy, p.turn, p.roll, p.pitch] }
             1 => { need(3)?; let c: Vec<[f32; 3]> = x[3..].chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(); parts(split(a, x[2] as u32, c.len()), x[0], x[1], &c).concat() }
+            // Seluruh rombongan sekaligus: gerak benda utamanya, lebar panggungnya, lalu 13 angka per karakter.
+            3 => { need(3)?; let n = x[0] as usize; let p = crate::model::Play::ALL.iter().copied().find(|p| p.name() == action).unwrap_or_default(); let h = crate::troupe::hero(p, n, x[1]);
+                let mut v = vec![h[0], h[1], h[2], crate::troupe::wide(n)]; for i in 0..n { v.extend(crate::troupe::stand(p, i, n, x[1], x[2]).row()) } v }
             _ => { need(5)?; travel(x[0] as u32, x[1], x[2], x[3] > 0.0, x[4] > 0.0).to_vec() }
         })
     });
@@ -111,6 +114,14 @@ pub extern "system" fn Java_id_studio3d_app_core_Native_motion(mut env: JNIEnv, 
 pub extern "system" fn Java_id_studio3d_app_core_Native_steady(mut env: JNIEnv, _: JClass, glb: JByteArray) -> jbyteArray {
     let b = env.convert_byte_array(&glb).unwrap_or_default();
     let r = safe(|| Ok(crate::rig::steady(&b).unwrap_or(b.clone())));
+    bytes(&mut env, r)
+}
+
+/// Benda yang sama sebagai kartun 2D; lihat core/src/toon.rs. Berkas yang tidak didukung dikembalikan apa adanya.
+#[no_mangle]
+pub extern "system" fn Java_id_studio3d_app_core_Native_toon(mut env: JNIEnv, _: JClass, glb: JByteArray, wide: jfloat) -> jbyteArray {
+    let b = env.convert_byte_array(&glb).unwrap_or_default();
+    let r = safe(|| Ok(crate::toon::flat(&b, wide).unwrap_or(b.clone())));
     bytes(&mut env, r)
 }
 

@@ -304,11 +304,39 @@ pub fn usable(file: &std::path::Path) -> bool {
     if !std::fs::metadata(file).is_ok_and(|m| m.len() <= 52_428_800) { return false }
     std::fs::read(file).is_ok_and(|b| sound(&b))
 }
-pub fn sound(b: &[u8]) -> bool {
-    if b.len() < 100 { return false }
+pub fn sound(b: &[u8]) -> bool { flaw(b).is_none() }
+
+/// Yang membuat berkas ini tidak bisa ditampilkan; None bila utuh. Diperiksa sebelum dipakai karena mesin render menolak atau berhenti pada data yang terpotong.
+pub fn flaw(b: &[u8]) -> Option<&'static str> {
+    if b.len() < 100 || b[..8] != *b"glTF\x02\0\0\0" { return Some("bukan berkas GLB") }
     let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
-    b[..8] == *b"glTF\x02\0\0\0" && b.get(20..20 + n).and_then(|j| serde_json::from_slice::<serde_json::Value>(j).ok()).is_some_and(|j| j["meshes"].as_array().is_some_and(|a| !a.is_empty()))
+    let Some(j) = b.get(20..20usize.saturating_add(n)).and_then(|j| serde_json::from_slice::<serde_json::Value>(j).ok()) else { return Some("keterangannya rusak") };
+    if j["meshes"].as_array().is_none_or(|a| a.is_empty()) { return Some("tidak berisi bentuk") }
+    let bin = b.len().saturating_sub(28 + n); let long = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+    let own = j["buffers"][0]["uri"].is_null(); let views = j["bufferViews"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if own && views.iter().any(|v| long(&v["buffer"]) == 0 && long(&v["byteOffset"]).saturating_add(long(&v["byteLength"])) > bin as u64) { return Some("datanya terpotong") }
+    for a in j["accessors"].as_array().into_iter().flatten() {
+        let Some(at) = a["bufferView"].as_u64() else { continue }; let Some(v) = views.get(at as usize) else { return Some("datanya tidak lengkap") };
+        let size = match long(&a["componentType"]) { 5120 | 5121 => 1, 5122 | 5123 => 2, _ => 4 } * match a["type"].as_str() { Some("VEC2") => 2, Some("VEC3") => 3, Some("VEC4" | "MAT2") => 4, Some("MAT3") => 9, Some("MAT4") => 16, _ => 1 };
+        let step = match long(&v["byteStride"]) { 0 => size, s => s }; let count = long(&a["count"]);
+        if v["extensions"].is_null() && count > 0 && long(&a["byteOffset"]).saturating_add(step.saturating_mul(count - 1)).saturating_add(size) > long(&v["byteLength"]) { return Some("datanya terpotong") }
+    }
+    if triangles(&j) == 0 { return Some("tidak berisi permukaan") } None
 }
+fn triangles(j: &serde_json::Value) -> u64 {
+    let count = |a: &serde_json::Value| a.as_u64().and_then(|a| j["accessors"][a as usize]["count"].as_u64()).unwrap_or(0);
+    j["meshes"].as_array().into_iter().flatten().flat_map(|m| m["primitives"].as_array().into_iter().flatten()).filter(|p| p["mode"].as_u64().unwrap_or(4) >= 4)
+        .map(|p| { let n = if p["indices"].is_null() { count(&p["attributes"]["POSITION"]) } else { count(&p["indices"]) }; if p["mode"].as_u64().unwrap_or(4) == 4 { n / 3 } else { n.saturating_sub(2) } }).sum()
+}
+/// Alasan model gudang tidak cocok untuk ponsel walaupun utuh: terlalu padat, atau gambarnya tertinggal di luar berkas.
+pub fn unfit(b: &[u8]) -> Option<String> {
+    if let Some(f) = flaw(b) { return Some(f.into()) }
+    let n = u32::from_le_bytes(b[12..16].try_into().ok()?) as usize; let j: serde_json::Value = serde_json::from_slice(b.get(20..20 + n)?).ok()?;
+    if j["images"].as_array().into_iter().flatten().any(|i| i["uri"].as_str().is_some_and(|u| !u.starts_with("data:"))) { return Some("gambarnya tidak ikut di berkasnya".into()) }
+    let t = triangles(&j); (t > DENSE).then(|| format!("{t} segitiga, terlalu berat untuk ponsel"))
+}
+/// Satu benda sebanyak ini segitiganya masih lancar di ponsel kelas menengah.
+const DENSE: u64 = 700_000;
 
 /// Daftar ekstensi glTF yang dipakai berkas ini.
 pub fn extensions(file: &std::path::Path) -> Option<serde_json::Value> {

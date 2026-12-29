@@ -223,6 +223,7 @@ class Screens(private val progress: () -> Int) {
                 for ((i, x) in snaps.withIndex()) { val bh = 170f * x.views / top; box(c, 18f + i * 38f, y + 200 - bh, 28f, bh, color) }
             }
             Role.CLIPPER -> { head("Video sumber"); body(s.sources.takeLast(6).joinToString("\n") { "${it.stage.label}: ${it.title}" }.ifEmpty { "Belum ada video sumber" }) }
+            Role.SCOUT -> { head("${s.assets.sumOf { it.models }} model 3D di gudang"); body(s.assets.sortedByDescending { it.used }.joinToString("\n") { "${it.title}: ${it.models} model" + if (it.used > 0) ", dipakai ${it.used} kali" else "" }.ifEmpty { "Sedang mendaftar pustaka gratis" }) }
             Role.AFFILIATE -> { head("Produk"); body(s.products.joinToString("\n") { "${it.name}  ${it.price}" }.ifEmpty { "Belum ada produk" }) }
             Role.DIRECTOR_GENERAL -> { head(s.report?.headline ?: "Resume harian"); body(s.report?.points?.joinToString("\n") { "• $it" } ?: "Resume pertama ditulis setelah tim punya pekerjaan.") }
             else -> {

@@ -98,7 +98,7 @@ fun ChannelKind(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channel
             if (n.viewer != Viewer.OTOMATIS || n.kids) Note("Menurut tim: untuk ${(if (n.kids) Viewer.ANAK else n.viewer).label.lowercase()}, isinya ${n.genre.label.lowercase()}. ${n.why}")
             else Note("Yang \"Otomatis\" dikenali tim dari isi channel-nya saat kantor menyala.")
             Body("Gaya video"); Choices(Style.entries, s.style, { it.label }) { v -> edit { it.copy(style = v) } }
-            Note("Otomatis memakai menara neon, kecuali channel anak dan dongeng yang memakai dunia 3D cerah.")
+            Note("Otomatis memakai menara neon, kecuali channel anak dan dongeng yang memakai dunia 3D cerah. Kartun 2D memakai benda dan karakter yang sama, digambar rata bergaris tepi hitam.")
             if (s.viewer == Viewer.ANAK || (s.viewer == Viewer.OTOMATIS && n.kids)) Note("Video channel anak ditandai \"dibuat untuk anak-anak\" dan tidak memuat tautan belanja.")
         }
     }

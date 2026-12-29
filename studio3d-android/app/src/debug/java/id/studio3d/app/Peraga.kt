@@ -37,7 +37,7 @@ object Peraga {
     private val reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 3)
 
     @JvmStatic fun main(a: Array<String>) {
-        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "hidup") live(a[0], dir) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
+        try { val dir = File(a[1]); if (a[2] == "kantor") office(a[0], dir) else if (a[2] == "hidup") live(a[0], dir) else if (a[2] == "ramai") crowds(a[0], dir, a.drop(3)) else if (a[2] == "gerak") moves(a[0], dir, a.drop(3)) else places(a[0], dir, a.drop(2).map(String::toInt)); println("SELESAI") } catch (e: Throwable) { e.printStackTrace(); println("GAGAL") }
         System.out.flush(); Runtime.getRuntime().halt(0)
     }
 
@@ -80,6 +80,27 @@ object Peraga {
                 val words = "ini contoh kata yang diucapkan".split(' ').mapIndexed { k, x -> id.studio3d.app.core.WordTime(x, k * 0.8f, k * 0.8f + 0.8f) }
                 stage.begin(shot, i, null, FilmShot(shot, 0f, 4f, words, null, if (crowd) extra else emptyList(), listOf(1.2f, 1.8f), emptyList()), i == which.lastIndex)
                 strip(6, File(dir, "gerak-$i.png")) { k -> n++; val t = listOf(0.12f, 0.45f, 1.1f, 2.1f, 3.1f, 3.93f)[k]; text.draw(words, t, shot.headline, i); stage.setOverlay(text.bitmap); stage.frame(t, t / 4f, 0.3f, n * 40_000_000) }
+            }
+            stage.close()
+        }
+    }
+
+    /** Adegan ramai. Isi tiap permintaan: PERMAINAN,jumlah,BENDA,neon|cerah|datar. */
+    private fun crowds(apk: String, dir: File, which: List<String>) {
+        val robot = ZipFile(apk).use { z -> z.getInputStream(z.getEntry("assets/robot.glb")).readBytes() }; var n = 0L
+        val logo = File(dir, "logo.png").apply { val b = Bitmap.createBitmap(200, 140, Bitmap.Config.ARGB_8888); Canvas(b).drawColor(0xFF1155CC.toInt()); outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
+        val colors = listOf(0xE94B4B, 0x3D7BF2, 0x35B96B, 0xF4B72E, 0x9A5CF0, 0xF47B2A, 0x1FB8B0, 0xF0689F, 0xE9EDF5, 0x9C6B45, 0x3A4256, 0x67C8F5)
+        val own = File(dir, "peraga").listFiles().orEmpty().filter { it.name.startsWith("orang") }.map { id.studio3d.app.media.Player(it.path) }
+        for (kind in listOf("neon", "cerah", "datar")) {
+            val mine = which.withIndex().filter { it.value.endsWith(kind) }; if (mine.isEmpty()) continue; val neon = kind == "neon"
+            val stage = Stage3D(reader.surface, W, H, robot, 0xEC4647, neon = neon, flat = kind == "datar").apply { players = (own + colors.map { id.studio3d.app.media.Player(color = it) }).take(12) }; val text = Overlay(W, H, 0xFFEC4647.toInt(), neon, "Studio 3D", which.size, logo)
+            for ((i, w) in mine) {
+                val (play, count, prop) = w.split(','); val guide = i % 2 == 0
+                val shot = Shot("", "Ramai sekali", if (neon) Setting3D.MENARA_NEON else Setting3D.entries[(i * 5 + 1) % 17], Move.DIAM, Mood.NETRAL, CameraMove.entries[i % 7], listOf(Prop.KOIN), subject = Prop.valueOf(prop), action = Action.MUNCUL, effect = Effect.KILAU, robot = if (guide) Presenter.DI_SAMPING else Presenter.TIDAK_ADA, play = id.studio3d.app.core.Play.valueOf(play))
+                val words = "ini contoh kata yang diucapkan".split(' ').mapIndexed { k, x -> id.studio3d.app.core.WordTime(x, k * 0.8f, k * 0.8f + 0.8f) }; val t0 = System.nanoTime()
+                stage.begin(shot, i, null, FilmShot(shot, 0f, 4f, words, null, cast = (if (guide) listOf(-1) else emptyList()) + List(count.toInt()) { it }), i == which.lastIndex)
+                strip(5, File(dir, "ramai-$i.png")) { k -> n++; val t = listOf(0.7f, 1.35f, 2.0f, 2.7f, 3.4f)[k]; text.draw(words, t, shot.headline, i); stage.setOverlay(text.bitmap); stage.frame(t, t / 4f, 0.3f, n * 40_000_000) }
+                println("$w ${(System.nanoTime() - t0) / 1_000_000} ms")
             }
             stage.close()
         }

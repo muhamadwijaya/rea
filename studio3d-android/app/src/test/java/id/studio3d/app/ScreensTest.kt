@@ -132,6 +132,8 @@ class ScreensTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tekan Bagikan ke TikTok", substring = true)); shot("tiktok-draf")
         assertTrue(rule.onAllNodesWithText("Sudah kuterbitkan").fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Atur").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Login TikTok")); rule.onNodeWithText("bukan jalur resmi", substring = true).assertExists(); shot("tiktok-login")
+        assertTrue("jalur API tersembunyi dulu", rule.onAllNodesWithText("Client key").fetchSemanticsNodes().isEmpty()); rule.onNodeWithText("Pakai API resmi").performScrollTo().performClick(); rule.onNodeWithText("Hubungkan TikTok").assertExists()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tidak perlu audit", substring = true)); shot("tiktok-atur")
     }
 
@@ -196,6 +198,14 @@ class ScreensTest {
         rule.onNodeWithText("Afiliasi").performClick(); shot("sheet")
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Botol Minum Lipat")); shot("sheet-tautan")
         rule.onNodeWithText("pendaki pemula", substring = true).assertExists()
+    }
+
+    @Test fun `tim gudang terlihat beserta pustakanya`() {
+        val e = staff.first { it.id == "scout" }; val a = Asset("a", now, "https://github.com/x/y", "Kenney", models = 7710, used = 3, auto = true, license = "CC0-1.0")
+        val s = AppState(staff = staff, assets = listOf(a), skills = listOf(Skill("a/b", "https://github.com/a/b", "Blender", license = "MIT", notes = mapOf(e.title to Study("satu\ndua")), used = 5, usedAt = now)))
+        show { AssetPage(app, s) }
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Cari model sendiri di GitHub")); rule.onNodeWithText("Pemburu Aset GitHub", substring = true).assertExists(); shot("gudang")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Ditambahkan tim gudang"))
     }
 
     @Test fun `aset 3d dari ponsel masuk gudang tim`() {
@@ -279,6 +289,7 @@ class ScreensTest {
         rule.onNodeWithText("Pasang Bengkel 3D dulu", substring = true).assertExists(); shot("otak")
         rule.onNodeWithText("Berlaku untuk semua", substring = true).assertExists(); rule.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performScrollTo().performClick()
         rule.onNodeWithText("Claude Sonnet").performScrollTo().performClick(); rule.waitUntil(10_000) { brains().all { it == "Claude:sonnet" } }
+        rule.onNodeWithText("Disarankan untuk Sutradara 3D").performScrollTo(); rule.onNodeWithText("Vincentwei1021/video-shotcraft").assertExists(); shot("saran")
         rule.onNodeWithText("Tambahkan repo").performScrollTo(); shot("skill")
         rule.onNodeWithText("Atau tempel tautan repo").performTextInput("https://gitlab.com/a/b"); rule.onNodeWithText("Tambahkan repo").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Baru tautan github.com", substring = true).fetchSemanticsNodes().isNotEmpty() }
