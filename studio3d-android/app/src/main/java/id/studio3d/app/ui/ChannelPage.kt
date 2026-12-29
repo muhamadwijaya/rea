@@ -114,7 +114,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                             if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
                         }
                     }
-                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it) }
+                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it, secrets) }
                     if (ch.ideas.isNotEmpty()) item {
                         Section("Ide di meja riset") {
                             Panel { for (i in ch.ideas) Column { Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}") } }
@@ -130,7 +130,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
                     item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
                 }
-                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { Settings(p, ch.settings, ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE) } }; item {
+                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { Settings(p, ch.settings, SecretKeys.TT_WEB !in secrets, ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE) } }; item {
                     Section("Karakter di dalam video") { Panel {
                         val own = state.mascots[p.name].orEmpty()
                         Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
@@ -194,10 +194,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun JobCard(app: StudioApp, job: Job) {
+fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets.values.collectAsStateWithLifecycle().value) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val secrets by app.secrets.values.collectAsStateWithLifecycle()
     val inside = job.shareTo == null && job.platform == Platform.TIKTOK && SecretKeys.TT_WEB in secrets
     var window by remember(job.id) { mutableStateOf(false) }
     if (window) TikTokWindow(app, job) { window = false }
@@ -211,15 +210,17 @@ fun JobCard(app: StudioApp, job: Job) {
         job.error?.let { Body(it, color = Danger) }
         if (job.stage == Stage.SHARE && job.shareTo == null) Body(
             if (job.remoteId != null) "Drafnya sudah dikirim ke kotak masuk ${job.platform.label}. Buka ${job.platform.label}, ketuk pemberitahuannya, tempel caption, lalu terbitkan."
-            else if (inside) "Tekan Terbitkan di sini. Video dan keterangannya terisi sendiri, tinggal tekan Post."
+            else if (inside && job.error != null) "Kalau videonya sudah ada di TikTok, tekan Sudah kuterbitkan. Kalau belum, tekan Coba lagi."
+            else if (inside && job.halt.isEmpty()) "Diterbitkan sendiri oleh tim pada putaran berikutnya."
+            else if (inside) "${job.halt}. Buka TikTok dan selesaikan; sesudah itu videonya terbit sendiri."
             else "Tekan Bagikan ke ${job.platform.label}. Caption ikut tersalin, tinggal tempel lalu terbitkan.", color = Muted)
         if (job.crew.isNotEmpty()) Members(job)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
-            if (job.stage == Stage.FAILED) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
+            if (job.stage == Stage.FAILED || job.stage == Stage.SHARE && job.error != null) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
             if (job.videoPath != null) {
                 OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
-                if (job.stage == Stage.SHARE && inside) Button({ window = true }) { Text("Terbitkan di sini") }
+                if (job.stage == Stage.SHARE && inside && job.error == null && job.halt.isNotEmpty()) Button({ window = true }) { Text("Buka TikTok") }
                 if (job.stage == Stage.SHARE && !inside) Button({ share() }) { Text("Bagikan ke ${job.shareTo ?: job.platform.label}") }
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
@@ -312,13 +313,13 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                 }
                 Media.TIKTOK -> {
                     var login by remember { mutableStateOf(false) }; var api by remember { mutableStateOf(false) }
-                    if (SecretKeys.TT_WEB in secrets) Body("Sudah masuk. Video diunggah lewat halaman TikTok Studio memakai akun ini, tanpa API.")
+                    if (SecretKeys.TT_WEB in secrets) Body("Sudah masuk. Video diunggah, diisi, dan diterbitkan sendiri oleh tim lewat akun ini, tanpa API.")
                     else {
                         Body("Masuk ke TikTok di dalam aplikasi, lalu videonya diterbitkan dari akun itu tanpa API dan tanpa audit.")
                         Button({ login = true }) { Text("Login TikTok") }
                     }
                     Note("Ini bukan jalur resmi TikTok. TikTok melarang akses otomatis tanpa izin dan bisa membatasi akun, jadi pakai akun yang siap kamu tanggung risikonya. Bila TikTok meminta verifikasi, videonya menunggu dan kamu yang menyelesaikan.")
-                    if (login) TikTokWindow(app, null) { ok -> login = false; if (ok) message = "Login TikTok tersimpan di ponsel ini" }
+                    if (login) TikTokWindow(app, null) { ok -> login = false; if (ok) message = "Login TikTok tersimpan. Mulai sekarang video terbit sendiri" }
                     TextButton({ api = !api }) { Text(if (api) "Tutup jalur API" else "Pakai API resmi") }
                     if (api) {
                     Body(
@@ -353,7 +354,7 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
+private fun Settings(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     Section("Arah konten") {
         Panel {
             Field("Niche", s.niche, lines = 2) { v -> edit { it.copy(niche = v) } }
@@ -372,7 +373,7 @@ private fun Settings(p: Platform, s: ChannelSettings, edit: ((ChannelSettings) -
             if (p != Platform.INSTAGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(s.privacy == "public", { edit { it.copy(privacy = "public") } }, { Text("Publik") })
                 FilterChip(s.privacy == "private", { edit { it.copy(privacy = "private") } }, { Text(if (p == Platform.FACEBOOK) "Draf" else "Pribadi") })
-                if (p == Platform.TIKTOK) FilterChip(s.privacy == "draft", { edit { it.copy(privacy = "draft") } }, { Text("Draf") })
+                if (p == Platform.TIKTOK && drafts) FilterChip(s.privacy == "draft", { edit { it.copy(privacy = "draft") } }, { Text("Draf") })
             }
             if (p == Platform.TIKTOK) Note(when (s.privacy) {
                 "draft" -> "Tidak perlu audit. Saat jadwalnya tiba kamu diberi tahu, lalu tinggal menerbitkan dari TikTok. Supaya drafnya masuk sendiri ke kotak masuk TikTok, tambahkan izin video.upload di developers.tiktok.com lalu hubungkan akunnya lagi."

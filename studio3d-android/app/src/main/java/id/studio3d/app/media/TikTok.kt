@@ -41,7 +41,7 @@ import kotlin.coroutines.resume
 
 /**
  * TikTok di dalam aplikasi, memakai akun yang dimasuki pemilik sendiri di jendela ini. Kata sandinya diketik di halaman TikTok dan
- * cookie-nya tetap di WebView. Halamannya diisi oleh assets/tiktok.js; verifikasi dan login selalu dikembalikan ke pemilik.
+ * cookie-nya tetap di WebView. Halamannya diisi dan Post ditekan oleh assets/tiktok.js; hanya verifikasi dan login yang dikembalikan ke pemilik.
  */
 object TikTok {
     const val LOGIN = "https://www.tiktok.com/login?lang=en"
@@ -89,6 +89,17 @@ object TikTok {
         val script = withContext(Dispatchers.IO) { v.context.assets.open("tiktok.js").use { it.readBytes().decodeToString() } }
         ask(v, script); ask(v, "studio3d.fill($arg)")
     }
+    /** Menekan Post satu kali lalu menunggu hasilnya: "posted", "untouched" (pasti belum terbit), atau "unsure". */
+    suspend fun press(v: WebView, dead: () -> Boolean = { false }): Pair<String, String> {
+        ask(v, "studio3d.press()")
+        for (n in 0 until 110) {
+            delay(1_000)
+            if (landed(v.url)) return "posted" to ""
+            if (dead()) break
+            val now = state(v); if (now.first in setOf("posted", "untouched", "unsure")) return now
+        }
+        return "unsure" to ""
+    }
     /** Keadaan pengisian dan catatannya. Kosong bila halamannya sudah berganti. */
     suspend fun state(v: WebView): Pair<String, String> = runCatching { JSONObject(ask(v, "window.studio3d ? studio3d.job : null")).let { it.optString("state") to it.optString("note") } }.getOrDefault("" to "")
     fun landed(url: String?) = url != null && Regex("/tiktokstudio/(content|posts)").containsMatchIn(url)
@@ -127,7 +138,7 @@ class TikTokDesk(private val app: StudioApp) {
                 view = v; setContentView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)); v.loadUrl(TikTok.UPLOAD)
             }
         }.apply { show() }
-        for (n in 0 until 45) { if (ready || dead) break; delay(1_000) }
+        for (n in 0 until 90) { if (ready || dead) break; delay(1_000) }
         val v = view
         if (!ready || dead || v == null) return "slow" to "Halaman unggah TikTok tidak terbuka"
         TikTok.fill(v, post)
@@ -144,14 +155,7 @@ class TikTokDesk(private val app: StudioApp) {
 
     private suspend fun press(): Pair<String, String> {
         val v = view?.takeIf { !dead } ?: return "untouched" to "Jendela TikTok tertutup sebelum Post ditekan"
-        TikTok.ask(v, "studio3d.press()")
-        for (n in 0 until 110) {
-            delay(1_000)
-            if (TikTok.landed(v.url)) return "posted" to ""
-            if (dead) break
-            val now = TikTok.state(v); if (now.first in setOf("posted", "untouched", "unsure")) return now
-        }
-        return "unsure" to ""
+        return TikTok.press(v) { dead }
     }
 
     private fun close() {

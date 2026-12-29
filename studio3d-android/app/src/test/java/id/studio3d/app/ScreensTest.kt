@@ -123,6 +123,16 @@ class ScreensTest {
     @Test fun `halaman atur`() = channel("Atur", "channel-atur")
     @Test fun `halaman kantor channel`() = channel("Kantor", "channel-kantor")
 
+    @Test fun `tiktok yang login di aplikasi tidak menunggu ditekan pemilik`() {
+        fun wait(id: String, halt: String, error: String? = null) = Job(id, Platform.TIKTOK, now, now, Stage.SHARE, videoPath = "/x.mp4", halt = halt, error = error, script = Script("Video $id", "", emptyList(), emptyList()))
+        fun page(vararg jobs: Job) = sample().copy(jobs = jobs.toList())
+        show { ChannelPage(app, Platform.TIKTOK, page(wait("a", "TikTok meminta verifikasi")), emptyMap(), mapOf(SecretKeys.TT_WEB to "1")) }
+        rule.onNodeWithText("Konten").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("sesudah itu videonya terbit sendiri", substring = true)); rule.onNodeWithText("Buka TikTok").assertExists(); shot("tiktok-verifikasi")
+        rule.onNodeWithText("Atur").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Tayang otomatis")); rule.onNodeWithText("Draf").assertDoesNotExist()
+    }
+
     @Test fun `draf tiktok diterbitkan pemilik dari kartunya`() {
         fun wait(id: String, title: String, remote: String?) = Job(id, Platform.TIKTOK, now, now, Stage.SHARE, videoPath = "/x.mp4", remoteId = remote, script = Script(title, "", emptyList(), emptyList()))
         val s = sample().run { copy(channels = channels.map { if (it.platform == Platform.TIKTOK) it.copy(settings = it.settings.copy(privacy = "draft")) else it }, jobs = listOf(wait("a", "Lampu konser", "p1"), wait("b", "Kembang api", null))) }

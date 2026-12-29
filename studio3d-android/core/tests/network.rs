@@ -668,12 +668,13 @@ fn tiktok_yang_login_di_aplikasi_terbit_tanpa_api_dan_tidak_pernah_dobel() {
         let out = TikTok::new(keys(&[("tt.web", "1")]).0, "http://127.0.0.1:9", 1, w).publish(&post(&Dir::new(), privacy, false), &|| b.lock().unwrap().push("commit".into())); let acts = acts.lock().unwrap().clone(); (out, acts)
     };
     let (ok, acts) = run(json!({"state": "ready"}), Ok(json!({"state": "posted"})), "public"); assert!(ok.unwrap().id.starts_with("web-")); assert_eq!(acts, ["fill", "commit", "press"]);
-    let hand = |e: studio::base::Fail| matches!(e.kind, Kind::Refused(c) if c == BY_HAND);
+    let hand = |e: studio::base::Fail| matches!(e.kind, Kind::Refused(c) if c == BY_HAND); let stuck = |e: studio::base::Fail| matches!(e.kind, Kind::Refused(c) if c == STUCK);
     let (e, acts) = run(json!({"state": "login", "note": "minta login"}), Err(()), "public"); let e = e.err().unwrap(); assert_eq!(e.text, "minta login"); assert!(hand(e)); assert_eq!(acts, ["fill"], "belum ada yang ditekan");
-    let (e, _) = run(json!({"state": "ready"}), Ok(json!({"state": "untouched"})), "public"); assert!(hand(e.err().unwrap()));
+    let (e, _) = run(json!({"state": "ready"}), Ok(json!({"state": "untouched"})), "public"); assert!(stuck(e.err().unwrap()));
+    let (e, acts) = run(json!({"state": "changed", "note": "berubah"}), Err(()), "public"); assert!(stuck(e.err().unwrap()) && acts == ["fill"], "dicoba lagi oleh tim, bukan diserahkan ke pemilik");
     // Setelah Post mungkin tertekan, nasibnya tidak diketahui dan tidak boleh diulang sendiri.
     for press in [Err(()), Ok(json!({"state": "unsure"}))] { let (e, _) = run(json!({"state": "ready"}), press, "public"); assert!(matches!(e.err().unwrap().kind, Kind::Unknown)) }
-    let (e, acts) = run(json!({"state": "ready"}), Err(()), "draft"); assert!(hand(e.err().unwrap()) && acts.is_empty(), "draf diterbitkan pemilik sendiri");
+    let (ok, _) = run(json!({"state": "ready"}), Ok(json!({"state": "posted"})), "draft"); assert!(ok.is_ok(), "akun yang login di aplikasi tidak memakai draf");
 }
 
 #[test]

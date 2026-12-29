@@ -280,6 +280,8 @@ data! {
         seen: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
+        /// Sebab TikTok di dalam aplikasi berhenti dan butuh pemilik. Kosong: belum pernah dicoba di sana.
+        halt: String = String::new(),
         /// Suara yang benar-benar dipakai di videonya.
         voice: String = String::new(),
         /// Bahan fakta yang dibaca tim sebelum menulis, beserta alamatnya.

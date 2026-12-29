@@ -47,6 +47,15 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         Log.i("UJI", "isi ${desk.run("fill", post) { false }}"); Log.i("UJI", "tekan ${desk.run("press", kotlinx.serialization.json.JsonNull) { false }}")
     }
 
+    /** Jendela TikTok yang terlihat: verifikasi di halaman tiruan hilang sendiri, lalu videonya harus terbit tanpa disentuh. */
+    private suspend fun tiktokWindow() {
+        val page = File(dir, "tiktok.html").readBytes()
+        id.studio3d.app.media.TikTok.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
+        val job = app.core.state.value.jobs.first { it.stage == id.studio3d.app.core.Stage.SHARE }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { setContent { id.studio3d.app.ui.TikTokWindow(app, job) { Log.i("UJI", "jendela selesai $it") } } }
+        repeat(60) { delay(2_000); app.core.state.value.jobs.first { it.id == job.id }.let { Log.i("UJI", "pekerjaan ${it.stage} ${it.error}"); if (it.stage == id.studio3d.app.core.Stage.LIVE) return } }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CoroutineScope(Dispatchers.Default).launch {
@@ -65,6 +74,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
                     "tiktok" -> tiktok()
+                    "jendela" -> tiktokWindow()
                     "gudang" -> shelf()
                     "tokoh" -> java.util.concurrent.Executors.newSingleThreadExecutor().let { x -> kotlinx.coroutines.withContext(x.asCoroutineDispatcher()) { figures() } }
                     "ruang" -> kotlinx.coroutines.withContext(Dispatchers.Main) { room() }

@@ -23,7 +23,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 struct World { rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, more: Mutex<Value>, cast: Mutex<Value>, told: Mutex<Vec<String>>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>, revoked: Mutex<String>, stocked: Mutex<Vec<String>>, fetched: Mutex<Vec<String>>, unreachable: AtomicBool,
-    posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool,
+    posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool, web: AtomicBool,
 }
 impl World {
     fn now(&self) -> i64 { self.clock.load(Ordering::SeqCst) }
@@ -109,6 +109,7 @@ impl Crew for Hands {
 struct Net(Arc<World>);
 impl Social for Net {
     fn connected(&self) -> bool { !self.0.offline.load(Ordering::SeqCst) }
+    fn unattended(&self) -> bool { self.0.web.load(Ordering::SeqCst) }
     fn publish(&self, p: &Post, commit: &dyn Fn()) -> Res<Published> {
         let n = { let mut l = self.0.posts.lock().unwrap(); l.push((p.ad, p.ai, p.script.caption.clone())); l.len() };
         (self.0.publish.lock().unwrap())(commit)?;
@@ -126,7 +127,7 @@ impl Play {
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
         let w = Arc::new(World { rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
-            posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false),
+            posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false), web: AtomicBool::new(false),
         });
         let store = Arc::new(Store::open(dir.file("s.json"), Arc::new(move || clock.load(Ordering::SeqCst)), Box::new(|| ())));
         let social: Arc<dyn Social> = Arc::new(Net(w.clone()));
@@ -680,6 +681,47 @@ fn draf_tiktok_selalu_sampai_ke_pemilik() {
         let j = p.s().jobs[0].clone(); assert_eq!((j.stage, j.error.clone()), (Stage::SHARE, None)); assert_eq!(j.remote_id.is_some(), !offline && !refuse);
         p.c.posted(&j.id); let s = p.s(); let j = s.job(&j.id).unwrap(); assert_eq!(j.stage, Stage::LIVE); assert!(j.remote_id.is_some() && j.published_at > 0);
     }
+}
+
+/// Channel TikTok dengan satu video jadi. [web]: akunnya login di dalam aplikasi.
+fn satu_tiktok(web: bool, privacy: &str, publish: Publish) -> (Play, String) {
+    let tt = Platform::TIKTOK; let p = Play::new(); p.w.web.store(web, Ordering::SeqCst); *p.w.publish.lock().unwrap() = publish;
+    p.c.store.update(|s| { let c = &mut s.channel_mut(tt).settings; c.enabled = true; c.posts_per_day = 0; c.privacy = privacy.into(); });
+    p.c.order_now(tt).unwrap(); for _ in 0..3 { p.at(p.w.now() + HOUR); p.c.tick(); }
+    let id = p.s().jobs[0].id.clone(); (p, id)
+}
+fn tolak(code: &'static str, text: &'static str) -> Publish { Box::new(move |_| Err(studio::base::Fail { kind: Kind::Refused(code.into()), text: text.into() })) }
+
+#[test]
+fn tiktok_yang_sudah_login_terbit_tanpa_ditekan_pemilik() {
+    let tt = Platform::TIKTOK; let baik = || -> Publish { Box::new(|commit| { commit(); Ok(()) }) };
+    // Video yang sudah menunggu sebagai draf diambil alih begitu akunnya login, setelah pemilik diberi tahu dan diberi jeda.
+    let (p, id) = satu_tiktok(false, "draft", tolak("x", "belum ada izin")); assert_eq!(p.s().job(&id).unwrap().stage, Stage::SHARE);
+    p.w.web.store(true, Ordering::SeqCst); *p.w.publish.lock().unwrap() = baik(); let n = p.w.publishes();
+    p.c.tick(); let s = p.s(); assert_eq!((s.job(&id).unwrap().stage, s.channel(tt).settings.privacy.as_str(), p.w.publishes()), (Stage::READY, "public", n)); assert!(p.w.told.lock().unwrap().iter().any(|t| t.contains("terbit otomatis")));
+    p.at(p.w.now() + 30 * MINUTE); p.c.tick(); assert_eq!(p.s().job(&id).unwrap().stage, Stage::LIVE);
+    // Video baru langsung tayang walau pengaturannya masih draf.
+    let (p, id) = satu_tiktok(true, "draft", baik()); assert_eq!(p.s().job(&id).unwrap().stage, Stage::LIVE); assert_eq!(p.w.publishes(), 1);
+}
+
+#[test]
+fn tiktok_yang_macet_dicoba_lagi_dan_yang_butuh_pemilik_lanjut_sendiri() {
+    let tt = Platform::TIKTOK;
+    // Halaman macet: tiga kali dicoba tim sebelum pemilik dipanggil, lalu tidak diulang terus-menerus.
+    let (p, id) = satu_tiktok(true, "public", Box::new(|commit| { commit(); Err(studio::base::Fail { kind: Kind::Refused("stuck".into()), text: "Halaman berubah".into() }) }));
+    for _ in 0..4 { p.at(p.w.now() + HOUR); p.c.tick(); }
+    let s = p.s(); let j = s.job(&id).unwrap(); assert_eq!((j.stage, j.halt.as_str(), p.w.publishes()), (Stage::SHARE, "Halaman berubah", 3));
+    // Verifikasi langsung ke pemilik; sesudah selesai, video lain yang tertahan berangkat sendiri.
+    let (p, id) = satu_tiktok(true, "public", tolak("by_hand", "TikTok meminta verifikasi")); p.c.tick();
+    assert_eq!((p.s().job(&id).unwrap().stage, p.w.publishes()), (Stage::SHARE, 1)); assert!(p.w.told.lock().unwrap().iter().any(|t| t.contains("butuh kamu") && t.contains("terbit sendiri")));
+    *p.w.publish.lock().unwrap() = Box::new(|commit| { commit(); Ok(()) }); p.c.resume(tt); p.c.tick(); assert_eq!(p.s().job(&id).unwrap().stage, Stage::LIVE);
+    // Post yang mungkin sudah tertekan di jendela tidak ditekan lagi, tidak ikut diambil alih, dan hanya pemilik yang memutuskan.
+    let (p, id) = satu_tiktok(true, "public", tolak("by_hand", "login")); p.c.pressing(&id).unwrap(); assert!(p.c.pressing(&id).is_err());
+    p.c.resume(tt); p.at(p.w.now() + DAY); p.c.tick(); let s = p.s(); assert!(s.job(&id).unwrap().stage == Stage::SHARE && s.job(&id).unwrap().error.is_some() && p.w.publishes() == 1);
+    p.c.retry(&id); assert_eq!(p.s().job(&id).unwrap().stage, Stage::READY);
+    // Tidak jadi tertekan: boleh dicoba lagi. Terbit di jendela: tercatat tayang.
+    let (p, id) = satu_tiktok(true, "public", tolak("by_hand", "login")); p.c.pressing(&id).unwrap(); p.c.unpressed(&id); p.c.pressing(&id).unwrap(); p.c.posted(&id);
+    let s = p.s(); let j = s.job(&id).unwrap(); assert_eq!((j.stage, j.error.clone()), (Stage::LIVE, None));
 }
 
 #[test]

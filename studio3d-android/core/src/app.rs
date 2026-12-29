@@ -135,7 +135,7 @@ impl App {
                 return Ok(v);
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(Job::post).map(|x| full_caption(&x, 2200)))),
-            "webPost" => { let s = self.store.get(); return Ok(web_post(&c.post_of(s.job(&id()).ok_or_else(|| fail("Pekerjaan sudah dihapus"))?)?)) }
+            "webPost" => { c.claim(&id()); let s = self.store.get(); return Ok(web_post(&c.post_of(s.job(&id()).ok_or_else(|| fail("Pekerjaan sudah dihapus"))?)?)) }
             "tick" => return Ok(json!(c.tick())),
             // Aplikasinya sempat mati mendadak; proses yang baru melaporkan sebabnya.
             "fell" => { let why: String = get(a, "why")?; self.store.log(format!("Aplikasi sempat tertutup: {}. Sudah dibuka lagi dan pekerjaan tim dilanjutkan.", take(&why, 200)), None, None, true) }
@@ -207,6 +207,9 @@ impl App {
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
             "posted" => c.posted(&id()),
+            "pressing" => c.pressing(&id())?,
+            "unpressed" => c.unpressed(&id()),
+            "resume" => c.resume(get(a, "platform")?),
             "revoice" => c.revoice(&id()),
             "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?)?.display().to_string())),
             "discard" => c.discard(&id()),

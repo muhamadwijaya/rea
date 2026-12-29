@@ -304,6 +304,8 @@ data class Job(
     /** Nomor benda ke asal modelnya: nama, pustaka, dan lisensi. */
     val sources: Map<Int, String> = emptyMap(),
     val pushes: Int = 0,
+    /** Sebab TikTok di dalam aplikasi berhenti dan butuh pemilik. */
+    val halt: String = "",
     /** Suara yang benar-benar dipakai di videonya. */
     val voice: String = "",
     /** Bahan fakta yang dibaca tim, dan alamatnya. */

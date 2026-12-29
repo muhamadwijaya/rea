@@ -32,6 +32,8 @@ pub trait Social: Send + Sync {
     fn account(&self) -> Res<Account>;
     /// Angka dan profilnya bisa dibaca. TikTok yang hanya login di dalam aplikasi bisa menerbitkan tetapi tidak memberi angka.
     fn counted(&self) -> bool { self.connected() }
+    /// Tim menerbitkan sendiri lewat akun yang login di dalam aplikasi, tanpa menunggu pemilik.
+    fn unattended(&self) -> bool { false }
     /// Bahan untuk mengenali channel ini untuk siapa; kosong bila platformnya tidak memberi.
     fn about(&self) -> Res<About> { Ok(About::default()) }
     /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
@@ -191,6 +193,8 @@ pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token, 
 pub const TT_WEB: &str = "tt.web";
 /// Kode penolakan: videonya belum terkirim dan perlu tangan pemilik.
 pub const BY_HAND: &str = "by_hand";
+/// Halamannya belum mau diisi dan belum ada yang ditekan, jadi aman dicoba lagi sendiri.
+pub const STUCK: &str = "stuck";
 /// Yang diisikan ke halaman unggah TikTok Studio, dipakai tim maupun jendela yang dibuka pemilik.
 pub fn web_post(post: &Post) -> Value { json!({"video": post.video, "caption": full_caption(&post.script, 2200), "privacy": post.privacy, "ai": post.ai, "ad": post.ad}) }
 pub const TIKTOK_REDIRECT: &str = "http://127.0.0.1:3455/callback/";
@@ -206,7 +210,8 @@ impl TikTok {
 
     /// Lewat akun yang login di dalam aplikasi, tanpa API. Apa pun yang tidak dikenali di halamannya berhenti sebelum Post ditekan.
     fn post_web(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
-        let by_hand = |r: &Value| Fail { kind: Kind::Refused(BY_HAND.into()), text: r["note"].text().unwrap_or("Halaman TikTok tidak bisa diisi otomatis".into()) };
+        // Login dan verifikasi hanya bisa diselesaikan pemilik; sisanya dicoba lagi oleh tim.
+        let by_hand = |r: &Value| Fail { kind: Kind::Refused(if matches!(r["state"].text().as_deref(), Some("login" | "check")) { BY_HAND } else { STUCK }.into()), text: r["note"].text().unwrap_or("Halaman TikTok tidak bisa diisi otomatis".into()) };
         let r = (self.window)("fill", web_post(post))?;
         if r["state"] != "ready" { return Err(by_hand(&r)) }
         commit();
@@ -325,15 +330,12 @@ const CHUNK: u64 = 32_000_000;
 
 impl Social for TikTok {
     fn connected(&self) -> bool { self.web() || self.counted() }
+    fn unattended(&self) -> bool { self.web() }
     fn counted(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
-        if post.privacy == DRAFT {
-            // Pemilik memilih menerbitkan sendiri; tanpa API videonya menunggu di jendela TikTok dalam aplikasi.
-            if !self.counted() { return Err(Fail { kind: Kind::Refused(BY_HAND.into()), text: String::new() }) }
-            return self.draft(post, commit)
-        }
         if self.web() { return self.post_web(post, commit) }
+        if post.privacy == DRAFT { return self.draft(post, commit) }
         let creator = self.post("/v2/post/publish/creator_info/query/", json!({}))?;
         let level = if post.privacy == "public" { "PUBLIC_TO_EVERYONE" } else { "SELF_ONLY" };
         if !creator["privacy_level_options"].items().iter().any(|v| v == level) { return Err(refused(format!("Akun TikTok ini tidak mengizinkan privasi {level}"))) }

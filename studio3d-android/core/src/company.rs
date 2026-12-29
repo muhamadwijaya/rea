@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::roster::{self, talent};
 use crate::schedule;
 use crate::shape;
-use crate::social::{Account, BY_HAND, Published, DRAFT, Post, Social};
+use crate::social::{Account, BY_HAND, Published, DRAFT, Post, Social, STUCK};
 use crate::store::Store;
 use crate::transcript::{self, Moment, Moments};
 use std::collections::{BTreeMap, HashMap};
@@ -161,6 +161,8 @@ const SKILLS: usize = 4;
 /// Tim gudang boleh memegang skill sebanyak apa pun; saat bekerja hanya yang cocok dengan tugasnya yang dibaca.
 fn hold(r: Role) -> usize { if r == Role::SCOUT { usize::MAX } else { SKILLS } }
 const FROM_BOSS: &str = "Arahan direktur utama";
+/// Menunggu diterbitkan pemilik padahal belum pernah dikirim ke mana pun.
+fn waiting(j: &Job, p: Platform) -> bool { j.platform == p && j.stage == Stage::SHARE && j.share_to.is_none() && j.remote_id.is_none() && j.error.is_none() && j.video_path.is_some() }
 const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. Cek akunmu dulu: bila videonya sudah ada, hapus pekerjaan ini; bila belum, tekan Coba lagi.";
 /// Bidang yang masuk akal untuk studio video saat analis merekrut sendiri.
 const HIRING: [&str; 6] = ["Marketing", "Design", "Paid Media", "Product", "Academic", "Support"];
@@ -652,10 +654,46 @@ impl Company {
     /// Pemilik sudah menerbitkan sendiri videonya, jadi angkanya mulai diikuti.
     pub fn posted(&self, id: &str) {
         let now = self.now();
-        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE) { j.stage = Stage::LIVE; j.published_at = now; j.remote_id.get_or_insert(id.into()); })
+        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE) { j.stage = Stage::LIVE; j.published_at = now; j.error = None; j.remote_id.get_or_insert(id.into()); })
+    }
+
+    /// Mencatat bahwa Post akan ditekan, sebelum ditekan. Bila aplikasinya mati sesudah ini, videonya mungkin sudah terbit dan tidak diulang sendiri.
+    pub fn pressing(&self, id: &str) -> Res<()> {
+        if self.store.update(|s| s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.error.is_none()).map(|j| j.error = Some(UNKNOWN_UPLOAD.into())).is_some()) { Ok(()) } else { Err(refused("Video ini mungkin sudah terbit. Cek akun TikTok-mu dulu")) }
+    }
+    pub fn unpressed(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE) { j.error = None }) }
+    /// Video yang sedang dibuka pemilik di jendela TikTok tidak ikut diambil tim.
+    pub fn claim(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.halt.is_empty()) { j.halt = "Jendela TikTok ditutup sebelum videonya terbit".into() }) }
+
+    /// Pemilik baru saja login atau menyelesaikan verifikasi: video yang tadi terhenti langsung diterbitkan tim, bergiliran tiap jam.
+    pub fn resume(&self, p: Platform) {
+        if !self.social(p).unattended() { return }
+        let mut at = self.now();
+        self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| waiting(j, p) && !j.halt.is_empty()) { j.stage = Stage::READY; j.halt.clear(); j.attempts = 0; j.slot_at = at; at += HOUR; });
+    }
+
+    /// Sejak akunnya login di dalam aplikasi, tidak ada lagi video yang menunggu ditekan pemilik: draf menjadi terbit biasa,
+    /// dan video yang sudah menunggu diambil alih. Diberi jeda supaya pemilik sempat menghapus yang sudah diterbitkannya sendiri.
+    fn take_over(&self, p: Platform) {
+        if !self.social(p).unattended() { return }
+        if self.drafts(p) {
+            self.store.update(|s| s.channel_mut(p).settings.privacy = "public".into());
+            self.store.log(format!("Akun {} sudah login di aplikasi, jadi video tidak lagi disimpan sebagai draf dan langsung diterbitkan tim", p.label()), None, Some(p), false);
+        }
+        let first = self.now() + 30 * MINUTE;
+        let n = self.store.update(|s| {
+            let mut all: Vec<&mut Job> = s.jobs.iter_mut().filter(|j| waiting(j, p) && j.halt.is_empty()).collect();
+            all.sort_by_key(|j| j.slot_at);
+            for (i, j) in all.iter_mut().enumerate() { j.stage = Stage::READY; j.attempts = 0; j.slot_at = first + i as i64 * HOUR }
+            all.len()
+        });
+        if n == 0 { return }
+        let text = format!("{n} video yang menunggu akan diterbitkan sendiri, mulai {}. Kalau ada yang sudah kamu terbitkan, hapus dari tab {} supaya tidak dobel.", self.when(first), p.label());
+        self.store.log(text.clone(), Some(&self.who(p, Role::PUBLISHER)), None, false);
+        self.crew.notify(&format!("{} sekarang terbit otomatis", p.label()), &text);
     }
     pub fn retry(&self, id: &str) {
-        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED) { j.stage = j.failed_stage.take().unwrap_or(Stage::IDEA); j.error = None; j.attempts = 0 })
+        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED || j.stage == Stage::SHARE && j.error.is_some()) { j.stage = j.failed_stage.take().unwrap_or(if j.stage == Stage::SHARE { Stage::READY } else { Stage::IDEA }); j.error = None; j.attempts = 0 })
     }
     /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
     pub fn revoice(&self, id: &str) {
@@ -910,6 +948,7 @@ impl Company {
         self.guarded(Some(p), || self.refresh_metrics(p, false));
         self.guarded(Some(p), || self.recognize_channel(p));
         self.push_failed(p); if self.brain.ready() { self.plan_target(p) }
+        self.take_over(p);
         // Video didahulukan. Riset jam menyusul, karena slot bawaan sudah cukup untuk mulai bekerja.
         self.run_jobs(p);
         if self.thinks() && self.now() - self.s().channel(p).hours_at > if self.saver() { 14 } else { 7 } * DAY { self.guarded(Some(p), || self.research_hours(p)) }
@@ -1682,10 +1721,14 @@ impl Company {
         self.store.busy(&e, format!("Mengunggah \"{}\"", title(job)), || {
             let post = self.post_of(job)?;
             let commit = || self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING });
-            if self.drafts(job.platform) { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
+            if self.drafts(job.platform) && !api.unattended() { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
             let done = match api.publish(&post, &commit) {
-                // TikTok meminta login, verifikasi, atau mengubah halamannya: pemilik tinggal menyelesaikan di jendelanya.
-                Err(x) if matches!(&x.kind, Kind::Refused(c) if c == BY_HAND) => return self.hand_over(job, &post, &e, Err(x)),
+                // Belum ada yang ditekan, jadi pasti belum terbit. Halaman yang macet dicoba lagi dua putaran; login dan verifikasi langsung ke pemilik.
+                Err(x) if matches!(&x.kind, Kind::Refused(c) if c == BY_HAND || c == STUCK) => {
+                    self.store.update(|s| if let Some(j) = s.job_mut(&job.id).filter(|j| j.stage == Stage::UPLOADING) { j.stage = Stage::READY });
+                    if !self.may(Some(job.platform)) || job.attempts < 2 && matches!(&x.kind, Kind::Refused(c) if c == STUCK) { return Err(x) }
+                    return self.call_owner(job, &post, &e, x.text)
+                }
                 x => x?,
             };
             let now = self.now();
@@ -1696,6 +1739,14 @@ impl Company {
             if let Some(n) = done.note { self.store.log(n, Some(&e), None, false) }
             Ok(())
         })
+    }
+
+    /// TikTok berhenti di hal yang hanya bisa diselesaikan pemilik. Sesudahnya videonya terbit sendiri.
+    fn call_owner(&self, job: &Job, post: &Post, e: &Employee, why: String) -> Res<()> {
+        self.save(&job.id, |j| { j.stage = Stage::SHARE; j.remote_id = None; j.halt = why.clone() });
+        self.store.log(format!("{why}: {}", post.script.title), Some(e), None, true);
+        self.crew.notify(&format!("{} butuh kamu sebentar", job.platform.label()), &format!("{why}. Buka kartu \"{}\" di tab {}; setelah selesai, videonya terbit sendiri.", post.script.title, job.platform.label()));
+        Ok(())
     }
 
     /// Draf yang ditolak platformnya tetap sampai ke pemilik: videonya siap dibagikan dari kartunya.
