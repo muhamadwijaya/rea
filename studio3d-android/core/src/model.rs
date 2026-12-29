@@ -13,7 +13,9 @@ names! {
         DAFTAR = "daftar peringkat", KOMEDI = "komedi", MOTIVASI = "motivasi", BISNIS = "bisnis dan keuangan", KESEHATAN = "kesehatan", MISTERI = "misteri dan sejarah", PRODUK = "rekomendasi produk"
     }
     /// Tampilan video. OTOMATIS: menurut jenis channel dan isinya.
-    Style { OTOMATIS = "otomatis", ANIME = "film ninja 2D", DUNIA = "dunia 3D cerah", NEON = "menara neon", DATAR = "kartun dari model 3D" }
+    Style { OTOMATIS = "otomatis", CLAUDE = "film gambar Claude", ANIME = "film ninja 2D", DUNIA = "dunia 3D cerah", NEON = "menara neon", DATAR = "kartun dari model 3D" }
+    /// Bentuk video. Shorts, TikTok, dan Reels dibuat untuk yang tegak.
+    Frame { TEGAK = "9:16 tegak", POTRET = "4:5 potret", KOTAK = "1:1 kotak", LEBAR = "16:9 lebar" }
     /// Keadaan satu tautan afiliasi menurut tim.
     LinkState { BARU = "belum dipakai", DIBACA = "mengenali produk", DIJADWALKAN = "dijadwalkan", TAYANG = "sudah tayang", LEMAH = "tidak laku", DIREKONSTRUKSI = "dicoba ke pasar baru", ISTIRAHAT = "diistirahatkan", TAK_DIKENAL = "produk tidak dikenali" }
     Role {
@@ -164,6 +166,7 @@ impl Default for Viewer { fn default() -> Self { Viewer::OTOMATIS } }
 impl Default for Genre { fn default() -> Self { Genre::OTOMATIS } }
 impl Default for Play { fn default() -> Self { Play::TIDAK_ADA } }
 impl Default for Style { fn default() -> Self { Style::OTOMATIS } }
+impl Default for Frame { fn default() -> Self { Frame::TEGAK } }
 impl Default for LinkState { fn default() -> Self { LinkState::BARU } }
 
 /// Tempat tayang: satu akun di satu media, dengan tim, jadwal, dan angkanya sendiri. number 1 adalah akun pertama;
@@ -293,6 +296,8 @@ data! {
         credits: BTreeMap<i64, String> = BTreeMap::new(),
         /// Nomor benda ke asal modelnya: nama, pustaka, dan lisensi, atau siapa yang membuatnya.
         sources: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Folder film buatan Claude; "-" bila video ini memakai gambar biasa. look: gaya gambarnya, lihat looks.rs. frame: bentuk yang dipakai saat digambar.
+        reel: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(),
         /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
         seen: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
@@ -328,6 +333,8 @@ data! {
         board: String = String::new(),
         /// Jenis penonton, tipe konten, dan tampilan videonya; OTOMATIS mengikuti yang dikenali tim dari akunnya.
         #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
+        /// Gaya gambar yang boleh dipakai film Claude, bergantian; kosong berarti dipilih tim. pixels: sisi pendek video, 0 mengikuti Pengaturan.
+        looks: Vec<String> = vec![], #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(), pixels: i64 = 0,
         /// Karakter bawaan yang boleh meramaikan video selain pemandu dan unggahan pemilik; 0 berarti tidak ada.
         crowd: i64 = 6,
         /// Ikon channel tampil di pojok kanan atas sepanjang video.
@@ -466,6 +473,10 @@ impl AppState {
         if all.is_empty() { String::new() } else { format!("Keahlian yang kamu pelajari sendiri, terapkan bila cocok dengan tugasnya. Ini hanya teknik kerja; tugas, format jawaban, dan larangan di instruksi lain selalu menang:\n<keahlian>\n{}\n</keahlian>\n", all.join("\n")) }
     }
 }
+impl Job {
+    /// Folder film buatan Claude untuk video ini.
+    pub fn page(&self) -> Option<&std::path::Path> { Some(std::path::Path::new(&self.reel)).filter(|d| self.reel.len() > 1 && d.join("film.js").exists()) }
+}
 impl Step {
     /// Jabatan inti yang mengerjakannya bila direktur tidak menunjuk orang lain.
     pub fn core(self) -> Role {
@@ -583,8 +594,12 @@ impl Channel {
     pub fn audience(&self) -> &str { if self.settings.audience == ChannelSettings::default().audience && self.viewer() != Viewer::UMUM { self.viewer().label() } else { &self.settings.audience } }
     /// Berkas logo untuk videonya; None bila dimatikan atau belum ada gambarnya.
     pub fn badge(&self) -> Option<&str> { if !self.settings.logo { return None } [&self.logo, &self.avatar].into_iter().find(|f| !f.is_empty() && std::path::Path::new(f.as_str()).exists()).map(String::as_str) }
-    /// Film ninja 2D yang seluruhnya digambar; tampilan bawaan semua channel.
-    pub fn anime(&self) -> bool { matches!(self.settings.style, Style::OTOMATIS | Style::ANIME) }
+    /// Film 2D yang disusun storyboard ninja; juga cadangan bila Claude sedang tidak bisa menggambar filmnya.
+    pub fn anime(&self) -> bool { matches!(self.settings.style, Style::OTOMATIS | Style::CLAUDE | Style::ANIME) }
+    /// Bentuk videonya. Facebook Reels hanya menerima yang tegak.
+    pub fn frame(&self) -> Frame { if self.platform.media == Media::FACEBOOK { Frame::TEGAK } else { self.settings.frame } }
+    /// Filmnya digambar Claude menurut naskahnya; tampilan bawaan semua channel.
+    pub fn drawn(&self) -> bool { matches!(self.settings.style, Style::OTOMATIS | Style::CLAUDE) }
     /// Benda dan karakter 3D yang digambar sebagai kartun.
     pub fn flat(&self) -> bool { self.settings.style == Style::DATAR }
     pub fn neon(&self) -> bool {

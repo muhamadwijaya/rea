@@ -127,7 +127,7 @@ impl Workshop {
     fn run_claude(&self, args: &[&str], minutes: i64) -> Res<crate::sandbox::Ran> {
         let env = self.claude_env();
         let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        env.extend([("MCP_TIMEOUT", "180000"), ("MCP_TOOL_TIMEOUT", "300000")]);
+        env.extend([("MCP_TIMEOUT", "180000"), ("MCP_TOOL_TIMEOUT", "300000"), ("CLAUDE_CODE_MAX_OUTPUT_TOKENS", "64000")]);
         let mut all = vec![CLAUDE]; all.extend(args);
         self.bx.run(&all, minutes, &env)
     }
@@ -233,6 +233,18 @@ impl Workshop {
         self.claude(model, &prompt, &["--mcp-config", &format!("{here}/mcp.json"), "--strict-mcp-config", "--tools", "", "--allowedTools", &format!("mcp__{name}"), "--append-system-prompt", &guide], 25)
     }
 
+    /// Karya panjang, misalnya kode satu film. [see]: folder di dalam bengkel yang gambarnya boleh dilihat. Hasilnya jawaban dan token yang terpakai.
+    pub fn create(&self, model: &str, what: &str, system: &str, prompt: &str, see: Option<&str>) -> Option<(String, i64)> {
+        if !self.ready(model) { return None }
+        let only = see.map(|d| format!("Read(/{d}/**)")).unwrap_or_default();
+        let mut args = vec!["--system-prompt", system, "--strict-mcp-config", "--disable-slash-commands", "--effort", "medium", "--tools"];
+        if see.is_some() { args.extend(["Read", "--allowedTools", &only]) } else { args.push("") }
+        let v = self.attempt(model, what, || self.claude(model, prompt, &args, 30))?;
+        Some((v["result"].text()?, spent(&v)))
+    }
+    /// Claude sudah masuk tetapi jatahnya sedang habis, jadi menunggu ada gunanya.
+    pub fn tired(&self, model: &str) -> bool { self.bx.installed() && self.state().logged_in == Some(true) && !self.ready(model) }
+
     /// Kegagalan Claude (misalnya kuota langganan habis) tidak boleh menghentikan produksi.
     fn attempt<T>(&self, model: &str, what: &str, f: impl FnOnce() -> Res<T>) -> Option<T> {
         let _one = self.desk.lock().unwrap_or_else(|e| e.into_inner());
@@ -281,11 +293,11 @@ impl Claude for Workshop {
     fn answer(&self, model: &str, system: &str, prompt: &str) -> Option<(String, i64)> {
         if !Workshop::ready(self, model) { return None }
         let v = self.attempt(model, "Tugas tim", || self.claude(model, prompt, &["--system-prompt", system, "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--effort", "low"], 6))?;
-        let tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| v["usage"][*k].long()).sum();
-        Some((v["result"].text()?, tokens))
+        Some((v["result"].text()?, spent(&v)))
     }
 }
 
+fn spent(v: &Value) -> i64 { ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().map(|k| v["usage"][*k].long()).sum() }
 fn reply(s: &str) -> Value { object_in(s).ok().and_then(|j| serde_json::from_str(j).ok()).unwrap_or(Value::Null) }
 fn login_page(s: &str, page: &str) -> Option<String> { s.split_whitespace().find(|w| w.starts_with("https://") && w.contains(page)).map(String::from) }
 fn mate_env() -> Vec<(String, String)> { vec![("SSL_CERT_FILE".into(), crate::sandbox::CERTS.into())] }

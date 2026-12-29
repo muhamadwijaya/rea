@@ -176,14 +176,15 @@ pub fn level(mut voice: Vec<f32>) -> Vec<f32> {
 }
 
 /// Musik otomatis mengecil saat maskot bicara. Hanya puncak yang melewati batas yang dilunakkan, suaranya sendiri tidak diubah.
-pub fn mix(voice: &[f32], music: &[f32]) -> Vec<f32> {
+/// [extra]: bunyi kejadian di layar, boleh kosong.
+pub fn mix(voice: &[f32], music: &[f32], extra: &[f32]) -> Vec<f32> {
     let voice = level(voice.to_vec());
     let mut env = 0f32;
     let soft = |x: f32| { let a = x.abs(); if a <= 0.88 { x } else { x.signum() * (0.88 + 0.12 * ((a - 0.88) / 0.12).tanh()) } };
     voice.iter().zip(music).enumerate().map(|(i, (v, m))| {
         env += (v.abs() - env) * if v.abs() > env { 0.01 } else { 0.00006 };
         let tail = ((voice.len() - i) as f32 / (RATE / 2) as f32).min(1.0);
-        soft(v + m * (0.9 - 0.55 * (env * 3.0).min(1.0)) * tail)
+        soft(v + extra.get(i).unwrap_or(&0.0) * (1.0 - 0.45 * (env * 3.0).min(1.0)) + m * (0.9 - 0.55 * (env * 3.0).min(1.0)) * tail)
     }).collect()
 }
 

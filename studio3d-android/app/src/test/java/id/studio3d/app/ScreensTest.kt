@@ -10,6 +10,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.Modifier
@@ -304,6 +306,18 @@ class ScreensTest {
         rule.onNodeWithText("Atau tempel tautan repo").performTextInput("https://gitlab.com/a/b"); rule.onNodeWithText("Tambahkan repo").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Baru tautan github.com", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Selesai").performScrollTo().performClick(); rule.onNodeWithText("Otak: Claude Sonnet").assertExists()
+    }
+
+    @Test fun `gaya gambar dan ukuran video dipilih di tab atur`() {
+        val s = sample(); var ch by mutableStateOf(s.channels.first { it.platform == Platform.YOUTUBE }.let { it.copy(settings = it.settings.copy(style = id.studio3d.app.core.Style.ANIME, looks = emptyList())) })
+        val edit = { f: (ChannelSettings) -> ChannelSettings -> ch = ch.copy(settings = f(ch.settings)) }
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { StyleGallery(app, ch, edit); VideoSize(ch, true, edit) } }
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Ketuk beberapa gaya supaya bergantian", substring = true).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Sketsa dan papan").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Sketsa dan papan").performScrollTo().performClick(); rule.onNodeWithText("Papan tulis putih").performClick(); rule.onNodeWithText("Papan kapur").performClick()
+        assertEquals(listOf("whiteboard", "chalkboard"), ch.settings.looks); assertEquals("memilih gaya memindahkan channel ke film Claude", id.studio3d.app.core.Style.CLAUDE, ch.settings.style)
+        shot("channel-gaya")
+        rule.onNodeWithText("Semua").performScrollTo().performClick(); rule.onNodeWithText("Dipilih tim").performClick(); assertTrue(ch.settings.looks.isEmpty())
+        rule.onNodeWithText("16:9 lebar").performScrollTo().performClick(); rule.onNodeWithText("540p, paling cepat").performScrollTo().performClick(); rule.onNodeWithText("Video berikutnya 960 x 540 piksel.").performScrollTo().assertIsDisplayed(); shot("channel-ukuran")
     }
 
     @Test fun `ukuran karakter dibandingkan dulu sebelum dipakai`() {

@@ -468,6 +468,8 @@ impl studio::film::Host for Phone {
         self.asked.lock().unwrap().push(cmd.into());
         match cmd {
             "secret" => Ok(if arg == "gemini.key" { json!("g") } else { Value::Null }),
+            "page" => { let d = std::path::Path::new(arg["dir"].as_str().unwrap()); assert!(std::fs::read_to_string(d.join("data.js")).unwrap().contains("Satu hari di planet Venus")); assert!(d.join("kit.js").exists() && d.join("film.js").exists()); Ok(json!({"errors": [], "sounds": [{"at": 0.5, "kind": "pop", "gain": 1}], "cost": 20.0, "stills": []})) }
+            "film" if !arg["page"].is_null() => { assert!(arg["anime"].is_null()); assert!(arg["shots"].as_array().unwrap().iter().all(|s| s["shot"]["headline"] == ""), "judulnya sudah ada di gambarnya"); Ok(json!({"skipped": []})) }
             "film" => { let reel: studio::anime::Reel = serde_json::from_value(arg["anime"].clone()).unwrap(); let last = reel.scenes.last().unwrap(); assert!((last.start + last.seconds - reel.talk.len() as f32 / 30.0).abs() < 0.1 && reel.scenes.iter().all(|s| !s.views.is_empty() && s.views[0].at == 0.0)); assert!(arg["sound"].text().is_some_and(|f| std::fs::metadata(f).unwrap().len() > 48_000)); if self.fails.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() { Err(fail("ponsel panas")) } else { Ok(json!({"skipped": []})) } }
             "say" => panic!("suara ponsel tidak boleh dipakai"),
             _ => Ok(Value::Null),
@@ -490,6 +492,7 @@ fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
     assert_ne!(hear("Kore", "RINGAN").unwrap(), a); assert_eq!(s.all().len(), 2);
     assert!(hear("../x", "STUDIO").is_err()); assert_eq!(s.all().len(), 2);
     let film = || app.call("sample", &json!({"out": d.file("v.mp4")}));
+    let mut c = serde_json::to_value(studio::model::ChannelSettings::default()).unwrap(); c["style"] = json!("ANIME"); app.call("channel", &json!({"platform": "YOUTUBE", "settings": c})).unwrap();
     assert_eq!(film().unwrap_err().text, "ponsel panas"); film().unwrap(); assert_eq!(s.all().len(), 3, "render ulang memakai rekaman yang sama");
     film().unwrap(); assert_eq!(s.all().len(), 4, "video berikutnya direkam baru"); assert!(!d.file("v.suara").exists());
     // Jatah suara penuh habis: contohnya mengaku habis, bukan diam-diam diganti; video turun hanya bila diizinkan.
@@ -497,6 +500,82 @@ fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
     film().unwrap();
     let mut c = serde_json::to_value(studio::model::ChannelSettings::default()).unwrap(); c["voiceSpare"] = json!("TUNGGU");
     app.call("channel", &json!({"platform": "YOUTUBE", "settings": c})).unwrap(); assert_eq!(film().unwrap_err().kind, Kind::Later);
+    // Tampilan bawaan: contohnya film gambar Claude yang ikut di aplikasi.
+    full.store(false, Ordering::SeqCst); app.call("channel", &json!({"platform": "YOUTUBE", "settings": studio::model::ChannelSettings::default()})).unwrap(); film().unwrap(); assert!(host.asked.lock().unwrap().contains(&"page".to_string()));
+}
+
+// ---------------------------------------------------------------- Film buatan Claude
+
+fn story() -> (Script, Vec<studio::reel::Line>) {
+    let lines: Vec<String> = ["Lebah minum nektar.", "Madu jadi kental."].map(String::from).into(); let clips: Vec<Vec<f32>> = lines.iter().map(|l| studio::audio::silence(l)).collect();
+    let times = studio::film::Studio::timeline(&lines, &clips).1; (serde_json::from_value(json!({"title": "Madu", "caption": "", "hashtags": [], "lines": lines})).unwrap(), times)
+}
+fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
+    let (script, times) = story(); let asked = std::cell::RefCell::new(vec![]); let left = std::cell::RefCell::new(answers.iter().map(|a| a.to_string()).collect::<std::collections::VecDeque<_>>()); let tries = std::cell::RefCell::new(std::collections::VecDeque::from(tries));
+    let b = studio::reel::Brief { title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", frame: studio::model::Frame::TEGAK };
+    let r = studio::reel::compose(&|_, _, p, see| { asked.borrow_mut().push((p.to_string(), see.map(String::from))); left.borrow_mut().pop_front().map(|a| (a, 1000)) }, &b, &times, "PANDUAN-GAYA", &d.0, "/kerja/j/film",
+        &|at| { assert_eq!(at.len(), 4); Ok(tries.borrow_mut().pop_front().unwrap_or_default()) }, &|_| ());
+    (r, asked.into_inner())
+}
+fn wrong(e: &str) -> studio::reel::Tried { studio::reel::Tried { errors: vec![e.into()], ..Default::default() } }
+
+#[test]
+fn film_claude_ditulis_dilihat_lalu_dibetulkan_potongannya_saja() {
+    let d = Dir::new(); let still = d.0.join("0.jpg"); image::RgbImage::from_fn(36, 64, |x, y| image::Rgb([(x * 7) as u8, (y * 3) as u8, 90])).save(&still).unwrap();
+    let seen = studio::reel::Tried { stills: vec![still.display().to_string()], errors: vec!["scene 1: x is not defined".into()], ..Default::default() };
+    let (r, asked) = paint(&d, &["Ini filmnya:\n```js\nscene(0, a);\nscene(1, x);\n```", "<<<LAMA\nscene(1, x);\n===BARU\nscene(1, b);\n>>>\n<<<LAMA\ntidak ada\n===BARU\nz\n>>>"], vec![seen]);
+    assert_eq!(r.unwrap().1, 2000); assert_eq!(std::fs::read_to_string(d.0.join("film.js")).unwrap().trim(), "scene(0, a);\nscene(1, b);");
+    let (first, see) = &asked[0]; assert!(first.contains("PANDUAN-GAYA") && first.contains("Lebah minum nektar.") && first.contains("at(i, 'kata')") && first.contains("anak-anak") && see.is_none());
+    let (second, see) = &asked[1]; assert!(second.contains("x is not defined") && second.contains("/kerja/j/film/lembar1.jpg") && !second.contains("PANDUAN-GAYA"), "perbaikan tidak membayar panduannya lagi"); assert_eq!(see.as_deref(), Some("/kerja/j/film"));
+}
+
+#[test]
+fn film_claude_yang_rusak_tidak_dipakai_dan_yang_terputus_dilanjutkan() {
+    let code = "```js\nscene(0, a); scene(1, b);\n```"; let edit = "<<<LAMA\nscene(1, b);\n===BARU\nscene(1, c);\n>>>";
+    let d = Dir::new(); let bad = || wrong("scene 0: rusak"); assert!(paint(&d, &[code, edit, "COCOK"], vec![bad(), bad()]).0.is_none());
+    // Perbaikan yang merusak film yang tadinya jalan dibuang.
+    let d = Dir::new(); let (r, _) = paint(&d, &[code, edit], vec![Default::default(), bad()]); assert!(r.is_some()); assert!(std::fs::read_to_string(d.0.join("film.js")).unwrap().contains("scene(1, b)"));
+    // Jatah habis saat memperbaiki: berikutnya tidak menulis dari awal.
+    let d = Dir::new(); assert!(paint(&d, &[code], vec![bad()]).0.is_none()); let (r, asked) = paint(&d, &[edit], vec![bad(), Default::default()]); assert!(r.is_some()); assert!(asked.len() == 1 && asked[0].0.contains("scene 0: rusak"));
+    // Kata yang meleset tidak membatalkan filmnya; jawaban tanpa kode membatalkannya.
+    assert!(paint(&Dir::new(), &[code, "COCOK"], vec![wrong("at(0): kata \"x\" tidak diucapkan")]).0.is_some()); assert!(paint(&Dir::new(), &["maaf"], vec![]).0.is_none());
+}
+
+#[test]
+fn panduan_gaya_diunduh_sekali_dari_sumbernya() {
+    let s = Server::new(|_, q| if q.path.contains("/styles/cel-anime-80s/STYLE.md") { ok("g".repeat(1200)) } else { ok("").code(404) }); let d = Dir::new(); let net = studio::net::Net::new(1); let read = |x: &str| studio::looks::guide(&net, &s.url, &d.0, x);
+    for _ in 0..2 { assert_eq!(read("cel-anime-80s").unwrap().len(), 1200) } assert_eq!(s.all().len(), 1);
+    assert!(read("ukiyoe").is_err()); let n = s.all().len(); assert!(read("../rahasia").is_err()); assert_eq!(s.all().len(), n, "nama yang tidak aman tidak pernah diminta");
+}
+
+#[test]
+fn gaya_baru_di_repo_langsung_masuk_daftar_pilihan() {
+    use studio::looks::*; let style = |slug: &str, en: &str| json!({"slug": slug, "en": en, "cat_en": "Cartoons", "uses": ["Komedi", "Anak"]});
+    let list = Arc::new(Mutex::new(json!([style("whiteboard", "Whiteboard Explainer"), style("clay-puppet", "Clay Puppet"), style("../jahat", "x")]))); let l = list.clone();
+    let s = Server::new(move |_, q| if q.path.ends_with("/catalog.json") { ok(l.lock().unwrap().to_string()) } else { ok("").code(404) }); let d = Dir::new(); let net = studio::net::Net::new(1);
+    assert_eq!(catalog(&d.0).all.len(), 99, "daftar bawaan tersedia sebelum internetnya terjangkau");
+    assert_eq!(refresh(&net, &s.url, &d.0, 5).unwrap(), ["Clay Puppet"]); let c = catalog(&d.0); assert_eq!(c.all.iter().map(|x| (x.slug.as_str(), x.name.as_str(), x.seen)).collect::<Vec<_>>(), [("clay-puppet", "Clay Puppet", 5), ("whiteboard", "Papan tulis putih", 0)]); assert_eq!((c.at, c.all[0].group.as_str(), c.all[0].auto), (5, "Kartun", true));
+    assert!(refresh(&net, &s.url, &d.0, 9).unwrap().is_empty()); assert_eq!(catalog(&d.0).all[0].seen, 5, "tanda barunya tidak diperbarui terus");
+    *list.lock().unwrap() = json!({"bentuk": "lain"}); assert!(refresh(&net, &s.url, &d.0, 10).is_err()); assert_eq!(catalog(&d.0).all.len(), 2, "daftar lama tidak hilang");
+}
+
+#[test]
+fn benda_yang_diucapkan_harus_tampil_pada_katanya() {
+    let (mut s, lines) = story(); s.objects = serde_json::from_value(json!([{"name": "lebah pekerja", "find": "", "look": ""}, {"name": "nektar", "find": "", "look": ""}])).unwrap(); let said = |a: &[&str], b: &[&str]| [a, b].map(|x| x.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+    let m = studio::reel::missing(&s, &lines, &said(&["Lebah"], &[])); assert_eq!(m.len(), 2, "{m:?}"); assert!(m[0].contains("nektar") && m[0].contains("at(0, 'nektar')") && m[1].contains("baris 1"));
+    assert!(studio::reel::missing(&s, &lines, &said(&["Lebah", "nektar."], &["kental."])).is_empty()); assert!(!studio::reel::Tried { errors: m, ..Default::default() }.broken(), "kurang nyambung diperbaiki, bukan dibuang");
+}
+
+#[test]
+fn ukuran_video_mengikuti_pilihan() {
+    use studio::model::Frame::*; assert_eq!([TEGAK, POTRET, KOTAK, LEBAR].map(|f| f.pixels(1080)), [(1080, 1920), (1080, 1350), (1080, 1080), (1920, 1080)]); assert!([TEGAK, POTRET, KOTAK, LEBAR].iter().all(|f| { let (w, h) = f.pixels(540); w % 2 == 0 && h % 2 == 0 }));
+}
+
+#[test]
+fn bunyi_film_terdengar_dan_tidak_melewati_batas() {
+    let all: Vec<studio::reel::Sound> = ["pop", "whoosh", "ding", "thump", "click", "paper", "splash", "rise", "crash", "sparkle", "wind", "step"].iter().map(|k| serde_json::from_value(json!({"at": 0.1, "kind": k, "gain": 1.0})).unwrap()).collect();
+    for x in &all { let v = studio::reel::effects(std::slice::from_ref(x), 96_000); let peak = v.iter().fold(0f32, |m, s| m.max(s.abs())); assert!((0.02..1.0).contains(&peak), "{} {peak}", x.kind) }
+    assert!(studio::reel::effects(&all, 100).iter().all(|v| *v == 0.0), "bunyi setelah film selesai dilewati");
 }
 
 // ---------------------------------------------------------------- Gudang aset pemilik

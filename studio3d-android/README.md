@@ -1,7 +1,7 @@
 # Studio 3D
 
 Aplikasi Android yang menjalankan "perusahaan" karyawan AI: meriset tren, memilih jam tayang, menulis naskah,
-menyutradarai film animasinya (ninja 2D atau 3D), merender video vertikal di ponsel, lalu menayangkannya ke YouTube Shorts, TikTok,
+menyutradarai film animasinya (digambar Claude, ninja 2D, atau 3D), merender video vertikal di ponsel, lalu menayangkannya ke YouTube Shorts, TikTok,
 Instagram Reels, dan Facebook Reels. Ada juga tab Clipper untuk memotong video panjang dan membuat video afiliasi.
 Tidak ada server perantara; semua berjalan di ponsel.
 
@@ -12,7 +12,8 @@ Tidak ada server perantara; semua berjalan di ponsel.
 | Semua karyawan (ide, naskah, sutradara, mutu, analisis) | Semua AI yang terhubung bekerja bersamaan: model gratis OpenRouter, DeepSeek lewat OpenCode, Antigravity, dan Gemini. Yang gagal langsung digantikan yang lain. Saat jatah OpenRouter habis, Claude Code memimpin lewat login langganan pemilik |
 | Strategi target pemilik, memahami tautan, melatih tim | Claude Code bila sudah masuk; selain itu model gratis |
 | Suara narator dan transkrip klip | Gemini lewat kunci Google AI Studio. Suara dan mesinnya (TTS, Live, TTS ringan, suara ponsel) didengar dulu di tab Atur. Bila mesin pilihan habis jatahnya, video memakai mesin Gemini lain, menunggu, atau memakai suara ponsel, sesuai pilihan pemilik |
-| Gambar benda 2D yang sesuai naskah | Pustaka vektor gratis lewat Iconify (Noto, Fluent, Twemoji, dan lainnya); yang tidak ada digambar AI sebagai SVG |
+| Seluruh gambar film, kalimat demi kalimat | Claude Code di Bengkel, memakai login langganan pemilik; lihat **Film yang digambar Claude** |
+| Gambar benda 2D untuk film ninja | Pustaka vektor gratis lewat Iconify (Noto, Fluent, Twemoji, dan lainnya); yang tidak ada digambar AI sebagai SVG |
 | Mencari benda 3D yang sesuai naskah | Gudang model gratis (3dassets.dev dan asset-gate); Gemini memilih dengan melihat gambarnya |
 | Membuat benda yang tidak ada di gudang | Claude Code mengoperasikan Blender atau SolidCraft di dalam "bengkel", memakai login langganan Claude |
 | Merender semua frame video | Filament dan MediaCodec, memakai GPU ponsel |
@@ -109,7 +110,7 @@ direkrut pemilik untuk semua tim.
    Robot hanya pemandu dan menjadi pemeran utama paling banyak di satu adegan.
    Penulis menetapkan daftar bendanya, lalu sutradara dan pembuat model hanya boleh memakai daftar itu.
    Geraknya dihitung `motion.rs`: benda dirakit, diurai, ditumpuk, memilin, terbang, menggelinding, dan cara masuk serta perpindahan
-   kameranya berganti tiap adegan. Gaya bawaannya film ninja 2D; gaya 3D bisa dipilih di tab Atur.
+   kameranya berganti tiap adegan. Gaya bawaannya film yang digambar Claude; gaya lain bisa dipilih di tab Atur.
 3. Setiap adegan menyebut nama bendanya. Pembuat model bertanya ke tim gudang dulu (`company/scout.rs`): yang pernah dipakai
    langsung dipakai lagi, lalu gudang dan sumber gratis dicari, lalu GitHub. AI memilih calon yang benar dengan melihat gambarnya.
    Yang benar-benar tidak ada dibuat Claude di Blender memakai panduan `core/src/panduan3d.md` dan bagian siap pakai
@@ -198,11 +199,37 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 - Hewan, kendaraan, dan benda digerakkan sebagai satu badan.
 - Pemilik bertanggung jawab atas hak pakai karakternya.
 
+## Film yang digambar Claude
+
+Gaya **Otomatis** dan **Digambar Claude** membuat gambar yang mengikuti naskah, bukan memilih dari adegan siap pakai.
+
+1. Narasi direkam dulu. Claude mendapat naskah beserta detik tiap katanya, lalu menulis satu berkas `film.js`: satu adegan Canvas 2D untuk
+   tiap baris, dan tiap benda muncul saat namanya diucapkan (`at(i, 'kata')`). Perkakasnya di `core/src/reel/kit.js`.
+2. Halamannya dijalankan di WebView proses `:render`. Dua gambar tiap baris ditata menjadi lembar, lalu Claude melihatnya dan membetulkan
+   bagian yang salah atau tidak nyambung dengan mengganti potongan kodenya saja. Paling banyak dua putaran.
+   Aplikasi juga memeriksa sendiri: benda naskah yang diucapkan tetapi tidak dimunculkan pada katanya, dan baris yang gambarnya tidak mengikuti ucapan,
+   dikembalikan ke Claude untuk dibetulkan.
+3. Rendernya tidak memakai AI: ponsel mengambil 30 gambar per detik dari halaman itu, menambahkan teks narasi, logo channel, musik, dan bunyi.
+   Mengganti suara tidak menggambar ulang filmnya.
+
+- **Gaya gambar video** di tab Atur berisi semua gaya di katalog Lemo-Opuscar beserta gambar contohnya. Daftarnya dibaca ulang dari cabang utama repo itu
+  sekali sehari (`core/src/looks.rs`): gaya baru muncul bertanda **Baru** dan diumumkan lewat notifikasi, gaya yang dihapus hilang. Tombol **Cek gaya baru**
+  memeriksanya sekarang. Panduan gaya di ponsel diperbarui tiap minggu. Tanpa internet, daftar terakhir tetap dipakai.
+- Pemilik boleh memilih satu gaya, atau beberapa supaya bergantian. Bila dibiarkan Otomatis, tim memilih menurut isi video tanpa mengulang enam gaya terakhir.
+- **Ukuran video** di tab Atur berlaku per channel untuk semua gaya video: 9:16, 4:5, 1:1, atau 16:9, pada 540p, 720p, atau 1080p. Letak benda dan teks
+  mengikuti bentuknya. Facebook Reels selalu 9:16.
+- Kira-kira 60 ribu token langganan per video (perkiraan, belum diukur). Bila jatahnya habis dan jam tayangnya masih lebih dari 90 menit, tim menunggu; film yang
+  terputus dilanjutkan dari kode terakhirnya. Bila Claude belum masuk, atau filmnya tetap rusak, videonya memakai film ninja 2D.
+- Kode filmnya tidak dipercaya: internetnya tertutup, hanya berkas film itu yang bisa dibaca, dan yang macet dihentikan setelah 30 detik.
+- Panduan gayanya milik [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) dan tidak dibawa di dalam APK. Ponsel mengunduhnya dari sumbernya
+  untuk film pemilik sendiri, seperti yang diizinkan lisensinya. Gaya yang aslinya
+  3D, memakai peta sungguhan, atau memerlukan pembuat gambar tidak dipilih otomatis; bila pemilik memilihnya, Claude menggambar versi 2D-nya.
+
 ## Banyak tokoh, video 2D, dan logo
 
 - Satu adegan bisa berisi sampai 12 tokoh yang mengobrol, memegang dan menggotong benda, menari, atau bertarung. Sutradara 3D yang
   menentukan jumlah dan interaksinya menurut naskah (`core/src/troupe.rs`, `media/Cast.kt`).
-- Gaya bawaan semua channel adalah film ninja 2D (`core/src/anime/`): 20 tempat luas berlapis, 16 lakon, 7 tokoh asli, dan kamera yang mengikuti pemain serta menyorot benda tepat saat diucapkan. Seluruhnya digambar Rust, tanpa mesin 3D.
+- Film ninja 2D adalah cadangan saat Claude tidak bisa dipakai, dan bisa dipilih per channel (`core/src/anime/`): 20 tempat luas berlapis, 16 lakon, 7 tokoh asli, dan kamera yang mengikuti pemain serta menyorot benda tepat saat diucapkan. Seluruhnya digambar Rust, tanpa mesin 3D.
 - Tokohnya dibuat sendiri; karakter anime milik orang lain tidak dipakai. Karakter 3D unggahan hanya tampil di gaya 3D.
 - Benda 3D yang menutupi hampir seluruh layar diganti benda bawaan sebelum dirender.
 - Gaya 3D tetap bisa dipilih per channel. Kartun dari model 3D memakai panggung yang sama dengan warna rata dan garis tepi (`core/src/toon.rs`).
@@ -252,6 +279,7 @@ gradle :app:assembleRelease
 - Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
 - `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan.
+- `cargo run --example reel -- <folder>` menyiapkan halaman film contoh untuk dibuka di peramban.
 - `cargo run --example lembar` dan `--example film` menggambar contoh film 2D di komputer.
 - `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.
   Taruh APK di `/data/local/tmp/r.apk` dan isi `lib/<abi>`-nya di `/data/local/tmp/lib`, lalu:
@@ -272,6 +300,8 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | Model 3dassets.dev | 3dassets.dev | CC0 |
 | Model asset-gate (Google Poly, Kenney, dan lain-lain) | assets.codepawl.com | CC0 atau CC BY; pembuatnya disebut di caption |
 | Noto Emoji, Fluent Emoji, Flat Color Icons | api.iconify.design | Apache-2.0 dan MIT; diunduh saat dipakai |
+| Panduan gaya Lemo-Opuscar | github.com/lemomo-ai/lemo-opuscar | CC BY-NC 4.0 dengan izin tambahan untuk membuat film sendiri, termasuk komersial; diunduh saat dipakai, tidak dibagikan ulang |
+| Gambar contoh gaya | Lemo-Opuscar oleh Lemomo (LemoLab), github.com/lemomo-ai/lemo-opuscar | CC BY 4.0; diunduh saat galerinya dibuka |
 | Twemoji, Emoji One, Streamline Emojis | api.iconify.design | CC BY 4.0; diunduh saat dipakai, disebut di caption |
 | resvg, tiny-skia | github.com/linebender/resvg | Apache-2.0 / MIT, BSD-3-Clause |
 | Asia 3D Assets | github.com/PandhuWibowo/asia-3d-assets | CC-BY 4.0; diunduh saat dipakai, pembuatnya disebut di caption |

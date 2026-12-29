@@ -84,7 +84,7 @@ private fun NewChannel(app: StudioApp, done: (Platform) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> Choices(all: List<T>, now: T, label: (T) -> String, pick: (T) -> Unit) =
+internal fun <T> Choices(all: List<T>, now: T, label: (T) -> String, pick: (T) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (x in all) FilterChip(x == now, { pick(x) }, { Text(label(x)) }) }
 
 /** Jenis channel: menentukan topik, bahasa, tampilan, dan apakah tautan belanja boleh masuk. */
@@ -98,7 +98,8 @@ fun ChannelKind(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channel
             if (n.viewer != Viewer.OTOMATIS || n.kids) Note("Menurut tim: untuk ${(if (n.kids) Viewer.ANAK else n.viewer).label.lowercase()}, isinya ${n.genre.label.lowercase()}. ${n.why}")
             else Note("Yang \"Otomatis\" dikenali tim dari isi channel-nya saat kantor menyala.")
             Body("Gaya video"); Choices(Style.entries, s.style, { it.label }) { v -> edit { it.copy(style = v) } }
-            Note("Otomatis memakai film ninja 2D: tempatnya luas dan berganti-ganti, kameranya mengikuti pemain, dan bendanya digambar sesuai naskah. Tokohnya asli buatan studio ini. Karakter 3D unggahanmu hanya tampil di tiga gaya terakhir.")
+            Note("Otomatis dan Digambar Claude: gambarnya dibuat khusus mengikuti kalimat narasinya. Pilihan gaya gambarnya ada di bagian Gaya gambar video di bawah.")
+            Note("Film ninja 2D: tempatnya luas dan berganti-ganti, kameranya mengikuti pemain, dan bendanya digambar sesuai naskah. Tokohnya asli buatan studio ini. Karakter 3D unggahanmu hanya tampil di tiga gaya terakhir.")
             if (s.viewer == Viewer.ANAK || (s.viewer == Viewer.OTOMATIS && n.kids)) Note("Video channel anak ditandai \"dibuat untuk anak-anak\" dan tidak memuat tautan belanja.")
         }
     }

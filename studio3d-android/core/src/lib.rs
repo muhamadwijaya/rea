@@ -27,6 +27,8 @@ pub mod shots;
 pub mod spark;
 pub mod ship;
 pub mod space;
+pub mod looks;
+pub mod reel;
 pub mod roster;
 pub mod sandbox;
 pub mod schedule;

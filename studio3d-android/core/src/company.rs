@@ -122,6 +122,12 @@ pub trait Crew: Send + Sync {
     /// Gambar vektor 2D sebuah benda dan pembuatnya: yang pernah dipakai, lalu pustaka gratis. strict: hanya yang namanya sama persis.
     fn drawing(&self, _name: &str, _strict: bool) -> Option<(String, String)> { None }
     fn remember_drawing(&self, _name: &str, _svg: &str) {}
+    /// Gaya gambar yang tersedia; dibaca ulang dari sumbernya tiap hari, atau sekarang bila [fresh].
+    fn styles(&self, _fresh: bool) -> crate::looks::Catalog { crate::looks::Catalog::default() }
+    /// Claude di Bengkel sudah masuk, walau jatahnya mungkin sedang habis.
+    fn paints(&self, _by: &Employee) -> bool { false }
+    /// Film yang seluruhnya digambar Claude menurut naskahnya, dalam gaya [look]. Hasilnya foldernya; None bila Claude tidak bisa dipakai atau filmnya gagal.
+    fn compose(&self, _job: &Job, _by: &Employee, _about: &str, _orders: &str, _look: &str) -> Res<Option<PathBuf>> { Ok(None) }
     fn forget_drawing(&self, _name: &str) {}
     fn keep_drawing(&self, _job: &Job, _slot: i64, _svg: &str) -> Res<String> { Err(fail("Gambar tidak bisa disimpan")) }
     fn fetch(&self, _job: &Job, f: &Find) -> Res<String> { Err(fail(format!("{} tidak tersedia", f.title))) }
@@ -284,7 +290,7 @@ impl Company {
         self.halted.store(false, Ordering::Relaxed);
         self.drop_old_videos();
         if self.s().closed() { return true }
-        self.meet(); self.read_sheet();
+        self.meet(); self.read_sheet(); self.crew.styles(false);
         for w in self.s().wishes.iter().filter(|w| w.stage == WishStage::READ && w.platforms.iter().any(|p| self.s().on(*p))) { if self.thinks() { self.guarded(None, || self.grant(&w.id)) } }
         self.stock_up(); self.suggest(); self.study();
         if self.thinks() { self.guarded(None, || self.plan_strategy()) }
@@ -944,7 +950,7 @@ impl Company {
         let gone: Vec<&Job> = s.jobs.iter().filter(|j| old(j)).collect();
         if gone.is_empty() { return }
         for j in gone { drop_files(j) }
-        self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| old(j)) { j.video_path = None; j.models.clear() });
+        self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| old(j)) { j.video_path = None; j.models.clear(); j.reel.clear() });
     }
 
     fn run_channel(&self, p: Platform) -> Res<()> {
@@ -1535,6 +1541,7 @@ impl Company {
     /// Benda khusus dibuat Claude di bengkel bila siap; sisanya disusun Desainer Model dari bentuk dasar.
     fn build_models(&self, job: &Job) -> Res<()> {
         let e = self.doer(job, Step::MODEL); let orders = self.direction(job, Step::MODEL)?;
+        if self.s().channel(job.platform).drawn() && job.reel != "-" && self.compose(job, &e, &orders)? { return Ok(()) }
         if self.s().channel(job.platform).anime() { return self.draw_items(job, &e, &orders) }
         let shots = &board(job)?.shots;
         let hero = wanted(shots).first().map(|w| w.hero).unwrap_or_default().to_string();
@@ -1711,7 +1718,8 @@ impl Company {
         let e = if clip { self.head(Role::CLIPPER) } else { self.who(job.platform, Role::RENDER) };
         let _desk = self.desk.lock().unwrap_or_else(|e| e.into_inner());
         if !self.alive() { return Ok(()) }
-        if !clip && !job.seen {
+        // Film buatan Claude sudah dicocokkan dengan naskahnya oleh pembuatnya.
+        if !clip && !job.seen && job.page().is_none() {
             // Pemeriksaan ini penyempurnaan; kegagalannya tidak boleh menahan video.
             if let Err(x) = self.inspect(job) { self.store.log(format!("Gambar tidak sempat dicocokkan: {x}"), None, Some(job.platform), true) }
         }
@@ -1721,7 +1729,14 @@ impl Company {
             // Akun yang tersambung sejak sebelum ada logo belum pernah diambil fotonya.
             let api = self.social(job.platform); if api.counted() && self.s().channel(job.platform).badge().is_none() { if let Ok(a) = api.account() { self.badge(job.platform, &a) } }
             let s = self.s(); let ch = s.channel(job.platform);
-            let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { self.crew.film(job, ch)? };
+            let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { match self.crew.film(job, ch) {
+                // Halaman yang tidak bisa direkam ponsel ini diganti gambar biasa. Suara yang sedang habis jatah bukan salah filmnya.
+                Err(x) if job.page().is_some() && self.alive() && !matches!(x.kind, Kind::Later | Kind::Paused) && job.attempts > 0 => {
+                    self.store.log(format!("Film dari Claude tidak bisa direkam, videonya memakai film ninja: {x}"), Some(&e), Some(job.platform), true);
+                    self.save(&job.id, |j| { j.reel = "-".into(); j.stage = Stage::MODEL }); return Ok(())
+                }
+                x => x?,
+            } };
             let auto = ch.settings.auto_publish;
             self.save(&job.id, |j| { j.video_path = Some(file.display().to_string()); j.voice = voice; j.stage = if j.share_to.is_some() { Stage::SHARE } else if auto { Stage::READY } else { Stage::APPROVAL } });
             let text = match &job.share_to { Some(t) => format!("Video siap dibagikan ke {t}"), None if auto => "Video selesai dirender".into(), None => "Video selesai, menunggu izin pemilik".into() };
@@ -1906,8 +1921,10 @@ fn full_stop(t: &str) -> String { if t.ends_with(['.', '!', '?']) { t.into() } e
 fn script(j: &Job) -> Res<&Script> { j.script.as_ref().ok_or_else(|| fail("Naskah belum ada")) }
 fn board(j: &Job) -> Res<&Storyboard> { j.storyboard.as_ref().ok_or_else(|| fail("Storyboard belum ada")) }
 fn good_hour(h: &HourScore) -> bool { (1..=7).contains(&h.day) && (0..24).contains(&h.hour) }
+fn drop_reel(j: &Job) { if j.reel.len() > 1 { let _ = std::fs::remove_dir_all(&j.reel); } }
 fn drop_files(j: &Job) {
     if let Some(v) = &j.video_path { let _ = std::fs::remove_file(v); }
+    drop_reel(j);
     if let Some(d) = j.models.values().next().and_then(|m| Path::new(m).parent()) { let _ = std::fs::remove_dir_all(d); }
 }
 

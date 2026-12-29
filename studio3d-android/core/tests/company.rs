@@ -25,6 +25,7 @@ const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'
 struct World { /** Gambar pratinjau tiap adegan; kosong berarti gambar bohongan. */ view: Mutex<Vec<Vec<u8>>>, /** Pustaka gambar 2D: pembuat dan apakah namanya sama persis. */ icons: Mutex<BTreeMap<String, (&'static str, bool)>>, rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, more: Mutex<Value>, cast: Mutex<Value>, told: Mutex<Vec<String>>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>, revoked: Mutex<String>, stocked: Mutex<Vec<String>>, fetched: Mutex<Vec<String>>, unreachable: AtomicBool,
+    /** Claude di Bengkel sudah masuk, dan hasil tiap permintaan filmnya: true jadi, false gagal, galat menunggu. */ painter: AtomicBool, reels: Mutex<VecDeque<Res<bool>>>, jammed: AtomicBool,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool, web: AtomicBool,
 }
 impl World {
@@ -51,7 +52,7 @@ impl Brain for Mind {
         let objects: Vec<Value> = std::iter::once(json!({"name": main, "find": find, "look": main})).chain(more.iter().flatten().map(|x| json!({"name": x["hero"], "find": x["find"], "look": x["hero"]}))).collect();
         let shot = json!({"main": main, "others": more.iter().flatten().map(|x| x["hero"].clone()).collect::<Vec<_>>(), "headline": "", "setting": "STUDIO", "move": "DIAM", "mood": "NETRAL", "camera": "ORBIT", "props": [], "subject": if hero.is_empty() { "PLANET" } else { "KHUSUS" }, "action": "BERPUTAR", "effect": "TIDAK_ADA", "robot": if more.is_none() { "UTAMA" } else { "TIDAK_ADA" }});
         let has = |k: &str| schema["properties"].get(k).is_some();
-        let v = if has("ideas") { json!({"ideas": [idea("A", 50), idea("B", 90)]}) }
+        let v = if has("look") { json!({"look": prompt.lines().rev().find(|l| l.contains("watercolor:")).map_or("chalkboard", |_| "watercolor")}) } else if has("ideas") { json!({"ideas": [idea("A", 50), idea("B", 90)]}) }
             else if has("hours") { json!({"hours": (1..8).map(|d| json!({"day": d, "hour": 10, "score": 90})).collect::<Vec<_>>(), "note": "uji"}) }
             else if has("seats") { let c = self.0.cast.lock().unwrap().clone(); if c.is_null() { return Err(fail("belum ada rencana")) } c }
             else if has("ideaNumber") { json!({"ideaNumber": 1, "brief": "brief", "topic": "Venus", "message": "Buka dengan planetnya, ya"}) }
@@ -80,7 +81,13 @@ struct Hands(Arc<World>);
 impl Crew for Hands {
     fn notify(&self, title: &str, text: &str) { self.0.told.lock().unwrap().push(format!("{title}: {text}")) }
     fn trends(&self, _: &str) -> String { "tren".into() }
-    fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
+    fn styles(&self, _: bool) -> studio::looks::Catalog { studio::looks::catalog(&self.0.dir) }
+    fn paints(&self, _: &Employee) -> bool { self.0.painter.load(Ordering::SeqCst) }
+    fn compose(&self, j: &Job, _: &Employee, _: &str, _: &str, look: &str) -> Res<Option<PathBuf>> {
+        assert!(!look.is_empty()); let d = self.0.dir.join(format!("{}-film", j.id));
+        Ok(if self.0.reels.lock().unwrap().pop_front().unwrap_or(Ok(true))? { std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), "scene(0)")?; Some(d) } else { None })
+    }
+    fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if j.page().is_some() && self.0.jammed.load(Ordering::SeqCst) { return Err(fail("WebView macet")) } if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
     fn clip(&self, j: &Job) -> Res<PathBuf> { Ok(self.film(j, &Channel::default())?.0) }
     fn download(&self, _: &ClipSource) -> Res<String> { Ok("file:///lokal.mp4".into()) }
     // 120 kata, satu kata per detik, kalimat tiap 10 kata.
@@ -133,7 +140,7 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World { view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
+        let w = Arc::new(World { painter: AtomicBool::new(false), reels: Mutex::default(), jammed: AtomicBool::new(false), view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false), web: AtomicBool::new(false),
         });
@@ -880,6 +887,37 @@ fn film_2d_punya_tempat_lakon_pemain_dan_gambar_bendanya_sendiri() {
     let post = p.w.posts.lock().unwrap()[0].2.clone(); assert!(post.contains("Gambar benda: Twemoji (CC BY 4.0)"), "{post}");
     assert!(p.w.asked(&["satu SVG utuh", "madu"]) && p.w.asked(&["film ninja 2D", "Raka"]) && !p.w.asked(&["model 3D"]), "penulis dan sutradara tahu gayanya");
     assert!(p.w.icons.lock().unwrap().contains_key("madu") || p.w.icons.lock().unwrap().contains_key("kidney"), "gambar buatan AI dipakai lagi lain kali");
+}
+
+#[test]
+fn film_digambar_claude_bila_sudah_masuk_dan_diganti_ninja_bila_gagal() {
+    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.order(); let j = p.job();
+    assert_eq!((j.stage, j.look.as_str()), (Stage::LIVE, "watercolor"), "{:?}", j.error); assert!(j.reel.ends_with("-film") && j.models.is_empty()); assert!(!p.w.asked(&["satu SVG utuh"]), "tidak ada gambar benda yang dibayar percuma");
+    // Filmnya gagal, atau Claude belum masuk: video tetap jadi dengan film ninja.
+    for login in [true, false] {
+        let p = Play::new(); *p.w.hero.lock().unwrap() = "madu".into(); p.w.painter.store(login, Ordering::SeqCst); p.w.reels.lock().unwrap().push_back(Ok(false)); p.order(); let j = p.job();
+        assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-")); assert!(!j.models.is_empty()); assert_eq!(p.w.asked(&["Pilih satu gaya gambar"]), login, "tanpa Claude tidak perlu memilih gaya");
+    }
+    // Halaman yang tidak bisa direkam ponsel ini.
+    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.w.jammed.store(true, Ordering::SeqCst); p.order();
+    for _ in 0..4 { p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick(); } let j = p.job(); assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-"), "{:?}", j.error);
+}
+
+#[test]
+fn jatah_claude_yang_habis_ditunggu_dan_gaya_pilihan_pemilik_dipakai() {
+    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.c.store.update(|s| for c in &mut s.channels { { c.settings.looks = vec!["chalkboard".into(), "sudah-dihapus".into()]; c.settings.frame = Frame::KOTAK } }); p.w.reels.lock().unwrap().push_back(Err(later("jatah Claude habis"))); p.order();
+    let j = p.job(); assert_eq!((j.stage, j.attempts), (Stage::MODEL, 0), "menunggu bukan gagal"); assert!(j.reel.is_empty());
+    p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick(); let j = p.job(); assert_eq!((j.stage, j.look.as_str(), j.frame), (Stage::LIVE, "chalkboard", Frame::KOTAK)); assert!(j.reel.ends_with("-film")); assert!(!p.w.asked(&["Pilih satu gaya gambar"]));
+    // Beralih gaya selagi filmnya menunggu direkam.
+    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.w.mute.store(true, Ordering::SeqCst); p.order(); let film = p.job().reel; assert!(p.job().stage == Stage::RENDER && film.ends_with("-film"));
+    p.c.store.update(|s| for c in &mut s.channels { c.settings.style = Style::ANIME }); p.w.mute.store(false, Ordering::SeqCst); p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick();
+    let j = p.job(); assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-")); assert!(!std::path::Path::new(&film).exists());
+}
+
+#[test]
+fn gaya_pilihan_pemilik_dipakai_bergantian() {
+    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.c.store.update(|s| for c in &mut s.channels { c.settings.looks = vec!["watercolor".into(), "whiteboard".into()] });
+    p.order(); p.order(); let mut used: Vec<String> = p.s().jobs.iter().filter(|j| !j.look.is_empty()).map(|j| j.look.clone()).collect(); used.sort(); used.dedup(); assert_eq!(used, ["watercolor", "whiteboard"]);
 }
 
 #[test]

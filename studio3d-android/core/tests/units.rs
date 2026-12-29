@@ -104,7 +104,7 @@ fn musik_dan_campuran_tidak_pecah() {
     for m in MusicMood::ALL {
         let x = audio::music(*m, RATE * 5, 1);
         let top = x.iter().fold(0f32, |a, v| a.max(v.abs())); assert!((0.1..1.2).contains(&top), "{m:?} {top}");
-        assert!(audio::mix(&vec![0.0; x.len()], &x).iter().all(|v| v.abs() <= 1.0));
+        assert!(audio::mix(&vec![0.0; x.len()], &x, &[]).iter().all(|v| v.abs() <= 1.0));
     }
 }
 

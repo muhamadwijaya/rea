@@ -73,6 +73,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                     "model" -> shoot(scenes().run { copy(shots = shots.take(2)) }, mapOf("0" to File(dir, "model.glb").path, "1" to File(dir, "model.glb").path))
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
+                    "halaman" -> page()
                     "tiktok" -> tiktok()
                     "jendela" -> tiktokWindow()
                     "gudang" -> shelf()
@@ -292,6 +293,25 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         val shots = files.mapIndexed { i, f -> id.studio3d.app.media.FilmShot(board[i % board.size].copy(subject = Prop.KHUSUS, effect = Effect.KILAU, robot = Presenter.entries[i % 2], action = if (i == 0) Action.BERBARIS else Action.MUNCUL), 0f, 4f, emptyList(), f.path) }
         val made = id.studio3d.app.media.Filmer(this).stills(id.studio3d.app.media.Stills(shots, 0xEC4647, dir = dir.path)) { false }
         Log.i("UJI", "gambar $made untuk ${files.map { it.name }}")
+    }
+
+    /** Film buatan Claude di WebView proses render: tiga gambar, satu detik video, lalu halaman yang mencoba keluar dan yang macet. */
+    private fun page() {
+        val home = File(dir, "film"); val run = { cmd: String, arg: kotlinx.serialization.json.JsonElement -> id.studio3d.app.media.Renderer(this).run(cmd, arg, { false }) }
+        fun attempt(d: File) = run("page", args("dir" to d.path, "width" to 360, "height" to 640, "times" to kotlinx.serialization.json.JsonArray(listOf(1f, 8f, 16f).map { kotlinx.serialization.json.JsonPrimitive(it) })))
+        Log.i("UJI", "percobaan ${attempt(home)}")
+        for ((name, code) in listOf(
+            "keluar" to "let r = 'belum'; fetch('https://example.com/').then(() => r = 'TEMBUS', () => r = 'ditolak'); const im = new Image(); im.onload = () => r = 'TEMBUS GAMBAR'; im.src = 'https://example.com/a.png'; let f = 'belum'; const x = new XMLHttpRequest(); try { x.open('GET', 'film.js', false); x.send(); f = 'TEMBUS XHR'; } catch (e) { f = 'ditolak'; } for (let i = 0; i < 4; i++) scene(i, c => { c.fillStyle = '#f00'; c.fillRect(0, 0, W, H); if (i === 3) throw 'internet ' + r + ', xhr ' + f; });",
+            "macet" to "for (let i = 0; i < 4; i++) scene(i, () => { while (true); });",
+        )) {
+            val d = File(dir, name).apply { mkdirs() }; for (f in listOf("index.html", "kit.js", "data.js")) File(home, f).copyTo(File(d, f), true); File(d, "film.js").writeText(code)
+            Log.i("UJI", "$name: ${runCatching { attempt(d) }.fold({ it.toString() }, { "ditolak: ${it.message}" })}")
+        }
+        val sound = File(dir, "hening.wav").apply { writeBytes(ByteArray(44 + 48_000 * 2)) }
+        val start = System.currentTimeMillis()
+        run("film", args("shots" to AppJson.encodeToJsonElement(listOf(id.studio3d.app.media.FilmShot(scenes().shots[0].copy(headline = ""), 0f, 4f, listOf(id.studio3d.app.core.WordTime("Uji", 0f, 1f))))), "talk" to AppJson.encodeToJsonElement(List(20) { 0f }),
+            "sound" to sound.path, "fps" to 30, "width" to 720, "height" to 1280, "bitrate" to 5_000_000, "accent" to 0xEC4647, "page" to home.path, "out" to File(dir, "uji.mp4").path))
+        Log.i("UJI", "20 gambar dalam ${System.currentTimeMillis() - start} ms, ${File(dir, "uji.mp4").length()} bita")
     }
 
     private suspend fun shoot(board: Storyboard, models: Map<String, String> = emptyMap(), photo: String? = null) =

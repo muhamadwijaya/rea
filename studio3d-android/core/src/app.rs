@@ -226,11 +226,13 @@ impl App {
             "affiliate" => c.order_affiliate(&id(), a["shareTo"].text().as_deref()),
             "sample" => {
                 let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); let mut models = BTreeMap::new();
-                if s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
-                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &models, None, out.as_ref())?;
+                // Film gambar Claude punya contoh bawaan, jadi bisa dilihat sebelum Claude masuk di Bengkel.
+                let page = if s.channel(Platform::YOUTUBE).drawn() && s.channel(Platform::YOUTUBE).frame() == Frame::TEGAK { let d = Path::new(&out).with_file_name("contoh-film"); std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), crate::reel::SAMPLE)?; Some(d) } else { None };
+                if page.is_none() && s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
+                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
             }
             // Hanya dipakai layar uji debug.
-            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), a["out"].text().unwrap_or_default().as_ref())?; }
+            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
 
             "models" => return Ok(json!(self.brain.refresh()?.len())),
             "openrouterLogin" => {
@@ -261,6 +263,8 @@ impl App {
                 self.youtube.write().unwrap_or_else(|e| e.into_inner()).remove(&p);
                 self.host.on("secrets", json!({YouTube::key(p): Value::Null}))?;
             }
+            "styles" => return Ok(serde_json::to_value(crate::company::Crew::styles(&*self.studio, a["fresh"] == true))?),
+            "stylePicture" => return Ok(json!(crate::looks::picture(&self.studio.net, &self.studio.library.raw, &self.studio.files, &a["slug"].text().unwrap_or_default())?)),
             "learnKind" => { let p: Platform = get(a, "platform")?; self.store.update(|s| s.channel_mut(p).nature.at = 0) }
             "bindSheet" => return Ok(json!(c.bind_sheet(&get::<String>(a, "link")?)?)),
             "readSheet" => return Ok(json!(c.read_sheet())),

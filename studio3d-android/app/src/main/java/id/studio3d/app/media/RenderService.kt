@@ -53,6 +53,7 @@ class RenderService : Service() {
                 val made = when (val cmd = job.getString("cmd")) {
                     "film" -> filmer.shoot(AppJson.decodeFromJsonElement(plan), { halted }) { p -> tell(to, Message.obtain(null, PROGRESS, p, 0)) }
                     "stills" -> filmer.stills(AppJson.decodeFromJsonElement(plan)) { halted }
+                    "page" -> ReelPage.attempt(this, AppJson.decodeFromJsonElement(plan)) { halted }
                     else -> error("Perintah $cmd tidak dikenal")
                 }
                 answer.putString("ok", made.toString())

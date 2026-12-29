@@ -23,15 +23,20 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         strokeJoin = Paint.Join.ROUND
     }
 
+    /** Satuan huruf. Di layar kotak dan lebar hurufnya mengikuti tinggi, supaya tidak menutupi gambar. */
+    private val unit = minOf(width.toFloat(), height * 0.75f)
+
     /** Ikonnya dipotong bulat dengan tepi putih tipis, seperti foto profil. */
     private val badge: Bitmap? = logo?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }?.let { raw ->
-        val side = (width * LOGO).toInt(); val ring = side * 0.05f; val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888); val c = Canvas(out); val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val side = (unit * LOGO).toInt(); val ring = side * 0.05f; val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888); val c = Canvas(out); val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         p.color = Color.WHITE; c.drawCircle(side / 2f, side / 2f, side / 2f, p)
         val least = minOf(raw.width, raw.height).toFloat(); val k = (side - ring * 2) / least
         p.shader = BitmapShader(raw, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate((side - raw.width * k) / 2, (side - raw.height * k) / 2) }) }
         c.drawCircle(side / 2f, side / 2f, side / 2f - ring, p); out
     }
     private val right = width * 0.045f
+    /** Garis dasar teks narasi; di video tegak lebih tinggi karena bawahnya tertutup tombol aplikasi. Sama dengan zones() di core/src/reel.rs. */
+    private val line = height * if (height > width * 1.5f) 0.72f else 0.88f
 
     fun draw(words: List<WordTime>, t: Float, headline: String, index: Int = 0): Boolean {
         val active = words.indexOfFirst { t < it.end }.let { if (it < 0) words.lastIndex else it }
@@ -67,17 +72,17 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         paint.shader = null
     }
 
-    /** Tinggi 70% layar: di atas tombol dan caption bawaan keempat platform. */
+    /** Di video tegak tingginya sekitar 70% layar: di atas tombol dan caption bawaan keempat platform. */
     private fun caption(words: List<String>, active: Int) {
-        fit(words.joinToString(" "), width * 0.095f, width * 0.86f)
-        if (neon) paint.textSize = minOf(paint.textSize, width * 0.082f)
+        fit(words.joinToString(" "), unit * 0.095f, width * 0.86f)
+        if (neon) paint.textSize = minOf(paint.textSize, unit * 0.082f)
         val space = paint.measureText(" ")
         var x = (width - paint.measureText(words.joinToString(" "))) / 2
         words.forEachIndexed { i, w ->
             if (neon && i == active) {
                 paint.setShadowLayer(width * 0.03f, 0f, 0f, 0xFF1E8BFF.toInt())
-                text(w, x, height * 0.72f, Color.WHITE, LinearGradient(x, 0f, x + paint.measureText(w), 0f, 0xFF3FE0FF.toInt(), 0xFF4C7DFF.toInt(), Shader.TileMode.CLAMP)); paint.clearShadowLayer()
-            } else text(w, x, height * 0.72f, if (i == active) 0xFFFFD84A.toInt() else Color.WHITE)
+                text(w, x, line, Color.WHITE, LinearGradient(x, 0f, x + paint.measureText(w), 0f, 0xFF3FE0FF.toInt(), 0xFF4C7DFF.toInt(), Shader.TileMode.CLAMP)); paint.clearShadowLayer()
+            } else text(w, x, line, if (i == active) 0xFFFFD84A.toInt() else Color.WHITE)
             x += paint.measureText(w) + space
         }
     }
@@ -86,16 +91,16 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
     private fun title(s: String, index: Int, enter: Float) {
         val left = width * 0.065f; val slide = (1 - enter) * (1 - enter) * width * 0.35f; val alpha = (enter * 2).coerceIn(0f, 1f)
         val warm = index % 2 == 0; val hot = if (warm) 0xFFFF9A3D.toInt() else 0xFF35D6FF.toInt(); val deep = if (warm) 0xFFFF5A2E.toInt() else 0xFF3F7BFF.toInt()
-        paint.style = Paint.Style.FILL; paint.letterSpacing = 0.22f; paint.textSize = width * 0.031f; paint.color = 0xFFFF9A3D.toInt()
+        paint.style = Paint.Style.FILL; paint.letterSpacing = 0.22f; paint.textSize = unit * 0.031f; paint.color = 0xFFFF9A3D.toInt()
         val y = height * 0.105f; canvas.drawText(if (total > 0) "%02d / %02d".format(index + 1, total) else "%02d".format(index + 1), left, y, paint); paint.letterSpacing = 0f
-        if (brand.isNotBlank()) { paint.textSize = width * 0.032f; paint.color = 0xCCFFFFFF.toInt(); val b = brand.take(24); canvas.drawText(b, (if (badge != null) width - right - badge.width - width * 0.02f else width - left) - paint.measureText(b), if (badge != null) height * 0.04f + badge.height / 2f + paint.textSize * 0.35f else y, paint) }
+        if (brand.isNotBlank()) { paint.textSize = unit * 0.032f; paint.color = 0xCCFFFFFF.toInt(); val b = brand.take(24); canvas.drawText(b, (if (badge != null) width - right - badge.width - width * 0.02f else width - left) - paint.measureText(b), if (badge != null) height * 0.04f + badge.height / 2f + paint.textSize * 0.35f else y, paint) }
         if (s.isEmpty()) return
         // Dibagi di jarak antarkata yang paling mendekati tengah.
         val words = s.split(Regex("\\s+")); val cut = (1 until words.size).minByOrNull { k -> kotlin.math.abs(words.take(k).sumOf { it.length + 1 } - s.length / 2) } ?: 0
         val lines = listOf(words.take(cut).joinToString(" "), words.drop(cut).joinToString(" ")).filter { it.isNotEmpty() }
         var at = y
         for ((k, line) in lines.withIndex()) {
-            fit(line, width * 0.115f, width * 0.84f); at += paint.textSize * 1.06f; val x = left - slide * if (k == 0) 1f else 1.5f
+            fit(line, unit * 0.115f, width * 0.84f); at += paint.textSize * 1.06f; val x = left - slide * if (k == 0) 1f else 1.5f
             // Warna terbelah sekejap saat judulnya datang.
             if (enter < 1f) { val gap = (1 - enter) * width * 0.02f; paint.color = 0xFFFF3355.toInt(); paint.alpha = (150 * alpha).toInt(); canvas.drawText(line, x - gap, at, paint); paint.color = 0xFF22E0FF.toInt(); paint.alpha = (150 * alpha).toInt(); canvas.drawText(line, x + gap, at, paint) }
             paint.color = Color.WHITE; paint.alpha = (255 * alpha).toInt(); paint.setShadowLayer(width * 0.02f, 0f, 0f, 0xAA000000.toInt())
@@ -105,7 +110,7 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
     }
 
     private fun headline(s: String) {
-        fit(s, width * 0.13f, width * 0.76f)
+        fit(s, unit * 0.13f, width * 0.76f)
         val w = paint.measureText(s)
         val y = height * if (badge != null) 0.2f else 0.17f
         val pad = paint.textSize * 0.35f

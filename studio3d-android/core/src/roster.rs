@@ -61,7 +61,7 @@ const TEAM: [(Role, &str); 10] = [
     (Role::WRITER, "Menulis hook 2 detik pertama, naskah narasi, judul, caption, dan hashtag."),
     (Role::DIRECTOR, "Menerjemahkan tiap kalimat naskah jadi adegan yang memperlihatkan benda yang sedang dijelaskan, lengkap dengan gerak, partikel, dan kameranya."),
     (Role::QC, "Memeriksa fakta, kejelasan, dan kecocokan gambar sebelum video dirender, lalu langsung membetulkan yang salah."),
-    (Role::RENDER, "Merender adegan, suara, musik, dan teks menjadi video vertikal 9:16 di ponsel ini."),
+    (Role::RENDER, "Merender adegan, suara, musik, dan teks menjadi video di ponsel ini, dengan ukuran pilihan pemilik."),
     (Role::PUBLISHER, "Mengunggah video tepat pada slotnya dan memastikan statusnya tayang."),
     (Role::ANALYST, "Membaca angka performa, memperbarui playbook, dan mengusulkan perekrutan spesialis saat tren berubah."),
     (Role::MODELER, "Membuat gambar benda khusus tiap video, 2D atau 3D menurut tampilan channelnya, lalu menyerahkannya ke Teknisi Render."),

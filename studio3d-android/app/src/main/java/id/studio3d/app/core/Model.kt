@@ -64,7 +64,12 @@ enum class Genre(val label: String) {
     OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
     KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
 }
-enum class Style(val label: String) { OTOMATIS("Otomatis"), ANIME("Film ninja 2D"), DUNIA("Dunia 3D cerah"), NEON("Menara neon 3D"), DATAR("Kartun dari model 3D") }
+enum class Style(val label: String) { OTOMATIS("Otomatis"), CLAUDE("Digambar Claude"), ANIME("Film ninja 2D"), DUNIA("Dunia 3D cerah"), NEON("Menara neon 3D"), DATAR("Kartun dari model 3D") }
+/** Bentuk video. */
+enum class Frame(val label: String) { TEGAK("9:16 tegak"), POTRET("4:5 potret"), KOTAK("1:1 kotak"), LEBAR("16:9 lebar") }
+/** Satu gaya gambar film Claude dari katalog Lemo-Opuscar; lihat core/src/looks.rs. [seen] 0 untuk yang sudah ada sejak awal. */
+@Serializable data class Look(val slug: String, val name: String = "", val group: String = "", val uses: String = "", val auto: Boolean = true, val seen: Long = 0)
+@Serializable data class Looks(val at: Long = 0, val all: List<Look> = emptyList())
 /** Yang dikenali tim tentang sebuah channel. [kids]: ditandai untuk anak-anak di YouTube. */
 @Serializable data class Nature(val viewer: Viewer = Viewer.OTOMATIS, val genre: Genre = Genre.OTOMATIS, val niche: String = "", val why: String = "", val kids: Boolean = false, val at: Long = 0)
 
@@ -383,7 +388,8 @@ data class ChannelSettings(
     val board: String = "",
     val viewer: Viewer = Viewer.OTOMATIS,
     val genre: Genre = Genre.OTOMATIS,
-    val style: Style = Style.OTOMATIS,
+    val style: Style = Style.OTOMATIS, /** Kode gaya yang boleh dipakai; kosong berarti dipilih tim. */ val looks: List<String> = emptyList(),
+    val frame: Frame = Frame.TEGAK, /** Sisi pendek video; 0 mengikuti Pengaturan. */ val pixels: Int = 0,
     /** Robot bawaan yang boleh meramaikan video. */
     val crowd: Int = 6,
     /** Ikon channel tampil di pojok kanan atas sepanjang video. */

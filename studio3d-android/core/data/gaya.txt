@@ -1,0 +1,99 @@
+scifi-toon|Kartun komedi luar angkasa|Cartoons|
+cel-anime-80s|Anime 80-an|Cartoons|
+midcentury-toon|Kartun retro 50-an|Cartoons|
+rubber-hose|Kartun 1930-an|Cartoons|
+comic-history|Kartun sejarah kocak|Cartoons|-
+manga-panels|Panel manga|Cartoons|-
+stick-explainer|Orang lidi|Sketch & Board|
+whiteboard|Papan tulis putih|Sketch & Board|
+chalkboard|Papan kapur|Sketch & Board|
+sketchnote|Catatan bergambar|Sketch & Board|
+marker-paper|Spidol di kertas|Sketch & Board|
+ipad-sketch|Sketsa tablet|Sketch & Board|
+one-line|Satu garis tanpa putus|Sketch & Board|
+crayon-book|Buku cerita krayon|Painting & Illustration|
+colored-pencil|Pensil warna sains|Painting & Illustration|
+watercolor|Cat air|Painting & Illustration|
+urban-sketch|Sketsa kota tinta dan cat air|Painting & Illustration|
+impasto|Cat minyak tebal|Painting & Illustration|
+paper-lantern|Kertas berlapis bercahaya|Traditional Crafts|
+papercut-red|Guntingan kertas merah|Traditional Crafts|
+shadow-puppet|Wayang bayangan|Traditional Crafts|
+ink-wash|Lukisan tinta|Traditional Crafts|
+ukiyoe|Cetak kayu Jepang|Traditional Crafts|
+stained-glass|Kaca patri|Traditional Crafts|
+gilded-illumination|Naskah kuno berlapis emas|Traditional Crafts|
+risograph|Cetak dua warna|Print & Printmaking|
+silkscreen-poster|Poster wisata|Print & Printmaking|
+pop-art|Komik pop art|Print & Printmaking|
+woodcut|Cukil kayu|Print & Printmaking|
+engraving|Ukiran tembaga|Print & Printmaking|
+halftone-dossier|Berkas titik cetak|Print & Printmaking|
+vintage-collage|Kolase kuno|Print & Printmaking|
+printed-long-take|Papan gores tanpa potongan|Print & Printmaking|-
+teardown|Benda diurai jadi bagian|Line Diagrams|
+hardcore-info|Penampang garis|Line Diagrams|
+blueprint|Cetak biru|Line Diagrams|
+instruction-manual|Buku petunjuk|Line Diagrams|
+iso-infographic|Infografik isometrik|Line Diagrams|
+assembly-line-diagram|Diagram jalur produksi|Line Diagrams|
+precise-mechanism|Mekanisme berwarna|Line Diagrams|
+pen-plotter|Gambar mesin pena|Line Diagrams|
+flat-space-explainer|Zoom dari besar ke kecil|Graphic & Type|
+pictogram-motion|Piktogram bergerak|Graphic & Type|
+swiss-motion|Tipografi tegas|Graphic & Type|
+art-deco|Art deco|Graphic & Type|
+bauhaus-shapes|Bentuk Bauhaus|Graphic & Type|
+silhouette-rhythm|Siluet berirama|Graphic & Type|
+spy-titles|Film mata-mata 60-an|Graphic & Type|
+text-flash-cuts|Kilatan teks|Graphic & Type|-
+dataviz|Cerita angka|Data & Maps|
+transit-map|Peta jalur kereta|Data & Maps|
+map-explainer|Peta 3D|Data & Maps|-
+data-physical|Data jadi benda|Data & Maps|-
+pip-simulation|Simulasi makhluk kecil|Data & Maps|
+white-model|Maket putih berproyeksi|Data & Maps|-
+microscope|Di bawah mikroskop|Instruments & Evidence|
+archive-lighttable|Meja arsip bercahaya|Instruments & Evidence|
+briefing-board|Papan rencana teknik|Instruments & Evidence|
+dark-documentary|Dokumenter radar|Instruments & Evidence|
+satellite-briefing|Pantauan satelit|Instruments & Evidence|-
+security-xray|Sinar-X keamanan|Instruments & Evidence|
+thermal-camera|Kamera panas|Instruments & Evidence|
+lidar-survey|Pemindaian titik laser|Instruments & Evidence|-
+neon-tubes|Lampu neon|Light & Lines|
+firefly-pointillism|Titik kunang-kunang|Light & Lines|
+circuit-board|Papan sirkuit|Light & Lines|
+flow-field|Garis angin|Light & Lines|
+oscilloscope-math|Osiloskop|Light & Lines|
+hologram-hud|Hologram|Screens & Interfaces|
+dark-keynote|Panggung teknologi|Screens & Interfaces|
+spreadsheet|Lembar kerja|Screens & Interfaces|
+one-bit-dither|Layar satu bit|Screens & Interfaces|
+living-screencast|Rekaman layar bermaskot|Screens & Interfaces|-
+desktop-flythrough|Terbang di atas aplikasi|Screens & Interfaces|-
+pixel-rpg|Gim piksel 16-bit|Games|
+hd-2d|Piksel 2,5D|Games|
+game-show|Kuis berirama|Games|
+microgame|Gim mini kilat|Games|
+silent-film|Film bisu 1920-an|Film & Tape|
+ascii-crt|Terminal huruf|Film & Tape|
+double-exposure|Pajanan ganda|Film & Tape|
+scratch-film|Goresan di pita film|Film & Tape|
+backrooms|Rekaman lorong misterius|Film & Tape|-
+newsreel|Berita bioskop 1920-an|Edit & Documentary|
+kino-montage|Montase konstruktivis|Edit & Documentary|
+caption-news|Berita berteks|Edit & Documentary|-
+countdown|Hitung mundur layar bagi|Edit & Documentary|
+visual-investigation|Penyelidikan visual|Edit & Documentary|
+telestrator|Coretan analisis olahraga|Edit & Documentary|
+city-symphony|Simfoni kota|Edit & Documentary|-
+news-package|Paket berita TV|Edit & Documentary|-
+paper-popup|Buku pop-up|3D & Miniature|
+isometric-picture-book|Keramaian isometrik|3D & Miniature|
+brick-toy|Mainan balok|3D & Miniature|-
+lowpoly-island|Pulau low-poly|3D & Miniature|-
+memphis-diorama|Diorama Memphis|3D & Miniature|-
+crayon-world|Dunia krayon 3D|3D & Miniature|-
+glass-product|Produk kaca|3D & Miniature|-
+tilt-shift|Miniatur kota|3D & Miniature|-
