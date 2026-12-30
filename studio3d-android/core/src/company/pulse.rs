@@ -83,8 +83,13 @@ impl Company {
                 i.source = if h.origin == "Google" { format!("Google, \"{}\" dicari {}+ kali", h.title, h.views) } else { format!("{}, \"{}\" ditonton {} kali per jam", h.origin, h.title, h.rate) }
             }
         }
+        self.unused(c, &s.jobs, ideas)
+    }
+    /// Tanpa yang ditolak pemilik, yang kembar, dan yang sudah pernah dibuat; yang paling berpotensi di depan.
+    pub(super) fn unused(&self, c: &Channel, jobs: &[Job], mut ideas: Vec<Idea>) -> Vec<Idea> {
+        let p = c.platform; ideas.retain(|i| !c.refused.iter().any(|t| alike(t, &i.title)));
         let mut kept: Vec<Idea> = vec![];
-        for i in &ideas { if !kept.iter().any(|k| alike(&k.title, &i.title)) && !s.jobs.iter().filter(|j| j.platform == p).filter_map(|j| j.idea.as_ref()).any(|u| alike(&u.title, &i.title)) { kept.push(i.clone()) } }
+        for i in &ideas { if !kept.iter().any(|k| alike(&k.title, &i.title)) && !jobs.iter().filter(|j| j.platform == p).filter_map(|j| j.idea.as_ref()).any(|u| alike(&u.title, &i.title)) { kept.push(i.clone()) } }
         // Semuanya pernah dibuat: lebih baik dipilih manusia atau model lain daripada tim berhenti.
         let mut out = if kept.is_empty() { ideas } else { kept }; out.sort_by_key(|i| -i.potential); out
     }

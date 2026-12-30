@@ -281,3 +281,38 @@ fn sheet_dibaca_apa_adanya() {
     let r = rows("https://vt.tokopedia.com/a\nTas,https://s.shopee.co.id/b"); assert_eq!((r.len(), r[1].name.as_str(), r[0].sold), (2, "Tas", -1), "tanpa judul kolom pun terbaca");
     assert!(shop("https://s.shopee.co.id/x").is_some() && shop("https://shopee.co.id.jahat.id/x").is_none());
 }
+
+#[test]
+fn tautan_akun_dan_jumlah_tayangan_terbaca() {
+    use studio::rival::{amount, on_page, whose};
+    for (link, media, name, page) in [("https://youtube.com/@Kok.bisa?si=1", Media::YOUTUBE, "Kok.bisa", "https://www.youtube.com/@Kok.bisa"), ("www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/shorts", Media::YOUTUBE, "UCX6OQ3DkcsbYNE6H8uQQuVA", "https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA"),
+        ("https://www.tiktok.com/@a_b?_t=x", Media::TIKTOK, "a_b", "https://www.tiktok.com/@a_b"), ("https://www.instagram.com/natgeo/?igsh=z", Media::INSTAGRAM, "natgeo", "https://www.instagram.com/natgeo/reels/"),
+        ("https://m.facebook.com/profile.php?id=123&x=1", Media::FACEBOOK, "123", "https://www.facebook.com/profile.php?id=123&sk=reels_tab"), ("https://facebook.com/natgeo", Media::FACEBOOK, "natgeo", "https://www.facebook.com/natgeo/reels/")] {
+        assert_eq!(whose(link).unwrap(), (media, name.to_string(), page.to_string()), "{link}");
+    }
+    for bad in ["https://youtube.com/shorts/abc", "https://youtu.be/abc", "https://www.tiktok.com/@a/video/1", "https://vt.tiktok.com/x", "https://www.instagram.com/reel/x", "https://www.facebook.com/share/1a/", "https://contoh.com/@a", "https://www.youtube.com/", "https://youtube.com.jahat.id/@a", ""] { assert!(whose(bad).is_err(), "{bad}") }
+    for (t, n) in [("1.2M", 1_200_000), ("1,2 jt", 1_200_000), ("345 rb", 345_000), ("67K", 67_000), ("12.345", 12_345), ("2,3 miliar", 2_300_000_000), ("812", 812), ("baru", 0), ("", 0)] { assert_eq!(amount(t), n, "{t}") }
+    assert!(on_page(Media::TIKTOK, &serde_json::json!({"bukan": "daftar"})).is_empty());
+}
+
+#[test]
+fn keluaran_codex_dibaca_dan_kode_masuknya_ditemukan() {
+    use studio::workshop::*; use studio::brain::Choice;
+    let good = "bukan json\n{\"type\":\"error\",\"message\":\"Reconnecting... 2/5\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"awal\"}}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"halo\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":20,\"output_tokens\":7}}";
+    let v = told(good).unwrap(); assert_eq!(v["result"], "halo"); assert_eq!(v["usage"]["input_tokens"], 100);
+    let bad = "{\"type\":\"error\",\"message\":\"x\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Try again later.\"}}";
+    let why = told(bad).unwrap_err(); assert!(why.contains("usage limit") && studio::mates::spent(&why)); assert_eq!(told("").unwrap_err(), "");
+    assert!(no_model("The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.")); assert!(!no_model("usage limit"));
+    let shown = plain("1. Buka \u{1b}[94mhttps://auth.openai.com/codex/device\u{1b}[0m\n2. Kode (one-time, 15 min)\n   \u{1b}[94mABCD-12EF3\u{1b}[0m\n");
+    assert!(shown.contains("https://auth.openai.com/codex/device\n")); assert_eq!(one_time(&shown).as_deref(), Some("ABCD-12EF3")); assert_eq!(one_time("one-time code 15-20"), None);
+    let e = |ai: &str| Choice { ai: ai.into(), wait: false }.engine().map(String::from);
+    assert_eq!((e("ChatGPT"), e("ChatGPT:gpt-6-luna"), e("Claude:opus"), e(""), e("Gemini")), (Some("gpt".into()), Some("gpt-6-luna".into()), Some("opus".into()), None, None));
+    assert!(Choice::known("ChatGPT") && Choice::known("ChatGPT:gpt-6-luna") && !Choice::known("ChatGPT:gpt-6; rm"));
+}
+
+#[test]
+fn paket_codex_ditaruh_tanpa_folder_jenis_prosesor() {
+    use studio::sandbox::packed;
+    assert_eq!(packed("package/vendor/aarch64-unknown-linux-musl/bin/codex").as_deref(), Some("bin/codex"));
+    assert_eq!(packed("package/claude").as_deref(), Some("claude")); assert_eq!(packed("package/vendor/aarch64-unknown-linux-musl/codex-resources/voice/x"), None);
+}

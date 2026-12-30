@@ -34,6 +34,7 @@ const WEB_MARK: &str = "terpasang-web";
 const BLENDER_MARK: &str = "terpasang-blender";
 const OPENCODE_MARK: &str = "terpasang-opencode";
 const GOOGLE_MARK: &str = "terpasang-antigravity";
+const CODEX_MARK: &str = "terpasang-codex";
 
 /// Folder kosong untuk AI yang hanya menjawab teks.
 pub const IDLE: &str = "/home/studio/kosong";
@@ -57,6 +58,11 @@ impl Sandbox {
     pub fn has_web(&self) -> bool { self.has(WEB_MARK) }
     pub fn has_open_code(&self) -> bool { self.installed() && self.has(OPENCODE_MARK) }
     pub fn has_antigravity(&self) -> bool { self.installed() && self.has(GOOGLE_MARK) }
+    pub fn has_codex(&self) -> bool { self.installed() && self.has(CODEX_MARK) }
+    /// Berkas arahan untuk Codex, dan tempatnya bila dilihat dari dalam Linux mini.
+    pub fn orders(&self) -> (PathBuf, &'static str) { (self.linux.join("tmp/arahan.md"), "/tmp/arahan.md") }
+    /// Berkas di folder kerja menurut alamatnya di dalam Linux mini.
+    pub fn outside(&self, inside: &str) -> Option<PathBuf> { Some(self.work().join(inside.strip_prefix("/kerja/")?)) }
     pub fn claude_version(&self) -> String { fs::read_to_string(self.home.join(CLAUDE_MARK)).unwrap_or_default() }
     fn alive(&self) -> Res<()> { if self.stop.load(Ordering::Relaxed) { Err(fail("Dibatalkan")) } else { Ok(()) } }
 
@@ -88,10 +94,13 @@ impl Sandbox {
         Ok(())
     }
 
-    pub fn update_claude(&self, progress: Progress) -> Res<()> { self.from_npm("@anthropic-ai/claude-code", "claude", "Claude Code", CLAUDE_MARK, progress) }
+    pub fn update_claude(&self, progress: Progress) -> Res<()> { self.from_npm(&format!("@anthropic-ai/claude-code-linux-{}/latest", self.abi()), "claude", "Claude Code", CLAUDE_MARK, progress) }
 
     /// OpenCode: pintu gratis ke DeepSeek dan model lain, tanpa akun dan tanpa kunci.
-    pub fn install_open_code(&self, progress: Progress) -> Res<()> { self.room()?; self.extras()?; self.from_npm("opencode", "opencode", "OpenCode", OPENCODE_MARK, progress) }
+    pub fn install_open_code(&self, progress: Progress) -> Res<()> { self.room()?; self.extras()?; self.from_npm(&format!("opencode-linux-{}/latest", self.abi()), "opencode", "OpenCode", OPENCODE_MARK, progress) }
+
+    /// Codex CLI resmi OpenAI; dijalankan apa adanya dan mengurus login ChatGPT-nya sendiri.
+    pub fn install_codex(&self, progress: Progress) -> Res<()> { self.room()?; self.extras()?; self.from_npm(&format!("@openai/codex/linux-{}", self.abi()), "codex", "Codex", CODEX_MARK, progress) }
 
     /// Antigravity CLI resmi Google; dijalankan apa adanya dan mengurus loginnya sendiri.
     pub fn install_antigravity(&self, progress: Progress) -> Res<()> {
@@ -118,8 +127,9 @@ impl Sandbox {
     }
 
     /// Memasang rilis terbaru dari npm, apa adanya; keasliannya dicek dengan sidik dari registri.
-    fn from_npm(&self, package: &str, place: &str, label: &str, mark: &str, progress: Progress) -> Res<()> {
-        let r = self.net.send(Req::get(format!("https://registry.npmjs.org/{package}-linux-{}/latest", if self.arm { "arm64" } else { "x64" })))?.json;
+    fn abi(&self) -> &'static str { if self.arm { "arm64" } else { "x64" } }
+    fn from_npm(&self, release: &str, place: &str, label: &str, mark: &str, progress: Progress) -> Res<()> {
+        let r = self.net.send(Req::get(format!("https://registry.npmjs.org/{release}")))?.json;
         let lost = |what: &str| refused(format!("{what} {label} tidak ditemukan"));
         let version = r["version"].text().ok_or_else(|| lost("Versi"))?;
         let sum = r["dist"]["integrity"].text().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s.strip_prefix("sha512-")?).ok()).ok_or_else(|| lost("Sidik"))?;
@@ -131,7 +141,7 @@ impl Sandbox {
         self.fetch(&format!("{place}-{version}.tgz"), url, Sum::Sha512(sum), label, progress, |f| {
             let (fresh, place) = (self.linux.join(format!("opt/{place}-baru")), self.linux.join("opt").join(place));
             let _ = fs::remove_dir_all(&fresh);
-            archive::untar(fs::File::open(f)?, &fresh, |p| Some(p.strip_prefix("package/").unwrap_or(p).into()))?;
+            archive::untar(fs::File::open(f)?, &fresh, |p| packed(p))?;
             let _ = fs::remove_dir_all(&place);
             Ok(fs::rename(&fresh, &place)?)
         })?;
@@ -176,7 +186,7 @@ impl Sandbox {
 
     pub fn remove(&self) {
         // Tanda dihapus lebih dulu supaya pemasangan yang terpotong tidak dianggap utuh.
-        for m in [LINUX_MARK, CAD_MARK, CLAUDE_MARK, WEB_MARK, BLENDER_MARK, OPENCODE_MARK, GOOGLE_MARK] { let _ = fs::remove_file(self.home.join(m)); }
+        for m in [LINUX_MARK, CAD_MARK, CLAUDE_MARK, WEB_MARK, BLENDER_MARK, OPENCODE_MARK, GOOGLE_MARK, CODEX_MARK] { let _ = fs::remove_file(self.home.join(m)); }
         let _ = fs::remove_dir_all(&self.home);
     }
 
@@ -277,6 +287,13 @@ impl Sandbox {
         unpack(&file)?;
         Ok(fs::remove_file(&file)?)
     }
+}
+
+/// Tempat satu berkas dari paket npm. Codex menaruh programnya di vendor/<jenis prosesor>/, dan alat suaranya tidak dipakai.
+pub fn packed(p: &str) -> Option<String> {
+    let p = p.strip_prefix("package/").unwrap_or(p);
+    let p = match p.strip_prefix("vendor/") { Some(x) => x.split_once('/')?.1, None => p };
+    (!p.starts_with("codex-resources/voice")).then(|| p.into())
 }
 
 /// Baris status apt; tidak berguna di pesan galat.

@@ -117,11 +117,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                     }
                     items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it, secrets) }
                     item { Rising(app, ch) }
-                    if (ch.ideas.isNotEmpty()) item {
-                        Section("Ide di meja riset") {
-                            Panel { if (ch.researchedAt > 0) Note("Diriset ${ch.researchedAt.at("d MMM HH.mm")}. Diganti sendiri begitu trennya berubah."); for (i in ch.ideas) Column { Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}") } }
-                        }
-                    }
+                    item { IdeaDesk(app, ch) }
                 }
                 2 -> analytics(state, ch)
                 3 -> {

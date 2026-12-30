@@ -64,7 +64,7 @@ enum class Genre(val label: String) {
     OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
     KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
 }
-enum class Style(val label: String) { OTOMATIS("Otomatis"), CLAUDE("Digambar Claude"), ANIME("Film ninja 2D"), DUNIA("Dunia 3D cerah"), NEON("Menara neon 3D"), DATAR("Kartun dari model 3D") }
+enum class Style(val label: String) { OTOMATIS("Otomatis"), CLAUDE("Digambar AI"), ANIME("Film ninja 2D"), DUNIA("Dunia 3D cerah"), NEON("Menara neon 3D"), DATAR("Kartun dari model 3D") }
 /** Bentuk video. */
 enum class Frame(val label: String) { TEGAK("9:16 tegak"), POTRET("4:5 potret"), KOTAK("1:1 kotak"), LEBAR("16:9 lebar") }
 /** Satu gaya gambar film Claude dari katalog Lemo-Opuscar; lihat core/src/looks.rs. [seen] 0 untuk yang sudah ada sejak awal. */
@@ -416,6 +416,7 @@ data class Channel(
     val metricsAt: Long = 0,
     val accountName: String = "",
     val nature: Nature = Nature(),
+    val rivals: List<Rival> = emptyList(),
     /** Nama dari pemilik, dipakai sebelum akunnya terhubung. */
     val title: String = "",
     /** Logo pilihan pemilik, dan foto profil akunnya yang dipakai bila tidak ada pilihan. */
@@ -429,6 +430,9 @@ data class Channel(
 
 /** Satu hal yang sedang naik. [rate] tayangan per jam untuk Shorts, [views] jumlah pencarian untuk Google. */
 @Serializable data class Hot(val title: String = "", val origin: String = "", val url: String = "", val views: Long = 0, val rate: Long = 0, val at: Long = 0, val news: String = "")
+
+/** Akun contoh dari pemilik. [usual]: rata-rata tayangan yang terbaca, [window]: hanya bisa dibaca dari halamannya. */
+@Serializable data class Rival(val id: String = "", val url: String = "", val name: String = "", val usual: Long = 0, val top: List<Hot> = emptyList(), val pattern: String = "", val window: Boolean = false, val readAt: Long = 0, val learnedAt: Long = 0, val error: String = "")
 
 /** Catatan pemilik yang terakhir dibaca direktur, jawabannya, dan yang benar-benar dilakukan. */
 @Serializable data class Heed(val text: String = "", val at: Long = 0, val reply: String = "", val done: List<String> = emptyList())
@@ -451,6 +455,8 @@ data class CompanySettings(
     val claudeResearch: Boolean = true,
     /** Alias model Claude Code untuk bengkel 3D. */
     val claudeModel: String = "sonnet",
+    /** Model ChatGPT di Codex; kosong berarti bawaannya. [gptFirst]: ChatGPT memimpin, Claude yang menggantikan. */
+    val gptModel: String = "gpt-6.2-sol", val gptFirst: Boolean = false,
     /** Tim mencari dan mempelajari repositori keahlian sendiri dari tautan pemilik. */
     val selfTaught: Boolean = true,
     /** Tim gudang mencari repositori model 3D gratis di GitHub sendiri. */
@@ -462,7 +468,7 @@ data class CompanySettings(
     val board: String = "",
     /** Layar di kantor 3D memuat halaman web sungguhan. */
     val liveScreens: Boolean = true,
-    /** Claude mengambil alih seluruh tim saat jatah model gratis habis. */
+    /** Claude atau ChatGPT mengambil alih seluruh tim saat jatah model gratis habis. */
     val claudeBackup: Boolean = true,
     /** Target uang dari pemilik, dalam rupiah; 0 bila belum diisi. */
     val godAmount: Long = 0,
@@ -523,7 +529,7 @@ data class FreeAi(
     val lastModel: String = "", val models: List<String> = emptyList(), val refreshedAt: Long = 0,
     val blockedUntil: Long = 0, val note: String = "",
     /** Yang hari ini diambil alih Claude lewat akun pemilik. */
-    val claudeCalls: Int = 0, val claudeTokens: Long = 0,
+    val claudeCalls: Int = 0, val claudeTokens: Long = 0, val gptCalls: Int = 0, val gptTokens: Long = 0,
     /** Kerja tiap AI hari ini, menurut namanya. */
     val crew: Map<String, Mate> = emptyMap(),
 )
@@ -602,11 +608,14 @@ data class Shop(
     val version: String = "", val doing: String? = null, val percent: Int = 0, val error: String? = null,
     /** Halaman masuk yang harus dibuka di peramban. */
     val loginPage: String? = null,
+    /** Kode sekali pakai yang harus diketik di halaman itu. */
+    val loginCode: String? = null,
+    val codex: Boolean = false, val gptIn: Boolean? = null,
     /** AI gratis tambahan yang ikut bekerja di samping Claude. */
     val openCode: Boolean = false, val antigravity: Boolean = false, val googleIn: Boolean? = null,
 )
 
-enum class Need { INSTALL, LOGIN, WEB, UPDATE, OPENCODE, ANTIGRAVITY, GOOGLE }
+enum class Need { INSTALL, LOGIN, WEB, UPDATE, OPENCODE, ANTIGRAVITY, GOOGLE, CODEX, CHATGPT }
 
 /** Satu spesialis di katalog The Agency. */
 @Serializable data class Talent(val id: String, val name: String, val division: String, val about: String)

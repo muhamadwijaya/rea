@@ -130,6 +130,18 @@ class ScreensTest {
         shot("channel-tren")
     }
 
+    @Test fun `meja riset memperlihatkan akun contoh dan tombol hapus`() {
+        val ch = sample().channels.first().copy(rivals = listOf(
+            Rival("a", "https://www.youtube.com/@kokbisa", "Kok Bisa", 410_000, listOf(Hot("Kenapa kita menguap?", "Akun contoh", "https://www.youtube.com/shorts/a", 2_300_000)), "Judul tanya tentang hal sehari-hari.", readAt = now, learnedAt = now),
+            Rival("b", "https://www.tiktok.com/@ramai", "@ramai", window = true)),
+            ideas = listOf(Idea("Kenapa kucing takut air?", "", "", "Contohnya ramai karena judul tanya", "Akun Kok Bisa, \"Kenapa kita menguap?\" ditonton 2300000 kali", 82)))
+        show { IdeaDesk(app, ch) }
+        rule.onNodeWithText("2,3 jt tayangan: Kenapa kita menguap?").assertExists()
+        rule.onNodeWithText("Buka halamannya").assertExists()
+        rule.onNodeWithText("Hapus ide").assertExists()
+        shot("meja-riset")
+    }
+
     @Test fun `catatan pemilik memperlihatkan jawaban direktur`() {
         val note = "Buat video soal kopi"; var typed = ""
         val answered = AppState(staff = staff, notes = mapOf("" to Heed(note, now, "Siap, saya buatkan sekarang", listOf("Video \"Kenapa kopi pahit\" dikerjakan sekarang"))))
@@ -190,6 +202,14 @@ class ScreensTest {
     @Test fun `clipper afiliasi`() = clipper("Afiliasi")
     @Test fun `clipper hasil`() = clipper("Hasil")
     @Test fun `clipper kantor`() = clipper("Kantor")
+
+    @Test fun `chatgpt menampilkan kode masuk lalu pilihan perannya`() {
+        val shop = androidx.compose.runtime.mutableStateOf(id.studio3d.app.core.Shop(supported = true, installed = true, codex = true, doing = "Menunggu kamu masuk ke akun ChatGPT", loginPage = "https://auth.openai.com/codex/device", loginCode = "CONT-0H123"))
+        show { id.studio3d.app.ui.ChatGpt(app, sample(), shop.value) }
+        rule.onNodeWithText("CONT-0H123").assertExists(); shot("chatgpt-kode")
+        shop.value = shop.value.copy(doing = null, loginPage = null, loginCode = null, gptIn = true)
+        rule.onNodeWithText("ChatGPT dulu").assertExists(); rule.onNodeWithText("Keluar dari akun ChatGPT").assertExists(); shot("chatgpt-masuk")
+    }
 
     @Test fun `bengkel dan pengaturan`() {
         val page = androidx.compose.runtime.mutableStateOf(0)

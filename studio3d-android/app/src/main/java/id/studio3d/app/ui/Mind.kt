@@ -43,7 +43,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 
 private val brains = listOf(
-    "" to "Otomatis", "Claude:opus" to "Claude Opus", "Claude:sonnet" to "Claude Sonnet", "Claude:haiku" to "Claude Haiku",
+    "" to "Otomatis", "Claude:opus" to "Claude Opus", "Claude:sonnet" to "Claude Sonnet", "Claude:haiku" to "Claude Haiku", "ChatGPT" to "ChatGPT Plus",
     "OpenCode" to "DeepSeek (OpenCode)", "Antigravity" to "Antigravity", "Gemini" to "Gemini", "OpenRouter" to "OpenRouter gratis",
 )
 private fun brainName(ai: String) = brains.firstOrNull { it.first == ai }?.second ?: ai.substringAfter(':')
@@ -55,6 +55,8 @@ private fun missing(ai: String, shop: Shop, free: FreeAi, secrets: Map<String, S
         ai.isEmpty() -> null
         name == "Claude" && !shop.installed -> "Pasang Bengkel 3D dulu di Pengaturan, lalu masuk ke Claude."
         name == "Claude" && shop.loggedIn == false -> "Masuk ke Claude dulu di Bengkel 3D."
+        name == "ChatGPT" && !shop.codex -> "Pasang ChatGPT dulu di Bengkel 3D."
+        name == "ChatGPT" && shop.gptIn == false -> "Masuk ke ChatGPT dulu di Bengkel 3D."
         name == "OpenCode" && !shop.openCode || name == "Antigravity" && !shop.antigravity -> "Belum dipasang. Buka Bengkel 3D di Pengaturan."
         name == "Antigravity" && shop.googleIn == false -> "Masuk ke Google dulu di Bengkel 3D."
         name == "OpenRouter" && secrets[SecretKeys.OPENROUTER].isNullOrEmpty() -> "Hubungkan OpenRouter dulu di Pengaturan."
@@ -106,9 +108,10 @@ fun Mind(app: StudioApp, e: Employee) {
     when {
         e.brain.isEmpty() -> Note("AI yang sedang longgar dipilihkan untuk tiap tugas.")
         e.brain.startsWith("Claude") -> Note("Memakai login langganan Claude di Bengkel, bukan API. Opus paling pintar tetapi paling cepat menghabiskan jatah langgananmu; Haiku paling hemat.")
+        e.brain.startsWith("ChatGPT") -> Note("Memakai login langganan ChatGPT di Bengkel, bukan API. Modelnya dipilih di sana.")
         else -> Note("Memakai jatah gratisnya.")
     }
-    if (e.role == Role.MODELER && e.brain.isNotEmpty() && !e.brain.startsWith("Claude")) Note("Hanya Claude yang bisa mengoperasikan Blender dan SolidCraft. Dengan otak ini, benda disusun dari bentuk dasar.", color = Danger)
+    if (e.role == Role.MODELER && e.brain.isNotEmpty() && !e.brain.startsWith("Claude") && !e.brain.startsWith("ChatGPT")) Note("Hanya Claude dan ChatGPT yang bisa mengoperasikan Blender dan SolidCraft. Dengan otak ini, benda disusun dari bentuk dasar.", color = Danger)
     if (e.brain.isNotEmpty()) Toggle("Jangan digantikan AI lain", "Bila jatahnya habis, tugasnya menunggu dan video bisa terlambat. Bila dimatikan, AI lain menggantikan sementara", e.brainOnly) { choose(e.brain, it) }
 
     Text("Skill", style = MaterialTheme.typography.titleMedium)

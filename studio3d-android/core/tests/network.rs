@@ -841,3 +841,82 @@ fn google_trends_sungguhan() {
     let t = studio::social::trends(&studio::net::Net::new(2), &YouTube::new(keys(&[]).0, "http://127.0.0.1:1", "http://127.0.0.1:1", studio::model::Platform::YOUTUBE), "https://trends.google.com/trending/rss", "ID", "id", "sains");
     for h in &t.hot { println!("{} | {} | {} | {}", h.title, h.views, utc(h.at), h.news) } println!("{}", t.trouble); assert!(t.hot.len() > 5 && t.hot.iter().all(|h| h.at > now() - 3 * DAY));
 }
+
+#[test]
+fn akun_contoh_youtube_dari_umpan_terbuka_dan_instagram_dari_jalur_resmi() {
+    let id = "UCX6OQ3DkcsbYNE6H8uQQuVA"; let entry = |n: i64| format!("<entry><yt:videoId>v{n}</yt:videoId><title>Judul &amp; {n}</title><published>2026-01-01T00:00:00+00:00</published><media:statistics views=\"{}\"/></entry>", n * 1000);
+    let s = Server::new(move |_, q| match q.path.as_str() {
+        "/@ramai" => ok(format!(r#"<html><link rel="canonical" href="https://www.youtube.com/channel/{id}"></html>"#)),
+        p if p.contains("playlist_id=UUPS") => ok("tidak ada").code(404),
+        p if p.contains("playlist_id=UULP") => ok(format!("<feed><author><name>Si Ramai</name></author>{}{}{}</feed>", entry(1), entry(2), entry(3))),
+        p if p.contains("business_discovery") => if p.contains("pribadi") { ok(r#"{"error":{"code":110,"message":"Invalid user id"}}"#).code(400) } else { ok(r#"{"business_discovery":{"media":{"data":[{"media_product_type":"REELS","view_count":900,"caption":"Halo\ndunia","permalink":"https://www.instagram.com/reel/a/","timestamp":"2026-01-01T00:00:00+0000"},{"media_product_type":"FEED","like_count":3}]}}}"#) },
+        _ => ok("<html></html>"),
+    });
+    let net = studio::net::Net::new(1); let read = |l: &str| studio::rival::videos(&net, &Instagram(meta(&s)), &s.url, l);
+    let (name, all) = read("https://youtube.com/@ramai").unwrap(); assert_eq!((name.as_str(), all.len(), all[2].views, all[2].title.as_str(), all[2].url.as_str()), ("Si Ramai", 3, 3000, "Judul & 3", "https://www.youtube.com/shorts/v3")); assert!(all[0].at > 0);
+    assert!(read("https://youtube.com/@hilang").err().unwrap().text.contains("tidak ditemukan"));
+    let (_, ig) = read("https://www.instagram.com/ramai").unwrap(); assert_eq!((ig.len(), ig[0].views, ig[0].title.as_str()), (1, 900, "Halo"));
+    for l in ["https://www.instagram.com/pribadi", "https://www.tiktok.com/@a"] { assert!(matches!(read(l).err().unwrap().kind, Kind::Refused(c) if c == studio::rival::WINDOW), "{l}") }
+}
+
+/// Dijalankan sendiri: umpan YouTube yang sungguhan.
+#[test] #[ignore]
+fn akun_contoh_sungguhan() {
+    let s = Server::new(|_, _| ok("{}")); let (name, all) = studio::rival::videos(&studio::net::Net::new(2), &Instagram(meta(&s)), "https://www.youtube.com", "https://www.youtube.com/@kokbisa").unwrap();
+    println!("{name}"); for h in &all { println!("{} | {} | {}", h.views, h.title, h.url) } assert!(all.len() >= 3);
+}
+
+/// Codex asli di Linux mini, dengan server tiruan di CODEX_URL dan .../gagal. NATIVES berisi libproot.so untuk komputer ini.
+#[test] #[ignore]
+fn codex_sungguhan() {
+    use studio::workshop::{Need, Workshop}; use studio::sandbox::Sandbox; use std::os::unix::fs::PermissionsExt;
+    if let Ok(f) = std::env::var("SSL_CERT_FILE") { studio::net::trust(&std::fs::read_to_string(f).unwrap()) }
+    let var = |n: &str| std::env::var(n).unwrap(); let files = std::path::PathBuf::from(var("FILES")); let home = files.join("bengkel");
+    let store = Arc::new(Store::open(files.join("s.json"), Arc::new(now), Box::new(|| ())));
+    store.update(|s| s.channels[0].settings.enabled = true);
+    let open = || Workshop::new(Sandbox::new(&files, var("NATIVES").into(), false, Box::new(|| vec!["1.1.1.1".into()])), store.clone(), Box::new(|| ()));
+    let w = Arc::new(open()); w.set_up(Need::CODEX); let s = w.state(); assert!(s.codex, "{:?}", s.error); assert_eq!(s.gpt_in, Some(false));
+    // Kode masuk yang sungguhan muncul, lalu dibatalkan.
+    let x = w.clone(); let t = std::thread::spawn(move || x.set_up(Need::CHATGPT));
+    let begin = now(); while w.state().login_code.is_none() && now() - begin < 20_000 { std::thread::sleep(std::time::Duration::from_millis(200)) }
+    let s = w.state(); println!("masuk: {:?} kode {:?} galat {:?}", s.login_page, s.login_code.map(|c| c.len()), s.error); w.cancel(); t.join().unwrap();
+    // Selanjutnya Codex yang sama diarahkan ke server tiruan.
+    let bin = home.join("linux/opt/codex/bin"); if !bin.join("asli").exists() { std::fs::rename(bin.join("codex"), bin.join("asli")).unwrap() }
+    let aim = |url: &str| { std::fs::write(bin.join("codex"), format!("#!/bin/sh\nif [ \"$1\" = exec ]; then shift; exec /opt/codex/bin/asli exec -c 'model_providers.uji={{name=\"uji\",base_url=\"{url}\",wire_api=\"responses\"}}' -c 'model_provider=\"uji\"' \"$@\"; fi\necho Logged in\n")).unwrap(); std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755)).unwrap() };
+    aim(&var("CODEX_URL")); let w = open(); assert!(w.refresh_gpt());
+    let a = w.answer("gpt", "sys", "halo"); println!("jawab {a:?} {:?}", w.state().error); assert!(a.is_some());
+    println!("riset {:?}", w.research("gpt", "sys", "halo").expect("riset"));
+    let film = w.models_of("j").join("film"); std::fs::create_dir_all(&film).unwrap(); image::RgbImage::new(40, 40).save(film.join("lembar1.jpg")).unwrap();
+    println!("film {:?}", w.create(&Default::default(), "Film", "SISTEM", "lihat /kerja/j/film/lembar1.jpg", Some("/kerja/j/film")).expect("film")); assert_eq!(w.made_by(), "ChatGPT");
+    aim(&var("CODEX_GAGAL")); let w = open(); w.refresh_gpt(); assert!(w.answer("gpt", "sys", "halo").is_none());
+    println!("galat {:?}", w.state().error); assert!(w.tired(&Default::default()) && !w.ready("gpt"));
+}
+
+/// Claude dan ChatGPT tiruan: tiap mesin punya sisa jawabannya sendiri, dan yang dipanggil dicatat.
+struct Pair(Mutex<std::collections::HashMap<String, usize>>, Mutex<Vec<String>>);
+impl Claude for Pair {
+    fn ready(&self, m: &str) -> bool { self.0.lock().unwrap().get(m).is_some_and(|n| *n > 0) }
+    fn research(&self, m: &str, _: &str, _: &str) -> Option<String> { self.answer(m, "", "").map(|_| format!("web {m}")) }
+    fn answer(&self, m: &str, _: &str, _: &str) -> Option<(String, i64)> { self.1.lock().unwrap().push(m.into()); let mut all = self.0.lock().unwrap(); let n = all.get_mut(m).filter(|n| **n > 0)?; *n -= 1; Some((GOOD.into(), 50)) }
+}
+fn pair(a: &[(&str, usize)]) -> Arc<Pair> { Arc::new(Pair(Mutex::new(a.iter().map(|(m, n)| (m.to_string(), *n)).collect()), Default::default())) }
+
+#[test]
+fn chatgpt_menggantikan_claude_dan_sebaliknya() {
+    let s = Server::new(|_, q| if q.path.contains("models") { ok(catalog().to_string()) } else { ok(r#"{"error":{"code":429,"message":"free-models-per-day"}}"#).code(429) });
+    let d = Dir::new(); let mut b = brain(&s, &d); b.store.update(|s| s.ai.blocked_until = now() + HOUR);
+    // Jatah gratis habis: Claude dulu, lalu ChatGPT begitu Claude tidak bisa.
+    b.claude = pair(&[("", 1), ("gpt", 2)]);
+    assert_eq!(by(&b, "", false).unwrap().by, "Claude Sonnet"); assert_eq!(by(&b, "", false).unwrap().by, "ChatGPT gpt-6.2-sol");
+    let ai = b.store.get().ai.clone(); assert_eq!((ai.claude_calls, ai.gpt_calls, ai.gpt_tokens, ai.last_model.as_str()), (1, 1, 50, "ChatGPT")); assert!(ai.crew.contains_key("ChatGPT"));
+    // Yang dipilih pemilik habis: digantikan, atau ditunggu bila ia melarang.
+    b.claude = pair(&[("opus", 0), ("gpt", 1)]);
+    let r = by(&b, "Claude:opus", false).unwrap(); assert_eq!(r.by, "ChatGPT gpt-6.2-sol"); assert!(r.note.contains("Claude Opus"), "{}", r.note);
+    assert_eq!(by(&b, "Claude:opus", true).unwrap_err().kind, Kind::Paused);
+    assert_eq!(by(&b, "ChatGPT", true).unwrap_err().kind, Kind::Paused);
+    // Pemilik mendahulukan ChatGPT; riset web juga berpindah sendiri.
+    b.store.update(|s| s.company.gpt_first = true); let p = pair(&[("", 5), ("gpt", 1)]); b.claude = p.clone();
+    assert_eq!(by(&b, "", false).unwrap().by, "ChatGPT gpt-6.2-sol"); assert_eq!(by(&b, "", false).unwrap().by, "Claude Sonnet");
+    let web = |b: &FreeBrain| b.research(&Choice::default(), "s", "p").unwrap(); let r = web(&b); assert_eq!((r.value.as_str(), r.by.as_str()), ("web ", "Claude Sonnet"));
+    b.claude = pair(&[("gpt", 1)]); assert_eq!(web(&b).value, "web gpt"); assert_eq!(p.1.lock().unwrap().first().map(String::as_str), Some("gpt"));
+}

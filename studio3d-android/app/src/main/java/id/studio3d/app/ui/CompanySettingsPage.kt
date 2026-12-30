@@ -80,8 +80,9 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 if (state.ai.lastModel.isNotEmpty()) Note("Terakhir dipakai: ${state.ai.lastModel}. Hari ini ${state.ai.calls} panggilan, ${state.ai.switches} kali pindah model.")
                 if (state.ai.blockedUntil > System.currentTimeMillis()) Body("${state.ai.note} (${state.ai.blockedUntil.at("d MMM HH.mm")})", color = Danger)
                 Toggle("Hemat token", "Saran tim digabung ke satu permintaan, dan riset yang belum perlu ditunda", c.saver) { v -> edit { it.copy(saver = v) } }
-                Toggle("Claude mengambil alih saat jatah habis", "Memakai akun Claude yang masuk di Bengkel, bukan API. Jatah langgananmu ikut terpakai", c.claudeBackup) { v -> edit { it.copy(claudeBackup = v) } }
+                Toggle("Claude atau ChatGPT mengambil alih saat jatah habis", "Memakai akun yang masuk di Bengkel, bukan API. Jatah langgananmu ikut terpakai", c.claudeBackup) { v -> edit { it.copy(claudeBackup = v) } }
                 if (state.ai.claudeCalls > 0) Note("Hari ini Claude mengerjakan ${state.ai.claudeCalls} tugas, sekitar ${(state.ai.claudeTokens / 1000).coerceAtLeast(1)} ribu token.")
+                if (state.ai.gptCalls > 0) Note("Hari ini ChatGPT mengerjakan ${state.ai.gptCalls} tugas, sekitar ${(state.ai.gptTokens / 1000).coerceAtLeast(1)} ribu token.")
                 for ((name, m) in state.ai.crew.toSortedMap()) {
                     val resting = m.restUntil > System.currentTimeMillis()
                     Body("$name: ${m.calls} tugas hari ini" + (if (m.model.isEmpty()) "" else ", ${m.model}") + if (resting) ". Istirahat sampai ${m.restUntil.at("HH.mm")}" else "", color = if (resting) Danger else Muted)
@@ -112,8 +113,9 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Body(when {
                     !shop.supported -> "Ponsel 32-bit ini tidak bisa menjalankan bengkel. Video memakai properti bawaan."
                     !shop.installed -> "Claude Code, Blender, dan SolidCraft belum dipasang."
-                    shop.loggedIn == true -> "Claude Code masuk ke akunmu dan siap membuat model."
-                    else -> "Terpasang, tinggal masuk ke akun Claude."
+                    shop.loggedIn == true && shop.gptIn == true -> "Claude dan ChatGPT sudah masuk ke akunmu dan siap bekerja."
+                    shop.loggedIn == true || shop.gptIn == true -> "${if (shop.loggedIn == true) "Claude" else "ChatGPT"} sudah masuk ke akunmu dan siap bekerja."
+                    else -> "Terpasang, tinggal masuk ke akun Claude atau ChatGPT."
                 })
                 if (shop.supported) Button(onWorkshop) { Text("Buka bengkel") }
             }

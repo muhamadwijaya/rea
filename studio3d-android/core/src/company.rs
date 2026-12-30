@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, RwLock};
 mod cast;
 mod kind;
 mod pulse;
+mod rivals;
 mod links;
 mod scout;
 mod cinema;
@@ -87,6 +88,8 @@ impl Case<'_> { fn facts(&self) -> String { format!("{}|{}", self.ask, self.answ
 /// Tangan perusahaan: semua yang butuh ponsel, bengkel, atau internet di luar AI dan media sosial.
 pub trait Crew: Send + Sync {
     fn trends(&self, country: &str, language: &str, niche: &str) -> Trends;
+    /// Nama akun contoh dan video-videonya, lihat rival.rs.
+    fn rival(&self, _url: &str) -> Res<(String, Vec<Hot>)> { Err(crate::rival::window("Halamannya perlu dibuka")) }
     /// Pemberitahuan di ponsel pemilik.
     fn notify(&self, _title: &str, _text: &str) {}
     /// Berkas video dan nama suara narator yang dipakai.
@@ -127,6 +130,8 @@ pub trait Crew: Send + Sync {
     fn styles(&self, _fresh: bool) -> crate::looks::Catalog { crate::looks::Catalog::default() }
     /// Claude di Bengkel sudah masuk, walau jatahnya mungkin sedang habis.
     fn paints(&self, _by: &Employee) -> bool { false }
+    /// AI langganan yang membuat film atau benda 3D terakhir.
+    fn maker(&self) -> String { "Claude".into() }
     /// Film yang seluruhnya digambar Claude menurut naskahnya, dalam gaya [look]. Hasilnya foldernya; None bila Claude tidak bisa dipakai atau filmnya gagal.
     fn compose(&self, _job: &Job, _by: &Employee, _about: &str, _orders: &str, _look: &str) -> Res<Option<PathBuf>> { Ok(None) }
     fn forget_drawing(&self, _name: &str) {}
@@ -337,7 +342,7 @@ impl Company {
         let s = self.brain.lead(&mind(e), &self.persona(e, prompt), prompt, T::schema(), &|v| check(&serde_json::from_value::<T>(v)?))?; self.wore(e, prompt);
         let v: Said<T> = Said { value: serde_json::from_value(s.value)?, by: s.by, note: s.note };
         self.present(e, task, &v)?;
-        Ok((v.value, v.by.starts_with("Claude")))
+        Ok((v.value, v.by.starts_with("Claude") || v.by.starts_with("ChatGPT")))
     }
     fn present<T: serde::Serialize>(&self, e: &Employee, task: &str, v: &Said<T>) -> Res<()> { let mut t = String::new(); readable(&serde_json::to_value(&v.value)?, &mut t); self.show(e, task, t.trim(), ""); self.sign(e, &v.by, &v.note); Ok(()) }
     /// Mencatat AI yang mengerjakan tugas terakhir karyawan ini. Pergantian dari pilihan pemilik diberitahukan sekali, bukan tiap tugas.
@@ -440,7 +445,7 @@ impl Company {
             let mut taken: Vec<String> = vec![]; for o in &mut orders { o.ideas.retain(|i| { let t = i.title.trim().to_lowercase(); let new = !taken.contains(&t); if new { taken.push(t) } new }) }
             let at = self.now();
             self.store.update(|s| {
-                for o in &orders { let ch = s.channel_mut(o.platform); ch.ideas.retain(|x| x.source != FROM_BOSS); for i in o.ideas.iter().rev() { if !ch.ideas.iter().any(|x| x.title == i.title) { ch.ideas.insert(0, i.clone()) } } ch.ideas.truncate(12) }
+                for o in &orders { let ch = s.channel_mut(o.platform); ch.ideas.retain(|x| x.source != FROM_BOSS); for i in o.ideas.iter().rev() { if !ch.ideas.iter().any(|x| x.title == i.title) && !ch.refused.iter().any(|t| pulse::alike(t, &i.title)) { ch.ideas.insert(0, i.clone()) } } ch.ideas.truncate(12) }
                 s.strategy = Some(Strategy { at, amount: c.god_amount, period: c.god_period, channels: on.clone(), by_claude, summary: plan.summary.clone(), reality: plan.reality, needs: plan.needs.into_iter().take(3).collect(), orders: orders.clone() });
             });
             self.store.log(format!("Strategi target {} per {}: {}", money(c.god_amount), c.god_period.label(), plan.summary), Some(&e), None, false);
@@ -965,6 +970,7 @@ impl Company {
         self.guarded(Some(p), || self.recognize_channel(p));
         self.push_failed(p); if self.brain.ready() { self.plan_target(p) }
         self.take_over(p);
+        self.study_rivals(p);
         if self.thinks() && self.stale(p) { self.store.update(|s| s.channel_mut(p).tried_at = self.now()); self.guarded(Some(p), || self.research_ideas(p)) }
         self.drive(p);
         // Video didahulukan. Riset jam menyusul, karena slot bawaan sudah cukup untuk mulai bekerja.
@@ -1045,8 +1051,8 @@ impl Company {
     fn blocker(&self, p: Option<Platform>) -> Option<String> {
         let s = self.s();
         if p.map_or(s.closed(), |p| !s.on(p)) { return Some("Kantor ini sedang dimatikan pemilik.".into()) }
-        if !self.brain.ready() { return Some("Kunci OpenRouter belum diisi dan Claude belum masuk, jadi saya belum bisa mulai.".into()) }
-        if !self.brain.available() { return Some(format!("Jatah AI gratis habis dan Claude belum tersedia. Saya lanjut {}.", self.when(s.ai.blocked_until))) }
+        if !self.brain.ready() { return Some("Kunci OpenRouter belum diisi dan Claude atau ChatGPT belum masuk, jadi saya belum bisa mulai.".into()) }
+        if !self.brain.available() { return Some(format!("Jatah AI gratis habis, dan Claude maupun ChatGPT belum tersedia. Saya lanjut {}.", self.when(s.ai.blocked_until))) }
         None
     }
 
@@ -1297,8 +1303,7 @@ impl Company {
         self.store.busy(&e, "Meriset tren dan ide konten", || {
             let s = self.s();
             let signals = Self::signals(s.channel(p));
-            let used: Vec<&str> = s.jobs.iter().filter(|j| j.platform == p).filter_map(|j| j.idea.as_ref()).map(|i| i.title.as_str()).collect();
-            let used = used[used.len().saturating_sub(40)..].join("; ");
+            let used = self.avoided(p);
             let page = if s.channel(p).seen.is_empty() || self.now() - s.channel(p).seen_at > DAY { String::new() } else { format!("\n\nHALAMAN {} YANG TAMPIL DI LAYAR KANTOR:\n{}", p.label(), take(&s.channel(p).seen, 2500)) };
             self.awake(&e)?;
             // Bila Shorts yang sedang naik sudah terukur, hal yang sama tidak dicari ulang di web saat hemat token.
@@ -1308,7 +1313,7 @@ impl Company {
                  {} apa yang sedang naik di {} {} minggu ini untuk niche ini: topik, format, gaya hook. \
                  Lalu usulkan 6 ide video {} yang menjelaskan satu hal lewat benda dan kejadian yang mudah digambar. Tiap ide harus menumpang satu sinyal di data itu yang masih hangat, dan sinyalnya berbeda-beda; utamakan yang tayangannya per jam atau pencariannya paling besar dan masuk akal untuk channel ini. \
                  whyNow: kenapa orang mencarinya hari ini, dari data itu. Sebutkan sumber tren tiap ide. \
-                 Lewati tragedi, politik partisan, dan nama atau karakter milik pihak lain.\nJudul yang sudah pernah dipakai: {}\nSedang digarap tim lain, jangan diambil: {}",
+                 Lewati tragedi, politik partisan, dan nama atau karakter milik pihak lain.\nJudul yang sudah pernah dipakai atau ditolak pemilik: {}\nSedang digarap tim lain, jangan diambil: {}",
                 self.context(p), if web { "Cari di web" } else { "Simpulkan dari data itu" }, p.label(), p.video_name(), self.s().channel(p).genre().label(), or(used, "belum ada"), or(self.elsewhere(p), "tidak ada"),
             );
             let some = |l: &IdeaList| ensure(!l.ideas.is_empty(), "Tidak ada ide");
@@ -1318,14 +1323,15 @@ impl Company {
                 self.show(&e, "Catatan riset tren", &notes, ""); self.sign(&e, &by, &note);
                 self.think(&e, "Daftar ide", &format!("Susun catatan riset ini menjadi daftar ide. Isi source dengan sumber dari catatan, potential 0-100.\n<catatan>\n{notes}\n</catatan>"), some)?.ideas
             } else { self.think(&e, "Daftar ide", &format!("{ask}\nIsi source dengan judul sinyalnya persis seperti tertulis di data tren, atau \"perkiraan tim\"; potential 0-100."), some)?.ideas };
-            let ideas = self.fresh_ideas(p, std::mem::take(&mut ideas));
+            let ideas = self.fresh_ideas(p, std::mem::take(&mut ideas)); ensure(!ideas.is_empty(), "Semua ide yang diusulkan mirip dengan yang sudah ditolak pemilik")?;
             let text = format!("Menemukan {} ide, terkuat: {}", ideas.len(), ideas[0].title);
             let tell = format!("Saya dapat {} ide. Paling kuat \"{}\". {}", ideas.len(), ideas[0].title, ideas[0].why_now);
             let now = self.now();
             self.store.update(|s| {
                 // Arahan direktur ikut kedaluwarsa; dulu disimpan selamanya sehingga meja riset selalu berisi ide yang sama.
                 let led = s.strategy.as_ref().is_some_and(|x| now - x.at < DAY);
-                let c = s.channel_mut(p); c.ideas.retain(|i| led && i.source == FROM_BOSS && !ideas.iter().any(|x| pulse::alike(&x.title, &i.title))); c.ideas.extend(ideas);
+                let c = s.channel_mut(p); let own: Vec<bool> = c.ideas.iter().map(|i| Self::from_rival(c, i, now)).collect(); let mut own = own.into_iter();
+                c.ideas.retain(|i| (own.next() == Some(true) || led && i.source == FROM_BOSS) && !ideas.iter().any(|x| pulse::alike(&x.title, &i.title))); c.ideas.extend(ideas);
                 c.researched_at = now; c.studied = c.trends.iter().map(|h| h.title.clone()).collect();
             });
             self.store.log(text, Some(&e), None, false);
@@ -1366,7 +1372,7 @@ impl Company {
         let (e, writer) = (self.who(p, Role::CHANNEL_HEAD), self.who(p, Role::WRITER));
         self.store.busy(&e, "Memilih ide dan menulis brief", || {
             let ideas = self.s().channel(p).ideas.clone();
-            let list = joined(ideas.iter().enumerate(), "\n", |(i, x)| format!("{}. {} | {} | hook: {} | alasan: {} | potensi {}", i + 1, x.title, x.angle, x.hook, x.why_now, x.potential));
+            let list = joined(ideas.iter().enumerate(), "\n", |(i, x)| format!("{}. {} | {} | hook: {} | alasan: {} | potensi {}{}", i + 1, x.title, x.angle, x.hook, x.why_now, x.potential, if x.source.starts_with("Akun ") { " | dari akun contoh pilihan pemilik, utamakan" } else { "" }));
             let instead = if job.stands_in.is_empty() { String::new() } else { format!("\nVideo ini menggantikan \"{}\" yang dihapus pemilik: pilih topik yang berbeda dan lebih kuat.", job.stands_in) };
             let pick = self.think(&e, "Brief produksi", &format!(
                 "{}{instead}\nPilih satu ide dan tulis brief produksi 3-5 kalimat: janji video, alur, dan akhir yang bikin orang menonton ulang. Satu video menjelaskan satu hal saja. topic: 2-4 kata kunci ensiklopedia untuk mencari faktanya.{}\n{list}", self.context(p), hand_over(&writer),
@@ -1572,9 +1578,9 @@ impl Company {
             let mut sources: BTreeMap<i64, String> = wanted(shots).iter().filter(|w| made.contains_key(&w.slot)).filter_map(|w| Some((w.slot, self.origin(w.find)?))).collect();
             if shots.iter().enumerate().any(|(i, s)| s.has_hero() && !made.contains_key(&(i as i64))) {
                 let mut rest = job.clone(); rest.models = made.clone();
-                // Hanya Claude yang bisa mengoperasikan bengkel; otak lain menyusun bendanya dari bentuk dasar di bawah.
-                let new = if e.brain.is_empty() || e.brain.starts_with("Claude:") { self.crew.model(&rest, &e) } else { BTreeMap::new() };
-                if !new.is_empty() { self.show(&e, "Model 3D dari bengkel", &joined(new.keys(), "\n", |k| shots.get(*k as usize).map(|s| s.hero.clone()).unwrap_or_default()), ""); self.sign(&e, &if e.brain.is_empty() { "Claude".into() } else { mind(&e).name() }, ""); self.wore(&e, &joined(shots, " ", |s| format!("{} {}", s.hero, s.find))) }
+                // Hanya Claude dan ChatGPT yang bisa mengoperasikan bengkel; otak lain menyusun bendanya dari bentuk dasar di bawah.
+                let new = if e.brain.is_empty() || mind(&e).engine().is_some() { self.crew.model(&rest, &e) } else { BTreeMap::new() };
+                if !new.is_empty() { self.show(&e, "Model 3D dari bengkel", &joined(new.keys(), "\n", |k| shots.get(*k as usize).map(|s| s.hero.clone()).unwrap_or_default()), ""); self.sign(&e, &self.crew.maker(), ""); self.wore(&e, &joined(shots, " ", |s| format!("{} {}", s.hero, s.find))) }
                 for n in new.keys() { sources.insert(*n, format!("{} (dibuat di Blender)", shots.get(*n as usize).map(|s| s.hero.as_str()).unwrap_or_default())); }
                 made.extend(new);
             }
@@ -1747,7 +1753,7 @@ impl Company {
             let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { match self.crew.film(job, ch) {
                 // Halaman yang tidak bisa direkam ponsel ini diganti gambar biasa. Suara yang sedang habis jatah bukan salah filmnya.
                 Err(x) if job.page().is_some() && self.alive() && !matches!(x.kind, Kind::Later | Kind::Paused) && job.attempts > 0 => {
-                    self.store.log(format!("Film dari Claude tidak bisa direkam, videonya memakai film ninja: {x}"), Some(&e), Some(job.platform), true);
+                    self.store.log(format!("Film buatan AI tidak bisa direkam, videonya memakai film ninja: {x}"), Some(&e), Some(job.platform), true);
                     self.save(&job.id, |j| { j.reel = "-".into(); j.stage = Stage::MODEL }); return Ok(())
                 }
                 x => x?,
@@ -1925,7 +1931,7 @@ impl Company {
     }
 }
 
-fn mind(e: &Employee) -> Choice { Choice { ai: e.brain.clone(), wait: e.brain_only } }
+fn mind(e: &Employee) -> Choice { Choice::of(e) }
 /// Jabatan yang cara kerjanya bisa berubah karena rujukan pemilik.
 fn maker(role: &str) -> Option<Role> { [Role::WRITER, Role::DIRECTOR, Role::MODELER].into_iter().find(|r| r.name() == role) }
 

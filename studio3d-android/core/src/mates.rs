@@ -37,7 +37,7 @@ pub fn trouble(line: &str) -> Option<String> {
     let t = line.split_once("error.error=")?.1.trim_start_matches('"');
     Some(t.split('"').next()?.trim_start_matches("AI_APICallError: ").into())
 }
-fn spent(why: &str) -> bool { let w = why.to_lowercase(); ["limit", "quota", "exhausted", "429"].iter().any(|k| w.contains(k)) }
+pub fn spent(why: &str) -> bool { let w = why.to_lowercase(); ["limit", "quota", "exhausted", "429"].iter().any(|k| w.contains(k)) }
 
 impl OpenCode {
     pub fn new(w: Arc<Workshop>) -> OpenCode { OpenCode { w, models: Default::default(), resting: Default::default() } }

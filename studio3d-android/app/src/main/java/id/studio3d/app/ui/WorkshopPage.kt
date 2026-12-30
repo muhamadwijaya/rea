@@ -73,7 +73,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
     val context = LocalContext.current
     fun ask(n: Need) = WorkshopWorker.run(app, n)
     // Halaman masuk dibuka otomatis satu kali; tombolnya tetap ada bila tertutup.
-    LaunchedEffect(shop.loginPage) { shop.loginPage?.let { openPage(context, it) } }
+    LaunchedEffect(shop.loginPage) { if (shop.loginCode == null) shop.loginPage?.let { openPage(context, it) } }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
@@ -100,7 +100,8 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                 }
             }
         }
-        Section("3. Regu AI gratis") {
+        Section("3. ChatGPT Plus") { ChatGpt(app, state, shop) }
+        Section("4. Regu AI gratis") {
             Panel {
                 Text("DeepSeek", style = MaterialTheme.typography.titleMedium)
                 Body("DeepSeek V4.1 Flash lewat OpenCode, gratis tanpa akun dan tanpa kunci. Qwen ikut dipakai otomatis bila OpenCode menggratiskannya.")
@@ -123,26 +124,26 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             }
             if (!shop.installed) Note("Pasang bengkel di langkah 1 dulu.", Modifier.padding(horizontal = 16.dp))
         }
-        Section("Cara Claude bekerja") {
+        Section("Cara Claude dan ChatGPT bekerja") {
             Panel {
                 Body("Alat membuat benda 3D")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (t in Tool.entries) FilterChip(state.company.tool == t, { app.core.company { it.copy(tool = t) } }, { Text(t.label) })
                 }
                 Note(if (state.company.tool == Tool.BLENDER) "Bentuk halus dan bisa bergerak. Dipakai SolidCraft bila Blender belum terpasang." else "Bentuk padat yang bisa diubah lagi di SolidCraft Web.")
-                Body("Kecerdasan yang dipakai")
+                Body("Model Claude")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((id, why) in listOf("haiku" to "hemat jatah", "sonnet" to "seimbang", "opus" to "paling teliti")) {
                         FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text("${id.replaceFirstChar(Char::uppercase)}, $why") })
                     }
                 }
-                Toggle("Riset web dengan Claude", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
-                Note("Benda dicari dulu di gudang model gratis; Claude hanya membuat yang tidak ada di sana, paling banyak dua per video.")
+                Toggle("Riset web dengan Claude atau ChatGPT", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
+                Note("Benda dicari dulu di gudang model gratis; Claude atau ChatGPT hanya membuat yang tidak ada di sana, paling banyak dua per video.")
             }
         }
         Section("SolidCraft Web") {
             Panel {
-                Body("Buka dan ubah model buatan Claude di dalam aplikasi, tanpa internet setelah diunduh.")
+                Body("Buka dan ubah model buatan tim di dalam aplikasi, tanpa internet setelah diunduh.")
                 if (shop.web) Button({ onOpenModel("") }) { Text("Buka SolidCraft") }
                 else Button({ ask(Need.WEB) }, enabled = shop.doing == null) { Text("Unduh (120 MB)") }
                 Note("Butuh memori besar; ponsel dengan RAM di bawah 6 GB bisa menutup halamannya.")
@@ -163,7 +164,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             }
         }
         if (shop.installed) TextButton({ app.core.send("removeWorkshop") }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
-        Note("Memakai Claude Code (Anthropic), OpenCode (MIT), Antigravity (Google), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
+        Note("Memakai Claude Code (Anthropic), Codex (OpenAI, Apache-2.0), OpenCode (MIT), Antigravity (Google), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -174,6 +175,61 @@ private fun Mate?.work() = when {
     this == null -> "Belum ada tugas."
     restUntil > System.currentTimeMillis() -> "Istirahat sampai ${restUntil.at("d MMM HH.mm")}: $note"
     else -> "Hari ini $calls tugas" + if (model.isEmpty()) "." else ", terakhir dengan $model."
+}
+
+/** Langganan ChatGPT pemilik lewat Codex: pasang, masuk, dan perannya di samping Claude. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatGpt(app: StudioApp, state: AppState, shop: Shop) {
+    Panel {
+        when {
+            !shop.codex -> {
+                Body("Pengganti saat Claude bermasalah atau jatahnya habis. Memakai langganan ChatGPT-mu lewat Codex, program resmi OpenAI, tanpa API.")
+                Button({ WorkshopWorker.run(app, Need.CODEX) }, enabled = shop.installed && shop.doing == null) { Text("Pasang ChatGPT (sekitar 165 MB)") }
+            }
+            shop.waiting("ChatGPT") -> CodeEntry(app, shop)
+            shop.gptIn == true -> {
+                Body("Sudah masuk. ${state.ai.crew["ChatGPT"].work()}")
+                TextButton({ app.core.send("gptOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun ChatGPT") }
+            }
+            else -> {
+                Body("Sebelum masuk, nyalakan izin login dengan kode perangkat (device code) untuk Codex di ChatGPT: Settings, Security. Aplikasi ini tidak melihat kata sandi maupun token akunmu.")
+                Button({ WorkshopWorker.run(app, Need.CHATGPT) }, enabled = shop.doing == null) { Text("Masuk ke ChatGPT") }
+            }
+        }
+        if (shop.codex) {
+            Body("Yang didahulukan")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((first, name) in listOf(false to "Claude dulu", true to "ChatGPT dulu")) FilterChip(state.company.gptFirst == first, { app.core.company { it.copy(gptFirst = first) } }, { Text(name) })
+            }
+            Note("Yang satu lagi mengambil alih otomatis bila yang didahulukan gagal, habis jatah, atau belum masuk.")
+            Body("Model ChatGPT")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((id, why) in listOf("gpt-6-luna" to "Luna, paling hemat", "gpt-6.2-sol" to "6.2 Sol, seimbang", "gpt-6.3-astra" to "6.3 Astra, paling teliti", "" to "Dipilihkan Codex")) {
+                    FilterChip(state.company.gptModel == id, { app.core.company { it.copy(gptModel = id) } }, { Text(why) })
+                }
+            }
+            Note("Jatahnya sama dengan jatah Codex di langganan ChatGPT-mu, dihitung per 5 jam. Bila akunmu punya kredit Codex berbayar, kredit itu bisa terpakai setelah jatahnya habis.")
+        }
+    }
+}
+
+/** Codex memberi kode yang diketik pemilik di halaman OpenAI, kebalikan dari [Entering]. */
+@Composable
+private fun CodeEntry(app: StudioApp, shop: Shop) {
+    val context = LocalContext.current
+    val code = shop.loginCode; val page = shop.loginPage
+    if (code == null || page == null) Body("Meminta kode masuk dari OpenAI")
+    else {
+        Body("Salin kode ini, buka halaman masuk, lalu tempel kodenya di sana. Berlaku 15 menit.")
+        Text(code, style = MaterialTheme.typography.headlineLarge)
+        Button({
+            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Kode ChatGPT", code))
+            openPage(context, page)
+        }) { Text("Salin kode dan buka halaman") }
+        Note("Pastikan alamat halamannya auth.openai.com. Jangan berikan kode ini kepada siapa pun. Setelah disetujui, halaman ini berubah sendiri.")
+    }
+    TextButton({ WorkshopWorker.cancel(app) }) { Text("Batal") }
 }
 
 @Composable

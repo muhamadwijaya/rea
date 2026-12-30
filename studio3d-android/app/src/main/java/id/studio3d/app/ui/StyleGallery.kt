@@ -77,7 +77,7 @@ fun StyleGallery(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channe
     val picked = ch.settings.looks; val drawn = ch.settings.style == Style.OTOMATIS || ch.settings.style == Style.CLAUDE
     Section("Gaya gambar video", action = { TextButton({ scope.launch { load(true) } }, enabled = !busy) { Text(if (busy) "Memeriksa..." else "Cek gaya baru") } }) {
         Panel {
-            if (!drawn) { Note("Channel ini memakai gaya video lain. Memilih salah satu gaya di sini memindahkannya ke Digambar Claude.") }
+            if (!drawn) { Note("Channel ini memakai gaya video lain. Memilih salah satu gaya di sini memindahkannya ke Digambar AI.") }
             val names = list.all.filter { it.slug in picked }.joinToString { it.name }
             Body(when { names.isEmpty() -> "Otomatis: tim memilih gaya yang cocok dengan isi tiap video, bergantian."; picked.size == 1 -> "Semua video memakai $names."; else -> "Dipakai bergantian: $names." })
             StylePicker(list, picked, { slug -> app.core.call("stylePicture", args("slug" to slug)).let { (it as JsonPrimitive).content } }) { next ->
@@ -85,7 +85,7 @@ fun StyleGallery(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channe
             }
             trouble?.let { Note(it) }
             val age = if (list.at == 0L) "Daftar bawaan aplikasi" else "Diperbarui ${DateUtils.getRelativeTimeSpanString(list.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Yang aslinya 3D digambar versi 2D-nya. Memakai jatah langganan Claude di Bengkel, kira-kira 60 ribu token per video. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
+            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Yang aslinya 3D digambar versi 2D-nya. Memakai jatah langganan Claude atau ChatGPT di Bengkel, kira-kira 60 ribu token per video. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
         }
     }
 }
@@ -138,7 +138,7 @@ fun VideoSize(ch: Channel, fullHd: Boolean, edit: ((ChannelSettings) -> ChannelS
                 frame == Frame.LEBAR && ch.platform.media == Media.YOUTUBE -> "Video lebar tampil sebagai video biasa di YouTube, bukan Shorts."
                 frame != Frame.TEGAK -> "Shorts, TikTok, dan Reels dibuat untuk 9:16. Bentuk lain tampil dengan ruang kosong di layar penonton."
                 else -> "Bentuk ini memenuhi layar di Shorts, TikTok, dan Reels."
-            } + " Film yang sudah digambar Claude tetap memakai bentuk lamanya.")
+            } + " Film yang sudah digambar AI tetap memakai bentuk lamanya.")
         }
     }
 }

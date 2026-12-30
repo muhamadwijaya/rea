@@ -488,6 +488,8 @@ fn each(jobs: &[&Job], read: impl Fn(&str) -> Res<Metrics>) -> Res<HashMap<Strin
 
 pub struct Instagram(pub Arc<Meta>);
 impl Instagram {
+    /// Membaca isian [fields] lewat akun Instagram pemilik.
+    pub fn read_own(&self, fields: &str) -> Res<Value> { self.0.read(&self.id()?, &[("fields", fields)]) }
     fn id(&self) -> Res<String> { (self.0.keys.get)("meta.ig_id").ok_or_else(|| refused("Halaman Facebook ini belum ditautkan ke akun Instagram profesional")) }
 }
 impl Social for Instagram {

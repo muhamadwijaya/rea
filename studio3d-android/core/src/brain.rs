@@ -3,15 +3,16 @@ use crate::gemini::Gemini;
 use crate::model::{FreeAi, Mate as Record};
 use crate::net::{Net, Req};
 use crate::store::Store;
+use crate::workshop::{is_gpt, GPT};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 
 pub type Secret = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
-/// Claude lewat akun langganan pemilik, tanpa API. None berarti sedang tidak tersedia.
+/// Claude atau ChatGPT lewat akun langganan pemilik, tanpa API. None berarti sedang tidak tersedia.
 pub trait Claude: Send + Sync {
-    /// [model] di semua fungsi ini: opus, sonnet, atau haiku; kosong berarti pilihan di Bengkel.
+    /// [model] di semua fungsi ini: opus, sonnet, atau haiku; kosong berarti Claude pilihan di Bengkel. "gpt" berarti ChatGPT pilihan di Bengkel, dan yang diawali "gpt-" model ChatGPT tertentu.
     fn ready(&self, model: &str) -> bool;
     /// Riset dengan akses web.
     fn research(&self, model: &str, system: &str, prompt: &str) -> Option<String>;
@@ -36,9 +37,12 @@ pub struct Choice { pub ai: String, pub wait: bool }
 impl Choice {
     fn parts(&self) -> (&str, &str) { self.ai.split_once(':').unwrap_or((&self.ai, "")) }
     /// Nama yang bisa dibaca pemilik.
-    pub fn name(&self) -> String { match self.parts() { (CLAUDE, m) if !m.is_empty() => claude_name(m), (a, "") => a.into(), (_, m) => m.into() } }
+    pub fn name(&self) -> String { match self.parts() { (CLAUDE, m) if !m.is_empty() => claude_name(m), (CHATGPT, m) if !m.is_empty() => format!("ChatGPT {m}"), (a, "") => a.into(), (_, m) => m.into() } }
+    /// Model langganan pemilik yang dipilih, menurut sebutan di trait Claude; None bila bukan Claude atau ChatGPT.
+    pub fn engine(&self) -> Option<&str> { match self.parts() { (CLAUDE, m) => Some(m), (CHATGPT, "") => Some(GPT), (CHATGPT, m) => Some(m), _ => None } }
+    pub fn of(e: &crate::model::Employee) -> Choice { Choice { ai: e.brain.clone(), wait: e.brain_only } }
     pub fn known(ai: &str) -> bool {
-        match ai.split_once(':') { None => ["", OPENROUTER, GEMINI, "OpenCode", "Antigravity"].contains(&ai), Some((CLAUDE, m)) => ["opus", "sonnet", "haiku"].contains(&m), Some((a, m)) => a == OPENROUTER && !m.is_empty() }
+        match ai.split_once(':') { None => ["", OPENROUTER, GEMINI, CHATGPT, "OpenCode", "Antigravity"].contains(&ai), Some((CLAUDE, m)) => ["opus", "sonnet", "haiku"].contains(&m), Some((CHATGPT, m)) => m.starts_with("gpt-") && m.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)), Some((a, m)) => a == OPENROUTER && !m.is_empty() }
     }
 }
 /// Jawaban, AI yang membuatnya, dan alasan bila itu bukan AI pilihan pemilik.
@@ -75,6 +79,7 @@ const REFRESH: i64 = 6 * HOUR;
 const OPENROUTER: &str = "OpenRouter";
 const GEMINI: &str = "Gemini";
 const CLAUDE: &str = "Claude";
+const CHATGPT: &str = "ChatGPT";
 fn claude_name(m: &str) -> String { let mut c = m.chars(); format!("Claude {}{}", c.next().map(|x| x.to_uppercase().to_string()).unwrap_or_default(), c.as_str()) }
 
 /// Otak karyawan: hanya model OpenRouter berharga nol. Daftarnya diperbarui sendiri, dan model yang gagal
@@ -117,7 +122,7 @@ impl FreeBrain {
     fn note(&self, f: impl FnOnce(&mut FreeAi)) {
         let day = Local::of(self.store.now()).date();
         self.store.update(|s| {
-            if s.ai.day != day { s.ai.day = day; s.ai.calls = 0; s.ai.switches = 0; s.ai.claude_calls = 0; s.ai.claude_tokens = 0; for m in s.ai.crew.values_mut() { m.calls = 0 } }
+            if s.ai.day != day { s.ai.day = day; s.ai.calls = 0; s.ai.switches = 0; s.ai.claude_calls = 0; s.ai.claude_tokens = 0; s.ai.gpt_calls = 0; s.ai.gpt_tokens = 0; for m in s.ai.crew.values_mut() { m.calls = 0 } }
             f(&mut s.ai)
         })
     }
@@ -202,22 +207,32 @@ impl FreeBrain {
 
 impl FreeBrain {
     fn free(&self) -> bool { (self.secret)("openrouter.key").is_some() && self.store.now() >= self.store.get().ai.blocked_until }
-    fn standby(&self) -> bool { self.store.get().company.claude_backup && self.claude.ready("") }
-    /// Ada karyawan yang oleh pemilik memang diberi otak Claude.
-    fn employed(&self) -> bool { self.store.get().staff.iter().filter_map(|e| e.brain.strip_prefix("Claude:")).any(|m| self.claude.ready(m)) }
+    /// Langganan pemilik yang siap mengambil alih, yang didahulukan lebih dulu.
+    fn chiefs(&self) -> Vec<(&'static str, &'static str)> { if self.store.get().company.claude_backup { self.order().into_iter().filter(|c| self.claude.ready(c.1)).collect() } else { vec![] } }
+    fn order(&self) -> [(&'static str, &'static str); 2] { if self.store.get().company.gpt_first { [(CHATGPT, GPT), (CLAUDE, "")] } else { [(CLAUDE, ""), (CHATGPT, GPT)] } }
+    fn standby(&self) -> bool { !self.chiefs().is_empty() }
+    /// Ada karyawan yang oleh pemilik memang diberi otak Claude atau ChatGPT.
+    fn employed(&self) -> bool { self.store.get().staff.iter().any(|e| Choice::of(e).engine().is_some_and(|m| self.claude.ready(m))) }
 
-    fn by_claude(&self, system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Option<(Value, String)> { if self.standby() { self.ask_claude("", system, prompt, read) } else { None } }
-    fn claude_called(&self, model: &str) -> String { if model.is_empty() { claude_name(&self.store.get().company.claude_model) } else { claude_name(model) } }
+    fn by_chief(&self, skip: &[&str], system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Option<(Value, String)> { self.chiefs().into_iter().filter(|c| !skip.contains(&c.0)).find_map(|c| self.ask_claude(c.1, system, prompt, read)) }
+    fn claude_called(&self, model: &str) -> String {
+        if model == GPT { let m = self.store.get().company.gpt_model.clone(); return if m.is_empty() { CHATGPT.into() } else { format!("{CHATGPT} {m}") } }
+        if is_gpt(model) { return format!("{CHATGPT} {model}") }
+        if model.is_empty() { claude_name(&self.store.get().company.claude_model) } else { claude_name(model) }
+    }
     fn ask_claude(&self, model: &str, system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Option<(Value, String)> {
         let mut more = String::new();
         for _ in 0..2 {
             let (text, tokens) = self.claude.answer(model, system, &format!("{prompt}{more}"))?;
-            self.note(|a| { a.claude_calls += 1; a.claude_tokens += tokens; a.last_model = CLAUDE.into() }); self.did(CLAUDE, "langganan pemilik", None);
+            let who = if is_gpt(model) { CHATGPT } else { CLAUDE };
+            self.note(|a| { if who == CLAUDE { a.claude_calls += 1; a.claude_tokens += tokens } else { a.gpt_calls += 1; a.gpt_tokens += tokens } a.last_model = who.into() }); self.did(who, "langganan pemilik", None);
             match read(&text) { Ok(v) => return Some((v, self.claude_called(model))), Err(e) => more = format!("\n\nJawabanmu sebelumnya ditolak pemeriksa: {}. Perbaiki.", take(&e.text, 200)) }
         }
         None
     }
 
+    /// Langganan yang bisa membuka web untuk orang ini.
+    fn browsers<'a>(&self, who: &'a Choice) -> Vec<&'a str> { match who.engine() { Some(m) => vec![m], None if who.ai.is_empty() => self.order().map(|c| c.1).to_vec(), None => vec![] } }
     /// Mencatat hasil kerja satu AI; [tired] membuatnya istirahat.
     fn did(&self, who: &str, model: &str, tired: Option<&Tired>) {
         let now = self.store.now();
@@ -255,8 +270,8 @@ impl FreeBrain {
     fn roster(&self) -> Vec<(&'static str, usize, u8)> {
         let mut all = vec![];
         if self.free() { all.push((OPENROUTER, 2, 1)) }
-        // Jatah OpenRouter habis: Claude langsung mengambil alih, dan yang lain membantu bila ia sedang sibuk.
-        else if self.standby() { all.push((CLAUDE, 1, 0)) }
+        // Jatah OpenRouter habis: langganan pemilik langsung mengambil alih, dan yang lain membantu bila ia sedang sibuk.
+        else if let Some(c) = self.chiefs().first() { all.push((c.0, 1, 0)) }
         for m in &self.mates { if self.rested(m.name()) && m.ready() { all.push((m.name(), 1, 1)) } }
         if self.has_spare() { all.push((GEMINI, 1, 2)) }
         all
@@ -269,7 +284,7 @@ impl FreeBrain {
             let calls = |n: &str| self.store.get().ai.crew.get(n).map_or(0, |m| m.calls);
             let mut held = self.seats.0.lock().unwrap_or_else(|e| e.into_inner());
             let load = |n: &str| held.get(n).copied().unwrap_or(0);
-            let best = open.iter().filter(|x| load(x.0) < x.1 && (x.0 != CLAUDE || open.len() == 1 || self.claude.idle()))
+            let best = open.iter().filter(|x| load(x.0) < x.1 && (![CLAUDE, CHATGPT].contains(&x.0) || open.len() == 1 || self.claude.idle()))
                 .min_by_key(|x| (x.2, load(x.0), calls(x.0))).map(|x| x.0);
             if let Some(n) = best { *held.entry(n).or_insert(0) += 1; return Some(Seat(self, n)) }
             // Batas waktunya supaya AI yang baru selesai beristirahat ikut terlihat.
@@ -286,7 +301,7 @@ impl FreeBrain {
             tried.push(seat.1);
             match self.sit(seat.1, "", system, prompt, schema, read) { Ok(v) => return Ok(v), Err(e) => if why.is_none() || seat.1 == OPENROUTER { why = Some(e) } }
         }
-        if !tried.contains(&CLAUDE) { if let Some(v) = self.by_claude(system, prompt, read) { return Ok(v) } }
+        if let Some(v) = self.by_chief(&tried, system, prompt, read) { return Ok(v) }
         let ai = self.store.get().ai.clone();
         Err(why.unwrap_or_else(|| if ai.blocked_until > self.store.now() { paused(ai.note) } else if self.ready() { paused("Semua AI sedang beristirahat") } else { fail("Belum ada AI yang masuk. Hubungkan OpenRouter di Pengaturan atau pasang regu AI di Bengkel") }))
     }
@@ -297,6 +312,7 @@ impl FreeBrain {
             OPENROUTER => self.ask(model, system, prompt, schema, read),
             GEMINI => self.by_spare(system, prompt, schema, read),
             CLAUDE => self.ask_claude(model, system, prompt, read).ok_or_else(|| paused("Claude sedang tidak bisa menjawab")),
+            CHATGPT => self.ask_claude(if model.is_empty() { GPT } else { model }, system, prompt, read).ok_or_else(|| paused("ChatGPT sedang tidak bisa menjawab")),
             n => self.mates.iter().find(|m| m.name() == n).map(|m| self.by_mate(m.as_ref(), system, prompt, read)).unwrap_or_else(|| Err(paused("AI tidak ditemukan"))),
         }
     }
@@ -305,16 +321,16 @@ impl FreeBrain {
     fn work(&self, who: &Choice, system: &str, prompt: &str, schema: Option<&Value>, read: &dyn Fn(&str) -> Res<Value>) -> Res<Said> {
         let (ai, model) = who.parts();
         if ai.is_empty() { let (value, by) = self.think(None, system, prompt, schema, read)?; return Ok(Said { value, by, note: String::new() }) }
-        let got = if ai == CLAUDE {
-            // Bengkel mengerjakan tugas Claude satu per satu, jadi antreannya di sana.
-            if self.claude.ready(model) { self.sit(CLAUDE, model, system, prompt, schema, read) } else { Err(paused("belum masuk di Bengkel, atau jatah langganannya sedang habis")) }
+        let got = if let Some(engine) = who.engine() {
+            // Bengkel mengerjakan tugas langganan satu per satu, jadi antreannya di sana.
+            if self.claude.ready(engine) { self.sit(ai, model, system, prompt, schema, read) } else { Err(paused("belum masuk di Bengkel, atau jatah langganannya sedang habis")) }
         } else {
             match self.seat(&|n| n == ai) { Some(_seat) => self.sit(ai, model, system, prompt, schema, read), None => Err(paused(self.absent(ai))) }
         };
         let e = match got { Ok((value, by)) => return Ok(Said { value, by, note: String::new() }), Err(e) => e };
         let note = format!("{} sedang tidak bisa dipakai: {}", who.name(), take(&e.text, 200));
         if who.wait { return Err(paused(format!("{note}. Tugasnya menunggu, sesuai pilihanmu"))) }
-        let skip = [CLAUDE, GEMINI].into_iter().chain(self.mates.iter().map(|m| m.name())).find(|n| *n == ai);
+        let skip = [CLAUDE, CHATGPT, GEMINI].into_iter().chain(self.mates.iter().map(|m| m.name())).find(|n| *n == ai);
         let (value, by) = self.think(skip, system, prompt, schema, read)?;
         Ok(Said { value, by, note })
     }
@@ -354,10 +370,9 @@ impl Brain for FreeBrain {
     fn ready(&self) -> bool { (self.secret)("openrouter.key").is_some() || self.standby() || self.employed() || self.spare.as_ref().is_some_and(|g| g.ready()) || self.mates.iter().any(|m| m.ready()) }
     fn available(&self) -> bool { !self.roster().is_empty() || self.standby() || self.employed() }
     fn thrifty(&self) -> bool { !self.free() && !self.mates.iter().any(|m| self.rested(m.name()) && m.ready()) }
-    fn web(&self, who: &Choice) -> bool { let (ai, model) = who.parts(); (ai.is_empty() || ai == CLAUDE) && self.store.get().company.claude_research && self.claude.ready(model) }
+    fn web(&self, who: &Choice) -> bool { let (ai, model) = who.parts(); _ = (ai, model); self.store.get().company.claude_research && self.browsers(who).iter().any(|m| self.claude.ready(m)) }
     fn research(&self, who: &Choice, system: &str, prompt: &str) -> Res<Said<String>> {
-        let (ai, model) = who.parts();
-        if ai.is_empty() || ai == CLAUDE { if let Some(value) = self.claude.research(model, system, prompt) { return Ok(Said { value, by: self.claude_called(model), note: String::new() }) } }
+        for m in self.browsers(who) { if let Some(value) = self.claude.research(m, system, prompt) { return Ok(Said { value, by: self.claude_called(m), note: String::new() }) } }
         let system = format!("{system}\nKamu tidak punya akses web saat ini. Pakai hanya data yang diberikan dan pengetahuan umum; tandai jelas mana yang perkiraan, dan jangan menyebut sumber yang tidak ada di data.");
         let s = self.work(who, &system, prompt, None, &|t| Ok(Value::String(t.into())))?;
         Ok(Said { value: s.value.text().unwrap_or_default(), by: s.by, note: s.note })
@@ -366,7 +381,7 @@ impl Brain for FreeBrain {
         self.work(who, &strict(system, &schema), prompt, Some(&schema), &|t| parsed(t, check))
     }
     fn lead(&self, who: &Choice, system: &str, prompt: &str, schema: Value, check: &dyn Fn(Value) -> Res<()>) -> Res<Said> {
-        if who.ai.is_empty() { if let Some((value, by)) = self.by_claude(&strict(system, &schema), prompt, &|t| parsed(t, check)) { return Ok(Said { value, by, note: String::new() }) } }
+        if who.ai.is_empty() { if let Some((value, by)) = self.by_chief(&[], &strict(system, &schema), prompt, &|t| parsed(t, check)) { return Ok(Said { value, by, note: String::new() }) } }
         self.answer(who, system, prompt, schema, check)
     }
 }

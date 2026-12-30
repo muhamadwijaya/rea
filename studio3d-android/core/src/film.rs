@@ -1,6 +1,7 @@
 //! Persiapan video: suara, musik, dan lini masa dihitung di sini; ponsel tinggal menggambar tiap frame.
 use crate::anime::{self, Reel, Scene, Show};
 use crate::audio::{self, RATE};
+use crate::brain::Choice;
 use crate::base::*;
 use crate::company::Crew;
 use crate::gemini::{Gemini, SpokenWord};
@@ -29,6 +30,8 @@ const FPS: usize = 30;
 pub struct Studio {
     pub host: Arc<dyn Host>, pub store: Arc<Store>, pub gemini: Arc<Gemini>, pub workshop: Arc<Workshop>, pub youtube: Arc<YouTube>,
     pub files: PathBuf, pub net: Net, pub trends_url: String, pub wiki: String, pub shelf: Shelf, pub icons: Icons, pub library: Library, pub depot: Depot,
+    /// Akun Instagram pemilik, untuk membaca akun contoh; dan alamat situs YouTube.
+    pub instagram: crate::social::Instagram, pub tube: String,
     /// Alamat Google Sheet; lain hanya saat pengujian.
     pub sheets: String,
 }
@@ -225,7 +228,7 @@ pub(crate) fn slug(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_a
 /// Penanda isi yang tetap antarversi aplikasi.
 fn fingerprint(parts: &[&str]) -> u64 { parts.join("\n").bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)) }
 
-fn unescape(t: &str) -> String { t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
+pub fn unescape(t: &str) -> String { t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
 /// Isi satu tag meta, misalnya og:image.
 pub fn meta(html: &str, name: &str) -> Option<String> {
     let low = html.to_ascii_lowercase();
@@ -315,6 +318,7 @@ impl Crew for Studio {
         Ok((g, file))
     }
     fn notify(&self, title: &str, text: &str) { let _ = self.host.on("notify", json!({"title": title, "text": text})); }
+    fn rival(&self, url: &str) -> Res<(String, Vec<Hot>)> { crate::rival::videos(&self.net, &self.instagram, &self.tube, url) }
     fn trends(&self, country: &str, language: &str, niche: &str) -> Trends { trends(&self.net, &self.youtube, &self.trends_url, country, if language.contains("Indonesia") { "id" } else { "en" }, niche) }
     /// Benda buatan bengkel disimpan menurut namanya, jadi benda yang sama di video berikutnya tidak memakan token lagi.
     fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> {
@@ -326,7 +330,7 @@ impl Crew for Studio {
             let Some(f) = kept(s).filter(|f| crate::mesh::usable(f)) else { continue };
             if let Ok(to) = std::fs::read(&f).map_err(Fail::from).and_then(|b| self.keep(job, i as i64, &b)) { self.store.log(format!("Benda \"{}\" buatan Blender sebelumnya dipakai lagi", s.find), Some(by), Some(job.platform), false); rest.models.insert(i as i64, to.clone()); made.insert(i as i64, to); }
         }
-        let new = self.workshop.build(&rest, by.brain.strip_prefix("Claude:").unwrap_or(""), &self.store.get().studied(by, &shots.iter().map(|s| format!("{} {}", s.hero, s.find)).collect::<Vec<_>>().join(" ")));
+        let new = self.workshop.build(&rest, &Choice::of(by), &self.store.get().studied(by, &shots.iter().map(|s| format!("{} {}", s.hero, s.find)).collect::<Vec<_>>().join(" ")));
         for (i, f) in &new { if let Some(to) = shots.get(*i as usize).and_then(kept) { let _ = std::fs::create_dir_all(&own); let _ = std::fs::copy(f, &to); } }
         made.extend(new); made
     }
@@ -416,12 +420,13 @@ impl Crew for Studio {
         }
         crate::looks::catalog(&self.files)
     }
-    fn paints(&self, by: &Employee) -> bool { let m = by.brain.strip_prefix("Claude:").unwrap_or(""); crate::brain::Claude::ready(&*self.workshop, m) || self.workshop.tired(m) }
+    fn paints(&self, by: &Employee) -> bool { let who = Choice::of(by); self.workshop.hand(&who).is_some() || self.workshop.tired(&who) }
+    fn maker(&self) -> String { self.workshop.made_by() }
     fn compose(&self, job: &Job, by: &Employee, about: &str, orders: &str, look: &str) -> Res<Option<PathBuf>> {
-        let model = by.brain.strip_prefix("Claude:").unwrap_or(""); let s = self.store.get(); let ch = s.channel(job.platform);
+        let who = Choice::of(by); let s = self.store.get(); let ch = s.channel(job.platform);
         // Jatah yang habis pulih sendiri; selama tayangnya masih lama, menunggu lebih baik daripada gambar cadangan.
-        let rest = || if self.workshop.tired(model) && job.slot_at - self.store.now() > 90 * MINUTE { Err(later("Jatah Claude sedang habis. Filmnya digambar begitu jatahnya pulih")) } else { Ok(None) };
-        if !crate::brain::Claude::ready(&*self.workshop, model) { return rest() }
+        let rest = || if self.workshop.tired(&who) && job.slot_at - self.store.now() > 90 * MINUTE { Err(later("Jatah langganan AI-mu sedang habis. Filmnya digambar begitu jatahnya pulih")) } else { Ok(None) };
+        if self.workshop.hand(&who).is_none() { return rest() }
         let script = job.script.as_ref().ok_or_else(|| fail("Naskah belum ada"))?;
         // Kalimat yang akan diucapkan di videonya, sama dengan yang dipakai shoot().
         let lines = &job.storyboard.as_ref().map_or_else(|| script.lines.clone(), |b| b.shots.iter().map(|s| s.narration.clone()).collect());
@@ -433,10 +438,10 @@ impl Crew for Studio {
         reel::write(&dir, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo)?;
         let guide = crate::looks::guide(&self.net, &self.library.raw, &self.files, look)?;
         let brief = reel::Brief { title: &script.title, about, orders, learned: &s.studied(by, &lines.join(" ")), script, kids: ch.viewer() == Viewer::ANAK, photo, look, frame };
-        let made = reel::compose(&|what, system, prompt, see| self.workshop.create(model, what, system, prompt, see), &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &|t| self.store.log(t, Some(by), Some(job.platform), false));
+        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &|t| self.store.log(t, Some(by), Some(job.platform), false));
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()) { if f.extension().is_some_and(|x| x == "jpg") { let _ = std::fs::remove_file(f); } }
         match made {
-            Some((_, tokens)) => { self.store.update(|s| { s.ai.claude_calls += 1; s.ai.claude_tokens += tokens }); Ok(Some(dir)) }
+            Some(_) => Ok(Some(dir)),
             None => { let end = rest()?; let _ = std::fs::remove_dir_all(&dir); Ok(end) }
         }
     }

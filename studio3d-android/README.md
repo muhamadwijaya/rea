@@ -37,6 +37,13 @@ merendernya.
 
 Aplikasi tidak membaca atau menyimpan token Claude; Claude Code menyimpannya sendiri di foldernya.
 
+**ChatGPT Plus** (opsional, juga di Bengkel 3D) memakai langganan ChatGPT pemilik lewat Codex CLI resmi, bukan API. Nyalakan dulu izin
+login dengan kode perangkat di pengaturan keamanan ChatGPT, tekan **Masuk ke ChatGPT**, lalu tempel kode yang tampil di halaman
+`auth.openai.com`. ChatGPT bisa mengerjakan semua tugas Claude: tugas tim, riset web, film 2D, dan benda 3D. Bila Claude gagal atau jatahnya
+habis, ChatGPT mengambil alih, begitu pula sebaliknya; yang didahulukan dan modelnya bisa dipilih. Token masuknya disimpan Codex sendiri.
+Codex dijalankan tanpa alat shell, aplikasi, maupun plugin supaya jatahnya hemat dan wewenangnya kecil. Bila modelnya tidak terbuka untuk akun itu,
+model bawaan Codex yang dipakai.
+
 ## Regu AI gratis
 
 | AI | Cara masuk | Batas |
@@ -165,9 +172,9 @@ direkrut pemilik untuk semua tim.
 
 Di tab **Tim**, tekan **Ubah** pada karyawan.
 
-- **Otak**: Otomatis, Claude Opus/Sonnet/Haiku (login langganan di Bengkel, bukan API), DeepSeek, Antigravity, Gemini, atau
+- **Otak**: Otomatis, Claude Opus/Sonnet/Haiku atau ChatGPT Plus (login langganan di Bengkel, bukan API), DeepSeek, Antigravity, Gemini, atau
   satu model gratis OpenRouter. Bila AI pilihan tidak bisa dipakai, AI lain menggantikan dan alasannya tampil di kartunya, atau
-  tugasnya menunggu bila **Jangan digantikan AI lain** dinyalakan. Obrolan santai di kantor tetap memakai AI otomatis, dan hanya Claude
+  tugasnya menunggu bila **Jangan digantikan AI lain** dinyalakan. Obrolan santai di kantor tetap memakai AI otomatis, dan hanya Claude atau ChatGPT
   yang bisa mengoperasikan Blender.
 - **Skill**: cari repositori di GitHub atau tempel tautannya (boleh langsung ke satu folder). Hanya berkas panduan `.md` yang
   dibaca, lalu diringkas AI menjadi paling banyak 14 teknik per jabatan. Skrip di repositori tidak diunduh atau dijalankan, dan
@@ -201,7 +208,7 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 
 ## Film yang digambar Claude
 
-Gaya **Otomatis** dan **Digambar Claude** membuat gambar yang mengikuti naskah, bukan memilih dari adegan siap pakai.
+Gaya **Otomatis** dan **Digambar AI** membuat gambar yang mengikuti naskah, bukan memilih dari adegan siap pakai.
 
 1. Narasi direkam dulu. Claude mendapat naskah beserta detik tiap katanya, lalu menulis satu berkas `film.js`: satu adegan Canvas 2D untuk
    tiap baris, dan tiap benda muncul saat namanya diucapkan (`at(i, 'kata')`). Perkakasnya di `core/src/reel/kit.js`.
@@ -246,6 +253,10 @@ Gaya **Otomatis** dan **Digambar Claude** membuat gambar yang mengikuti naskah, 
 - Tren dipantau tiap 4 jam atau lebih jarang (`core/src/company/pulse.rs`), tanpa AI: Shorts tiga hari terakhir yang paling cepat ditonton di
   negara penonton lewat YouTube Data API, dan Google Trends. AI baru dipakai untuk menulis ide bila trennya berganti dan riset terakhir sudah
   berumur 12 jam (6 jam bila hemat token dimatikan), atau idenya habis. Arahan direktur utama kedaluwarsa setelah sehari.
+- Akun contoh dari pemilik (paling banyak lima per channel, `core/src/rival.rs`): YouTube dibaca dari umpan RSS terbuka, akun bisnis Instagram lewat
+  Business Discovery, sisanya dari halaman yang dibuka pemilik di dalam aplikasi (`assets/akun.js`). Hanya judul dan tayangannya yang dipelajari;
+  videonya tidak diunduh atau disalin. AI dipakai sekali, lalu lagi hanya bila daftar teratasnya berubah.
+- Ide yang dihapus pemilik, dan yang mirip, tidak diusulkan lagi.
 - Jam FYP dihitung dari jam unggah Shorts yang sedang naik dan hasil video channel sendiri per jam umurnya; perkiraan AI hanya melengkapi selama
   datanya kurang. Tidak ada yang bisa menjamin masuk FYP, dan dasarnya ditulis di halaman Analitik.
 - Video YouTube, Instagram, dan Facebook yang dihapus pemilik dikenali dari API: dua kali tidak ditemukan berarti dihapus, lalu dibuatkan satu pengganti
@@ -278,6 +289,9 @@ dan `x86_64-linux-android`. Gradle memanggil cargo sendiri.
 gradle :app:testDebugUnitTest
 gradle :app:assembleRelease
 ```
+
+APK rilis ditandatangani dengan `kunci/studio3d.jks` menurut `kunci/kunci.properties` (`berkas`, `sandi`, `alias`). Folder itu diabaikan Git
+dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yang hasilnya tidak bisa menimpa aplikasi yang sudah terpasang.
 
 - `core/` inti Rust (`libstudio.so`): state, jadwal, tahap produksi, klien API, audio, transkrip, bengkel, gerak
   karyawan di kantor, pengubah USDZ (`usdz.rs`), tulang (`grow.rs`), dan gerak karakter (`rig.rs`). Hasil tiap tahap disimpan sehingga bisa dilanjutkan setelah terputus.
@@ -317,6 +331,6 @@ APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore se
 | PRoot, di dalam APK | github.com/termux/proot | GPL-2.0 |
 
 Diunduh ke ponsel hanya bila bengkel dipasang: Ubuntu Base dan Blender (GPL) dari arsip Ubuntu, SolidCraft,
-Claude Code, OpenCode (MIT), dan Antigravity dari sumber resminya masing-masing, dengan ketentuan masing-masing.
+Claude Code, Codex (Apache-2.0), OpenCode (MIT), dan Antigravity dari sumber resminya masing-masing, dengan ketentuan masing-masing.
 
 Maskot dan PRoot diunduh saat build dari versi yang dipatok dan diperiksa SHA-256-nya.

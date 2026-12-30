@@ -80,7 +80,7 @@ impl App {
         depot.tidy();
         // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
         if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
-        let studio = Arc::new(Studio { depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let studio = Arc::new(Studio { instagram: Instagram(meta.clone()), tube: "https://www.youtube.com".into(), depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
         let mut socials: Socials = [
             (Platform::TIKTOK, tiktok.clone() as Arc<dyn Social>),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -207,6 +207,11 @@ impl App {
             "removeWish" => self.store.update(|s| s.wishes.retain(|w| w.id != id())),
             "seen" => { let (p, text): (Platform, String) = (get(a, "platform")?, get(a, "text")?); let at = now(); self.store.update(|s| { let c = s.channel_mut(p); c.seen = take(&text, 4000); c.seen_at = at }) }
             "order" => c.order_now(get(a, "platform")?)?,
+            "addRival" => { let r = c.add_rival(get(a, "platform")?, &get::<String>(a, "url")?)?; return Ok(json!(r)) }
+            "removeRival" => c.remove_rival(get(a, "platform")?, &id()),
+            "retryRival" => c.retry_rival(get(a, "platform")?, &id()),
+            "rivalPage" => return Ok(json!(c.rival_page(get(a, "platform")?, &id(), &a["rows"])?)),
+            "dropIdea" => c.drop_idea(get(a, "platform")?, &get::<String>(a, "title")?),
             "scout" => c.scout(get(a, "platform")?),
             "removed" => c.removed(&id())?,
             "approve" => c.approve(&id()),
@@ -292,13 +297,14 @@ impl App {
             "cancelSetUp" => self.workshop.cancel(),
             "pasteCode" => self.workshop.paste_code(&get::<String>(a, "code")?),
             "logOut" => self.workshop.log_out(),
+            "gptOut" => self.workshop.gpt_out(),
             "googleOut" => self.workshop.google_out(),
             "removeWorkshop" => self.workshop.remove(),
-            "refreshLogin" => return Ok(json!(self.workshop.refresh_login())),
+            "refreshLogin" => { self.workshop.refresh_gpt(); return Ok(json!(self.workshop.refresh_login())) }
             "tryWorkshop" => {
                 *self.workshop.extra.lock().unwrap() = get::<BTreeMap<String, String>>(a, "env")?.into_iter().collect();
                 self.workshop.refresh_login();
-                return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() }, "", "")));
+                return Ok(json!(self.workshop.build(&Job { id: "uji".into(), storyboard: Some(get(a, "board")?), ..Default::default() }, &Default::default(), "")));
             }
             _ => return Err(fail(format!("Perintah {cmd} tidak dikenal"))),
         }

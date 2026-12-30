@@ -117,7 +117,7 @@ impl Company {
                 Ok(d) => d,
                 // Menunggu jatah atau kantor yang dimatikan bukan kegagalan filmnya.
                 Err(x) if matches!(x.kind, Kind::Later | Kind::Paused) => return Err(x),
-                Err(x) => { self.store.log(format!("Film dari Claude batal: {x}"), Some(e), None, true); None }
+                Err(x) => { self.store.log(format!("Film buatan AI batal: {x}"), Some(e), None, true); None }
             };
             let Some(dir) = done else {
                 if !self.may(Some(job.platform)) { return Err(paused("Kantor sedang dimatikan")) }

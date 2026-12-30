@@ -1,5 +1,6 @@
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Properties
 import javax.inject.Inject
 import org.tukaani.xz.XZInputStream
 
@@ -156,16 +157,21 @@ android {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "4.6.0"
+        versionCode = 24
+        versionName = "4.7.0"
+    }
+    // Kunci rilis ada di folder kunci/, yang tidak pernah masuk Git. Pembaruan hanya bisa dipasang menimpa bila kuncinya sama.
+    val own = rootProject.file("kunci/kunci.properties").takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+    if (own != null) signingConfigs.create("own") {
+        storeFile = rootProject.file("kunci/" + own.getProperty("berkas")); storePassword = own.getProperty("sandi")
+        keyAlias = own.getProperty("alias"); keyPassword = own.getProperty("sandi")
     }
     buildTypes {
-        // Ditandatangani kunci debug supaya bisa langsung dipasang; ganti dengan keystore sendiri untuk Play Store.
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("own") ?: signingConfigs.getByName("debug")
         }
     }
     // Rilis hanya untuk ponsel 64-bit; emulator memakai build debug.

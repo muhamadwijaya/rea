@@ -148,7 +148,7 @@ pub fn compose(mind: Mind, b: &Brief, lines: &[Line], guide: &str, dir: &Path, i
         std::fs::write(&file, code).ok()?;
         match try_it(&moments(lines)) {
             Ok(mut t) => { for (k, f) in t.stills.iter().enumerate() { if std::fs::read(f).is_ok_and(|p| crate::company::blank(&p)) { t.errors.push(format!("gambar ke-{} baris {} hampir seluruhnya satu warna", k % 2 + 1, k / 2)) } } t.errors.extend(missing(b.script, lines, &t.said)); Some(t) }
-            Err(e) => { tell(&format!("Film dari Claude tidak bisa dijalankan: {e}")); None }
+            Err(e) => { tell(&format!("Film buatan AI tidak bisa dijalankan: {e}")); None }
         }
     };
     let mut now = view(&code)?;
@@ -156,15 +156,15 @@ pub fn compose(mind: Mind, b: &Brief, lines: &[Line], guide: &str, dir: &Path, i
         // Putaran pertama selalu melihat gambarnya; berikutnya hanya bila masih ada yang rusak.
         if round > 0 && !now.broken() { break }
         let pages: Vec<String> = sheets(&now.stills, dir).iter().filter_map(|f| Some(format!("{inside}/{}", f.file_name()?.to_str()?))).collect();
-        let Some((answer, t)) = mind("Memeriksa film", SYSTEM, &fix(b, lines, &code, &now, &pages, inside), Some(inside)) else { if now.broken() { tell("Perbaikan film ditunda, Claude sedang tidak bisa dipakai"); return None } break }; spent += t;
+        let Some((answer, t)) = mind("Memeriksa film", SYSTEM, &fix(b, lines, &code, &now, &pages, inside), Some(inside)) else { if now.broken() { tell("Perbaikan film ditunda, Claude dan ChatGPT sedang tidak bisa dipakai"); return None } break }; spent += t;
         let (new, n) = patch(&code, &answer); if n == 0 { break }
         let Some(after) = view(&new) else { break };
         // Perbaikan yang malah merusak tidak dipakai.
         if after.broken() && (!now.broken() || after.errors.len() > now.errors.len()) { std::fs::write(&file, &code).ok()?; continue }
-        tell(&format!("Claude membetulkan {n} bagian setelah mencocokkan gambarnya dengan naskah")); code = new; now = after;
+        tell(&format!("AI membetulkan {n} bagian setelah mencocokkan gambarnya dengan naskah")); code = new; now = after;
     }
     std::fs::write(&file, &code).ok()?; let _ = std::fs::remove_file(&mark);
-    if now.broken() { tell(&format!("Film dari Claude masih rusak setelah diperbaiki: {}", now.errors.first().map(|e| take(e, 160)).unwrap_or_default())); return None }
+    if now.broken() { tell(&format!("Film buatan AI masih rusak setelah diperbaiki: {}", now.errors.first().map(|e| take(e, 160)).unwrap_or_default())); return None }
     Some((now, spent))
 }
 

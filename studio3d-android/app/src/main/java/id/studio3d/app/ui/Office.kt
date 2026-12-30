@@ -115,7 +115,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
 
 private fun aiNote(s: AppState) = when {
     s.ai.blockedUntil > System.currentTimeMillis() -> "${s.ai.note} (sampai ${s.ai.blockedUntil.at("d MMM HH.mm")})."
-    s.ai.lastModel == "Claude" -> "Jatah AI gratis habis, Claude mengambil alih lewat akunmu."
+    s.ai.lastModel == "Claude" || s.ai.lastModel == "ChatGPT" -> "Jatah AI gratis habis, ${s.ai.lastModel} mengambil alih lewat akunmu."
     s.ai.lastModel.isEmpty() -> "Berpikir memakai model AI gratis."
     else -> "Berpikir dengan ${s.ai.lastModel.substringAfter('/')}, gratis."
 }
@@ -146,7 +146,7 @@ private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: 
     val steps = buildList {
         if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "pengaturan"))
         if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "pengaturan"))
-        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
+        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dan ChatGPT dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
         for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }

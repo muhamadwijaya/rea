@@ -348,6 +348,11 @@ data! {
     /// Satu hal yang sedang naik, dengan angka dari sumbernya. origin: "Shorts sebidang", "Shorts umum", atau "Google".
     /// rate: tayangan per jam sejak diunggah (hanya Shorts), views: tayangan atau jumlah pencarian, news: judul berita yang menjelaskannya.
     Hot { title: String = String::new(), origin: String = String::new(), url: String = String::new(), views: i64 = 0, rate: i64 = 0, at: i64 = 0, news: String = String::new() }
+    /// Akun contoh dari pemilik. usual: rata-rata tayangan yang terbaca, window: hanya bisa dibaca dari halamannya, pattern: kenapa videonya ramai.
+    Rival {
+        id: String = String::new(), url: String = String::new(), name: String = String::new(), usual: i64 = 0, top: Vec<Hot> = vec![], pattern: String = String::new(), window: bool = false,
+        read_at: i64 = 0, learned_at: i64 = 0, studied: Vec<String> = vec![], error: String = String::new(), tries: i64 = 0,
+    }
     /// Kapan satu Shorts yang sedang naik diunggah, dan secepat apa ditonton. Bahan jam FYP.
     Beat { id: String = String::new(), at: i64 = 0, rate: i64 = 0 }
     /// Catatan pemilik di papan tulis yang terakhir dibaca direktur. done: yang benar-benar dilakukan karenanya.
@@ -365,6 +370,8 @@ data! {
         logo: String = String::new(), avatar: String = String::new(), face: String = String::new(),
         /// Yang sedang naik menurut pemantauan terakhir, sebab bila sumbernya tidak terbaca, dan judul-judul yang sudah dipakai riset terakhir.
         trends: Vec<Hot> = vec![], trends_at: i64 = 0, trouble: String = String::new(), studied: Vec<String> = vec![],
+        /// Akun contoh, dan judul ide yang ditolak pemilik.
+        rivals: Vec<Rival> = vec![], refused: Vec<String> = vec![],
         beats: Vec<Beat> = vec![], tried_at: i64 = 0, pushed_at: i64 = 0,
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
@@ -383,7 +390,10 @@ data! {
         self_taught: bool = true,
         /// Tim gudang boleh mencari dan mendaftar repositori model 3D gratis di GitHub sendiri.
         scouting: bool = true,
-        claude_model: String = "sonnet".into(), country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
+        claude_model: String = "sonnet".into(),
+        /// Model ChatGPT untuk tugas tim, kosong berarti dipilihkan Codex; dan apakah ChatGPT didahulukan daripada Claude.
+        gpt_model: String = "gpt-6.2-sol".into(), gpt_first: bool = false,
+        country: String = "ID".into(), language: String = "Bahasa Indonesia".into(), full_hd: bool = true,
         #[serde(deserialize_with = "lenient")] tool: Tool = Tool::default(),
         board: String = String::new(),
         /// Layar di kantor 3D memuat halaman web sungguhan.
@@ -402,7 +412,7 @@ data! {
         day: String = String::new(), calls: i64 = 0, switches: i64 = 0, last_model: String = String::new(), models: Vec<String> = vec![],
         refreshed_at: i64 = 0, blocked_until: i64 = 0, note: String = String::new(),
         /// Pekerjaan yang hari ini diambil alih Claude lewat akun pemilik, dan token yang dipakainya.
-        claude_calls: i64 = 0, claude_tokens: i64 = 0,
+        claude_calls: i64 = 0, claude_tokens: i64 = 0, gpt_calls: i64 = 0, gpt_tokens: i64 = 0,
         /// Kerja tiap AI gratis hari ini, menurut namanya.
         crew: BTreeMap<String, Mate> = BTreeMap::new(),
     }
