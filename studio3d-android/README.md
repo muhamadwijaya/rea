@@ -243,6 +243,14 @@ Gaya **Otomatis** dan **Digambar Claude** membuat gambar yang mengikuti naskah, 
 - Claude Code memakai jatah langganan Claude; maksimal tiga benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
 - Isi tugas yang dikirim ke tingkat gratis Google AI Studio boleh dipakai Google untuk menyempurnakan produknya.
 - Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
+- Tren dipantau tiap 4 jam atau lebih jarang (`core/src/company/pulse.rs`), tanpa AI: Shorts tiga hari terakhir yang paling cepat ditonton di
+  negara penonton lewat YouTube Data API, dan Google Trends. AI baru dipakai untuk menulis ide bila trennya berganti dan riset terakhir sudah
+  berumur 12 jam (6 jam bila hemat token dimatikan), atau idenya habis. Arahan direktur utama kedaluwarsa setelah sehari.
+- Jam FYP dihitung dari jam unggah Shorts yang sedang naik dan hasil video channel sendiri per jam umurnya; perkiraan AI hanya melengkapi selama
+  datanya kurang. Tidak ada yang bisa menjamin masuk FYP, dan dasarnya ditulis di halaman Analitik.
+- Video YouTube, Instagram, dan Facebook yang dihapus pemilik dikenali dari API: dua kali tidak ditemukan berarti dihapus, lalu dibuatkan satu pengganti
+  dengan topik lain (paling banyak tiga sehari). TikTok tidak memberi tahu, jadi di sana tekan **Sudah kuhapus** di kartu videonya.
+- Catatan di papan tulis dikerjakan direktur begitu pemilik berhenti mengetik: jawabannya dan yang dilakukan tampil di bawah catatan.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
 - Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok
   berhenti di target tiga hari. Video yang gagal diulang otomatis sampai tiga kali.

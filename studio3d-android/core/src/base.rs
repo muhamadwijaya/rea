@@ -94,6 +94,33 @@ impl Local {
     }
 }
 
+/// Waktu dari tulisan "2026-12-29T10:11:12Z" (YouTube) atau "Tue, 29 Dec 2026 17:20:00 -0800" (RSS); 0 bila tidak dikenali.
+pub fn stamp(t: &str) -> i64 {
+    let n = |x: &str| x.parse::<i64>().ok();
+    let read = || -> Option<i64> {
+        let (y, m, d, clock, shift) = if t.contains('T') && t.as_bytes().get(4) == Some(&b'-') {
+            let (day, rest) = t.split_once('T')?; let mut p = day.split('-'); (n(p.next()?)?, n(p.next()?)?, n(p.next()?)?, rest.get(..8)?, 0)
+        } else {
+            let p: Vec<&str> = t.split_whitespace().collect(); let at = p.len().checked_sub(5)?;
+            let m = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|x| *x == p[at + 1])? as i64 + 1;
+            let z = p[at + 4]; let shift = match n(z.trim_start_matches(['+', '-'])) { Some(v) => (v / 100 * 60 + v % 100) * if z.starts_with('-') { -60 } else { 60 }, None => 0 };
+            (n(p[at + 2])?, m, n(p[at])?, p[at + 3], shift)
+        };
+        let mut c = clock.split(':'); let (h, i, s) = (n(c.next()?)?, n(c.next()?)?, n(c.next()?)?);
+        // Hari sejak 1970 menurut kalender Gregorius.
+        let y = if m <= 2 { y - 1 } else { y }; let era = y.div_euclid(400); let yoe = y - era * 400; let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+        Some(((era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468) * 86_400 + h * 3600 + i * 60 + s - shift) * 1000)
+    };
+    read().unwrap_or(0)
+}
+/// Kebalikannya, dalam bentuk yang diminta YouTube.
+pub fn utc(ms: i64) -> String {
+    let (days, s) = (ms.div_euclid(86_400_000) + 719_468, ms.rem_euclid(86_400_000) / 1000);
+    let era = days.div_euclid(146_097); let doe = days - era * 146_097; let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{m:02}-{:02}T{:02}:{:02}:{:02}Z", yoe + era * 400 + (m <= 2) as i64, doy - (153 * mp + 2) / 5 + 1, s / 3600, s / 60 % 60, s % 60)
+}
+
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 pub fn random_hex(bytes: usize) -> String {
     use std::io::Read;

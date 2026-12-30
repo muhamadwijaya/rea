@@ -75,6 +75,11 @@ class CompanyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             )
         }
 
+        /** Pemilik sedang menulis catatan: direktur dipanggil setelah ia berhenti mengetik. */
+        fun noted(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("catatan", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<NoteWorker>().setInitialDelay(20, TimeUnit.SECONDS).build())
+        }
+
         fun runNow(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "sekarang", ExistingWorkPolicy.APPEND_OR_REPLACE,
@@ -82,6 +87,11 @@ class CompanyWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             )
         }
     }
+}
+
+/** Dipisah dari [CompanyWorker] supaya ketikan berikutnya hanya menunda panggilannya, tidak menghentikan pekerjaan yang sedang berjalan. */
+class NoteWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result { CompanyWorker.runNow(applicationContext); return Result.success() }
 }
 
 /**

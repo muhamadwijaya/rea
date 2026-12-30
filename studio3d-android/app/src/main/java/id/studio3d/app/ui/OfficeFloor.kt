@@ -1,5 +1,7 @@
 package id.studio3d.app.ui
 
+import id.studio3d.app.core.Role
+import androidx.compose.material3.OutlinedButton
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.clickable
@@ -217,18 +219,34 @@ internal fun seat(old: List<Employee>, staff: List<Employee>, working: Map<Strin
 }
 
 /** Pandangan ke dalam ruang kerja satu tim: siapa di mejanya, siapa yang berjalan-jalan, dan apa yang dikerjakan. */
-fun LazyListScope.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, onNote: (String) -> Unit) {
+fun LazyListScope.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, platform: Platform? = null, onNote: (String) -> Unit) {
     if (room != null) item { OfficeView(room, working, state, note) }
-    item { Panel(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) { Field("Catatan di papan tulis", note, "Tampil di papan kantor, dan tim mengikutinya saat membuat video", lines = 2, onChange = onNote) } }
+    item { NoteBox(state, platform?.name.orEmpty(), note, state.employee(platform, if (platform == null) Role.DIRECTOR_GENERAL else Role.CHANNEL_HEAD), onNote) }
     item { Talks(state, staff) }
     item { Panel(Modifier.padding(horizontal = 16.dp)) { Production(name, staff.count { it.id in working }, jobs) } }
     item { Section("Aktivitas ruang ini") { if (log.isEmpty()) Panel { Body("Belum ada kegiatan. Setiap langkah tim akan tercatat di sini.", color = Muted) } } }
     items(log.take(40)) { LogRow(it, state) }
 }
 
+/** Papan tulis pemilik: catatannya dikerjakan direktur begitu selesai diketik, dan jawabannya tampil di sini. */
+@Composable
+fun NoteBox(state: AppState, key: String, note: String, boss: Employee?, onNote: (String) -> Unit) = Panel(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+    val context = LocalContext.current; val heed = state.notes[key]
+    Field("Catatan untuk direktur", note, "Tulis yang kamu mau. Direktur mengerjakannya begitu kamu selesai mengetik", lines = 2) { onNote(it); CompanyWorker.noted(context) }
+    val name = boss?.name ?: "Direktur"
+    if (note.isNotBlank() && heed?.text != note.trim().take(1000)) {
+        Body("$name belum membaca catatan ini.", color = Muted)
+        OutlinedButton({ CompanyWorker.runNow(context) }) { Text("Kerjakan sekarang") }
+    } else if (heed != null && note.isNotBlank()) {
+        Body("$name: ${heed.reply}")
+        heed.done.forEach { Note("Dikerjakan: $it") }
+        Note("Dijawab ${heed.at.at("d MMM HH.mm")}")
+    }
+}
+
 @Composable
 private fun Production(name: String, busy: Int, jobs: List<Job>) {
-    val next = jobs.filter { it.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE) }.minByOrNull { it.slotAt }
+    val next = jobs.filter { it.stage.going }.minByOrNull { it.slotAt }
     Text(if (busy == 0) "Ruang $name sedang santai" else "$busy orang bekerja di ruang $name", style = MaterialTheme.typography.titleMedium)
     if (next == null) Note("Papan produksi kosong")
     else {

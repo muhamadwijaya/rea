@@ -132,7 +132,8 @@ impl App {
                 // Skor jam yang benar-benar dipakai jadwal, sudah digabung dengan performa nyata.
                 v["state"]["earned"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(s.earned(now(), Some(c.platform))))).collect::<serde_json::Map<_, _>>().into();
                 v["state"]["earnedAll"] = json!(s.earned(now(), None));
-                v["state"]["fyp"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::blend(&c.hours, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>())))).collect::<serde_json::Map<_, _>>().into();
+                v["state"]["fyp"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::blend(&c.hours, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>(), &c.beats)))).collect::<serde_json::Map<_, _>>().into();
+                v["state"]["fypNotes"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::basis(c, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>())))).collect::<serde_json::Map<_, _>>().into();
                 return Ok(v);
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(Job::post).map(|x| full_caption(&x, 2200)))),
@@ -143,10 +144,11 @@ impl App {
             "supervise" => return Ok(json!(c.supervise(get(a, "platform")?))),
             "halt" => { c.halt(); self.host.on("halt", Value::Null)?; }
 
-            "company" => { let v: CompanySettings = serde_json::from_value(a.clone())?; self.store.update(|s| s.company = v) }
+            "company" => { let v: CompanySettings = serde_json::from_value(a.clone())?; let at = now(); self.store.update(|s| { if s.company.board != v.board { s.board_at = at } s.company = v }) }
             "channel" => {
                 let (p, v): (Platform, ChannelSettings) = (get(a, "platform")?, get(a, "settings")?); let off = !v.enabled;
-                let was = self.store.update(|s| s.channels.iter_mut().find(|c| c.platform == p).map(|c| std::mem::replace(&mut c.settings, v).enabled)) == Some(true);
+                let at = now();
+                let was = self.store.update(|s| { if s.has(p) && s.channel(p).settings.board != v.board { s.board_at = at } s.channels.iter_mut().find(|c| c.platform == p).map(|c| std::mem::replace(&mut c.settings, v).enabled) }) == Some(true);
                 if was && off { self.shut(p)? }
             }
             "jobDesk" => { let text: String = get(a, "text")?; self.store.update(|s| if let Some(e) = s.staff.iter_mut().find(|e| e.id == id()) { e.job_desk = text }) }
@@ -205,6 +207,8 @@ impl App {
             "removeWish" => self.store.update(|s| s.wishes.retain(|w| w.id != id())),
             "seen" => { let (p, text): (Platform, String) = (get(a, "platform")?, get(a, "text")?); let at = now(); self.store.update(|s| { let c = s.channel_mut(p); c.seen = take(&text, 4000); c.seen_at = at }) }
             "order" => c.order_now(get(a, "platform")?)?,
+            "scout" => c.scout(get(a, "platform")?),
+            "removed" => c.removed(&id())?,
             "approve" => c.approve(&id()),
             "retry" => c.retry(&id()),
             "posted" => c.posted(&id()),

@@ -34,6 +34,8 @@ pub trait Social: Send + Sync {
     fn counted(&self) -> bool { self.connected() }
     /// Tim menerbitkan sendiri lewat akun yang login di dalam aplikasi, tanpa menunggu pemilik.
     fn unattended(&self) -> bool { false }
+    /// Video yang tidak ada di jawaban [Social::metrics] memang sudah tidak ada di platformnya, bukan sekadar tidak terdaftar.
+    fn exact(&self) -> bool { false }
     /// Bahan untuk mengenali channel ini untuk siapa; kosong bila platformnya tidak memberi.
     fn about(&self) -> Res<About> { Ok(About::default()) }
     /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
@@ -116,14 +118,35 @@ impl YouTube {
         Ok(self.net.send(Req::get(format!("{}/youtube/v3/{path}?{}", self.api, query(q))).header("Authorization", self.bearer()?))?.json)
     }
 
-    /// Judul video terpopuler di negara penonton, bahan mentah untuk periset tren.
-    pub fn popular(&self, country: &str) -> Res<Vec<String>> {
-        let r = self.get("videos", &[("part", "snippet"), ("chart", "mostPopular"), ("regionCode", country), ("maxResults", "25")])?;
-        Ok(r["items"].items().iter().filter_map(|v| v["snippet"]["title"].text()).collect())
+    /// Shorts tiga hari terakhir yang paling cepat ditonton: yang sebidang dengan [niche], dan yang umum di negaranya.
+    /// Daftar "terpopuler" YouTube tidak dipakai karena sejak Juli 2025 isinya hanya musik, film, dan game.
+    pub fn rising(&self, country: &str, language: &str, niche: &str) -> Res<Vec<Hot>> {
+        let since = utc(now() - 3 * DAY); let mut out: Vec<Hot> = vec![]; let mut why = None;
+        let words: Vec<String> = niche.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3 && !["yang", "untuk", "dari", "dengan", "bikin", "atau", "dalam", "sehari", "hari", "tentang"].contains(w)).take(5).map(String::from).collect();
+        for (origin, q) in [("Shorts sebidang", words.join("|")), ("Shorts umum", String::new())] {
+            if origin == "Shorts sebidang" && q.is_empty() { continue }
+            let mut ask = vec![("part", "id"), ("type", "video"), ("order", "viewCount"), ("videoDuration", "short"), ("publishedAfter", since.as_str()), ("regionCode", country), ("relevanceLanguage", language), ("maxResults", "50")];
+            if !q.is_empty() { ask.push(("q", &q)) }
+            let found = self.get("search", &ask).and_then(|r| {
+                let ids: Vec<String> = r["items"].items().iter().filter_map(|v| v["id"]["videoId"].text()).collect();
+                if ids.is_empty() { Ok(Value::Null) } else { self.get("videos", &[("part", "snippet,statistics"), ("id", &ids.join(","))]) }
+            });
+            match found {
+                Err(e) => why = Some(e),
+                Ok(r) => for v in r["items"].items() {
+                    let (Some(id), Some(title)) = (v["id"].text(), v["snippet"]["title"].text()) else { continue };
+                    let (at, views) = (stamp(&v["snippet"]["publishedAt"].text().unwrap_or_default()), v["statistics"]["viewCount"].long()); let url = format!("https://www.youtube.com/shorts/{id}");
+                    if at == 0 || views < 500 || out.iter().any(|h| h.url == url) { continue }
+                    out.push(Hot { title: take(&title, 110), origin: origin.into(), url, views, rate: views / ((now() - at) / HOUR).max(1), at, ..Default::default() })
+                }
+            }
+        }
+        match why { Some(e) if out.is_empty() => Err(e), _ => { out.sort_by_key(|h| -h.rate); Ok(out) } }
     }
 }
 
 impl Social for YouTube {
+    fn exact(&self) -> bool { true }
     fn connected(&self) -> bool { (self.keys.get)(&self.refresh).is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
@@ -450,11 +473,25 @@ impl Meta {
     }
 }
 
+/// Angka tiap video. Yang sudah dihapus dilewati; dulu satu video terhapus menggagalkan angka semua video lainnya.
+fn each(jobs: &[&Job], read: impl Fn(&str) -> Res<Metrics>) -> Res<HashMap<String, Metrics>> {
+    let mut out = HashMap::new();
+    for id in jobs.iter().filter_map(|j| j.remote_id.clone()) {
+        match read(&id) {
+            Ok(m) => { out.insert(id, m); }
+            Err(e) if matches!(&e.kind, Kind::Refused(c) if c == "100") && e.text.contains("does not exist") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
 pub struct Instagram(pub Arc<Meta>);
 impl Instagram {
     fn id(&self) -> Res<String> { (self.0.keys.get)("meta.ig_id").ok_or_else(|| refused("Halaman Facebook ini belum ditautkan ke akun Instagram profesional")) }
 }
 impl Social for Instagram {
+    fn exact(&self) -> bool { true }
     fn connected(&self) -> bool { (self.0.keys.get)("meta.ig_id").is_some() }
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
         let ig = self.id()?;
@@ -476,11 +513,11 @@ impl Social for Instagram {
         Ok(Published { id: media, url, note: None })
     }
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
-        jobs.iter().filter_map(|j| j.remote_id.clone()).map(|id| {
+        each(jobs, |id| {
             let r = self.0.read(&format!("{id}/insights"), &[("metric", "views,likes,comments,shares")])?;
             let of = |k: &str| r["data"].items().iter().find(|m| m["name"] == k).map_or(0, |m| m["values"][0]["value"].long());
-            Ok((id, Metrics { views: of("views"), likes: of("likes"), comments: of("comments"), shares: of("shares"), at: now() }))
-        }).collect()
+            Ok(Metrics { views: of("views"), likes: of("likes"), comments: of("comments"), shares: of("shares"), at: now() })
+        })
     }
     fn account(&self) -> Res<Account> {
         let r = self.0.read(&self.id()?, &[("fields", "username,followers_count,profile_picture_url")])?;
@@ -491,6 +528,7 @@ impl Social for Instagram {
 pub struct Facebook(pub Arc<Meta>);
 impl Facebook { fn page(&self) -> Res<String> { (self.0.keys.get)("meta.page_id").ok_or_else(|| refused("Halaman Facebook belum dipilih")) } }
 impl Social for Facebook {
+    fn exact(&self) -> bool { true }
     fn connected(&self) -> bool { (self.0.keys.get)("meta.page_id").is_some() }
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
         let path = format!("{}/video_reels", self.page()?);
@@ -516,11 +554,11 @@ impl Social for Facebook {
         Ok(Published { id, url, note: Some("Facebook masih memproses video ini.".into()) })
     }
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {
-        jobs.iter().filter_map(|j| j.remote_id.clone()).map(|id| {
-            let r = self.0.read(&id, &[("fields", "views,likes.summary(true).limit(0),comments.summary(true).limit(0)")])?;
+        each(jobs, |id| {
+            let r = self.0.read(id, &[("fields", "views,likes.summary(true).limit(0),comments.summary(true).limit(0)")])?;
             let of = |k: &str| r[k]["summary"]["total_count"].long();
-            Ok((id, Metrics { views: r["views"].long(), likes: of("likes"), comments: of("comments"), shares: 0, at: now() }))
-        }).collect()
+            Ok(Metrics { views: r["views"].long(), likes: of("likes"), comments: of("comments"), shares: 0, at: now() })
+        })
     }
     fn account(&self) -> Res<Account> {
         let r = self.0.read(&self.page()?, &[("fields", "name,followers_count,picture.type(large){url}")])?;
@@ -530,18 +568,28 @@ impl Social for Facebook {
 
 // ---------------------------------------------------------------- Tren
 
-/// Sinyal tren terukur yang diberikan ke periset. Sumber yang gagal dilaporkan apa adanya supaya agen tidak mengira tidak ada tren.
-pub fn trends(net: &Net, yt: &YouTube, base: &str, country: &str) -> String {
-    let list = |r: Res<Vec<String>>| match r { Ok(v) => v.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"), Err(e) => format!("(tidak tersedia: {e})") };
-    let google = list(net.send(Req::get(format!("{base}?geo={}", encode(country)))).map(|r| parse_trends(&r.body)));
-    let popular = if yt.connected() { list(yt.popular(country)) } else { "(tidak tersedia: YouTube belum terhubung)".into() };
-    format!("PENCARIAN GOOGLE YANG SEDANG NAIK ({country}):\n{google}\n\nVIDEO YOUTUBE TERPOPULER ({country}):\n{popular}")
+/// Sinyal tren terukur untuk periset, dan sebab sumber yang tidak terbaca supaya tidak disangka tidak ada tren.
+#[derive(Default, Clone)]
+pub struct Trends { pub hot: Vec<Hot>, pub trouble: String }
+
+pub fn trends(net: &Net, yt: &YouTube, base: &str, country: &str, language: &str, niche: &str) -> Trends {
+    let mut t = Trends::default(); let mut lost = vec![];
+    if yt.connected() { match yt.rising(country, language, niche) { Ok(v) => t.hot.extend(v), Err(e) => lost.push(e.text) } } else { lost.push("Shorts yang sedang naik tidak terbaca karena YouTube belum terhubung".into()) }
+    match net.send(Req::get(format!("{base}?geo={}", encode(country)))) { Ok(r) => t.hot.extend(parse_trends(&r.body)), Err(e) => lost.push(e.text) }
+    t.trouble = lost.join(". "); t
 }
 
-pub fn parse_trends(rss: &str) -> Vec<String> {
-    fn tag<'a>(s: &'a str, t: &str) -> Option<&'a str> { let a = s.find(&format!("<{t}>"))? + t.len() + 2; Some(&s[a..a + s[a..].find(&format!("</{t}>"))?]) }
-    rss.split("<item>").skip(1).filter_map(|i| {
-        let name = tag(i, "title")?.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().replace("&#39;", "'").replace("&quot;", "\"").replace("&amp;", "&");
-        Some(match tag(i, "ht:approx_traffic") { Some(n) => format!("{name} ({n} pencarian)"), None => name })
-    }).take(25).collect()
+pub fn parse_trends(rss: &str) -> Vec<Hot> {
+    fn tag(s: &str, t: &str) -> Option<String> {
+        let a = s.find(&format!("<{t}>"))? + t.len() + 2; let raw = &s[a..a + s[a..].find(&format!("</{t}>"))?];
+        Some(raw.trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().replace("&#39;", "'").replace("&apos;", "'").replace("&quot;", "\"").replace("&amp;", "&"))
+    }
+    let mut all: Vec<Hot> = rss.split("<item>").skip(1).filter_map(|i| {
+        let count = |t: String| { let n: i64 = t.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0); n * if t.contains('M') { 1_000_000 } else if t.contains('K') { 1000 } else { 1 } };
+        Some(Hot {
+            title: tag(i, "title").filter(|t| !t.is_empty())?, origin: "Google".into(), views: tag(i, "ht:approx_traffic").map_or(0, count), at: tag(i, "pubDate").map_or(0, |t| stamp(&t)),
+            news: take(&tag(i, "ht:news_item_title").unwrap_or_default(), 140), ..Default::default()
+        })
+    }).collect();
+    all.sort_by_key(|h| -h.views); all
 }

@@ -98,7 +98,7 @@ class Screens(private val progress: () -> Int) {
     }
 
     private fun youtube(q: String) = "https://m.youtube.com/results?search_query=${Uri.encode(q)}"
-    private fun current(platform: Platform?, s: AppState): Job? = s.jobs.filter { (platform == null || it.platform == platform) && it.stage !in setOf(Stage.LIVE, Stage.SHARE) && it.kind != JobKind.CLIP }.minByOrNull { it.slotAt }
+    private fun current(platform: Platform?, s: AppState): Job? = s.jobs.filter { (platform == null || it.platform == platform) && it.stage !in setOf(Stage.LIVE, Stage.SHARE, Stage.REMOVED) && it.kind != JobKind.CLIP }.minByOrNull { it.slotAt }
 
     fun monitor(e: Employee, work: Working?, s: AppState, here: Boolean, web: (String) -> Page?, old: Sheet?): Sheet {
         val minute = System.currentTimeMillis() / 60_000
@@ -279,7 +279,7 @@ class Screens(private val progress: () -> Int) {
     }
 
     private val ready = setOf(Stage.READY, Stage.APPROVAL, Stage.UPLOADING)
-    private fun queue(platform: Platform?, s: AppState) = s.jobs.filter { (platform == null || it.platform == platform) && it.shareTo == null && it.stage !in setOf(Stage.LIVE, Stage.SHARE) }.sortedBy { it.slotAt }
+    private fun queue(platform: Platform?, s: AppState) = s.jobs.filter { (platform == null || it.platform == platform) && it.shareTo == null && it.stage !in setOf(Stage.LIVE, Stage.SHARE, Stage.REMOVED) }.sortedBy { it.slotAt }
     private fun name(j: Job) = j.script?.title ?: j.idea?.title ?: "Video baru"
 
     // ------------------------------------------------------------ Alat gambar

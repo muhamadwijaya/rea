@@ -206,6 +206,10 @@ data class Script(
 enum class Stage(val label: String) {
     IDEA("Pilih ide"), SCRIPT("Naskah"), STORYBOARD("Storyboard"), QC("Kontrol mutu"), MODEL("Gambar benda"), RENDER("Render"),
     APPROVAL("Menunggu izinmu"), READY("Siap tayang"), UPLOADING("Mengunggah"), LIVE("Tayang"), SHARE("Siap dibagikan"), FAILED("Gagal"),
+    /** Pernah tayang, lalu dihapus pemilik dari platformnya. */
+    REMOVED("Dihapus");
+    /** Masih dikerjakan tim atau menunggu jadwal. */
+    val going get() = this !in setOf(LIVE, FAILED, SHARE, REMOVED)
 }
 
 @Serializable
@@ -319,6 +323,8 @@ data class Job(
     /** Yang ditunjuk direktur untuk video ini, urut menurut langkahnya, beserta arah umumnya. */
     val crew: List<Duty> = emptyList(),
     val plan: String = "",
+    /** Judul video terhapus yang digantikan video ini. */
+    val standsIn: String = "",
 )
 
 /** Langkah satu video, menurut urutannya. */
@@ -415,7 +421,17 @@ data class Channel(
     /** Logo pilihan pemilik, dan foto profil akunnya yang dipakai bila tidak ada pilihan. */
     val logo: String = "",
     val avatar: String = "",
+    /** Yang sedang naik menurut pemantauan terakhir, dan sebab bila ada sumber yang tidak terbaca. */
+    val trends: List<Hot> = emptyList(),
+    val trendsAt: Long = 0,
+    val trouble: String = "",
 )
+
+/** Satu hal yang sedang naik. [rate] tayangan per jam untuk Shorts, [views] jumlah pencarian untuk Google. */
+@Serializable data class Hot(val title: String = "", val origin: String = "", val url: String = "", val views: Long = 0, val rate: Long = 0, val at: Long = 0, val news: String = "")
+
+/** Catatan pemilik yang terakhir dibaca direktur, jawabannya, dan yang benar-benar dilakukan. */
+@Serializable data class Heed(val text: String = "", val at: Long = 0, val reply: String = "", val done: List<String> = emptyList())
 
 @Serializable data class LogEntry(val at: Long, val employeeId: String?, val platform: Platform?, val text: String, val isError: Boolean = false)
 
@@ -528,6 +544,10 @@ data class AppState(
     val talks: List<Talk> = emptyList(),
     /** Skor jam yang dipakai jadwal: perkiraan analis digabung dengan performa nyata, dihitung inti Rust. */
     val fyp: Map<Platform, List<HourScore>> = emptyMap(),
+    /** Dasar jam FYP dalam kalimat: berapa yang diukur dan berapa yang diperkirakan. */
+    val fypNotes: Map<Platform, String> = emptyMap(),
+    /** Catatan pemilik yang sudah ditangani, menurut nama platform; kunci kosong untuk papan kantor pusat. */
+    val notes: Map<String, Heed> = emptyMap(),
     val desks: Map<String, Desk> = emptyMap(),
     val incomes: List<Income> = emptyList(),
     val strategy: Strategy? = null,

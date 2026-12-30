@@ -76,7 +76,8 @@ class ScreensTest {
             channels = Platform.entries.mapIndexed { i, p -> Channel(
                 p, ChannelSettings(enabled = i < 3), accountName = "@robofakta",
                 snapshots = (0..13L).map { d -> Snapshot(LocalDate.now().minusDays(13 - d).toString(), (d * d * 160 + d * 900) / (i + 1), d * 80, 400 + d * 31) },
-                hours = (1..7).flatMap { d -> listOf(7, 12, 17, 19, 21).map { h -> HourScore(d, h, (h * 7 + d * 11) % 70 + 25) } }, hoursNote = "Contoh catatan analis.",
+                hours = (1..7).flatMap { d -> listOf(7, 12, 17, 19, 21).map { h -> HourScore(d, h, (h * 7 + d * 11) % 70 + 25) } }, hoursNote = "Contoh catatan analis.", researchedAt = now - 3_600_000, trendsAt = now - 1_800_000,
+                trends = listOf(Hot("Kenapa kucing takut timun?", "Shorts sebidang", "https://www.youtube.com/shorts/a", 180_000, 9_400, now), Hot("Gerhana matahari cincin", "Google", views = 20_000, news = "Kapan gerhana matahari cincin terlihat dari Indonesia?")),
                 metricsAt = now, playbook = Playbook(listOf("Hook berupa pertanyaan"), listOf("Intro lebih dari 2 detik"), 1, now, listOf("v1: Hook pertanyaan lebih kuat")),
             ) },
             jobs = listOf(
@@ -86,6 +87,7 @@ class ScreensTest {
                 Job("4", Platform.YOUTUBE, now - 9_000_000, now, Stage.FAILED, script = script, error = "Akun YouTube belum terhubung", failedStage = Stage.READY),
             ),
             log = listOf(LogEntry(now, "YOUTUBE-RENDER", Platform.YOUTUBE, "Merender video"), LogEntry(now, null, Platform.TIKTOK, "Koneksi terputus", true)),
+            fypNotes = mapOf(Platform.YOUTUBE to "Dihitung dari 84 Shorts yang sedang naik di negara penontonmu. Ini jam yang peluangnya paling besar, bukan jaminan masuk FYP."),
             report = DailyReport(now, "YouTube memimpin, TikTok perlu hook lebih cepat", listOf("Tayangan YouTube naik", "Facebook belum aktif"), "Uji hook di bawah 2 detik di TikTok"),
             company = CompanySettings(godAmount = 10_000_000, godPeriod = Period.BULAN), earnedAll = 1_250_000, earned = mapOf(Platform.YOUTUBE to 1_250_000L),
             incomes = listOf(Income("i", now, Platform.YOUTUBE, 1_250_000)),
@@ -121,7 +123,28 @@ class ScreensTest {
         shot(name)
     }
 
-    @Test fun `halaman konten`() = channel("Konten", "channel-konten")
+    @Test fun `halaman konten`() {
+        channel("Konten", "channel-konten")
+        rule.onNode(sheet).performScrollToNode(hasText("Kenapa kucing takut timun?"))
+        rule.onNodeWithText("9.400 tayangan per jam", substring = true).assertExists()
+        shot("channel-tren")
+    }
+
+    @Test fun `catatan pemilik memperlihatkan jawaban direktur`() {
+        val note = "Buat video soal kopi"; var typed = ""
+        val answered = AppState(staff = staff, notes = mapOf("" to Heed(note, now, "Siap, saya buatkan sekarang", listOf("Video \"Kenapa kopi pahit\" dikerjakan sekarang"))))
+        show { NoteBox(answered, "", note, staff.first { it.platform == null && it.role == Role.DIRECTOR_GENERAL }) { typed = it } }
+        rule.onNodeWithText("Siap, saya buatkan sekarang", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Kerjakan sekarang").assertDoesNotExist()
+        shot("catatan")
+    }
+
+    @Test fun `video yang dihapus tidak lagi dihitung tayang`() {
+        val j = sample().jobs.first { it.stage == Stage.LIVE }
+        show { Column { JobCard(app, j.copy(stage = Stage.REMOVED), emptyMap()); JobCard(app, j.copy(id = "9", stage = Stage.IDEA, standsIn = "Judul lama"), emptyMap()) } }
+        rule.onNodeWithText("Sudah dihapus dari YouTube", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Pengganti \"Judul lama\"", substring = true).assertIsDisplayed()
+    }
     @Test fun `halaman analitik`() = channel("Analitik", "channel-analitik")
     @Test fun `halaman tim`() = channel("Tim", "channel-tim")
     @Test fun `halaman atur`() = channel("Atur", "channel-atur")

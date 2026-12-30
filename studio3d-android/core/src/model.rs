@@ -83,7 +83,8 @@ names! {
     Period { MINGGU = "minggu", BULAN = "bulan", TAHUN = "tahun" }
     WishStage { READ, DONE, FAILED }
     MusicMood { CERIA, TEGANG, SANTAI, EPIK }
-    Stage { IDEA, SCRIPT, STORYBOARD, QC, MODEL, RENDER, APPROVAL, READY, UPLOADING, LIVE, SHARE, FAILED }
+    /// REMOVED: pernah tayang, lalu dihapus pemilik dari platformnya.
+    Stage { IDEA, SCRIPT, STORYBOARD, QC, MODEL, RENDER, APPROVAL, READY, UPLOADING, LIVE, SHARE, FAILED, REMOVED }
     JobKind { SHORT, CLIP, AFFILIATE }
     SourceStage { DOWNLOAD, LISTEN, PICK, DONE, FAILED }
     AffiliateStore {
@@ -312,6 +313,8 @@ data! {
         topic: String = String::new(),
         /// Yang ditunjuk direktur untuk video ini menurut alur kerjanya, dan arahannya; kosong sebelum tim dibentuk.
         crew: Vec<Duty> = vec![], plan: String = String::new(),
+        /// Pertama kali tidak ditemukan lagi di platformnya, 0 bila masih ada. stands_in: judul video terhapus yang digantikan video ini.
+        missing_at: i64 = 0, stands_in: String = String::new(),
     }
     /// Tugas satu orang di satu video. done: kapan selesai, 0 bila belum. note: masukan yang benar-benar ia berikan.
     Duty { who: String = String::new(), name: String = String::new(), title: String = String::new(), #[serde(deserialize_with = "lenient")] step: Step = Step::default(), task: String = String::new(), lead: bool = false, done: i64 = 0, note: String = String::new() }
@@ -342,6 +345,13 @@ data! {
     }
     /// Yang dikenali tim dari akunnya. kids: YouTube sendiri menandai channel ini dibuat untuk anak.
     Nature { #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), niche: String = String::new(), why: String = String::new(), kids: bool = false, account: String = String::new(), at: i64 = 0 }
+    /// Satu hal yang sedang naik, dengan angka dari sumbernya. origin: "Shorts sebidang", "Shorts umum", atau "Google".
+    /// rate: tayangan per jam sejak diunggah (hanya Shorts), views: tayangan atau jumlah pencarian, news: judul berita yang menjelaskannya.
+    Hot { title: String = String::new(), origin: String = String::new(), url: String = String::new(), views: i64 = 0, rate: i64 = 0, at: i64 = 0, news: String = String::new() }
+    /// Kapan satu Shorts yang sedang naik diunggah, dan secepat apa ditonton. Bahan jam FYP.
+    Beat { id: String = String::new(), at: i64 = 0, rate: i64 = 0 }
+    /// Catatan pemilik di papan tulis yang terakhir dibaca direktur. done: yang benar-benar dilakukan karenanya.
+    Heed { text: String = String::new(), at: i64 = 0, reply: String = String::new(), done: Vec<String> = vec![], tries: i64 = 0 }
     Channel {
         platform: Platform = Platform::YOUTUBE, settings: ChannelSettings = ChannelSettings::default(), ideas: Vec<Idea> = vec![], researched_at: i64 = 0,
         hours: Vec<HourScore> = vec![], hours_note: String = String::new(), hours_at: i64 = 0, playbook: Playbook = Playbook::default(),
@@ -353,6 +363,9 @@ data! {
         title: String = String::new(),
         /// Gambar logo pilihan pemilik, dan foto profil akunnya yang dipakai bila tidak ada pilihan. face: alamat asal foto itu.
         logo: String = String::new(), avatar: String = String::new(), face: String = String::new(),
+        /// Yang sedang naik menurut pemantauan terakhir, sebab bila sumbernya tidak terbaca, dan judul-judul yang sudah dipakai riset terakhir.
+        trends: Vec<Hot> = vec![], trends_at: i64 = 0, trouble: String = String::new(), studied: Vec<String> = vec![],
+        beats: Vec<Beat> = vec![], tried_at: i64 = 0, pushed_at: i64 = 0,
     }
     LogEntry { at: i64 = 0, employee_id: Option<String> = None, platform: Option<Platform> = None, text: String = String::new(), is_error: bool = false }
     /// Ucapan antar karyawan. Isinya pesan AI saat menyerahkan pekerjaan, atau fakta pekerjaan saat ditegur; tidak ada yang dikarang.
@@ -438,6 +451,8 @@ data! {
         tried: BTreeMap<String, i64> = BTreeMap::new(), gone: Vec<String> = vec![],
         /// Berkas karakter lama yang menunggu dibuang.
         stale: Vec<String> = vec![],
+        /// Catatan pemilik yang sudah ditangani, menurut nama platform; kunci kosong untuk papan kantor pusat. board_at: kapan papan mana pun terakhir ditulis.
+        notes: BTreeMap<String, Heed> = BTreeMap::new(), board_at: i64 = 0, pushed_at: i64 = 0,
     }
     /// Pekerjaan yang sedang berlangsung; tidak disimpan karena hilang saat proses mati.
     Working { task: String = String::new(), since: i64 = 0 }
@@ -498,11 +513,11 @@ impl Stage {
     pub fn step(self) -> &'static str {
         match self {
             Stage::IDEA => "ide", Stage::SCRIPT => "naskah", Stage::STORYBOARD => "storyboard", Stage::QC => "kontrol mutu", Stage::MODEL => "gambar benda", Stage::RENDER => "render",
-            Stage::APPROVAL => "izin pemilik", Stage::READY => "siap tayang", Stage::UPLOADING => "unggah", Stage::LIVE => "tayang", Stage::SHARE => "siap dibagikan", Stage::FAILED => "gagal",
+            Stage::APPROVAL => "izin pemilik", Stage::READY => "siap tayang", Stage::UPLOADING => "unggah", Stage::LIVE => "tayang", Stage::SHARE => "siap dibagikan", Stage::FAILED => "gagal", Stage::REMOVED => "dihapus",
         }
     }
     /// Masih bisa dikerjakan tim tanpa pemilik.
-    pub fn open(self) -> bool { !matches!(self, Stage::LIVE | Stage::FAILED | Stage::APPROVAL | Stage::SHARE) }
+    pub fn open(self) -> bool { !matches!(self, Stage::LIVE | Stage::FAILED | Stage::APPROVAL | Stage::SHARE | Stage::REMOVED) }
     pub fn thinking(self) -> bool { matches!(self, Stage::IDEA | Stage::SCRIPT | Stage::STORYBOARD | Stage::QC) }
 }
 impl AppState {

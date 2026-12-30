@@ -808,3 +808,36 @@ fn gambar_benda_2d_dicari_menurut_nama_dan_disimpan() {
     assert_eq!(i.find("honey pot", true).unwrap(), (svg.to_string(), String::new())); assert!(i.find("tea pot", true).is_none()); assert_eq!(i.find("jar", true).unwrap().1, "Twemoji (CC BY 4.0)");
     assert!(i.again("Honey Pot").is_none()); i.keep("honey pot", svg, "Oleh A"); assert_eq!(i.again("Honey Pot").unwrap(), (svg.to_string(), "Oleh A".into())); i.keep("honey pot", svg, ""); assert_eq!(i.again("honey pot").unwrap().1, ""); i.forget("honey pot"); assert!(i.again("honey pot").is_none());
 }
+
+#[test]
+fn shorts_yang_naik_diurutkan_menurut_kecepatan_tonton() {
+    let ago = |h: i64| utc(now() - h * HOUR);
+    let (a, b) = (ago(2), ago(40));
+    let s = Server::new(move |_, q| if q.path.contains("/search") { ok(if q.path.contains("&q=") || q.path.contains("?q=") { r#"{"items":[{"id":{"videoId":"tua"}},{"id":{"videoId":"baru"}},{"id":{"videoId":"sepi"}}]}"# } else { r#"{"items":[{"id":{"videoId":"baru"}}]}"# }) }
+        else if q.path.contains("/videos") { ok(json!({"items": [
+            {"id": "tua", "snippet": {"title": "Lama ramai", "publishedAt": b}, "statistics": {"viewCount": "40000"}}, {"id": "baru", "snippet": {"title": "Baru meledak", "publishedAt": a}, "statistics": {"viewCount": "20000"}},
+            {"id": "sepi", "snippet": {"title": "Sepi", "publishedAt": a}, "statistics": {"viewCount": "3"}}]}).to_string()) }
+        else { ok(r#"{"access_token":"A","expires_in":3600}"#) });
+    let yt = YouTube::new(keys(&[("yt.client_id", "i"), ("yt.client_secret", "s"), ("yt.refresh", "r")]).0, &s.url, &s.url, studio::model::Platform::YOUTUBE);
+    let got = yt.rising("ID", "id", "Fakta unik dan sains sehari-hari yang bikin penasaran").unwrap();
+    assert_eq!(got.iter().map(|h| (h.title.as_str(), h.rate, h.origin.as_str())).collect::<Vec<_>>(), [("Baru meledak", 10_000, "Shorts sebidang"), ("Lama ramai", 1000, "Shorts sebidang")]);
+    let asks: Vec<String> = s.all().into_iter().filter(|q| q.path.contains("/search")).map(|q| q.path).collect(); assert_eq!(asks.len(), 2, "dua pencarian saja supaya jatahnya cukup");
+    assert!(asks[0].contains("order=viewCount") && asks[0].contains("videoDuration=short") && asks[0].contains("publishedAfter=20") && asks[0].contains("fakta"), "{}", asks[0]);
+}
+
+#[test]
+fn video_meta_yang_terhapus_tidak_menggagalkan_angka_lainnya() {
+    let s = Server::new(|_, q| if q.path.starts_with("/hilang") { ok(r#"{"error":{"code":100,"error_subcode":33,"message":"Unsupported get request. Object with ID 'hilang' does not exist, cannot be loaded due to missing permissions"}}"#).code(400) }
+        else if q.path.starts_with("/tolak") { ok(r#"{"error":{"code":190,"message":"token kedaluwarsa"}}"#).code(400) } else { ok(r#"{"views":7,"data":[{"name":"views","values":[{"value":7}]}]}"#) });
+    let job = |id: &str| studio::model::Job { remote_id: Some(id.into()), ..Default::default() }; let (a, b, c) = (job("ada"), job("hilang"), job("tolak"));
+    for api in [&Instagram(meta(&s)) as &dyn Social, &Facebook(meta(&s))] {
+        let got = api.metrics(&[&a, &b]).unwrap(); assert_eq!((got.len(), got["ada"].views, api.exact()), (1, 7, true)); assert!(api.metrics(&[&a, &c]).is_err(), "token mati bukan video terhapus");
+    }
+}
+
+/// Dijalankan sendiri: sumber tren Google yang sungguhan.
+#[test] #[ignore]
+fn google_trends_sungguhan() {
+    let t = studio::social::trends(&studio::net::Net::new(2), &YouTube::new(keys(&[]).0, "http://127.0.0.1:1", "http://127.0.0.1:1", studio::model::Platform::YOUTUBE), "https://trends.google.com/trending/rss", "ID", "id", "sains");
+    for h in &t.hot { println!("{} | {} | {} | {}", h.title, h.views, utc(h.at), h.news) } println!("{}", t.trouble); assert!(t.hot.len() > 5 && t.hot.iter().all(|h| h.at > now() - 3 * DAY));
+}

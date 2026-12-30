@@ -24,12 +24,17 @@ fn slot_mengikuti_jam_terbaik_dan_melewati_yang_dipakai() {
 
 #[test]
 fn data_nyata_menggeser_skor_jam() {
-    let live = |hour, views| Job { stage: Stage::LIVE, published_at: ms(25, hour), metrics: Metrics { views, at: 1, ..Default::default() }, ..Default::default() };
+    let live = |hour, views| Job { stage: Stage::LIVE, published_at: ms(25, hour), metrics: Metrics { views, at: ms(28, hour), ..Default::default() }, ..Default::default() };
     let research = [h(5, 12, 80), h(5, 20, 60)];
     let jobs: Vec<Job> = (0..10).flat_map(|_| [live(20, 1000), live(12, 10)]).collect();
-    let out = schedule::blend(&research, &jobs.iter().collect::<Vec<_>>());
-    assert!(out[1].score > out[0].score);
-    assert_eq!(schedule::blend(&research, &[]), research);
+    let out = schedule::blend(&research, &jobs.iter().collect::<Vec<_>>(), &[]);
+    let score = |all: &[HourScore], d: i64, h: i64| all.iter().find(|x| (x.day, x.hour) == (d, h)).map_or(-1, |x| x.score);
+    assert!(score(&out, 5, 20) > score(&out, 5, 12), "{out:?}");
+    assert_eq!(schedule::blend(&research, &[], &[]), research);
+    // Shorts yang sedang naik banyak diunggah pukul 9; jam itu muncul walau analis tidak menyebutnya, dan dasarnya ditulis jujur.
+    let nine = Local::of(1_798_185_600_000).at(0, 9); let beats: Vec<Beat> = (0..80).map(|i| Beat { id: i.to_string(), at: if i % 4 == 0 { nine + 6 * HOUR } else { nine }, rate: 100 }).collect();
+    let out = schedule::blend(&research, &[], &beats); assert!(score(&out, 2, 9) > score(&out, 2, 15)); assert_eq!(schedule::hours_for(2, &out, 1), [9]); assert!(out.len() <= 42);
+    let c = Channel { beats, ..Default::default() }; assert!(schedule::basis(&c, &[]).starts_with("Dihitung dari 80 Shorts")); assert!(schedule::basis(&Channel::default(), &[]).contains("perkiraan tim"));
 }
 
 #[test]
@@ -174,8 +179,9 @@ fn semua_model_bawaan_berupa_glb_sah() {
 
 #[test]
 fn rss_pkce_dan_json_terbungkus() {
-    let rss = "<rss><channel><title>x</title><item><title>Timnas &amp; Piala</title><ht:approx_traffic>2000+</ht:approx_traffic></item><item><title>Gerhana</title></item></channel></rss>";
-    assert_eq!(social::parse_trends(rss), ["Timnas & Piala (2000+ pencarian)", "Gerhana"]);
+    assert_eq!(utc(stamp("2026-12-29T10:11:12Z")), "2026-12-29T10:11:12Z"); assert_eq!(utc(stamp("Tue, 29 Dec 2026 17:20:00 -0800")), "2026-12-30T01:20:00Z"); assert_eq!((stamp("1970-01-01T00:00:00Z"), utc(stamp("2028-02-29T23:59:59Z")).as_str(), stamp("kemarin")), (0, "2028-02-29T23:59:59Z", 0));
+    let rss = "<rss><channel><title>x</title><item><title>Timnas &amp; Piala</title><ht:approx_traffic>2000+</ht:approx_traffic><pubDate>Tue, 29 Dec 2026 17:20:00 -0800</pubDate><ht:news_item><ht:news_item_title>Timnas &quot;menang&quot;</ht:news_item_title></ht:news_item></item><item><title>Gerhana</title></item></channel></rss>";
+    let t = social::parse_trends(rss); assert_eq!((t[0].title.as_str(), t[0].views, t[0].news.as_str(), t[1].title.as_str(), t.len()), ("Timnas & Piala", 2000, "Timnas \"menang\"", "Gerhana", 2)); assert!(t[0].at > 0);
     assert_eq!(social::hex_sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert_eq!(brain::object_in("Ini: {\"a\":{}} ya").unwrap(), "{\"a\":{}}"); assert!(brain::object_in("maaf").is_err());
     assert_eq!(studio::net::decode("a%20b+c%2"), "a b c%2");

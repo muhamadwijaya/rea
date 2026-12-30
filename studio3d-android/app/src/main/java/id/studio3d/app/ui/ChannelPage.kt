@@ -1,5 +1,6 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.clickable
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -105,7 +106,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
         val room = if (tab == 0) rememberRoom(p.name, p, state.staffOf(p), working, p.accent, state) else null
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             when (tab) {
-                0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board) { t -> edit { it.copy(board = t) } }
+                0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board, p) { t -> edit { it.copy(board = t) } }
                 1 -> {
                     prayers(state, p)
                     item { WishBox(app, state, p) }
@@ -115,9 +116,10 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                         }
                     }
                     items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it, secrets) }
+                    item { Rising(app, ch) }
                     if (ch.ideas.isNotEmpty()) item {
                         Section("Ide di meja riset") {
-                            Panel { for (i in ch.ideas) Column { Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}") } }
+                            Panel { if (ch.researchedAt > 0) Note("Diriset ${ch.researchedAt.at("d MMM HH.mm")}. Diganti sendiri begitu trennya berubah."); for (i in ch.ideas) Column { Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}") } }
                         }
                     }
                 }
@@ -144,6 +146,23 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
     }
 }
 
+/** Tren terukur yang dipakai periset, dengan angka dari sumbernya. */
+@Composable
+private fun Rising(app: StudioApp, ch: Channel) {
+    val context = LocalContext.current
+    Section("Sedang naik sekarang", action = { TextButton({ app.core.send("scout", args("platform" to ch.platform)); CompanyWorker.runNow(context) }, enabled = ch.settings.enabled) { Text("Riset sekarang") } }) {
+        Panel {
+            if (ch.trendsAt > 0) Note("Dipantau ${ch.trendsAt.at("d MMM HH.mm")}, tanpa token AI")
+            if (ch.trends.isEmpty()) Body("Belum ada data tren. Tim memantaunya sendiri beberapa kali sehari selama kantor menyala.", color = Muted)
+            val shorts = ch.trends.filter { it.url.isNotEmpty() }.take(5)
+            for (h in shorts + ch.trends.filter { it.url.isEmpty() }.take(if (shorts.isEmpty()) 8 else 4)) Column(if (h.url.isEmpty()) Modifier else Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(h.url))) }) {
+                Body(h.title); Note(if (h.url.isEmpty()) "Google, dicari ${h.views.compact()}+ kali" + (if (h.news.isEmpty()) "" else ". ${h.news}") else "${h.origin}, ${h.rate.compact()} tayangan per jam")
+            }
+            if (ch.trouble.isNotEmpty()) Note(ch.trouble, color = Danger)
+        }
+    }
+}
+
 private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppState, ch: Channel) {
     val mine = state.jobs.filter { it.platform == ch.platform }
     val live = mine.filter { it.stage == Stage.LIVE }
@@ -166,7 +185,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
             Panel {
                 val hours = state.fyp[ch.platform] ?: ch.hours
                 if (hours.isEmpty()) Body("Analis jam belum selesai meriset. Sementara ini dipakai pukul 19.00, 12.00, 17.00.", color = Muted)
-                else { HourMap(hours, ch.platform.color); Note(ch.hoursNote) }
+                else { HourMap(hours, ch.platform.color); Body(state.fypNotes[ch.platform] ?: ch.hoursNote); if (ch.trendsAt > 0) Note("Datanya diperbarui ${ch.trendsAt.at("d MMM HH.mm")}") }
             }
         }
     }
@@ -203,8 +222,9 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
     fun share() = scope.launch { shareVideo(context, job, runCatching { app.core.call("caption", args("id" to job.id)).jsonPrimitive.contentOrNull }.getOrNull().orEmpty()) }
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
         Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
-        if (job.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE)) StageBar(job)
-        Note(if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
+        if (job.stage.going) StageBar(job)
+        if (job.standsIn.isNotEmpty()) Note("Pengganti \"${job.standsIn}\" yang kamu hapus")
+        Note(if (job.stage == Stage.REMOVED) "Sudah dihapus dari ${job.platform.label}, terakhir ${job.metrics.views.compact()} tayangan" else if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         if (job.sources.isNotEmpty()) Note("Sumber benda: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
         job.error?.let { Body(it, color = Danger) }
@@ -227,7 +247,11 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
             if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
-            if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY, Stage.SHARE)) TextButton({ app.core.send("discard", args("id" to job.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+            if (job.stage == Stage.LIVE) {
+                var sure by remember(job.id) { mutableStateOf(false) }
+                TextButton({ if (sure) { app.core.send("removed", args("id" to job.id)); CompanyWorker.runNow(context) } else sure = true }) { Text(if (sure) "Ya, sudah kuhapus. Buat pengganti" else "Sudah kuhapus") }
+            }
+            if (job.stage in setOf(Stage.APPROVAL, Stage.FAILED, Stage.READY, Stage.SHARE, Stage.REMOVED)) TextButton({ app.core.send("discard", args("id" to job.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
         }
     }
 }

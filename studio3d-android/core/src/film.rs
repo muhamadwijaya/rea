@@ -11,7 +11,7 @@ use crate::library::{Library, Repo};
 use crate::depot::Depot;
 use crate::icons::Icons;
 use crate::shelf::{Find, Shelf};
-use crate::social::{trends, YouTube};
+use crate::social::{trends, Trends, YouTube};
 use crate::store::Store;
 use crate::transcript::{captions, time_words};
 use crate::workshop::Workshop;
@@ -315,7 +315,7 @@ impl Crew for Studio {
         Ok((g, file))
     }
     fn notify(&self, title: &str, text: &str) { let _ = self.host.on("notify", json!({"title": title, "text": text})); }
-    fn trends(&self, country: &str) -> String { trends(&self.net, &self.youtube, &self.trends_url, country) }
+    fn trends(&self, country: &str, language: &str, niche: &str) -> Trends { trends(&self.net, &self.youtube, &self.trends_url, country, if language.contains("Indonesia") { "id" } else { "en" }, niche) }
     /// Benda buatan bengkel disimpan menurut namanya, jadi benda yang sama di video berikutnya tidak memakan token lagi.
     fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String> {
         let shots = job.storyboard.as_ref().map(|b| b.shots.as_slice()).unwrap_or_default(); let own = self.files.join("buatan");

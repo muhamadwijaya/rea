@@ -74,7 +74,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
         }
         prayers(state, null)
         item { OfficeView(room, working, state, state.company.board) }
-        item { Panel(Modifier.padding(horizontal = 16.dp)) { Field("Catatan di papan tulis", state.company.board, "Tampil di papan kantor, dan semua tim mengikutinya", lines = 2, onChange = onNote) } }
+        item { NoteBox(state, "", state.company.board, state.employee(null, Role.DIRECTOR_GENERAL), onNote) }
         item { Desks(state, working) }
         item { GodTarget(LocalContext.current.applicationContext as? StudioApp, state) }
         item { Setup(state, secrets, workshopReady, onOpen) }
@@ -92,7 +92,7 @@ fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, 
             }
         }
         item {
-            val queue = state.jobs.filter { it.stage !in setOf(Stage.LIVE, Stage.FAILED, Stage.SHARE) }.sortedBy { it.slotAt }
+            val queue = state.jobs.filter { it.stage.going }.sortedBy { it.slotAt }
             Section("Jadwal tayang") {
                 Panel {
                     if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", color = Muted)
