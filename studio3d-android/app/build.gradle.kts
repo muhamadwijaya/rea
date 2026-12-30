@@ -46,12 +46,15 @@ val fetchRobot by tasks.registering(FetchRobot::class) {
 abstract class FetchProot @Inject constructor(private val archives: ArchiveOperations, private val files: FileSystemOperations) : DefaultTask() {
     @get:OutputDirectory abstract val target: DirectoryProperty
     @get:Input abstract val packages: MapProperty<String, String>
+    /** Salinan unduhan milik pemilik; dipakai lebih dulu karena Termux menghapus versi lama dari servernya. */
+    @get:Internal abstract val saved: DirectoryProperty
 
     @TaskAction fun run() {
         val out = target.get().asFile
         files.delete { delete(out) }
         for ((path, sha256) in packages.get()) {
-            val bytes = URI("https://packages.termux.dev/apt/termux-main/pool/main/$path").toURL().readBytes()
+            val bytes = saved.file(path.substringAfterLast("/")).get().asFile.takeIf { it.exists() }?.readBytes()
+                ?: URI("https://packages.termux.dev/apt/termux-main/pool/main/$path").toURL().readBytes()
             val sum = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             check(sum == sha256) { "Checksum $path tidak cocok" }
             // Berkas .deb adalah arsip ar: kepala 60 byte per anggota, isinya ada di data.tar.xz.
@@ -83,6 +86,7 @@ abstract class FetchProot @Inject constructor(private val archives: ArchiveOpera
 
 val fetchProot by tasks.registering(FetchProot::class) {
     target.set(layout.projectDirectory.dir("src/main/jniLibs"))
+    saved.set(rootProject.layout.projectDirectory.dir("unduhan"))
     packages.putAll(
         mapOf(
             "p/proot/proot_5.1.107.106_aarch64.deb" to "0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa",

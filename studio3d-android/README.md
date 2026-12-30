@@ -308,7 +308,7 @@ dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yan
   `cd /data/local/tmp; LD_LIBRARY_PATH=lib CLASSPATH=r.apk app_process -Djava.library.path=/data/local/tmp/lib / id.studio3d.app.Peraga /data/local/tmp/r.apk /data/local/tmp/peraga 0 9 11`
   (nomor tempat 0 sampai 16, atau `kantor`; hasilnya PNG di folder kedua).
 
-APK rilis ditandatangani kunci debug. Untuk Play Store, ganti dengan keystore sendiri.
+`unduhan/` (diabaikan Git) boleh berisi salinan paket PRoot dari Termux; bila ada, dipakai sebelum mengunduh. Sidiknya tetap diperiksa.
 
 ## Komponen sumber terbuka
 
