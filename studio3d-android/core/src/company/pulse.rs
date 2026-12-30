@@ -169,7 +169,7 @@ impl Company {
                 let was = s.channel(*p).settings.clone(); let called = s.called(*p);
                 self.store.update(|s| {
                     let c = s.channel_mut(*p);
-                    if (0..=5).contains(&h.per_day) && h.per_day != was.posts_per_day { c.settings.posts_per_day = h.per_day; done.push(format!("{called}: target jadi {} video per hari", h.per_day)) }
+                    if (0..=10).contains(&h.per_day) && h.per_day != was.posts_per_day { c.settings.posts_per_day = h.per_day; done.push(format!("{called}: target jadi {} video per hari", h.per_day)) }
                     let long = h.seconds.min(longest(*p)); if h.seconds >= 15 && long != was.seconds { c.settings.seconds = long; done.push(format!("{called}: durasi jadi {long} detik")) }
                     if h.niche.trim().chars().count() > 3 && h.niche.trim() != was.niche { c.settings.niche = take(h.niche.trim(), 200); c.trends_at = 0; done.push(format!("{called}: niche jadi {}", c.settings.niche)) }
                     if h.renew { c.ideas.clear(); c.researched_at = 0; c.tried_at = 0; done.push(format!("{called}: ide lama dibuang, riset ulang")) }

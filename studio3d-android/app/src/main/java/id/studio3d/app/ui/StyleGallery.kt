@@ -79,13 +79,14 @@ fun StyleGallery(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channe
         Panel {
             if (!drawn) { Note("Channel ini memakai gaya video lain. Memilih salah satu gaya di sini memindahkannya ke Digambar AI.") }
             val names = list.all.filter { it.slug in picked }.joinToString { it.name }
+            if (picked.isNotEmpty() && drawn) Note("Gaya ini tidak pernah diganti gaya lain. Bila Claude dan ChatGPT belum masuk atau jatahnya habis, videonya menunggu.")
             Body(when { names.isEmpty() -> "Otomatis: tim memilih gaya yang cocok dengan isi tiap video, bergantian."; picked.size == 1 -> "Semua video memakai $names."; else -> "Dipakai bergantian: $names." })
             StylePicker(list, picked, { slug -> app.core.call("stylePicture", args("slug" to slug)).let { (it as JsonPrimitive).content } }) { next ->
                 edit { it.copy(looks = next, style = if (next.isNotEmpty() && it.style != Style.OTOMATIS) Style.CLAUDE else it.style) }
             }
             trouble?.let { Note(it) }
             val age = if (list.at == 0L) "Daftar bawaan aplikasi" else "Diperbarui ${DateUtils.getRelativeTimeSpanString(list.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Yang aslinya 3D digambar versi 2D-nya. Memakai jatah langganan Claude atau ChatGPT di Bengkel, kira-kira 60 ribu token per video. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
+            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Yang aslinya 3D digambar versi 2D-nya. Memakai jatah langganan Claude atau ChatGPT di Bengkel, paling banyak sekitar 60 ribu token per video. Lebih hemat bila kunci Google AI Studio terisi, karena gambarnya diperiksa Gemini gratis lebih dulu. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
         }
     }
 }
@@ -138,7 +139,7 @@ fun VideoSize(ch: Channel, fullHd: Boolean, edit: ((ChannelSettings) -> ChannelS
                 frame == Frame.LEBAR && ch.platform.media == Media.YOUTUBE -> "Video lebar tampil sebagai video biasa di YouTube, bukan Shorts."
                 frame != Frame.TEGAK -> "Shorts, TikTok, dan Reels dibuat untuk 9:16. Bentuk lain tampil dengan ruang kosong di layar penonton."
                 else -> "Bentuk ini memenuhi layar di Shorts, TikTok, dan Reels."
-            } + " Film yang sudah digambar AI tetap memakai bentuk lamanya.")
+            } + " Film AI yang belum dirender digambar ulang ke bentuk yang baru.")
         }
     }
 }

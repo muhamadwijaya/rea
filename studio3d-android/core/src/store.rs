@@ -82,11 +82,12 @@ impl Store {
 
     /// Menandai karyawan sedang bekerja selama [f], sehingga dashboard menampilkannya langsung.
     pub fn busy<T>(&self, who: &Employee, task: impl Into<String>, f: impl FnOnce() -> Res<T>) -> Res<T> {
-        struct Done<'a>(&'a Store, &'a str);
-        impl Drop for Done<'_> { fn drop(&mut self) { self.0.working.lock().unwrap_or_else(|e| e.into_inner()).remove(self.1); (self.0.changed)() } }
+        struct Done<'a>(&'a Store, &'a str, String);
+        impl Drop for Done<'_> { // Orang yang sama bisa memegang dua video; yang dihapus hanya tugas yang ini.
+        fn drop(&mut self) { let mut w = self.0.working.lock().unwrap_or_else(|e| e.into_inner()); if w.get(self.1).is_some_and(|x| x.task == self.2) { w.remove(self.1); } drop(w); (self.0.changed)() } }
         let task = task.into();
         self.working.lock().unwrap().insert(who.id.clone(), Working { task: task.clone(), since: self.now() });
-        let _done = Done(self, &who.id);
+        let _done = Done(self, &who.id, task.clone());
         self.log(task, Some(who), None, false);
         let out = f();
         // Menunggu jatah AI bukan kesalahan karyawannya.

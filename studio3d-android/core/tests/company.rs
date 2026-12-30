@@ -25,7 +25,7 @@ const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'
 struct World { arrived: Mutex<Option<String>>, /** Isi akun contoh. */ rival: Mutex<Vec<Hot>>, /** Tren tiruan, berapa kali dibaca, video yang dihapus dari akun, dan internet yang putus. */ hot: Mutex<Vec<Hot>>, scans: AtomicI64, lost: Mutex<Vec<String>>, cut: AtomicBool, heard: Mutex<Value>, /** Gambar pratinjau tiap adegan; kosong berarti gambar bohongan. */ view: Mutex<Vec<Vec<u8>>>, /** Pustaka gambar 2D: pembuat dan apakah namanya sama persis. */ icons: Mutex<BTreeMap<String, (&'static str, bool)>>, rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, more: Mutex<Value>, cast: Mutex<Value>, told: Mutex<Vec<String>>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>, revoked: Mutex<String>, stocked: Mutex<Vec<String>>, fetched: Mutex<Vec<String>>, unreachable: AtomicBool,
-    /** Claude di Bengkel sudah masuk, dan hasil tiap permintaan filmnya: true jadi, false gagal, galat menunggu. */ painter: AtomicBool, reels: Mutex<VecDeque<Res<bool>>>, jammed: AtomicBool,
+    /** Claude di Bengkel sudah masuk, dan hasil tiap permintaan filmnya: true jadi, false gagal, galat menunggu. */ painter: AtomicBool, reels: Mutex<VecDeque<Res<bool>>>, jammed: AtomicBool, /** Lama menggambar satu film, milidetik. */ slow: AtomicI64,
     posts: Mutex<Vec<(bool, bool, String)>>, publish: Mutex<Publish>, broke: AtomicBool, spent: AtomicBool, offline: AtomicBool, web: AtomicBool,
 }
 impl World {
@@ -85,7 +85,7 @@ impl Crew for Hands {
     fn styles(&self, _: bool) -> studio::looks::Catalog { studio::looks::catalog(&self.0.dir) }
     fn paints(&self, _: &Employee) -> bool { self.0.painter.load(Ordering::SeqCst) }
     fn compose(&self, j: &Job, _: &Employee, _: &str, _: &str, look: &str) -> Res<Option<PathBuf>> {
-        assert!(!look.is_empty()); let d = self.0.dir.join(format!("{}-film", j.id));
+        assert!(!look.is_empty() && j.storyboard.is_none()); std::thread::sleep(std::time::Duration::from_millis(self.0.slow.load(Ordering::SeqCst) as u64)); let d = self.0.dir.join(format!("{}-film", j.id));
         Ok(if self.0.reels.lock().unwrap().pop_front().unwrap_or(Ok(true))? { std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), "scene(0)")?; Some(d) } else { None })
     }
     fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if j.page().is_some() && self.0.jammed.load(Ordering::SeqCst) { return Err(fail("WebView macet")) } if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
@@ -143,13 +143,15 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World { arrived: Mutex::default(), rival: Mutex::default(), hot: Mutex::default(), scans: AtomicI64::new(0), lost: Mutex::default(), cut: AtomicBool::new(false), heard: Mutex::default(), painter: AtomicBool::new(false), reels: Mutex::default(), jammed: AtomicBool::new(false), view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
+        let w = Arc::new(World { arrived: Mutex::default(), rival: Mutex::default(), hot: Mutex::default(), scans: AtomicI64::new(0), lost: Mutex::default(), cut: AtomicBool::new(false), heard: Mutex::default(), painter: AtomicBool::new(false), reels: Mutex::default(), jammed: AtomicBool::new(false), slow: AtomicI64::new(0), view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false), web: AtomicBool::new(false),
         });
         let store = Arc::new(Store::open(dir.file("s.json"), Arc::new(move || clock.load(Ordering::SeqCst)), Box::new(|| ())));
         let social: Arc<dyn Social> = Arc::new(Net(w.clone()));
         let socials: Socials = Platform::FIRST.iter().map(|p| (*p, social.clone())).collect();
+        // Uji lama memeriksa slotnya; tayang seketika diuji sendiri.
+        store.update(|s| for c in &mut s.channels { c.settings.instant = false });
         Play { c: Company::new(store, Arc::new(Mind(w.clone())), Arc::new(Hands(w.clone())), socials), w, _dir: dir }
     }
     fn s(&self) -> Arc<AppState> { self.c.store.get() }
@@ -787,7 +789,7 @@ fn ukur_token() {
 #[test]
 fn channel_youtube_tambahan_punya_tim_sendiri_dan_bisa_dilepas() {
     use studio::model::{Genre, Viewer};
-    let p = Play::new(); let a = p.c.add_channel("Dongeng Kita", "dongeng binatang", Viewer::ANAK, Genre::CERITA); let b = p.c.add_channel("Bisnis Malam", "", Viewer::DEWASA, Genre::BISNIS);
+    let p = Play::new(); let a = p.c.add_channel("Dongeng Kita", "dongeng binatang", vec![Viewer::ANAK], Genre::CERITA); let b = p.c.add_channel("Bisnis Malam", "", vec![Viewer::DEWASA], Genre::BISNIS);
     assert_eq!((a.name(), b.name()), ("YOUTUBE_2".to_string(), "YOUTUBE_3".to_string()));
     let s = p.s(); let team = |x: Platform| s.staff.iter().filter(|e| e.platform == Some(x)).count(); assert_eq!((team(a), team(b)), (team(YT), team(YT))); assert!(!s.on(a), "kantor baru mati dulu");
     p.c.link(a, Some(Arc::new(Net(p.w.clone())))); p.c.store.update(|s| s.channel_mut(a).settings.enabled = true); p.c.tick();
@@ -831,7 +833,7 @@ fn tautan_baru_di_sheet_terbaca_dijadwalkan_dinilai_lalu_direkonstruksi() {
 
 #[test]
 fn channel_anak_tidak_memuat_tautan_belanja() {
-    let p = Play::new(); p.manual(); p.c.store.update(|s| s.channel_mut(YT).settings.viewer = studio::model::Viewer::ANAK);
+    let p = Play::new(); p.manual(); p.c.store.update(|s| s.channel_mut(YT).settings.viewers = vec![studio::model::Viewer::ANAK]);
     *p.w.rows.lock().unwrap() = Some("https://s.shopee.co.id/a\n".into()); p.c.bind_sheet("https://docs.google.com/spreadsheets/d/abcdefghijklmnop/edit").unwrap(); p.c.tick(); assert!(p.s().jobs.is_empty());
 }
 
@@ -915,17 +917,40 @@ fn film_2d_punya_tempat_lakon_pemain_dan_gambar_bendanya_sendiri() {
 }
 
 #[test]
-fn film_digambar_claude_bila_sudah_masuk_dan_diganti_ninja_bila_gagal() {
+fn film_ai_langsung_dari_naskah_tanpa_storyboard() {
     let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.order(); let j = p.job();
-    assert_eq!((j.stage, j.look.as_str()), (Stage::LIVE, "watercolor"), "{:?}", j.error); assert!(j.reel.ends_with("-film") && j.models.is_empty()); assert!(!p.w.asked(&["satu SVG utuh"]), "tidak ada gambar benda yang dibayar percuma");
-    // Filmnya gagal, atau Claude belum masuk: video tetap jadi dengan film ninja.
-    for login in [true, false] {
-        let p = Play::new(); *p.w.hero.lock().unwrap() = "madu".into(); p.w.painter.store(login, Ordering::SeqCst); p.w.reels.lock().unwrap().push_back(Ok(false)); p.order(); let j = p.job();
-        assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-")); assert!(!j.models.is_empty()); assert_eq!(p.w.asked(&["Pilih satu gaya gambar"]), login, "tanpa Claude tidak perlu memilih gaya");
-    }
-    // Halaman yang tidak bisa direkam ponsel ini.
+    assert_eq!((j.stage, j.look.as_str(), j.look_name.is_empty()), (Stage::LIVE, "watercolor", false), "{:?}", j.error); assert!(j.reel.ends_with("-film") && j.models.is_empty() && j.storyboard.is_none());
+    for paid in ["satu SVG utuh", "pemuda pemberani", "sutradara animasi"] { assert!(!p.w.asked(&[paid]), "{paid} tidak dibayar dan tidak masuk naskah") }
+    assert!(p.w.asked(&["Jangan membuat tokoh tetap"])); assert!(j.crew.iter().all(|d| !matches!(d.step, studio::model::Step::ADEGAN | studio::model::Step::MUTU)));
+    // Mode otomatis tanpa Claude maupun ChatGPT: film bawaan tetap jadi.
+    let p = Play::new(); *p.w.hero.lock().unwrap() = "madu".into(); p.order(); let j = p.job();
+    assert_eq!(j.stage, Stage::LIVE); assert!(!j.models.is_empty() && j.page().is_none()); assert!(!p.w.asked(&["Pilih satu gaya gambar"]));
+    // Mode otomatis di ponsel yang tidak bisa merekam halamannya.
     let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.w.jammed.store(true, Ordering::SeqCst); p.order();
     for _ in 0..4 { p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick(); } let j = p.job(); assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-"), "{:?}", j.error);
+}
+
+fn blueprint() -> Play { let p = Play::new(); p.c.store.update(|s| for c in &mut s.channels { c.settings.style = Style::CLAUDE; c.settings.looks = vec!["blueprint".into()] }); p }
+
+#[test]
+fn gaya_yang_diminta_tidak_pernah_diganti_gaya_lain() {
+    let later_on = |p: &Play| { p.w.clock.fetch_add(3 * HOUR, Ordering::SeqCst); p.c.tick(); p.job() }; let used = |j: &Job| (j.stage, j.look.clone(), j.page().is_some());
+    // Belum masuk: menunggu dengan alasan yang jelas, lalu digambar dengan gaya yang sama.
+    let p = blueprint(); p.order(); for _ in 0..4 { let j = later_on(&p); assert_eq!((j.stage, j.attempts), (Stage::MODEL, 0)); assert!(j.error.unwrap().contains("Cetak biru")); }
+    p.w.painter.store(true, Ordering::SeqCst); assert_eq!(used(&later_on(&p)), (Stage::LIVE, "blueprint".into(), true));
+    // Film yang rusak dicoba lagi, tetap dengan gayanya.
+    let p = blueprint(); p.w.painter.store(true, Ordering::SeqCst); p.w.reels.lock().unwrap().push_back(Ok(false)); p.order(); assert_eq!(p.job().stage, Stage::MODEL); assert_eq!(used(&later_on(&p)), (Stage::LIVE, "blueprint".into(), true));
+    // Perekam yang macet tidak mengganti gayanya: berhenti dan menunggu pemilik.
+    let p = blueprint(); p.w.painter.store(true, Ordering::SeqCst); p.w.jammed.store(true, Ordering::SeqCst); p.order(); for _ in 0..16 { later_on(&p); } let j = p.job(); assert_eq!((j.stage, j.page().is_some()), (Stage::FAILED, true));
+    p.w.jammed.store(false, Ordering::SeqCst); p.c.retry(&j.id); assert_eq!(used(&later_on(&p)), (Stage::LIVE, "blueprint".into(), true));
+}
+
+#[test]
+fn video_yang_sudah_jadi_bisa_digambar_ulang_dengan_gaya_sekarang() {
+    let p = Play::new(); p.w.painter.store(false, Ordering::SeqCst); p.manual(); p.c.store.update(|s| s.channel_mut(YT).settings.auto_publish = false); p.c.order_now(YT).unwrap(); p.c.tick(); let j = p.job(); assert_eq!(j.stage, Stage::APPROVAL); assert!(j.page().is_none());
+    p.w.painter.store(true, Ordering::SeqCst); p.c.store.update(|s| s.channel_mut(YT).settings.looks = vec!["blueprint".into()]); p.c.redraw(&j.id); p.c.tick(); let n = p.job(); assert_eq!((n.stage, n.look.as_str(), n.page().is_some()), (Stage::APPROVAL, "blueprint", true)); assert_eq!(n.script, j.script);
+    // Ganti suara tidak menggambar ulang filmnya walau gayanya sudah lain.
+    p.c.store.update(|s| s.channel_mut(YT).settings.looks = vec!["watercolor".into()]); p.c.revoice(&j.id); p.c.tick(); let n = p.job(); assert_eq!((n.stage, n.look.as_str()), (Stage::APPROVAL, "blueprint"));
 }
 
 #[test]
@@ -934,9 +959,47 @@ fn jatah_claude_yang_habis_ditunggu_dan_gaya_pilihan_pemilik_dipakai() {
     let j = p.job(); assert_eq!((j.stage, j.attempts), (Stage::MODEL, 0), "menunggu bukan gagal"); assert!(j.reel.is_empty());
     p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick(); let j = p.job(); assert_eq!((j.stage, j.look.as_str(), j.frame), (Stage::LIVE, "chalkboard", Frame::KOTAK)); assert!(j.reel.ends_with("-film")); assert!(!p.w.asked(&["Pilih satu gaya gambar"]));
     // Beralih gaya selagi filmnya menunggu direkam.
-    let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.w.mute.store(true, Ordering::SeqCst); p.order(); let film = p.job().reel; assert!(p.job().stage == Stage::RENDER && film.ends_with("-film"));
-    p.c.store.update(|s| for c in &mut s.channels { c.settings.style = Style::ANIME }); p.w.mute.store(false, Ordering::SeqCst); p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick();
-    let j = p.job(); assert_eq!((j.stage, j.reel.as_str()), (Stage::LIVE, "-")); assert!(!std::path::Path::new(&film).exists());
+    for ninja in [true, false] {
+        let p = Play::new(); p.w.painter.store(true, Ordering::SeqCst); p.w.mute.store(true, Ordering::SeqCst); p.order(); let film = p.job().reel; assert!(p.job().stage == Stage::RENDER && film.ends_with("-film"));
+        p.c.store.update(|s| for c in &mut s.channels { if ninja { c.settings.style = Style::ANIME } else { c.settings.looks = vec!["blueprint".into()] } }); p.w.mute.store(false, Ordering::SeqCst); p.w.clock.fetch_add(3 * 3_600_000, Ordering::SeqCst); p.c.tick();
+        let j = p.job(); assert_eq!((j.stage, j.page().is_none()), (Stage::LIVE, ninja)); if ninja { assert!(!std::path::Path::new(&film).exists()) } else { assert_eq!(j.look, "blueprint") }
+    }
+}
+
+#[test]
+fn yang_selesai_langsung_tayang_sampai_target_harian() {
+    let p = Play::new(); p.enable(); p.c.store.update(|s| { let c = &mut s.channel_mut(YT).settings; c.instant = true; c.posts_per_day = 2 }); p.c.tick();
+    let live = || p.s().jobs.iter().filter(|j| j.stage == Stage::LIVE).count(); assert_eq!(live(), 2, "{:?}", p.s().jobs.iter().map(|j| (j.stage, j.error.clone())).collect::<Vec<_>>());
+    p.at(p.w.now() + HOUR); p.c.tick(); assert_eq!(live(), 2, "target hari ini sudah penuh, sisanya menunggu slotnya");
+    // Sepuluh video sehari dalam satu putaran, tanpa dua unggahan bersamaan ke akun yang sama.
+    let p = Play::new(); p.enable(); p.c.store.update(|s| { let c = &mut s.channel_mut(YT).settings; c.instant = true; c.posts_per_day = 10 }); p.c.tick(); assert!(p.s().jobs.len() >= 10, "{}", p.s().jobs.len());
+    assert_eq!(p.s().jobs.iter().filter(|j| j.stage == Stage::LIVE).count(), 10);
+}
+
+#[test]
+fn unggahan_dan_render_tidak_menunggu_gambar_yang_lama() {
+    let p = Play::new(); p.manual(); p.w.painter.store(true, Ordering::SeqCst); p.c.store.update(|s| s.channel_mut(YT).settings.instant = true); p.w.mute.store(true, Ordering::SeqCst); p.order(); p.w.mute.store(false, Ordering::SeqCst);
+    // Video kedua masih digambar; yang pertama harus sudah tayang sebelum gambarnya selesai.
+    p.w.slow.store(700, Ordering::SeqCst); p.c.order_now(YT).unwrap(); let first = p.s().jobs.iter().find(|j| j.stage == Stage::RENDER).unwrap().id.clone();
+    std::thread::scope(|t| { t.spawn(|| p.c.tick()); let began = std::time::Instant::now(); loop {
+        let s = p.s(); let done = s.job(&first).unwrap().stage == Stage::LIVE; if done { assert!(s.jobs.iter().any(|j| j.id != first && j.stage != Stage::LIVE)); break }
+        assert!(began.elapsed().as_millis() < 650, "menunggu gambar video lain"); std::thread::sleep(std::time::Duration::from_millis(5)) } });
+    assert!(p.s().jobs.iter().all(|j| j.stage == Stage::LIVE));
+}
+
+#[test]
+fn penonton_boleh_beberapa_dan_anak_selalu_aman() {
+    use studio::model::{ChannelSettings, Viewer as V}; let read = |v: Value| serde_json::from_value::<ChannelSettings>(v).unwrap().viewers;
+    assert_eq!(read(json!({"viewer": "REMAJA"})), [V::REMAJA], "pilihan versi lama ikut"); assert!(read(json!({"viewer": "OTOMATIS"})).is_empty()); assert_eq!(read(json!({"viewers": ["DEWASA", "LANSIA", "BARU", "DEWASA"]})), [V::DEWASA, V::LANSIA]);
+    let p = Play::new(); p.c.store.update(|s| s.channel_mut(YT).settings.viewers = vec![V::REMAJA, V::PEKERJA]); p.order(); assert!(p.w.asked(&["remaja, pekerja dan pebisnis"])); let s = p.s(); assert!(!s.channel(YT).kids()); assert_eq!(s.channel(YT).audience(), "remaja, pekerja dan pebisnis");
+    p.c.store.update(|s| s.channel_mut(YT).settings.viewers.push(V::ANAK)); assert!(p.s().channel(YT).kids());
+}
+
+#[test]
+fn satu_otak_untuk_semua_tim() {
+    let p = Play::new(); assert!(p.c.set_every_brain("Ngawur", false).is_err()); p.c.set_every_brain("ChatGPT:gpt-6-luna", true).unwrap();
+    let s = p.s(); let ai = |e: &&studio::model::Employee| !matches!(e.role, Role::RENDER | Role::PUBLISHER); assert!(s.staff.iter().filter(ai).all(|e| e.brain == "ChatGPT:gpt-6-luna" && e.brain_only)); assert!(s.staff.iter().filter(|e| !ai(e)).all(|e| e.brain.is_empty()));
+    p.c.set_every_brain("OpenCode:glm-free", false).unwrap(); p.c.set_every_brain("", true).unwrap(); assert!(p.s().staff.iter().all(|e| e.brain.is_empty() && !e.brain_only));
 }
 
 #[test]

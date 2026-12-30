@@ -77,6 +77,19 @@ pub fn guide(net: &Net, raw: &str, files: &Path, slug: &str) -> Res<String> {
     }
 }
 
+/// Bagian panduan menurut judulnya.
+fn parts(guide: &str) -> Vec<(String, String)> {
+    let mut out = vec![(String::new(), String::new())];
+    for l in guide.lines() { if l.starts_with('#') { out.push((l.to_lowercase(), String::new())) } let t = &mut out.last_mut().unwrap().1; t.push_str(l); t.push('\n') } out
+}
+/// Panduan tanpa bagian yang tidak dipakai film ini (bunyi, mesin, berkas demo), supaya tokennya tidak terbuang.
+pub fn useful(guide: &str) -> String { parts(guide).into_iter().filter(|(h, _)| !["sound", "audio", "music", "engine", "demo", "file map", "variation"].iter().any(|w| h.contains(w))).map(|p| p.1).collect() }
+/// Ciri utama gaya itu saja, untuk memeriksa hasilnya.
+pub fn essence(guide: &str) -> String {
+    let all = parts(guide); let main: String = all.iter().filter(|(h, _)| ["essence", "material", "colour", "color"].iter().any(|w| h.contains(w))).map(|p| p.1.as_str()).collect();
+    take(if main.trim().is_empty() { guide } else { &main }, 1800)
+}
+
 /// Gambar contoh satu gaya, untuk galeri di tab Atur.
 pub fn picture(net: &Net, raw: &str, files: &Path, slug: &str) -> Res<PathBuf> {
     if !safe(slug) { return Err(fail("Nama gaya tidak dikenali")) }

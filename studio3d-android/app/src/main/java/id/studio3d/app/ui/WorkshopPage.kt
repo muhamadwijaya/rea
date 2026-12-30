@@ -133,8 +133,8 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                 Note(if (state.company.tool == Tool.BLENDER) "Bentuk halus dan bisa bergerak. Dipakai SolidCraft bila Blender belum terpasang." else "Bentuk padat yang bisa diubah lagi di SolidCraft Web.")
                 Body("Model Claude")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, why) in listOf("haiku" to "hemat jatah", "sonnet" to "seimbang", "opus" to "paling teliti")) {
-                        FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text("${id.replaceFirstChar(Char::uppercase)}, $why") })
+                    for ((id, name) in claudeModels) {
+                        FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text(name) })
                     }
                 }
                 Toggle("Riset web dengan Claude atau ChatGPT", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
@@ -205,7 +205,7 @@ internal fun ChatGpt(app: StudioApp, state: AppState, shop: Shop) {
             Note("Yang satu lagi mengambil alih otomatis bila yang didahulukan gagal, habis jatah, atau belum masuk.")
             Body("Model ChatGPT")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((id, why) in listOf("gpt-6-luna" to "Luna, paling hemat", "gpt-6.2-sol" to "6.2 Sol, seimbang", "gpt-6.3-astra" to "6.3 Astra, paling teliti", "" to "Dipilihkan Codex")) {
+                for ((id, why) in gptModels + ("" to "Dipilihkan Codex")) {
                     FilterChip(state.company.gptModel == id, { app.core.company { it.copy(gptModel = id) } }, { Text(why) })
                 }
             }

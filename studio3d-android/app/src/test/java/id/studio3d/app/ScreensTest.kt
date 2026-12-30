@@ -152,7 +152,7 @@ class ScreensTest {
     }
 
     @Test fun `coba lagi tampil sampai unggahannya berhasil`() {
-        val job = androidx.compose.runtime.mutableStateOf(sample().jobs.first { it.stage == Stage.LIVE }.copy(stage = Stage.READY, error = "YouTube menolak: token kedaluwarsa"))
+        val job = androidx.compose.runtime.mutableStateOf(sample().jobs.first { it.stage == Stage.LIVE }.copy(stage = Stage.READY, error = "YouTube menolak: token kedaluwarsa", lookName = "Cetak biru"))
         show { Column { JobCard(app, job.value, emptyMap()) } }
         rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-gagal")
         job.value = job.value.copy(error = null, again = true); rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-diulang")
@@ -245,7 +245,7 @@ class ScreensTest {
     }
 
     @Test fun `channel youtube kedua punya halaman dan jenisnya sendiri`() {
-        val second = Platform.parse(kotlinx.coroutines.runBlocking { app.core.call("addChannel", args("title" to "Dongeng Kancil", "niche" to "dongeng hewan", "viewer" to "ANAK", "genre" to "CERITA")) }.jsonPrimitive.content)!!
+        val second = Platform.parse(kotlinx.coroutines.runBlocking { app.core.call("addChannel", args("title" to "Dongeng Kancil", "niche" to "dongeng hewan", "viewers" to listOf("ANAK", "KELUARGA"), "genre" to "CERITA")) }.jsonPrimitive.content)!!
         assertEquals("YOUTUBE_2", second.name)
         val open = androidx.compose.runtime.mutableStateOf(Platform.YOUTUBE)
         show { val s by app.core.state.collectAsState(); if (s.has(open.value)) ChannelPage(app, open.value, s, emptyMap(), emptyMap()) { open.value = it } }
@@ -350,16 +350,32 @@ class ScreensTest {
         fun brains() = app.core.state.value.staff.filter { it.title == me().title }.map { it.brain }
         show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { EmployeeCard(app, s.staff.first { it.id == id }, null, null) } }
         rule.onNodeWithText("Ubah").performClick()
-        rule.onNodeWithText("Claude Opus").performScrollTo().performClick(); rule.waitUntil(10_000) { me().brain == "Claude:opus" }
+        rule.onNodeWithText("Claude").performScrollTo().performClick(); rule.onNodeWithText("Opus, paling teliti").performScrollTo().performClick(); rule.waitUntil(10_000) { me().brain == "Claude:opus" }
         assertEquals("hanya dia yang berubah", 1, brains().count { it.isNotEmpty() })
         rule.onNodeWithText("Pasang Bengkel 3D dulu", substring = true).assertExists(); shot("otak")
         rule.onNodeWithText("Berlaku untuk semua", substring = true).assertExists(); rule.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performScrollTo().performClick()
-        rule.onNodeWithText("Claude Sonnet").performScrollTo().performClick(); rule.waitUntil(10_000) { brains().all { it == "Claude:sonnet" } }
+        rule.onNodeWithText("Sonnet, seimbang").performScrollTo().performClick(); rule.waitUntil(10_000) { brains().all { it == "Claude:sonnet" } }
         rule.onNodeWithText("Disarankan untuk Sutradara").performScrollTo(); rule.onNodeWithText("Vincentwei1021/video-shotcraft").assertExists(); shot("saran")
         rule.onNodeWithText("Tambahkan repo").performScrollTo(); shot("skill")
         rule.onNodeWithText("Atau tempel tautan repo").performTextInput("https://gitlab.com/a/b"); rule.onNodeWithText("Tambahkan repo").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Baru tautan github.com", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Selesai").performScrollTo().performClick(); rule.onNodeWithText("Otak: Claude Sonnet").assertExists()
+    }
+
+    @Test fun `satu otak dan modelnya diterapkan ke semua tim`() {
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { id.studio3d.app.ui.Panel { id.studio3d.app.ui.EveryMind(app) } } }
+        rule.onNodeWithText("ChatGPT").performClick(); rule.onNodeWithText("6.2 Sol, seimbang").performClick(); shot("otak-semua")
+        rule.onNodeWithText("Terapkan ke semua tim").performScrollTo().performClick()
+        fun crew() = app.core.state.value.staff.filter { it.role != Role.RENDER && it.role != Role.PUBLISHER }
+        rule.waitUntil(10_000) { crew().all { it.brain == "ChatGPT:gpt-6.2-sol" } }; rule.onNodeWithText("Sekarang semua memakai ChatGPT 6.2 Sol.").assertExists()
+    }
+
+    @Test fun `penonton target dan tayang langsung diatur di tab atur`() {
+        app.core.channel(Platform.YOUTUBE) { it.copy(viewers = listOf(id.studio3d.app.core.Viewer.REMAJA, id.studio3d.app.core.Viewer.PEKERJA), postsPerDay = 10) }
+        show { val s by app.core.state.collectAsState(); ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap()) }
+        rule.onNodeWithText("Atur").performClick(); rule.onNode(sheet).performScrollToNode(hasText("Gaya video")); shot("penonton")
+        rule.onNodeWithText("Lansia").performClick(); rule.waitUntil(10_000) { app.core.state.value.channel(Platform.YOUTUBE).settings.viewers.size == 3 }
+        rule.onNode(sheet).performScrollToNode(hasText("Langsung tayang begitu selesai")); rule.onNodeWithText("10 video per hari").assertExists(); shot("target-harian")
     }
 
     @Test fun `gaya gambar dan ukuran video dipilih di tab atur`() {

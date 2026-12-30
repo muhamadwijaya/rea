@@ -72,6 +72,12 @@ class RenderService : Service() {
 /** Menjalankan satu pekerjaan di proses render dan menunggunya. Proses yang mati mendadak dicoba lagi dengan gambar yang lebih ringan. */
 class Renderer(private val context: Context) {
     fun run(cmd: String, arg: JsonElement, stopped: () -> Boolean, progress: (Int) -> Unit = {}): JsonElement {
+        // Memeriksa film dan merekam video memakai proses yang sama, jadi bergiliran supaya memori ponsel cukup.
+        while (!turn.tryAcquire(500, TimeUnit.MILLISECONDS)) if (stopped()) throw IOException("Render dihentikan")
+        try { return alone(cmd, arg, stopped, progress) } finally { turn.release() }
+    }
+
+    private fun alone(cmd: String, arg: JsonElement, stopped: () -> Boolean, progress: (Int) -> Unit): JsonElement {
         // Rencananya bisa lebih besar dari batas pesan antar proses, jadi lewat berkas.
         val plan = File.createTempFile("rencana", ".json", context.cacheDir)
         try {
@@ -128,7 +134,7 @@ class Renderer(private val context: Context) {
         return Bundle().apply { putBoolean("retry", true); putString("error", Exits.why(context, since - 1_000) { it.endsWith(":render") } ?: "sebabnya tidak dicatat Android") }
     }
 
-    private companion object { const val TRIES = 3; val DEAD = Any() }
+    private companion object { const val TRIES = 3; val DEAD = Any(); val turn = java.util.concurrent.Semaphore(1, true) }
 }
 
 /** Alasan sebuah proses aplikasi ini mati, menurut catatan Android 11 ke atas. */

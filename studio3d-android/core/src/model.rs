@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 names! {
     Media { YOUTUBE = "YouTube", TIKTOK = "TikTok", INSTAGRAM = "Instagram", FACEBOOK = "Facebook" }
     /// Untuk siapa sebuah channel dibuat. OTOMATIS: dikenali dari akunnya.
-    Viewer { OTOMATIS = "dikenali otomatis", ANAK = "anak-anak", REMAJA = "remaja", DEWASA = "orang dewasa", KELUARGA = "keluarga", UMUM = "semua umur" }
+    Viewer { OTOMATIS = "dikenali otomatis", ANAK = "anak-anak", REMAJA = "remaja", MAHASISWA = "mahasiswa dan anak muda", DEWASA = "orang dewasa", PEKERJA = "pekerja dan pebisnis", ORANG_TUA = "orang tua", LANSIA = "lansia", KELUARGA = "keluarga", UMUM = "semua umur" }
     /// Tipe konten utama channel. OTOMATIS: dikenali dari akunnya.
     Genre {
         OTOMATIS = "dikenali otomatis", EDUKASI = "penjelasan edukatif", FAKTA = "fakta unik", CERITA = "cerita atau dongeng", TUTORIAL = "tutorial langkah demi langkah", TEKNOLOGI = "teknologi dan alat baru",
@@ -199,6 +199,11 @@ impl<'de> Deserialize<'de> for Platform {
 impl crate::base::Shape for Platform { fn schema() -> serde_json::Value { serde_json::json!({"type": "string"}) } }
 
 /// Nilai enum tak dikenal (misalnya dari versi lebih baru) kembali ke bawaan, bukan menggagalkan seluruh data.
+/// Pilihan penonton. Versi lama menyimpan satu nama saja; yang tidak dikenal dan "otomatis" dibuang.
+fn several<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Viewer>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?; let all = match v { serde_json::Value::Array(a) => a, one => vec![one] };
+    let mut out = vec![]; for v in all.into_iter().filter_map(|x| serde_json::from_value::<Viewer>(x).ok()) { if v != Viewer::OTOMATIS && !out.contains(&v) { out.push(v) } } Ok(out)
+}
 fn lenient<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
     Ok(T::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
@@ -299,6 +304,8 @@ data! {
         sources: BTreeMap<i64, String> = BTreeMap::new(),
         /// Folder film buatan Claude; "-" bila video ini memakai gambar biasa. look: gaya gambarnya, lihat looks.rs. frame: bentuk yang dipakai saat digambar.
         reel: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(),
+        /// Nama gaya gambarnya untuk pemilik. kept: hanya suaranya yang diganti, jadi filmnya tidak digambar ulang.
+        look_name: String = String::new(), kept: bool = false,
         /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
         seen: bool = false,
         /// again: pemilik menekan Coba lagi dan hasilnya belum ada. doubt: unggahan sebelumnya mungkin sudah sampai, jadi dicek dulu di akunnya.
@@ -332,12 +339,14 @@ data! {
     ChannelSettings {
         enabled: bool = false, niche: String = "Fakta unik dan sains sehari-hari yang bikin penasaran".into(), audience: String = "Anak muda Indonesia 16-30 tahun".into(),
         tone: String = "Santai, cepat, lucu, bahasa sehari-hari".into(), posts_per_day: i64 = 1, seconds: i64 = 30, auto_publish: bool = true,
+        /// Tayang begitu selesai dirender, paling banyak sejumlah target sehari; bila mati, menunggu jam ramainya.
+        instant: bool = true,
         privacy: String = "public".into(), voice: String = "Puck".into(),
         #[serde(deserialize_with = "lenient")] voice_engine: VoiceEngine = VoiceEngine::default(), #[serde(deserialize_with = "lenient")] voice_spare: VoiceSpare = VoiceSpare::default(),
         /// Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja.
         board: String = String::new(),
-        /// Jenis penonton, tipe konten, dan tampilan videonya; OTOMATIS mengikuti yang dikenali tim dari akunnya.
-        #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
+        /// Penonton yang dituju (boleh beberapa), tipe konten, dan tampilan videonya; kosong dan OTOMATIS mengikuti yang dikenali tim dari akunnya.
+        #[serde(alias = "viewer", deserialize_with = "several")] viewers: Vec<Viewer> = vec![], #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
         /// Gaya gambar yang boleh dipakai film Claude, bergantian; kosong berarti dipilih tim. pixels: sisi pendek video, 0 mengikuti Pengaturan.
         looks: Vec<String> = vec![], #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(), pixels: i64 = 0,
         /// Karakter bawaan yang boleh meramaikan video selain pemandu dan unggahan pemilik; 0 berarti tidak ada.
@@ -362,7 +371,7 @@ data! {
     Channel {
         platform: Platform = Platform::YOUTUBE, settings: ChannelSettings = ChannelSettings::default(), ideas: Vec<Idea> = vec![], researched_at: i64 = 0,
         hours: Vec<HourScore> = vec![], hours_note: String = String::new(), hours_at: i64 = 0, playbook: Playbook = Playbook::default(),
-        snapshots: Vec<Snapshot> = vec![], metrics_at: i64 = 0, account_name: String = String::new(),
+        snapshots: Vec<Snapshot> = vec![], metrics_at: i64 = 0, /** Jatah unggahnya habis sampai saat ini. */ held_until: i64 = 0, account_name: String = String::new(),
         /// Isi halaman tren yang terakhir tampil di layar kantor; ikut dibaca Periset Tren.
         seen: String = String::new(), seen_at: i64 = 0,
         nature: Nature = Nature::default(),
@@ -411,7 +420,7 @@ data! {
     SheetState { url: String = String::new(), at: i64 = 0, changed_at: i64 = 0, rows: i64 = 0, error: String = String::new(), mark: String = String::new() }
     /// Keadaan model gratis OpenRouter. blocked_until diisi saat jatah harian habis atau semua model sibuk.
     FreeAi {
-        day: String = String::new(), calls: i64 = 0, switches: i64 = 0, last_model: String = String::new(), models: Vec<String> = vec![],
+        day: String = String::new(), calls: i64 = 0, switches: i64 = 0, last_model: String = String::new(), models: Vec<String> = vec![], /** Model gratis di OpenCode. */ open_code: Vec<String> = vec![],
         refreshed_at: i64 = 0, blocked_until: i64 = 0, note: String = String::new(),
         /// Pekerjaan yang hari ini diambil alih Claude lewat akun pemilik, dan token yang dipakainya.
         claude_calls: i64 = 0, claude_tokens: i64 = 0, gpt_calls: i64 = 0, gpt_tokens: i64 = 0,
@@ -610,15 +619,20 @@ impl AppState {
 }
 impl Channel {
     pub fn name(&self) -> String { if self.account_name.is_empty() { self.title.clone() } else { self.account_name.clone() } }
-    /// Pilihan pemilik lebih dulu, lalu yang dikenali dari akunnya. Channel yang ditandai YouTube untuk anak selalu diperlakukan begitu.
-    pub fn viewer(&self) -> Viewer {
-        if self.settings.viewer != Viewer::OTOMATIS { self.settings.viewer } else if self.nature.kids { Viewer::ANAK } else if self.nature.viewer != Viewer::OTOMATIS { self.nature.viewer } else { Viewer::UMUM }
+    /// Pilihan pemilik lebih dulu, lalu yang dikenali dari akunnya; tidak pernah kosong.
+    pub fn viewers(&self) -> Vec<Viewer> {
+        if !self.settings.viewers.is_empty() { return self.settings.viewers.clone() }
+        vec![if self.nature.kids { Viewer::ANAK } else if self.nature.viewer != Viewer::OTOMATIS { self.nature.viewer } else { Viewer::UMUM }]
     }
+    /// Anak termasuk yang dituju, jadi seluruh isinya harus aman untuk anak walau penonton lainnya dewasa.
+    pub fn kids(&self) -> bool { self.viewers().contains(&Viewer::ANAK) }
+    /// Sebutan semua penontonnya dalam satu kalimat.
+    pub fn crowd(&self) -> String { self.viewers().iter().map(|v| v.label()).collect::<Vec<_>>().join(", ") }
     pub fn genre(&self) -> Genre { if self.settings.genre != Genre::OTOMATIS { self.settings.genre } else if self.nature.genre != Genre::OTOMATIS { self.nature.genre } else { Genre::EDUKASI } }
     /// Niche tulisan pemilik; bila masih bawaan, dipakai yang dikenali dari akunnya.
     pub fn niche(&self) -> &str { if self.settings.niche == ChannelSettings::default().niche && !self.nature.niche.is_empty() { &self.nature.niche } else { &self.settings.niche } }
     /// Penonton tulisan pemilik; yang masih bawaan tidak boleh berlawanan dengan jenis channelnya.
-    pub fn audience(&self) -> &str { if self.settings.audience == ChannelSettings::default().audience && self.viewer() != Viewer::UMUM { self.viewer().label() } else { &self.settings.audience } }
+    pub fn audience(&self) -> String { if self.settings.audience == ChannelSettings::default().audience && self.viewers() != [Viewer::UMUM] { self.crowd() } else { self.settings.audience.clone() } }
     /// Berkas logo untuk videonya; None bila dimatikan atau belum ada gambarnya.
     pub fn badge(&self) -> Option<&str> { if !self.settings.logo { return None } [&self.logo, &self.avatar].into_iter().find(|f| !f.is_empty() && std::path::Path::new(f.as_str()).exists()).map(String::as_str) }
     /// Film 2D yang disusun storyboard ninja; juga cadangan bila Claude sedang tidak bisa menggambar filmnya.
@@ -627,17 +641,27 @@ impl Channel {
     pub fn frame(&self) -> Frame { if self.platform.media == Media::FACEBOOK { Frame::TEGAK } else { self.settings.frame } }
     /// Filmnya digambar Claude menurut naskahnya; tampilan bawaan semua channel.
     pub fn drawn(&self) -> bool { matches!(self.settings.style, Style::OTOMATIS | Style::CLAUDE) }
+    /// Pemilik sendiri yang memilih gayanya, jadi tidak pernah diganti gaya lain.
+    pub fn firm(&self) -> bool { self.settings.style == Style::CLAUDE || self.settings.style == Style::OTOMATIS && !self.settings.looks.is_empty() }
     /// Benda dan karakter 3D yang digambar sebagai kartun.
     pub fn flat(&self) -> bool { self.settings.style == Style::DATAR }
     pub fn neon(&self) -> bool {
         self.settings.style == Style::NEON
     }
     /// Aturan isi untuk jenis penontonnya; ikut dibaca semua yang membuat videonya.
-    pub fn manner(&self) -> &'static str {
-        match self.viewer() {
+    pub fn manner(&self) -> String {
+        let all = self.viewers(); let mut t = all.iter().map(|v| Self::rule(*v)).collect::<Vec<_>>().join("\n");
+        if all.len() > 1 { t += "\nPenontonnya beberapa kelompok: tiap video boleh mengutamakan salah satunya dan bergantian, tetapi tetap pantas untuk semuanya. Larangan untuk anak, bila ada, berlaku di semua video." } t
+    }
+    fn rule(v: Viewer) -> &'static str {
+        match v {
             Viewer::ANAK => "Penontonnya anak-anak: kata yang sangat sederhana, kalimat paling banyak 10 kata, nada ceria dan lembut, tokoh dan benda ramah berwarna cerah, satu hal kecil yang dipelajari. Dilarang: hal menakutkan, kekerasan, darah, sindiran, tantangan berbahaya, ajakan membeli, ajakan berkomentar atau berlangganan, dan meminta data pribadi.",
             Viewer::REMAJA => "Penontonnya remaja: tempo cepat, contoh dari sekolah, gim, musik, dan pergaulan. Hindari rokok, alkohol, judi, dan tantangan berbahaya.",
             Viewer::DEWASA => "Penontonnya orang dewasa: langsung ke manfaat, contoh dari pekerjaan, uang, rumah, dan kesehatan, istilah secukupnya. Jangan kekanak-kanakan; tetap patuhi aturan platform.",
+            Viewer::MAHASISWA => "Penontonnya mahasiswa dan anak muda: cepat, cerdas, sedikit humor, contoh dari kuliah, kos, kerja pertama, dan uang saku.",
+            Viewer::PEKERJA => "Penontonnya pekerja dan pebisnis: hasil dan angka lebih dulu, contoh dari kantor, usaha, pelanggan, dan waktu. Tanpa janji untung.",
+            Viewer::ORANG_TUA => "Penontonnya orang tua: contoh dari mengasuh anak dan mengurus rumah, praktis, menenangkan, tanpa menghakimi.",
+            Viewer::LANSIA => "Penontonnya lansia: tempo pelan, kata umum tanpa istilah asing, tulisan besar, contoh dari kesehatan harian, keluarga, dan kenangan.",
             Viewer::KELUARGA => "Ditonton bersama keluarga: hangat, aman untuk semua umur, contoh dari rumah.",
             Viewer::UMUM | Viewer::OTOMATIS => "Penontonnya semua umur: jelas, aman, dan tidak menyinggung.",
         }

@@ -3,7 +3,7 @@ use crate::model::{Beat, Channel, HourScore, Job, Stage};
 use std::collections::HashMap;
 
 /// Dipakai sebelum riset jam pertama selesai.
-const FALLBACK: [i64; 5] = [19, 12, 17, 21, 7];
+const FALLBACK: [i64; 12] = [19, 12, 17, 21, 7, 15, 10, 20, 13, 9, 16, 18];
 
 /// Data nyata sudah cukup untuk menentukan jam tanpa perkiraan AI.
 pub const ENOUGH: usize = 40;

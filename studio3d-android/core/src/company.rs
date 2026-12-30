@@ -11,11 +11,11 @@ use crate::shape;
 use crate::social::{Account, BY_HAND, Published, DRAFT, Post, Social, STUCK, Trends};
 use crate::store::Store;
 use crate::transcript::{self, Moment, Moments};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::shelf::Find;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 mod cast;
@@ -25,6 +25,7 @@ mod rivals;
 mod links;
 mod scout;
 mod cinema;
+mod lanes;
 pub use scout::LIBRARIES;
 pub use cinema::vary;
 mod things;
@@ -161,6 +162,8 @@ impl Social for Nobody {
 pub struct Company {
     pub store: Arc<Store>, pub brain: Arc<dyn Brain>, pub crew: Arc<dyn Crew>, socials: RwLock<Socials>,
     running: Mutex<()>, desk: Mutex<()>, studio: Mutex<()>, halted: AtomicBool,
+    /// Yang sedang dikerjakan satu jalur, dan yang sudah dicoba pada putaran ini; lihat lanes.rs.
+    held: Mutex<HashSet<String>>, rested: Mutex<HashSet<String>>,
     /// Dialog yang sudah ditulis tetapi belum diucapkan, beserta fakta yang mendasarinya.
     chats: Mutex<HashMap<String, (String, Chat)>>,
     /// Kapan tiap ruangan terakhir meminta dialog baru, dan apakah berhasil.
@@ -266,7 +269,7 @@ pub fn line_range(seconds: i64) -> String { format!("{}-{}", (seconds / 9).max(4
 
 impl Company {
     pub fn new(store: Arc<Store>, brain: Arc<dyn Brain>, crew: Arc<dyn Crew>, socials: Socials) -> Company {
-        let c = Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), desk: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), chats: Mutex::default(), wrote: Mutex::default() };
+        let c = Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), desk: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), held: Mutex::default(), rested: Mutex::default(), chats: Mutex::default(), wrote: Mutex::default() };
         c.seed_tips(); c
     }
     /// Akun di balik satu channel. Channel yang belum tersambung ke mana pun dianggap belum terhubung.
@@ -296,8 +299,15 @@ impl Company {
         self.halted.store(false, Ordering::Relaxed);
         self.drop_old_videos();
         if self.s().closed() { return true }
-        // Yang diminta pemilik diulang tidak mengantre di belakang riset dan render.
-        for j in self.s().jobs.iter().filter(|j| j.again && j.stage == Stage::READY) { self.guarded(Some(j.platform), || self.advance(&j.id)) }
+        // Proses mati di tengah unggahan: hasilnya tidak diketahui, jadi tidak boleh otomatis diulang.
+        if self.s().jobs.iter().any(|j| j.stage == Stage::UPLOADING) { self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| j.stage == Stage::UPLOADING) { lost(j) }) }
+        self.with_lanes(|| self.round());
+        self.guarded(None, || self.daily_report()); self.guarded(None, || self.train(false));
+        true
+    }
+
+    /// Pekerjaan kantor selain produksi: catatan pemilik, riset, dan rencana. Produksinya berjalan bersamaan di jalurnya sendiri.
+    fn round(&self) {
         if self.thinks() { self.heed() }
         self.meet(); self.read_sheet(); self.crew.styles(false);
         for w in self.s().wishes.iter().filter(|w| w.stage == WishStage::READ && w.platforms.iter().any(|p| self.s().on(*p))) { if self.thinks() { self.guarded(None, || self.grant(&w.id)) } }
@@ -309,12 +319,6 @@ impl Company {
         });
         for src in self.s().sources.iter().filter(|x| !matches!(x.stage, SourceStage::DONE | SourceStage::FAILED) && x.platforms.iter().any(|p| self.s().on(*p))) { self.guarded(None, || self.advance_source(&src.id)) }
         self.plan_affiliates(); self.manage_links();
-        // Klip yang baru dipilih langsung dipotong pada putaran yang sama.
-        std::thread::scope(|t| for p in self.open_offices() {
-            if self.s().jobs.iter().any(|j| j.platform == p && j.stage == Stage::RENDER && j.kind == JobKind::CLIP) { t.spawn(move || self.guarded(Some(p), || { self.run_jobs(p); Ok(()) })); }
-        });
-        self.guarded(None, || self.daily_report()); self.guarded(None, || self.train(false));
-        true
     }
 
     fn guarded(&self, p: Option<Platform>, f: impl FnOnce() -> Res<()>) {
@@ -424,7 +428,7 @@ impl Company {
         self.store.busy(&e, "Menyusun strategi mencapai target pemilik", || {
             let facts = joined(&on, "\n", |p| {
                 let ch = s.channel(*p); let last = ch.snapshots.last();
-                format!("- {} dipimpin {}. Untuk {}, isinya {}. Sedang naik: {}. Arah khas: {} Niche: {}. Pengikut {}, total tayangan {}, video tayang {}, {} video per hari, uang masuk periode ini {}. Catatan pemilik: {} Anggota tim {} orang, spesialisnya: {}.", p.name(), self.who(*p, Role::CHANNEL_HEAD).name, ch.viewer().label(), ch.genre().label(), or(joined(ch.trends.iter().take(5), "; ", |h| h.title.clone()), "belum terbaca"), roster::direction(*p), ch.niche(),
+                format!("- {} dipimpin {}. Untuk {}, isinya {}. Sedang naik: {}. Arah khas: {} Niche: {}. Pengikut {}, total tayangan {}, video tayang {}, {} video per hari, uang masuk periode ini {}. Catatan pemilik: {} Anggota tim {} orang, spesialisnya: {}.", p.name(), self.who(*p, Role::CHANNEL_HEAD).name, ch.crowd(), ch.genre().label(), or(joined(ch.trends.iter().take(5), "; ", |h| h.title.clone()), "belum terbaca"), roster::direction(*p), ch.niche(),
                     last.map_or(0, |x| x.followers), last.map_or(0, |x| x.views), s.jobs.iter().filter(|j| j.platform == *p && j.stage == Stage::LIVE).count(), ch.settings.posts_per_day, money(s.earned(self.now(), Some(*p))), or(take(&ch.settings.board, 300), "-"), self.team(*p).len(), or(joined(self.team(*p).iter().filter(|e| e.role == Role::SPECIALIST), ", ", |e| e.title.clone()), "belum ada"))
             });
             let (plan, by_claude) = self.lead::<Plan>(&e, "Strategi target pemilik", &format!(
@@ -525,6 +529,17 @@ impl Company {
         let name = Choice { ai: ai.into(), wait: only }.name();
         self.store.record("pemilik", Some(&who[0]), None, &format!("Memilih otak {} untuk {}", if name.is_empty() { "otomatis" } else { &name }, joined(&who, ", ", |e| e.name.clone())));
         Ok(())
+    }
+
+    /// Satu otak untuk semua orang di semua tim. Perekam dan pengunggah bekerja tanpa AI, jadi tidak ikut.
+    pub fn set_every_brain(&self, ai: &str, only: bool) -> Res<()> {
+        ensure(Choice::known(ai), "Otak itu tidak dikenal")?;
+        let n = self.store.update(|s| {
+            let mut n = 0; for e in s.staff.iter_mut().filter(|e| !matches!(e.role, Role::RENDER | Role::PUBLISHER)) { e.brain = ai.into(); e.brain_only = only && !ai.is_empty(); n += 1 }
+            for d in s.desks.values_mut() { d.note.clear() } n
+        });
+        let name = Choice { ai: ai.into(), wait: only }.name();
+        self.store.log(format!("Pemilik memilih otak {} untuk {n} orang di semua tim", if name.is_empty() { "otomatis" } else { &name }), None, None, false); Ok(())
     }
 
     /// Pemilik menyuruh belajar dari satu repositori. Isinya dipelajari pada putaran kerja berikutnya.
@@ -663,7 +678,7 @@ impl Company {
         if share_to.is_some() { let to = if s.on(Platform::TIKTOK) { Platform::TIKTOK } else { self.open_offices().first().copied().unwrap_or(Platform::TIKTOK) }; let j = job(to, self.now()); self.store.update(|s| s.jobs.push(j)) }
         else {
             // Tayangan untuk anak tidak boleh memuat ajakan membeli.
-            for x in p.platforms.iter().filter(|x| s.has(**x) && s.channel(**x).viewer() != Viewer::ANAK) { let j = job(*x, self.free_slot(*x)); self.store.update(|s| s.jobs.push(j)) }
+            for x in p.platforms.iter().filter(|x| s.has(**x) && !s.channel(**x).kids()) { let j = job(*x, self.free_slot(*x)); self.store.update(|s| s.jobs.push(j)) }
             let now = self.now();
             self.store.update(|s| if let Some(x) = s.products.iter_mut().find(|x| x.id == id) { x.last_ordered_at = now });
         }
@@ -718,18 +733,28 @@ impl Company {
         let now = self.now();
         self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED || matches!(j.stage, Stage::SHARE | Stage::READY) && j.error.is_some()) {
             j.stage = j.failed_stage.take().unwrap_or(if j.stage == Stage::FAILED { Stage::IDEA } else { Stage::READY });
+            // Diminta di tengah putaran yang masih berjalan pun langsung dikerjakan.
+            self.rested.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             j.doubt |= j.error.as_deref() == Some(UNKNOWN_UPLOAD); j.error = None; j.attempts = 0;
             // Unggahan diulang sekarang juga, bukan menunggu slot berikutnya; berkas yang sudah terhapus dirender ulang dulu.
             if j.stage == Stage::READY {
                 j.again = true; j.slot_at = now;
-                if !j.video_path.as_ref().is_some_and(|f| Path::new(f).exists()) && (j.storyboard.is_some() || j.clip.is_some()) { j.stage = Stage::RENDER; j.video_path = None }
+                if !j.video_path.as_ref().is_some_and(|f| Path::new(f).exists()) && (j.script.is_some() || j.clip.is_some()) { j.stage = Stage::RENDER; j.video_path = None }
             }
         })
     }
     /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
     pub fn revoice(&self, id: &str) {
-        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.storyboard.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
-            j.stage = Stage::RENDER; j.error = None; j.attempts = 0; j.voice.clear(); j.video_path.take()
+        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+            j.kept = j.page().is_some(); j.stage = Stage::RENDER; j.error = None; j.attempts = 0; j.voice.clear(); j.video_path.take()
+        }));
+        if let Some(f) = old { let _ = std::fs::remove_file(f); }
+    }
+    /// Menggambar ulang video yang belum tayang dengan gaya, bentuk, dan ketajaman yang sekarang dipilih. Naskahnya tetap.
+    pub fn redraw(&self, id: &str) {
+        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+            drop_reel(j); j.reel.clear(); j.look.clear(); j.look_name.clear(); j.kept = false; j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); j.seen = false;
+            j.stage = Stage::STORYBOARD; j.failed_stage = None; j.error = None; j.attempts = 0; j.again = false; j.remote_id = None; j.video_path.take()
         }));
         if let Some(f) = old { let _ = std::fs::remove_file(f); }
     }
@@ -972,10 +997,6 @@ impl Company {
     }
 
     fn run_channel(&self, p: Platform) -> Res<()> {
-        // Proses mati di tengah unggahan: hasilnya tidak diketahui, jadi tidak boleh otomatis diulang.
-        if self.s().jobs.iter().any(|j| j.platform == p && j.stage == Stage::UPLOADING) {
-            self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| j.platform == p && j.stage == Stage::UPLOADING) { lost(j) });
-        }
         self.guarded(Some(p), || self.refresh_metrics(p, false));
         self.guarded(Some(p), || self.watch_trends(p));
         self.guarded(Some(p), || self.recognize_channel(p));
@@ -985,24 +1006,10 @@ impl Company {
         if self.thinks() && self.stale(p) { self.store.update(|s| s.channel_mut(p).tried_at = self.now()); self.guarded(Some(p), || self.research_ideas(p)) }
         self.drive(p);
         // Video didahulukan. Riset jam menyusul, karena slot bawaan sudah cukup untuk mulai bekerja.
-        self.run_jobs(p);
+        self.pick_ideas(p);
         if self.thinks() && self.s().channel(p).beats.len() < schedule::ENOUGH && self.now() - self.s().channel(p).hours_at > if self.saver() { 14 } else { 7 } * DAY { self.guarded(Some(p), || self.research_hours(p)) }
         if self.thinks() && self.now() - self.s().channel(p).playbook.updated_at > DAY { self.guarded(Some(p), || self.learn(p)) }
         Ok(())
-    }
-
-    fn run_jobs(&self, p: Platform) {
-        let s = self.s();
-        let mut mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.stage.open()).collect();
-        mine.sort_by_key(|j| j.slot_at);
-        // Tumpukan yang terlambat, misalnya karena akun baru dihubungkan, tayang satu per putaran.
-        let mut late = false;
-        for j in mine {
-            if j.stage == Stage::READY && j.slot_at < self.now() - HOUR { if std::mem::replace(&mut late, true) { continue } }
-            // Jatah AI habis: tunda tahap yang butuh berpikir, tetapi render dan penayangan tetap jalan.
-            if j.stage.thinking() && !self.brain.available() { continue }
-            self.guarded(Some(p), || self.advance(&j.id))
-        }
     }
 
     /// Semua target 24 jam ke depan langsung dikerjakan, tanpa menunggu jam tayangnya dekat.
@@ -1022,7 +1029,7 @@ impl Company {
     /// Target tetap dikejar: video yang gagal sebelum diunggah disuruh ulang oleh kepala channel.
     fn push_failed(&self, p: Platform) {
         let s = self.s();
-        for j in s.jobs.iter().filter(|j| j.platform == p && j.stage == Stage::FAILED && j.kind != JobKind::CLIP && j.pushes < PUSHES) {
+        for j in s.jobs.iter().filter(|j| j.platform == p && j.stage == Stage::FAILED && j.kind != JobKind::CLIP && j.pushes < if j.failed_stage == Some(Stage::MODEL) && s.channel(p).drawn() { 1 } else { PUSHES }) {
             let Some(from) = j.failed_stage.filter(|f| *f != Stage::READY) else { continue };
             self.store.update(|s| if let Some(x) = s.job_mut(&j.id) { x.stage = from; x.failed_stage = None; x.attempts = 0; x.pushes += 1; x.error = None });
             self.say(&self.who(p, Role::CHANNEL_HEAD), &self.who(p, from.owner().0), format!("{} gagal: {} Ulangi dari tahap {}, target harus jadi.", name(j), full_stop(j.error.as_deref().unwrap_or("tanpa keterangan")), from.step()), &self.fresh(&["Maaf, saya perbaiki dari penyebabnya dulu.", "Baik, bagian itu saya kerjakan ulang.", "Saya sudah lihat masalahnya, saya betulkan sekarang.", "Oke, kali ini saya periksa dua kali sebelum menyerahkan."]), true);
@@ -1207,37 +1214,29 @@ impl Company {
         ("Bagaimana video afiliasi kita?".into(), if s.products.is_empty() { "Belum ada produk dari pemilik di tab Afiliasi.".into() } else { format!("Ada {} produk dan {n} video afiliasi.", s.products.len()) }, false)
     }
 
+    /// Mengerjakan satu tahap dari satu pekerjaan. Tahap berikutnya diambil jalur yang memegangnya.
     fn advance(&self, id: &str) -> Res<()> {
-        while self.may(self.s().job(id).map(|j| j.platform)) {
-            let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
-            // Video jadi menunggu sampai akunnya terhubung, bukan dianggap gagal.
-            if job.stage == Stage::READY && !self.drafts(job.platform) && !self.social(job.platform).connected() { return Ok(()) }
-            let mut redo = false;
-            let done = match job.stage {
-                Stage::IDEA => self.pick_idea(&job),
-                Stage::SCRIPT => self.write_script(&job),
-                Stage::STORYBOARD => self.direct(&job),
-                Stage::QC => self.review(&job),
-                Stage::MODEL | Stage::RENDER if self.restyle(&job) => { redo = true; Ok(()) }
-                Stage::MODEL => self.build_models(&job),
-                Stage::RENDER => self.render(&job),
-                // Detak datang tiap 15 menit, jadi pilih putaran yang paling dekat dengan slot.
-                Stage::READY if job.slot_at - self.now() <= 7 * MINUTE => self.publish(&job),
-                _ => return Ok(()),
-            };
-            match done {
-                Ok(()) => if let Some(x) = job.stage.work().filter(|_| !redo) { self.finish(&job.id, x) },
-                // Dihentikan di tengah jalan: tahapnya diulang nanti, tidak dihitung gagal.
-                Err(_) if !self.may(Some(job.platform)) => { self.unsent(&job.id); return Ok(()) }
-                Err(e) if e.kind == Kind::Paused => return Err(e),
-                Err(e) if e.kind == Kind::Later => {
-                    if job.stage == Stage::READY { self.hold(job.platform) }
-                    self.wait(&job, e); return Ok(())
-                }
-                Err(e) => { self.failed(&job, e); return Ok(()) }
-            }
+        let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
+        let mut redo = false;
+        let done = match job.stage {
+            Stage::IDEA => self.pick_idea(&job),
+            Stage::SCRIPT => self.write_script(&job),
+            Stage::STORYBOARD => self.direct(&job),
+            Stage::QC => self.review(&job),
+            Stage::MODEL | Stage::RENDER if self.restyle(&job) => { redo = true; Ok(()) }
+            Stage::MODEL => self.build_models(&job),
+            Stage::RENDER => self.render(&job),
+            Stage::READY => self.publish(&job),
+            _ => return Ok(()),
+        };
+        match done {
+            Ok(()) => { if let Some(x) = job.stage.work().filter(|_| !redo) { self.finish(&job.id, x) } Ok(()) }
+            // Dihentikan di tengah jalan: tahapnya diulang nanti, tidak dihitung gagal.
+            Err(_) if !self.may(Some(job.platform)) => { self.unsent(&job.id); Ok(()) }
+            Err(e) if e.kind == Kind::Paused => Err(e),
+            Err(e) if e.kind == Kind::Later => { if job.stage == Stage::READY { self.hold(job.platform) } self.wait(&job, e); Ok(()) }
+            Err(e) => { self.failed(&job, e); Ok(()) }
         }
-        Ok(())
     }
 
     /// Unggahan yang sudah berangkat saat dihentikan tidak diketahui hasilnya, jadi tidak pernah diulang sendiri.
@@ -1247,6 +1246,7 @@ impl Company {
     fn hold(&self, p: Platform) {
         let from = self.now() + 6 * HOUR;
         self.store.update(|s| {
+            s.channel_mut(p).held_until = from;
             let mut all: Vec<&mut Job> = s.jobs.iter_mut().filter(|j| j.platform == p && j.stage == Stage::READY && j.slot_at < from).collect();
             all.sort_by_key(|j| j.slot_at);
             for (i, j) in all.into_iter().enumerate() { j.slot_at = from + i as i64 * HOUR }
@@ -1281,7 +1281,7 @@ impl Company {
     /// Jenis channel dan aturan isinya. Cukup untuk yang mengerjakan gambar dan memeriksa mutu.
     fn about_channel(&self, p: Platform) -> String {
         let s = self.s(); let c = s.channel(p);
-        format!("Channel: {} {}. Jenis: untuk {}, isinya {}.\n{}\n", s.called(p), p.video_name(), c.viewer().label(), c.genre().label(), c.manner())
+        format!("Channel: {} {}. Jenis: untuk {}, isinya {}.\n{}\n", s.called(p), p.video_name(), c.crowd(), c.genre().label(), c.manner())
     }
     fn saver(&self) -> bool { self.s().company.saver || self.brain.thrifty() }
     fn context(&self, p: Platform) -> String {
@@ -1364,7 +1364,7 @@ impl Company {
                     self.about_channel(p), p.label(), Local::of(self.now()).zone(),
                 ))?;
                 self.show(&e, "Catatan riset jam", &value, ""); self.sign(&e, &by, &note); value
-            } else { format!("Tidak ada akses web. Perkirakan dari kebiasaan penonton {} di {} negara {}, zona waktu {}, dan sebut itu perkiraan.", self.s().channel(p).viewer().label(), p.label(), self.s().company.country, Local::of(self.now()).zone()) };
+            } else { format!("Tidak ada akses web. Perkirakan dari kebiasaan penonton {} di {} negara {}, zona waktu {}, dan sebut itu perkiraan.", self.s().channel(p).crowd(), p.label(), self.s().company.country, Local::of(self.now()).zone()) };
             let plan = self.think(&e, "Jam tayang terbaik", &format!(
                 "Ubah catatan ini menjadi 4 jam terbaik untuk setiap hari (day 1=Senin sampai 7=Minggu, hour 0-23, score 0-100). \
                  note: satu kalimat dasar penilaianmu dan seberapa yakin.\n<catatan>\n{notes}\n</catatan>",
@@ -1429,7 +1429,7 @@ impl Company {
         let p = job.platform;
         let job = &self.read_up(&self.cast(job)?)?;
         let advice = self.direction(job, Step::NASKAH)?;
-        let (e, director) = (self.doer(job, Step::NASKAH), self.doer(job, Step::ADEGAN));
+        let own = self.by_ai(job); let (e, director) = (self.doer(job, Step::NASKAH), self.doer(job, if own { Step::MODEL } else { Step::ADEGAN }));
         let s = self.s();
         let product = s.product(&job.product_id);
         let selling = product.map(|x| format!(
@@ -1442,9 +1442,9 @@ impl Company {
         self.store.busy(&e, if job.revisions > 0 { "Merevisi naskah" } else { "Menulis naskah" }, || {
             let lines = job.script.as_ref().map(|s| s.lines.join(" ")).unwrap_or_default();
             let notes = if job.qc_note.trim().is_empty() { String::new() } else { format!("Catatan revisi dari editor: {}\nNaskah sebelumnya: {lines}\nPerbaiki semua poin itu sekaligus.\n", job.qc_note) };
-            let film = s.channel(p).anime(); let story = if film { Self::film_writing() } else { String::new() };
-            let own = if product.is_some() || film { vec![] } else { self.crew.stock(AssetPart::MODEL, 60) };
-            let stock = if own.is_empty() { String::new() } else { format!("Pemilik punya model 3D siap pakai berikut; bila salah satunya memang benda yang dibahas, tulis find persis seperti namanya: {}.\n", own.join(", ")) };
+            let film = s.channel(p).anime(); let story = if own { Self::plain_writing() } else if film { Self::film_writing() } else { String::new() };
+            let mine = if product.is_some() || film { vec![] } else { self.crew.stock(AssetPart::MODEL, 60) };
+            let stock = if mine.is_empty() { String::new() } else { format!("Pemilik punya model 3D siap pakai berikut; bila salah satunya memang benda yang dibahas, tulis find persis seperti namanya: {}.\n", mine.join(", ")) };
             let d: Draft = self.think(&e, "Naskah", &format!(
                 "{}\nIde: {}\nBrief: {}\n{selling}{facts}{stock}{advice}{notes}{story}\nTulis naskah yang diucapkan narator, total sekitar {} kata, dibagi {} baris; satu baris satu adegan.\n\
                  Susunan: baris 1 pertanyaan atau kejutan tentang topiknya; baris berikutnya menjelaskan sebab-akibat selangkah demi selangkah, satu gagasan per baris, dan tiap baris menyambung ke baris sebelumnya; \
@@ -1462,13 +1462,15 @@ impl Company {
             let mut script = tidy(d.title, d.caption, d.hashtags, d.lines, d.shows, d.objects);
             if let Some(x) = product { script.caption += &format!("\n\n{}", offer(x)) }
             let tell = or(d.message, &format!("Naskah \"{}\" selesai. Pembukanya: {}", script.title, script.lines[0]));
-            self.save(&job.id, |j| { j.script = Some(script); j.stage = Stage::STORYBOARD });
+            // Film gambar AI langsung digambar dari naskahnya: tanpa storyboard dan tanpa rapat mutu, jadi lebih cepat dan hemat token.
+            self.save(&job.id, |j| { j.script = Some(script); j.qc_note.clear(); if own { j.storyboard = None; j.stage = Stage::MODEL } else { j.stage = Stage::STORYBOARD } });
             self.say(&e, &director, tell, "", false);
             Ok(())
         })
     }
 
     fn direct(&self, job: &Job) -> Res<()> {
+        if self.by_ai(job) { self.straight(job); return Ok(()) }
         let e = self.doer(job, Step::ADEGAN); let orders = self.direction(job, Step::ADEGAN)?;
         let x = script(job)?; let lines = &x.lines;
         if self.s().channel(job.platform).anime() { return self.store.busy(&e, "Menyusun adegan film", || self.direct_film(job, &e, &orders)) }
@@ -1479,7 +1481,7 @@ impl Company {
                 format!("Benda yang disepakati penulis:\n{}\nmain adalah name benda utama tiap shot dan others 0-3 name benda lain yang juga diucapkan di baris itu, disalin persis dari daftar itu; jangan menulis benda di luar daftar. \
                      subject adalah benda bawaan hanya bila memang benda yang sama dengan main; bila tidak ada, isi KHUSUS. ", joined(&x.objects, "\n", |o| format!("- {}: {}", o.name, take(&o.look, 160))))
             };
-            let troupe = s.troupe(job.platform); let kids = ch.viewer() == Viewer::ANAK;
+            let troupe = s.troupe(job.platform); let kids = ch.kids();
             let people = if troupe.is_empty() { String::new() } else { format!(
                 "Selain pemandu ada {} karakter yang bisa tampil beramai-ramai: {}. Karakter yang bukan robot adalah pilihan pemilik, jadi utamakan. \
                  play adalah yang mereka lakukan bersama supaya kejadian di kalimatnya diperagakan: {}. \
@@ -1511,6 +1513,7 @@ impl Company {
 
     /// Editor memeriksa dan sekaligus membetulkan. Perbaikannya langsung dipakai, jadi satu masalah tidak bolak-balik antar meja.
     fn review(&self, job: &Job) -> Res<()> {
+        if self.by_ai(job) { self.straight(job); return Ok(()) }
         let e = self.doer(job, Step::MUTU); let orders = self.direction(job, Step::MUTU)?;
         let (x, board) = (script(job)?, board(job)?);
         self.store.busy(&e, "Memeriksa naskah dan storyboard", || {
@@ -1576,7 +1579,7 @@ impl Company {
     /// Benda khusus dibuat Claude di bengkel bila siap; sisanya disusun Desainer Model dari bentuk dasar.
     fn build_models(&self, job: &Job) -> Res<()> {
         let e = self.doer(job, Step::MODEL); let orders = self.direction(job, Step::MODEL)?;
-        if self.s().channel(job.platform).drawn() && job.reel != "-" && self.compose(job, &e, &orders)? { return Ok(()) }
+        if self.by_ai(job) { return self.compose(job, &e, &orders) }
         if self.s().channel(job.platform).anime() { return self.draw_items(job, &e, &orders) }
         let shots = &board(job)?.shots;
         let hero = wanted(shots).first().map(|w| w.hero).unwrap_or_default().to_string();
@@ -1766,9 +1769,9 @@ impl Company {
             let s = self.s(); let ch = s.channel(job.platform);
             let (file, voice) = if clip { (self.crew.clip(job)?, String::new()) } else { match self.crew.film(job, ch) {
                 // Halaman yang tidak bisa direkam ponsel ini diganti gambar biasa. Suara yang sedang habis jatah bukan salah filmnya.
-                Err(x) if job.page().is_some() && self.alive() && !matches!(x.kind, Kind::Later | Kind::Paused) && job.attempts > 0 => {
+                Err(x) if job.page().is_some() && self.alive() && !matches!(x.kind, Kind::Later | Kind::Paused) && job.attempts > 0 && !ch.firm() => {
                     self.store.log(format!("Film buatan AI tidak bisa direkam, videonya memakai film ninja: {x}"), Some(&e), Some(job.platform), true);
-                    self.save(&job.id, |j| { j.reel = "-".into(); j.stage = Stage::MODEL }); return Ok(())
+                    drop_reel(job); self.save(&job.id, |j| { j.reel = "-".into(); j.look_name.clear(); j.storyboard = None; j.stage = Stage::STORYBOARD }); return Ok(())
                 }
                 x => x?,
             } };
@@ -1786,7 +1789,7 @@ impl Company {
         let video = PathBuf::from(job.video_path.as_ref().ok_or_else(|| refused("Berkas video tidak ditemukan"))?);
         if !video.exists() { return Err(refused("Berkas video sudah terhapus")) }
         let s = self.s(); let c = s.channel(job.platform);
-        Ok(Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy: c.settings.privacy.clone(), ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, kids: job.product_id.is_none() && c.viewer() == Viewer::ANAK })
+        Ok(Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy: c.settings.privacy.clone(), ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, kids: job.product_id.is_none() && c.kids() })
     }
 
     fn publish(&self, job: &Job) -> Res<()> {

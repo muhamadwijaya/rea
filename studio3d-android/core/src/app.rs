@@ -184,6 +184,7 @@ impl App {
             "character" => c.character(&id(), &get::<String>(a, "file")?, a["size"].as_f64().unwrap_or(1.0))?,
             "recognize" => return Ok(json!(c.recognize(&get::<String>(a, "file")?, a["hint"].as_str().unwrap_or(""))?)),
             "brain" => c.set_brain(&id(), &get::<String>(a, "ai")?, get(a, "only")?, get(a, "all")?)?,
+            "brains" => c.set_every_brain(&get::<String>(a, "ai")?, get(a, "only")?)?,
             "findSkills" => return Ok(json!(c.crew.find_skills(&get::<String>(a, "query")?)?)),
             "learnSkill" => return Ok(json!(c.learn_skill(&id(), &get::<String>(a, "link")?, a["want"].as_str().unwrap_or(""), get(a, "all")?)?)),
             "dropSkill" => c.drop_skill(&id(), &get::<String>(a, "skill")?),
@@ -220,6 +221,7 @@ impl App {
             "pressing" => c.pressing(&id())?,
             "unpressed" => c.unpressed(&id()),
             "resume" => c.resume(get(a, "platform")?),
+            "redraw" => c.redraw(&id()),
             "revoice" => c.revoice(&id()),
             "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?)?.display().to_string())),
             "discard" => c.discard(&id()),
@@ -243,7 +245,7 @@ impl App {
             // Hanya dipakai layar uji debug.
             "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
 
-            "models" => return Ok(json!(self.brain.refresh()?.len())),
+            "models" => { let more = self.brain.meet(); return match self.brain.refresh() { Ok(all) => Ok(json!(all.len() + more)), Err(_) if more > 0 => Ok(json!(more)), Err(e) => Err(e) } }
             "openrouterLogin" => {
                 self.stop_login.store(false, Ordering::Relaxed);
                 let key = self.brain.sign_in(&|url| { let _ = self.host.on("open", json!(url)); }, &stop)?;
@@ -263,7 +265,7 @@ impl App {
                 return Ok(name);
             }
             "addChannel" => {
-                let p = c.add_channel(a["title"].as_str().unwrap_or(""), a["niche"].as_str().unwrap_or(""), get(a, "viewer")?, get(a, "genre")?);
+                let p = c.add_channel(a["title"].as_str().unwrap_or(""), a["niche"].as_str().unwrap_or(""), get(a, "viewers")?, get(a, "genre")?);
                 let y = (self.door)(p); self.youtube.write().unwrap_or_else(|e| e.into_inner()).insert(p, y.clone()); c.link(p, Some(y));
                 return Ok(json!(p));
             }

@@ -35,7 +35,7 @@ impl Company {
         let text = format!("{} {} {}", c.name(), about.text, about.titles.join(" "));
         let (viewer, genre) = hint(&format!("{text} {} {}", c.settings.niche, if c.settings.audience == ChannelSettings::default().audience { "" } else { &c.settings.audience }));
         let mut g = Guess { viewer, genre, niche: String::new(), why: if about.titles.is_empty() { "Akunnya belum punya video, jadi disimpulkan dari niche dan namanya.".into() } else { "Disimpulkan dari judul videonya.".into() } };
-        let chosen = c.settings.viewer != Viewer::OTOMATIS && c.settings.genre != Genre::OTOMATIS;
+        let chosen = !c.settings.viewers.is_empty() && c.settings.genre != Genre::OTOMATIS;
         if about.titles.len() >= 3 && !chosen {
             if !self.thinks() { return Ok(()) }
             let own = s.jobs.iter().filter(|j| j.platform == p).filter_map(|j| j.script.as_ref()).map(|x| x.title.as_str()).collect::<Vec<_>>();
@@ -54,18 +54,18 @@ impl Company {
         let changed = (new.viewer, new.genre) != (old.viewer, old.genre);
         self.store.update(|s| s.channel_mut(p).nature = new);
         let s = self.s(); let c = s.channel(p);
-        if changed && !chosen { self.store.log(format!("Channel ini dikenali untuk {}, isinya {}. {}", c.viewer().label(), c.genre().label(), g.why), Some(&e), None, false) }
+        if changed && !chosen { self.store.log(format!("Channel ini dikenali untuk {}, isinya {}. {}", c.crowd(), c.genre().label(), g.why), Some(&e), None, false) }
         Ok(())
     }
 
     /// Channel YouTube baru dengan timnya sendiri. Kantornya mati sampai pemilik menyalakannya.
-    pub fn add_channel(&self, title: &str, niche: &str, viewer: Viewer, genre: Genre) -> Platform {
+    pub fn add_channel(&self, title: &str, niche: &str, viewers: Vec<Viewer>, genre: Genre) -> Platform {
         let now = self.now(); let title = take(&title.split_whitespace().collect::<Vec<_>>().join(" "), 40);
         let p = self.store.update(|s| {
             // Nomor yang pernah dipakai tidak diulang, supaya catatan uang channel lama tidak berpindah pemilik.
             let used = s.channels.iter().map(|c| c.platform).chain(s.incomes.iter().filter_map(|i| i.platform)).filter(|p| p.media == Media::YOUTUBE).map(|p| p.number).max().unwrap_or(1);
             let p = Platform { media: Media::YOUTUBE, number: used + 1 };
-            let mut settings = ChannelSettings { viewer, genre, ..Default::default() }; if !niche.trim().is_empty() { settings.niche = take(niche.trim(), 300) }
+            let mut settings = ChannelSettings { viewers, genre, ..Default::default() }; if !niche.trim().is_empty() { settings.niche = take(niche.trim(), 300) }
             s.channels.push(Channel { platform: p, settings, title: title.clone(), ..Default::default() });
             s.channels.sort_by_key(|c| c.platform);
             let on: Vec<Platform> = s.channels.iter().map(|c| c.platform).collect(); roster::complete(&mut s.staff, &on, now); p

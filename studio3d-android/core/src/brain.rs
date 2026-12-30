@@ -26,7 +26,10 @@ pub trait Claude: Send + Sync {
 pub trait Mate: Send + Sync {
     fn name(&self) -> &'static str;
     fn ready(&self) -> bool;
-    fn answer(&self, system: &str, prompt: &str) -> Result<(String, String), Tired>;
+    /// [model] kosong: dipilihkan.
+    fn answer(&self, model: &str, system: &str, prompt: &str) -> Result<(String, String), Tired>;
+    /// Model gratis yang sudah diketahui tersedia.
+    fn models(&self) -> Vec<String> { vec![] }
 }
 /// Alasan gagal dan lama istirahatnya dalam milidetik.
 pub struct Tired { pub why: String, pub rest: i64 }
@@ -42,7 +45,7 @@ impl Choice {
     pub fn engine(&self) -> Option<&str> { match self.parts() { (CLAUDE, m) => Some(m), (CHATGPT, "") => Some(GPT), (CHATGPT, m) => Some(m), _ => None } }
     pub fn of(e: &crate::model::Employee) -> Choice { Choice { ai: e.brain.clone(), wait: e.brain_only } }
     pub fn known(ai: &str) -> bool {
-        match ai.split_once(':') { None => ["", OPENROUTER, GEMINI, CHATGPT, "OpenCode", "Antigravity"].contains(&ai), Some((CLAUDE, m)) => ["opus", "sonnet", "haiku"].contains(&m), Some((CHATGPT, m)) => m.starts_with("gpt-") && m.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)), Some((a, m)) => a == OPENROUTER && !m.is_empty() }
+        match ai.split_once(':') { None => ["", OPENROUTER, GEMINI, CLAUDE, CHATGPT, OPENCODE, "Antigravity"].contains(&ai), Some((CLAUDE, m)) => ["opus", "sonnet", "haiku"].contains(&m), Some((CHATGPT, m)) => m.starts_with("gpt-") && m.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)), Some((a, m)) => [OPENROUTER, OPENCODE].contains(&a) && !m.is_empty() }
     }
 }
 /// Jawaban, AI yang membuatnya, dan alasan bila itu bukan AI pilihan pemilik.
@@ -80,6 +83,7 @@ const OPENROUTER: &str = "OpenRouter";
 const GEMINI: &str = "Gemini";
 const CLAUDE: &str = "Claude";
 const CHATGPT: &str = "ChatGPT";
+const OPENCODE: &str = "OpenCode";
 fn claude_name(m: &str) -> String { let mut c = m.chars(); format!("Claude {}{}", c.next().map(|x| x.to_uppercase().to_string()).unwrap_or_default(), c.as_str()) }
 
 /// Otak karyawan: hanya model OpenRouter berharga nol. Daftarnya diperbarui sendiri, dan model yang gagal
@@ -117,6 +121,12 @@ impl FreeBrain {
         let fresh: Vec<_> = ids.into_iter().filter(|i| !old.contains(i)).take(3).collect();
         if !old.is_empty() && !fresh.is_empty() { self.store.log(format!("Model gratis baru di OpenRouter: {}", fresh.join(", ")), None, None, false) }
         Ok(found)
+    }
+
+    /// Menyimpan daftar model gratis AI lain supaya bisa dipilih pemilik; banyaknya dikembalikan.
+    pub fn meet(&self) -> usize {
+        let all: Vec<String> = self.mates.iter().filter(|m| m.ready()).flat_map(|m| m.models()).collect(); let n = all.len();
+        if n > 0 { self.note(|a| a.open_code = all) } n
     }
 
     fn note(&self, f: impl FnOnce(&mut FreeAi)) {
@@ -254,10 +264,10 @@ impl FreeBrain {
             Err(e) => { self.did(GEMINI, "", Some(&Tired { why: take(&e.text, 200), rest: if e.kind == Kind::Invalid { MINUTE } else { 30 * MINUTE } })); Err(paused(e.text)) }
         }
     }
-    fn by_mate(&self, m: &dyn Mate, system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Res<(Value, String)> {
-        let tired = match m.answer(system, prompt) {
+    fn by_mate(&self, m: &dyn Mate, model: &str, system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Res<(Value, String)> {
+        let tired = match m.answer(model, system, prompt) {
             Ok((model, text)) => match read(&text) {
-                Ok(v) => { self.did(m.name(), &model, None); let by = format!("{model} ({})", m.name()); self.note(|a| a.last_model = by.clone()); return Ok((v, by)) }
+                Ok(v) => { self.did(m.name(), &model, None); let all = m.models(); if !all.is_empty() { self.note(|a| a.open_code = all) } let by = format!("{model} ({})", m.name()); self.note(|a| a.last_model = by.clone()); return Ok((v, by)) }
                 Err(_) => Tired { why: format!("{model}: jawaban tidak sesuai format"), rest: 5 * MINUTE },
             },
             Err(t) => t,
@@ -313,7 +323,7 @@ impl FreeBrain {
             GEMINI => self.by_spare(system, prompt, schema, read),
             CLAUDE => self.ask_claude(model, system, prompt, read).ok_or_else(|| paused("Claude sedang tidak bisa menjawab")),
             CHATGPT => self.ask_claude(if model.is_empty() { GPT } else { model }, system, prompt, read).ok_or_else(|| paused("ChatGPT sedang tidak bisa menjawab")),
-            n => self.mates.iter().find(|m| m.name() == n).map(|m| self.by_mate(m.as_ref(), system, prompt, read)).unwrap_or_else(|| Err(paused("AI tidak ditemukan"))),
+            n => self.mates.iter().find(|m| m.name() == n).map(|m| self.by_mate(m.as_ref(), model, system, prompt, read)).unwrap_or_else(|| Err(paused("AI tidak ditemukan"))),
         }
     }
 

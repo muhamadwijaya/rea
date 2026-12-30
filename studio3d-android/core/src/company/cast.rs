@@ -47,7 +47,8 @@ impl Company {
         let p = job.platform; let team = self.team(p);
         let boss = self.who(p, Role::CHANNEL_HEAD);
         let about = format!("Ide: {}\nBrief: {}", job.idea.as_ref().map_or("", |i| &i.title), job.brief);
-        let made = self.store.busy(&boss, "Menunjuk anggota untuk video ini", || {
+        // Film gambar AI hanya butuh penulis dan penggambar, jadi mode hemat tidak membayar rapat pembagian tugas.
+        let made = if self.saver() && self.by_ai(job) { Ok(Casting { plan: String::new(), seats: vec![], prayers: vec![], message: String::new() }) } else { self.store.busy(&boss, "Menunjuk anggota untuk video ini", || {
             let s = self.s();
             let past = joined(s.prayers.iter().filter(|x| x.platform == Some(p) && (x.stage == PrayerStage::ASKED || (x.stage == PrayerStage::REFUSED && self.now() - x.answered_at < PATIENT))), "; ", |x| format!("{} ({})", x.title, if x.stage == PrayerStage::ASKED { "masih menunggu jawaban" } else { "ditolak pemilik" }));
             let c: Casting = self.think(&boss, "Pembagian tugas", &format!(
@@ -60,7 +61,7 @@ impl Company {
                 self.about_channel(p), team.len(), self.roll(p, &team), or(past, "tidak ada"), hand_over(&self.who(p, Role::WRITER)),
             ), |c: &Casting| { ensure(!c.plan.trim().is_empty(), "Rencana kosong")?; ensure(c.seats.iter().any(|x| x.number >= 1 && x.number as usize <= team.len()), "Belum ada yang ditunjuk") })?;
             Ok(c)
-        });
+        }) };
         let c = match made {
             Ok(x) => x,
             Err(x) if x.kind == Kind::Paused => return Err(x),
@@ -93,7 +94,7 @@ impl Company {
             all.push(duty(e, x.step, &x.task, lead))
         }
         if picks.is_empty() { for e in self.advisors(job) { all.push(duty(&e, Step::NASKAH, "Beri masukan untuk naskah dan visualnya dari keahlianmu.", false)) } }
-        let mut must = MUST.to_vec(); if !job.topic.trim().is_empty() && job.product_id.is_none() { must.push(Step::FAKTA) }
+        let mut must = MUST.to_vec(); if self.by_ai(job) { must.retain(|x| !matches!(x, Step::ADEGAN | Step::MUTU)); all.retain(|d| !matches!(d.step, Step::ADEGAN | Step::MUTU)) } if !job.topic.trim().is_empty() && job.product_id.is_none() { must.push(Step::FAKTA) }
         for step in must {
             if all.iter().any(|d| d.step == step && d.lead) { continue }
             let e = self.who(job.platform, step.core());

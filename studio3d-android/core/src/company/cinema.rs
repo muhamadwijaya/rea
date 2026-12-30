@@ -45,7 +45,7 @@ impl Company {
         joined(HEROES.iter(), ", ", |h| format!("{} ({})", h.name, h.about))) }
 
     pub(super) fn direct_film(&self, job: &Job, e: &Employee, orders: &str) -> Res<()> {
-        let x = script(job)?; let lines = &x.lines; let s = self.s(); let ch = s.channel(job.platform); let kids = ch.viewer() == Viewer::ANAK; let selling = job.product_id.is_some();
+        let x = script(job)?; let lines = &x.lines; let s = self.s(); let ch = s.channel(job.platform); let kids = ch.kids(); let selling = job.product_id.is_some();
         let list = if selling { "Foto produknya tampil otomatis, jadi main dan others kosong. ".to_string() } else { format!("Benda yang disepakati penulis:\n{}\nmain: name benda utama baris itu, others: 0-2 benda lain yang juga diucapkan di baris itu, disalin persis dari daftar; kosong bila barisnya memang tidak membahas benda. ", joined(&x.objects, "\n", |o| format!("- {}: {}", o.name, take(&o.look, 120)))) };
         let ask = format!(
             "{}\nJudul: {}\nKamu menyutradarai film ninja 2D berlayar tegak. Arahkan tepat {} shot, satu untuk tiap baris dan urutannya sama.\n\
@@ -94,38 +94,49 @@ impl Company {
         Ok(out)
     }
 
-    /// Meminta Claude menggambar seluruh filmnya. false: tim melanjutkan dengan gambar biasa.
-    pub(super) fn compose(&self, job: &Job, e: &Employee, orders: &str) -> Res<bool> {
-        let s = self.s(); let ch = s.channel(job.platform); let x = script(job)?;
-        let other = |why: &str| { self.store.log(format!("{} memakai film ninja bawaan: {why}", name(job)), Some(e), None, true); self.save(&job.id, |j| j.reel = "-".into()); Ok(false) };
-        if !self.crew.paints(e) { return other("Claude di Bengkel belum masuk") }
-        self.store.busy(e, format!("Claude menggambar film \"{}\"", title(job)), || {
-            let all = self.crew.styles(false).all; let mine: Vec<&String> = ch.settings.looks.iter().filter(|l| all.iter().any(|x| x.slug == **l)).collect();
-            let look = if !job.look.is_empty() && (mine.is_empty() || mine.contains(&&job.look)) { job.look.clone() } else {
-                // Gaya yang baru dipakai channel ini tidak ditawarkan lagi, supaya videonya tidak seragam.
-                let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| if mine.is_empty() { l.auto } else { mine.contains(&&l.slug) }).collect();
-                let mut used: Vec<(i64, &String)> = s.jobs.iter().filter(|j| j.platform == job.platform && j.id != job.id && !j.look.is_empty()).map(|j| (j.created_at, &j.look)).collect(); used.sort(); used.reverse();
-                let mut recent: Vec<&String> = vec![]; for (_, l) in used { if !recent.contains(&l) { recent.push(l) } } recent.truncate(from.len().saturating_sub(1).min(6)); from.retain(|l| !recent.contains(&&l.slug));
-                if let [one] = from[..] { one.slug.clone() } else {
+    /// Film ini digambar Claude atau ChatGPT. Gaya yang dipilih pemilik selalu begitu, walau harus menunggu; mode otomatis hanya bila salah satunya sudah masuk.
+    pub(super) fn by_ai(&self, job: &Job) -> bool {
+        let s = self.s(); let ch = s.channel(job.platform);
+        job.kind != JobKind::CLIP && ch.drawn() && (ch.firm() || job.reel != "-" && self.crew.paints(&self.doer(job, Step::MODEL)))
+    }
+    /// Naskah langsung ke meja gambar.
+    pub(super) fn straight(&self, job: &Job) { self.save(&job.id, |j| { j.storyboard = None; j.stage = if j.script.is_some() { Stage::MODEL } else { Stage::SCRIPT } }) }
+    /// Gaya pilihan pemilik yang masih ada di katalog; kosong berarti dipilihkan tim.
+    fn picked_looks(&self, ch: &Channel, all: &[crate::looks::Look]) -> Vec<String> { ch.settings.looks.iter().filter(|l| all.iter().any(|x| x.slug == **l)).cloned().collect() }
+
+    /// Yang ditambahkan ke tugas penulis bila filmnya digambar AI dari naskahnya.
+    pub(super) fn plain_writing() -> String {
+        "Seluruh gambarnya dibuat khusus mengikuti kalimatmu, jadi naskah ini satu-satunya arahan untuk penggambarnya. Tiap baris berisi satu kejadian yang bisa dilihat: pelakunya, perbuatannya, dan akibatnya, di tempat yang jelas; sebut bendanya dengan namanya. \
+         Jangan membuat tokoh tetap dan jangan memberi nama orang; pelakunya disebut menurut perannya, misalnya petani, lebah, atau jantung. Jangan menyebut gaya gambar, kamera, atau adegan.\n".into()
+    }
+
+    /// Menggambar seluruh filmnya dengan gaya yang dipilih pemilik. Tidak pernah diganti gaya lain diam-diam: bila belum bisa, videonya menunggu.
+    pub(super) fn compose(&self, job: &Job, e: &Employee, orders: &str) -> Res<()> {
+        let s = self.s(); let ch = s.channel(job.platform); let x = script(job)?; let all = self.crew.styles(false).all; let mine = self.picked_looks(ch, &all);
+        let called = |slug: &str| all.iter().find(|l| l.slug == slug).map_or_else(|| slug.to_string(), |l| l.name.clone());
+        if !self.crew.paints(e) { return Err(later(format!("Gaya {} hanya bisa digambar Claude atau ChatGPT, dan keduanya belum masuk. Masuk dulu di Bengkel 3D", if mine.is_empty() { "ini".into() } else { joined(&mine, " atau ", |l| called(l)) }))) }
+        self.store.busy(e, format!("Menggambar film \"{}\"", title(job)), || {
+            // Kapan tiap gaya terakhir dipakai channel ini, supaya videonya tidak seragam.
+            let last = |slug: &str| s.jobs.iter().filter(|j| j.platform == job.platform && j.id != job.id && j.look == slug).map(|j| j.created_at).max().unwrap_or(0);
+            let look = if !job.look.is_empty() && (mine.is_empty() || mine.contains(&job.look)) { job.look.clone() }
+                // Pilihan pemilik cukup digilir; tidak perlu bertanya kepada AI.
+                else if let Some(l) = mine.iter().min_by_key(|l| last(l)) { l.clone() } else {
+                    let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| l.auto).collect(); let mut used: Vec<&str> = from.iter().map(|l| l.slug.as_str()).filter(|l| last(l) > 0).collect();
+                    used.sort_by_key(|l| -last(l)); used.truncate(from.len().saturating_sub(1).min(6)); from.retain(|l| !used.contains(&l.slug.as_str()));
                     let ask = format!("{}\nPilih satu gaya gambar yang paling memperjelas isi video ini dan disukai penontonnya. Cerita dan tokoh cocok dengan kartun, cara kerja dengan gaya penampang atau papan tulis, sejarah dengan gaya cetak atau kertas. Isi look dengan kode di depan namanya.\nJudul: {}\nNaskah: {}\nGaya:\n{}", self.about_channel(job.platform), x.title, x.lines.join(" "), joined(from.iter(), "\n", |l| format!("{}: {}{}", l.slug, l.name, if l.uses.is_empty() { String::new() } else { format!(" ({})", l.uses) })));
                     self.think(e, "Gaya film", &ask, |t: &Taste| ensure(from.iter().any(|l| l.slug == t.look.trim()), "Kode gaya itu tidak ada di daftar"))?.look.trim().to_string()
-                }
-            };
-            let label = all.iter().find(|l| l.slug == look).map_or_else(|| look.clone(), |l| l.name.clone()); let frame = ch.frame();
-            self.save(&job.id, |j| { j.look = look.clone(); j.frame = frame });
-            let done = match self.crew.compose(job, e, &self.about_channel(job.platform), orders, &look) {
-                Ok(d) => d,
-                // Menunggu jatah atau kantor yang dimatikan bukan kegagalan filmnya.
-                Err(x) if matches!(x.kind, Kind::Later | Kind::Paused) => return Err(x),
-                Err(x) => { self.store.log(format!("Film buatan AI batal: {x}"), Some(e), None, true); None }
-            };
-            let Some(dir) = done else {
+                };
+            let label = called(&look); let frame = ch.frame();
+            self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label.clone(); j.frame = frame; j.storyboard = None });
+            // Kalimatnya dari naskah; storyboard dari versi lama tidak ikut menentukan.
+            let plain = Job { storyboard: None, look: look.clone(), frame, ..job.clone() };
+            let Some(dir) = self.crew.compose(&plain, e, &self.about_channel(job.platform), orders, &look)? else {
                 if !self.may(Some(job.platform)) { return Err(paused("Kantor sedang dimatikan")) }
-                return other("jatah Claude habis atau filmnya tetap rusak")
+                return Err(fail(format!("Film bergaya {label} belum lolos pemeriksaan, diperbaiki lagi dari gambar terakhirnya")))
             };
-            self.save(&job.id, |j| { j.reel = dir.display().to_string(); j.models.clear(); j.credits.clear(); j.sources.clear(); j.seen = true; j.stage = Stage::RENDER });
-            self.show(e, "Film buatan Claude", &format!("Gaya: {}\n{}", label, x.lines.join("\n")), ""); self.sign(e, "Claude", "");
-            self.say(e, &self.doer(job, Step::RENDER), format!("Film {} selesai digambar, gayanya {}. Silakan dirender.", name(job), label), "", false); Ok(true)
+            self.save(&job.id, |j| { j.reel = dir.display().to_string(); j.models.clear(); j.credits.clear(); j.sources.clear(); j.seen = true; j.kept = false; j.stage = Stage::RENDER });
+            self.show(e, "Film selesai digambar", &format!("Gaya: {}\n{}", label, x.lines.join("\n")), ""); self.sign(e, &or(self.crew.maker(), "Claude"), "");
+            self.say(e, &self.doer(job, Step::RENDER), format!("Film {} selesai digambar, gayanya {}. Silakan dirender.", name(job), label), "", false); Ok(())
         })
     }
 
@@ -140,12 +151,20 @@ impl Company {
         })
     }
 
-    /// Storyboard yang disusun untuk gaya gambar lain harus diarahkan ulang sebelum dirender.
+    /// Gambar yang disiapkan untuk gaya, bentuk, atau cara lain dibuat ulang sebelum dirender. true: pekerjaannya sudah dipindah ke tahap yang benar.
     pub(super) fn restyle(&self, job: &Job) -> bool {
-        // Pemilik beralih dari film gambar Claude selagi filmnya menunggu direkam.
-        if job.page().is_some() && !self.s().channel(job.platform).drawn() && self.s().channel(job.platform).anime() { drop_reel(job); self.save(&job.id, |j| { j.reel = "-".into(); j.seen = false; j.stage = Stage::MODEL }); return true }
-        let anime = self.s().channel(job.platform).anime(); let Some(b) = &job.storyboard else { return false }; if job.script.is_none() || b.shots.iter().all(|s| s.take.is_some() == anime) { return false }
-        self.save(&job.id, |j| { j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); j.reel.clear(); j.seen = false; j.stage = Stage::STORYBOARD });
+        if job.kind == JobKind::CLIP || job.script.is_none() { return false }
+        let s = self.s(); let ch = s.channel(job.platform); let back = |stage: Stage| { drop_reel(job); self.save(&job.id, |j| { j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); if stage == Stage::MODEL || j.reel != "-" { j.reel.clear() } j.look_name.clear(); j.kept = false; j.seen = false; j.stage = stage }) };
+        if self.by_ai(job) {
+            if job.stage == Stage::MODEL { return false }
+            let mine = self.picked_looks(ch, &self.crew.styles(false).all);
+            if job.page().is_some() && (job.kept || job.frame == ch.frame() && (mine.is_empty() || mine.contains(&job.look))) { return false }
+            back(Stage::MODEL); self.store.log(format!("{} digambar ulang supaya sesuai gaya dan bentuk yang dipilih", capital(&name(job))), None, Some(job.platform), false); return true
+        }
+        // Film yang sudah jadi tetap dirender walau Claude kemudian keluar.
+        if job.page().is_some() && ch.drawn() { return false }
+        let anime = ch.anime(); if job.page().is_none() && job.storyboard.as_ref().is_some_and(|b| b.shots.iter().all(|s| s.take.is_some() == anime)) { return false }
+        back(Stage::STORYBOARD);
         self.store.log(format!("Adegan {} disusun ulang sebagai {}", name(job), if anime { "film ninja 2D" } else { "video 3D" }), None, Some(job.platform), false); true
     }
 }

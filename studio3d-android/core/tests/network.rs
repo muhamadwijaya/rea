@@ -213,13 +213,14 @@ fn semua_model_gagal_ditunda_dan_kunci_salah_dijelaskan() {
 // ---------------------------------------------------------------- Regu AI gratis
 
 /// AI tambahan tiruan: lama kerjanya, jawabannya, dan jumlah panggilannya.
-struct Helper { name: &'static str, ms: i64, text: Result<&'static str, i64>, calls: AtomicU16 }
+struct Helper { name: &'static str, ms: i64, text: Result<&'static str, i64>, calls: AtomicU16, /** Model yang terakhir diminta. */ model: Mutex<String> }
 impl Mate for Helper {
     fn name(&self) -> &'static str { self.name }
     fn ready(&self) -> bool { true }
-    fn answer(&self, _: &str, _: &str) -> Result<(String, String), Tired> { self.calls.fetch_add(1, Ordering::SeqCst); sleep(self.ms); self.text.map(|t| ("m".into(), t.into())).map_err(|rest| Tired { why: "jatah habis".into(), rest }) }
+    fn models(&self) -> Vec<String> { vec!["glm-free".into()] }
+    fn answer(&self, model: &str, _: &str, _: &str) -> Result<(String, String), Tired> { *self.model.lock().unwrap() = model.into(); self.calls.fetch_add(1, Ordering::SeqCst); sleep(self.ms); self.text.map(|t| ("m".into(), t.into())).map_err(|rest| Tired { why: "jatah habis".into(), rest }) }
 }
-fn helper(name: &'static str, ms: i64, text: Result<&'static str, i64>) -> Arc<Helper> { Arc::new(Helper { name, ms, text, calls: AtomicU16::new(0) }) }
+fn helper(name: &'static str, ms: i64, text: Result<&'static str, i64>) -> Arc<Helper> { Arc::new(Helper { name, ms, text, calls: AtomicU16::new(0), model: Mutex::default() }) }
 const GOOD: &str = r#"{"ideaNumber":3,"brief":"b"}"#;
 
 #[test]
@@ -272,6 +273,7 @@ fn otak_pilihan_dipakai_dan_diganti_atau_ditunggu_bila_tidak_bisa() {
     let r = by(&b, "OpenRouter:b/baru:free", false).unwrap(); assert_ne!(r.by, "b/baru:free"); assert!(r.note.starts_with("b/baru:free sedang tidak bisa"), "{}", r.note);
     b.claude = boss(&[]); let e = by(&b, "Claude:opus", true).unwrap_err(); assert_eq!(e.kind, Kind::Paused); assert!(e.text.contains("Claude Opus"));
     assert_eq!(by(&b, "OpenCode", true).unwrap().by, "m (OpenCode)");
+    assert_eq!(b.store.get().ai.open_code, ["glm-free"], "daftar modelnya bisa dipilih pemilik"); by(&b, "OpenCode:glm-free", true).unwrap(); assert_eq!(*x.model.lock().unwrap(), "glm-free");
     assert!(by(&b, "Antigravity", false).unwrap().note.contains("belum dipasang")); assert!(b.available(), "satu model bermasalah tidak menghentikan yang lain");
 }
 
@@ -510,11 +512,12 @@ fn story() -> (Script, Vec<studio::reel::Line>) {
     let lines: Vec<String> = ["Lebah minum nektar.", "Madu jadi kental."].map(String::from).into(); let clips: Vec<Vec<f32>> = lines.iter().map(|l| studio::audio::silence(l)).collect();
     let times = studio::film::Studio::timeline(&lines, &clips).1; (serde_json::from_value(json!({"title": "Madu", "caption": "", "hashtags": [], "lines": lines})).unwrap(), times)
 }
-fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
+fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) { paint_by(d, answers, tries, None) }
+fn paint_by(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>, judged: Option<Vec<String>>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
     let (script, times) = story(); let asked = std::cell::RefCell::new(vec![]); let left = std::cell::RefCell::new(answers.iter().map(|a| a.to_string()).collect::<std::collections::VecDeque<_>>()); let tries = std::cell::RefCell::new(std::collections::VecDeque::from(tries));
-    let b = studio::reel::Brief { title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", frame: studio::model::Frame::TEGAK };
-    let r = studio::reel::compose(&|_, _, p, see| { asked.borrow_mut().push((p.to_string(), see.map(String::from))); left.borrow_mut().pop_front().map(|a| (a, 1000)) }, &b, &times, "PANDUAN-GAYA", &d.0, "/kerja/j/film",
-        &|at| { assert_eq!(at.len(), 4); Ok(tries.borrow_mut().pop_front().unwrap_or_default()) }, &|_| ());
+    let b = studio::reel::Brief { title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", style: "Cat air", frame: studio::model::Frame::TEGAK };
+    let r = studio::reel::compose(&|_, _, p, see| { asked.borrow_mut().push((p.to_string(), see.map(String::from))); left.borrow_mut().pop_front().map(|a| (a, 1000)) }, &b, &times, "# Gaya\nPANDUAN-GAYA\n## 1. Essence\nciri utamanya\n", &d.0, "/kerja/j/film",
+        &|at| { assert_eq!(at.len(), 4); Ok(tries.borrow_mut().pop_front().unwrap_or_default()) }, &|_| judged.clone(), &|_| ());
     (r, asked.into_inner())
 }
 fn wrong(e: &str) -> studio::reel::Tried { studio::reel::Tried { errors: vec![e.into()], ..Default::default() } }
@@ -527,6 +530,21 @@ fn film_claude_ditulis_dilihat_lalu_dibetulkan_potongannya_saja() {
     assert_eq!(r.unwrap().1, 2000); assert_eq!(std::fs::read_to_string(d.0.join("film.js")).unwrap().trim(), "scene(0, a);\nscene(1, b);");
     let (first, see) = &asked[0]; assert!(first.contains("PANDUAN-GAYA") && first.contains("Lebah minum nektar.") && first.contains("at(i, 'kata')") && first.contains("anak-anak") && see.is_none());
     let (second, see) = &asked[1]; assert!(second.contains("x is not defined") && second.contains("/kerja/j/film/lembar1.jpg") && !second.contains("PANDUAN-GAYA"), "perbaikan tidak membayar panduannya lagi"); assert_eq!(see.as_deref(), Some("/kerja/j/film"));
+}
+
+#[test]
+fn film_yang_lolos_pemeriksa_gratis_hanya_memanggil_claude_sekali() {
+    let still = |d: &Dir| { let f = d.0.join("0.jpg"); image::RgbImage::from_fn(36, 64, |x, y| image::Rgb([(x * 7) as u8, (y * 3) as u8, 90])).save(&f).unwrap(); f.display().to_string() }; let code = "```js\nscene(0, a); scene(1, b);\n```";
+    let seen = |d: &Dir| studio::reel::Tried { stills: vec![still(d)], ..Default::default() };
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[code], vec![seen(&d)], Some(vec![])); assert_eq!((r.unwrap().1, asked.len()), (1000, 1)); assert!(asked[0].0.contains("GAYA WAJIB: Cat air"));
+    // Yang dikeluhkan pemeriksanya sampai ke Claude, bersama gayanya.
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[code, "COCOK"], vec![seen(&d)], Some(vec![format!("{}: baris 1: madunya tidak terlihat", studio::reel::MISS)])); assert!(r.is_some()); assert_eq!(asked.len(), 2); assert!(asked[1].0.contains("madunya tidak terlihat") && asked[1].0.contains("bergaya Cat air"));
+}
+
+#[test]
+fn panduan_gaya_dipangkas_tanpa_membuang_ciri_gambarnya() {
+    let g = "# Blueprint\nkepala\n## 1. Essence\ngaris putih\n## 2. Materials & rendering\nkertas biru\n## 7. Sound palette\nbunyi mesin\n## 10. Engine\nberkas\n## 11. Variation space\nragam\n"; let u = studio::looks::useful(g);
+    assert!(u.contains("garis putih") && u.contains("kertas biru") && u.contains("kepala")); for x in ["bunyi mesin", "berkas", "ragam"] { assert!(!u.contains(x)) } let e = studio::looks::essence(g); assert!(e.contains("garis putih") && e.contains("kertas biru") && !e.contains("kepala")); assert_eq!(studio::looks::essence("tanpa judul"), "tanpa judul\n".trim_end());
 }
 
 #[test]

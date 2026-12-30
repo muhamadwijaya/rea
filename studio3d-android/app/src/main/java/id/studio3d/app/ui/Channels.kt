@@ -61,19 +61,19 @@ private fun NewChannel(app: StudioApp, done: (Platform) -> Unit) {
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf("") }
     var niche by rememberSaveable { mutableStateOf("") }
-    var viewer by rememberSaveable { mutableStateOf(Viewer.OTOMATIS) }
+    var viewers by remember { mutableStateOf(emptyList<Viewer>()) }
     var genre by rememberSaveable { mutableStateOf(Genre.OTOMATIS) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     Panel(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
         Field("Nama channel", title) { title = it }
         Field("Isi channel", niche, "Boleh kosong. Setelah akunnya terhubung, tim membaca isi channel itu sendiri.") { niche = it }
-        Body("Penonton"); Choices(Viewer.entries, viewer, { it.label }) { viewer = it }
+        Body("Penonton, boleh lebih dari satu"); Viewers(viewers) { viewers = it }
         Body("Tipe konten"); Choices(Genre.entries, genre, { it.label }) { genre = it }
         Button({
             busy = true
             scope.launch {
-                try { done(Platform.parse(app.core.call("addChannel", args("title" to title.trim(), "niche" to niche.trim(), "viewer" to viewer, "genre" to genre)).jsonPrimitive.content)!!) }
+                try { done(Platform.parse(app.core.call("addChannel", args("title" to title.trim(), "niche" to niche.trim(), "viewers" to viewers.map { it.name }, "genre" to genre)).jsonPrimitive.content)!!) }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } finally { busy = false }
             }
         }, enabled = title.isNotBlank() && !busy) { Text("Tambah channel") }
@@ -87,20 +87,27 @@ private fun NewChannel(app: StudioApp, done: (Platform) -> Unit) {
 internal fun <T> Choices(all: List<T>, now: T, label: (T) -> String, pick: (T) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (x in all) FilterChip(x == now, { pick(x) }, { Text(label(x)) }) }
 
+/** Beberapa penonton sekaligus. Otomatis berarti tidak ada yang dipilih. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Viewers(now: List<Viewer>, change: (List<Viewer>) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (x in Viewer.entries) FilterChip(if (x == Viewer.OTOMATIS) now.isEmpty() else x in now, { change(if (x == Viewer.OTOMATIS) emptyList() else if (x in now) now - x else now + x) }, { Text(x.label) })
+}
+
 /** Jenis channel: menentukan topik, bahasa, tampilan, dan apakah tautan belanja boleh masuk. */
 @Composable
 fun ChannelKind(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     val s = ch.settings; val n = ch.nature
     Section("Jenis channel", action = { TextButton({ app.core.send("learnKind", args("platform" to ch.platform)); CompanyWorker.runNow(app) }) { Text("Kenali ulang") } }) {
         Panel {
-            Body("Penonton"); Choices(Viewer.entries, s.viewer, { it.label }) { v -> edit { it.copy(viewer = v) } }
+            Body("Penonton, boleh lebih dari satu"); Viewers(s.viewers) { v -> edit { it.copy(viewers = v) } }
             Body("Tipe konten"); Choices(Genre.entries, s.genre, { it.label }) { v -> edit { it.copy(genre = v) } }
             if (n.viewer != Viewer.OTOMATIS || n.kids) Note("Menurut tim: untuk ${(if (n.kids) Viewer.ANAK else n.viewer).label.lowercase()}, isinya ${n.genre.label.lowercase()}. ${n.why}")
             else Note("Yang \"Otomatis\" dikenali tim dari isi channel-nya saat kantor menyala.")
             Body("Gaya video"); Choices(Style.entries, s.style, { it.label }) { v -> edit { it.copy(style = v) } }
             Note("Otomatis dan Digambar AI: gambarnya dibuat khusus mengikuti kalimat narasinya. Pilihan gaya gambarnya ada di bagian Gaya gambar video di bawah.")
             Note("Film ninja 2D: tempatnya luas dan berganti-ganti, kameranya mengikuti pemain, dan bendanya digambar sesuai naskah. Tokohnya asli buatan studio ini. Karakter 3D unggahanmu hanya tampil di tiga gaya terakhir.")
-            if (s.viewer == Viewer.ANAK || (s.viewer == Viewer.OTOMATIS && n.kids)) Note("Video channel anak ditandai \"dibuat untuk anak-anak\" dan tidak memuat tautan belanja.")
+            if (Viewer.ANAK in s.viewers || (s.viewers.isEmpty() && n.kids)) Note("Video channel anak ditandai \"dibuat untuk anak-anak\" dan tidak memuat tautan belanja" + if (s.viewers.size > 1) ", walau penonton lainnya bukan anak-anak." else ".")
         }
     }
 }

@@ -224,6 +224,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
         if (job.stage.going) StageBar(job)
         if (job.standsIn.isNotEmpty()) Note("Pengganti \"${job.standsIn}\" yang kamu hapus")
         Note(if (job.stage == Stage.REMOVED) "Sudah dihapus dari ${job.platform.label}, terakhir ${job.metrics.views.compact()} tayangan" else if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
+        if (job.lookName.isNotEmpty()) Note("Gaya gambar: ${job.lookName}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         if (job.sources.isNotEmpty()) Note("Sumber benda: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
         job.error?.let { Body(it, color = Danger) }
@@ -254,6 +255,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             }
             if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
             if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
+            if (job.kind != JobKind.CLIP && job.script != null && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("redraw", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Gambar ulang") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
             if (job.stage == Stage.LIVE) {
                 var sure by remember(job.id) { mutableStateOf(false) }
@@ -397,11 +399,13 @@ private fun Settings(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((C
     Section("Produksi dan tayang") {
         Panel {
             Body(if (s.postsPerDay == 0) "Hanya saat kamu pesan" else "${s.postsPerDay} video per hari")
-            Slider(s.postsPerDay.toFloat(), { v -> edit { it.copy(postsPerDay = v.toInt()) } }, valueRange = 0f..5f, steps = 4)
+            Slider(s.postsPerDay.toFloat(), { v -> edit { it.copy(postsPerDay = v.toInt()) } }, valueRange = 0f..10f, steps = 9)
+            if (s.postsPerDay > 3) Note("Film bergaya gambar AI memakai jatah langganan Claude atau ChatGPT. Bila jatahnya habis, sisanya dilanjutkan begitu jatahnya pulih. YouTube juga punya batas unggah harian per channel.")
             Body("Durasi sekitar ${s.seconds} detik")
             Slider(s.seconds.toFloat(), { v -> edit { it.copy(seconds = (v / 5).roundToInt() * 5) } }, valueRange = 15f..p.maxSeconds.toFloat(), steps = (p.maxSeconds - 15) / 5 - 1)
             Note("Paling panjang ${p.maxSeconds} detik di ${p.label}. Makin panjang videonya, makin lama rendernya.")
             Toggle("Tayang otomatis", "Bila dimatikan, setiap video menunggu izinmu dulu", s.autoPublish) { v -> edit { it.copy(autoPublish = v) } }
+            Toggle("Langsung tayang begitu selesai", if (s.instant) "Tidak menunggu jam ramai, paling banyak sejumlah target per hari" else "Video yang sudah jadi menunggu jam ramai penontonnya", s.instant) { v -> edit { it.copy(instant = v) } }
             if (p != Platform.INSTAGRAM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(s.privacy == "public", { edit { it.copy(privacy = "public") } }, { Text("Publik") })
                 FilterChip(s.privacy == "private", { edit { it.copy(privacy = "private") } }, { Text(if (p == Platform.FACEBOOK) "Draf" else "Pribadi") })

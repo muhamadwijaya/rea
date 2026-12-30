@@ -58,9 +58,10 @@ impl OpenCode {
 impl Mate for OpenCode {
     fn name(&self) -> &'static str { "OpenCode" }
     fn ready(&self) -> bool { self.w.bx.has_open_code() }
-    fn answer(&self, system: &str, prompt: &str) -> Result<(String, String), Tired> {
-        let mut last = Tired { why: "tidak ada model gratis".into(), rest: HOUR };
-        for m in self.list().into_iter().take(2) {
+    fn models(&self) -> Vec<String> { let _ = self.list(); self.models.lock().unwrap_or_else(|e| e.into_inner()).0.iter().map(|m| m.trim_start_matches("opencode/").into()).collect() }
+    fn answer(&self, model: &str, system: &str, prompt: &str) -> Result<(String, String), Tired> {
+        let mut last = if model.is_empty() { Tired { why: "tidak ada model gratis".into(), rest: HOUR } } else { Tired { why: format!("{model} sedang istirahat atau sudah tidak gratis"), rest: MINUTE } };
+        for m in self.list().into_iter().filter(|m| model.is_empty() || m.trim_start_matches("opencode/") == model).take(2) {
             let why = Mutex::new(None);
             let args = [OPENCODE, "run", "--pure", "--print-logs", "--log-level", "ERROR", "--format", "json", "--title", "tugas", "--agent", "staf", "-m", &m, "--", prompt];
             let r = self.w.side(&args, &[("OPENCODE_CONFIG_CONTENT", &Self::config(system))], &|l, bad| {
@@ -85,7 +86,7 @@ pub fn verdict(line: &str) -> Option<Value> { serde_json::from_str::<Value>(line
 impl Mate for Antigravity {
     fn name(&self) -> &'static str { "Antigravity" }
     fn ready(&self) -> bool { self.0.google_ready() }
-    fn answer(&self, system: &str, prompt: &str) -> Result<(String, String), Tired> {
+    fn answer(&self, _: &str, system: &str, prompt: &str) -> Result<(String, String), Tired> {
         let ask = format!("--print={system}\n\n{prompt}");
         let args = [ANTIGRAVITY, "--settings", r#"{"permissions":{"deny":["*"]}}"#, &ask, "--output-format", "json", "--disable-slash-commands", "--no-server", "--print-timeout", "3m"];
         let r = self.0.side(&args, &[], &|l, bad| !bad && verdict(l).is_some()).map_err(|e| Tired { why: e.text, rest: 10 * MINUTE })?;

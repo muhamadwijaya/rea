@@ -40,6 +40,11 @@ pub fn accent(p: Platform) -> u32 { match p.media { Media::YOUTUBE => 0xEC4647, 
 
 pub fn took(s: u64) -> String { if s < 90 { format!("{s} detik") } else { format!("{} menit", (s + 30) / 60) } }
 
+/// Papan yang hanya berisi ucapan dan musiknya; gambarnya datang dari film.js.
+fn narrated(x: &Script, music: MusicMood) -> Storyboard {
+    Storyboard { music, shots: x.lines.iter().map(|l| Shot { narration: l.clone(), headline: String::new(), setting: Setting3D::STUDIO, r#move: Move::DIAM, mood: Mood::NETRAL, camera: CameraMove::ORBIT, props: vec![], hero: String::new(), find: String::new(), subject: Prop::BINTANG, action: Action::MUNCUL, effect: Effect::TIDAK_ADA, robot: Presenter::TIDAK_ADA, extras: vec![], play: Play::TIDAK_ADA, cast: vec![], take: None }).collect() }
+}
+
 impl Studio {
     fn dir(&self, name: &str) -> Res<PathBuf> { let d = self.files.join(name); std::fs::create_dir_all(&d)?; Ok(d) }
     /// Lebar, tinggi, dan laju bit. Gambar yang lebih besar tidak perlu laju bit sebanding luasnya.
@@ -424,8 +429,8 @@ impl Crew for Studio {
     fn maker(&self) -> String { self.workshop.made_by() }
     fn compose(&self, job: &Job, by: &Employee, about: &str, orders: &str, look: &str) -> Res<Option<PathBuf>> {
         let who = Choice::of(by); let s = self.store.get(); let ch = s.channel(job.platform);
-        // Jatah yang habis pulih sendiri; selama tayangnya masih lama, menunggu lebih baik daripada gambar cadangan.
-        let rest = || if self.workshop.tired(&who) && job.slot_at - self.store.now() > 90 * MINUTE { Err(later("Jatah langganan AI-mu sedang habis. Filmnya digambar begitu jatahnya pulih")) } else { Ok(None) };
+        // Jatah yang habis pulih sendiri; menunggu lebih baik daripada gambar dengan gaya lain.
+        let rest = || if self.workshop.hand(&who).is_none() { Err(later("Jatah Claude dan ChatGPT-mu sedang habis. Filmnya digambar begitu jatahnya pulih")) } else { Ok(None) };
         if self.workshop.hand(&who).is_none() { return rest() }
         let script = job.script.as_ref().ok_or_else(|| fail("Naskah belum ada"))?;
         // Kalimat yang akan diucapkan di videonya, sama dengan yang dipakai shoot().
@@ -436,13 +441,14 @@ impl Crew for Studio {
         // Pemeriksaannya cukup setengah ukuran; perkakasnya menggambar dengan satuan yang sama.
         let frame = ch.frame(); let (w, h) = frame.canvas(); let (w, h) = (w / 2, h / 2); let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref()).map(Path::new).filter(|p| p.exists());
         reel::write(&dir, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo)?;
-        let guide = crate::looks::guide(&self.net, &self.library.raw, &self.files, look)?;
-        let brief = reel::Brief { title: &script.title, about, orders, learned: &s.studied(by, &lines.join(" ")), script, kids: ch.viewer() == Viewer::ANAK, photo, look, frame };
-        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &|t| self.store.log(t, Some(by), Some(job.platform), false));
+        let guide = crate::looks::useful(&crate::looks::guide(&self.net, &self.library.raw, &self.files, look)?); let style = crate::looks::catalog(&self.files).all.into_iter().find(|l| l.slug == look).map_or_else(|| look.to_string(), |l| if l.name.eq_ignore_ascii_case(look) { l.name } else { format!("{} ({})", l.name, look.replace('-', " ")) });
+        let brief = reel::Brief { title: &script.title, about, orders, learned: &take(&s.studied(by, &lines.join(" ")), 1500), script, kids: ch.kids(), photo, look, style: &style, frame };
+        let judge = |files: &[PathBuf]| -> Option<Vec<String>> { let all: Vec<_> = files.iter().enumerate().filter_map(|(i, f)| Some((format!("Lembar {}", i + 1), std::fs::read(f).ok()?))).collect(); let v = self.look(&reel::question(&brief, &times, &guide), &all, &reel::Verdict::schema())?; Some(reel::faults(serde_json::from_value(v).ok()?, times.len())) };
+        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()) { if f.extension().is_some_and(|x| x == "jpg") { let _ = std::fs::remove_file(f); } }
         match made {
             Some(_) => Ok(Some(dir)),
-            None => { let end = rest()?; let _ = std::fs::remove_dir_all(&dir); Ok(end) }
+            None => rest(),
         }
     }
     fn film(&self, job: &Job, ch: &Channel) -> Res<(PathBuf, String)> {
@@ -453,7 +459,9 @@ impl Crew for Studio {
             if f.file_stem().and_then(|n| n.to_str()).is_none_or(|n| s.job(n).is_none()) { let _ = std::fs::remove_file(f); }
         }
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
-        let engine = self.shoot(job.storyboard.as_ref().ok_or_else(|| fail("Storyboard belum ada"))?, job.platform, &ch.settings, &job.models, photo, job.page().map(|d| (d, job.frame)), &out)?;
+        // Film gambar AI langsung dari naskahnya, tanpa storyboard.
+        let board = match (&job.storyboard, &job.script) { (Some(b), _) => b.clone(), (None, Some(x)) if job.page().is_some() => narrated(x, if ch.kids() { MusicMood::CERIA } else { [MusicMood::SANTAI, MusicMood::CERIA, MusicMood::EPIK][fingerprint(&[&job.id]) as usize % 3] }), _ => return Err(fail("Storyboard belum ada")) };
+        let engine = self.shoot(&board, job.platform, &ch.settings, &job.models, photo, job.page().map(|d| (d, job.frame)), &out)?;
         Ok((out, if engine == VoiceEngine::PONSEL { engine.label().into() } else { format!("{}, {}", ch.settings.voice, engine.label()) }))
     }
 

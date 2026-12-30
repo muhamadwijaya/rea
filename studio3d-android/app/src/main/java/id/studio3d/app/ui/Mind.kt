@@ -42,11 +42,63 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 
-private val brains = listOf(
-    "" to "Otomatis", "Claude:opus" to "Claude Opus", "Claude:sonnet" to "Claude Sonnet", "Claude:haiku" to "Claude Haiku", "ChatGPT" to "ChatGPT Plus",
-    "OpenCode" to "DeepSeek (OpenCode)", "Antigravity" to "Antigravity", "Gemini" to "Gemini", "OpenRouter" to "OpenRouter gratis",
-)
-private fun brainName(ai: String) = brains.firstOrNull { it.first == ai }?.second ?: ai.substringAfter(':')
+private val providers = listOf("" to "Otomatis", "Claude" to "Claude", "ChatGPT" to "ChatGPT", "OpenRouter" to "OpenRouter gratis", "OpenCode" to "OpenCode (DeepSeek)", "Gemini" to "Gemini", "Antigravity" to "Antigravity")
+/** Model Claude dan ChatGPT di akun langganan, dengan sebutannya; dipakai juga di Bengkel. */
+internal val claudeModels = listOf("haiku" to "Haiku, hemat jatah", "sonnet" to "Sonnet, seimbang", "opus" to "Opus, paling teliti")
+internal val gptModels = listOf("gpt-6-luna" to "Luna, paling hemat", "gpt-6.2-sol" to "6.2 Sol, seimbang", "gpt-6.3-astra" to "6.3 Astra, paling teliti")
+/** Model yang bisa dipilih untuk satu AI. Yang pertama tanpa nama model: mengikuti setelan atau berganti sendiri. */
+private fun models(name: String, free: FreeAi): List<Pair<String, String>> = when (name) {
+    "Claude" -> listOf("" to "Ikut setelan Bengkel") + claudeModels
+    "ChatGPT" -> listOf("" to "Ikut setelan Bengkel") + gptModels
+    "OpenRouter" -> free.models.take(16).let { m -> if (m.isEmpty()) m.map { it to it } else listOf("" to "Berganti sendiri") + m.map { it to it } }
+    "OpenCode" -> free.openCode.take(16).let { m -> if (m.isEmpty()) m.map { it to it } else listOf("" to "Berganti sendiri") + m.map { it to it } }
+    else -> emptyList()
+}
+private fun brainName(ai: String): String {
+    val name = ai.substringBefore(':'); val model = ai.substringAfter(':', "")
+    return (providers.firstOrNull { it.first == name }?.second ?: name).let { if (model.isEmpty()) it else if (name == "Claude" || name == "ChatGPT") "$name ${(claudeModels + gptModels).firstOrNull { m -> m.first == model }?.second?.substringBefore(',') ?: model}" else model }
+}
+
+/** AI lebih dulu, lalu modelnya. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrainPicker(app: StudioApp, now: String, pick: (String) -> Unit) {
+    val state by app.core.state.collectAsStateWithLifecycle(); val shop by app.core.shop.collectAsStateWithLifecycle(); val secrets by app.secrets.values.collectAsStateWithLifecycle()
+    val name = now.substringBefore(':')
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((id, label) in providers) FilterChip(name == id, { if (name != id) pick(id) }, { Text(label) }) }
+    val all = models(name, state.ai)
+    if (all.isNotEmpty()) {
+        Body("Model ${providers.first { it.first == name }.second}")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((id, label) in all) { val ai = if (id.isEmpty()) name else "$name:$id"; FilterChip(now == ai, { pick(ai) }, { Text(label) }) } }
+    } else if (name == "OpenRouter" || name == "OpenCode") {
+        val scope = rememberCoroutineScope(); var said by remember(name) { mutableStateOf<String?>(null) }
+        OutlinedButton({ scope.launch { said = "Mengambil daftarnya"; said = try { app.core.call("models"); "Daftarnya sudah diperbarui. Bila AI ini belum muncul, pasang dulu di Bengkel 3D." } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message } } }, enabled = said != "Mengambil daftarnya") { Text("Tampilkan pilihan modelnya") }
+        said?.let { Note(it) }
+    }
+    missing(now, shop, state.ai, secrets)?.let { Body(it, color = Danger) }
+    when (name) {
+        "" -> Note("AI yang sedang longgar dipilihkan untuk tiap tugas.")
+        "Claude" -> Note("Memakai login langganan Claude di Bengkel, bukan API. Opus paling pintar tetapi paling cepat menghabiskan jatah langgananmu; Haiku paling hemat.")
+        "ChatGPT" -> Note("Memakai login langganan ChatGPT di Bengkel, bukan API.")
+        else -> Note("Memakai jatah gratisnya.")
+    }
+}
+
+/** Satu otak untuk semua orang di semua tim, dari halaman Pengaturan. */
+@Composable
+fun EveryMind(app: StudioApp) {
+    val state by app.core.state.collectAsStateWithLifecycle()
+    val team = state.staff.filter { it.role != Role.RENDER && it.role != Role.PUBLISHER }; val same = team.map { it.brain }.distinct().singleOrNull()
+    var ai by remember { mutableStateOf(same.orEmpty()) }; var only by remember { mutableStateOf(team.isNotEmpty() && team.all { it.brainOnly }) }; var done by remember { mutableStateOf(false) }
+    Body(if (same == null) "Sekarang tiap orang memakai otak yang berbeda-beda." else "Sekarang semua memakai ${brainName(same)}.")
+    BrainPicker(app, ai) { ai = it; done = false }
+    if (ai.isNotEmpty()) Toggle("Jangan digantikan AI lain", "Bila jatahnya habis, tugasnya menunggu dan video bisa terlambat", only) { only = it; done = false }
+    Button({ applyAll(app, ai, only); done = true }) { Text("Terapkan ke semua tim") }
+    if (done) Note("Sudah dipakai ${team.size} orang di semua channel.")
+}
+private fun applyAll(app: StudioApp, ai: String, only: Boolean) = app.core.send("brains", args("ai" to ai, "only" to only)) { s ->
+    s.copy(staff = s.staff.map { if (it.role == Role.RENDER || it.role == Role.PUBLISHER) it else it.copy(brain = ai, brainOnly = only && ai.isNotEmpty()) })
+}
 
 /** Yang masih harus dilakukan pemilik supaya otak itu bisa bekerja, null bila tidak ada yang diketahui kurang. */
 private fun missing(ai: String, shop: Shop, free: FreeAi, secrets: Map<String, String>): String? {
@@ -79,13 +131,10 @@ fun MindLine(app: StudioApp, e: Employee) {
 }
 
 /** Memilih otak karyawan dan bahan belajarnya. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Mind(app: StudioApp, e: Employee) {
     val context = LocalContext.current
     val state by app.core.state.collectAsStateWithLifecycle()
-    val shop by app.core.shop.collectAsStateWithLifecycle()
-    val secrets by app.secrets.values.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val peers = state.staff.count { it.title == e.title }
     var all by remember(e.id) { mutableStateOf(false) }
@@ -95,24 +144,13 @@ fun Mind(app: StudioApp, e: Employee) {
         s.copy(staff = s.staff.map { if (it.id == e.id || all && it.title == e.title) it.copy(brain = ai, brainOnly = only && ai.isNotEmpty()) else it })
     }
     Text("Otak", style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((id, name) in brains) FilterChip(e.brain == id || id == "OpenRouter" && e.brain.startsWith("OpenRouter:"), { choose(id, e.brainOnly) }, { Text(name) })
-    }
-    if (e.brain.startsWith("OpenRouter") && state.ai.models.isNotEmpty()) {
-        Note("Pilih satu model gratis, atau biarkan berganti sendiri. Daftarnya mengikuti OpenRouter.")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (m in state.ai.models.take(12)) FilterChip(e.brain == "OpenRouter:$m", { choose(if (e.brain == "OpenRouter:$m") "OpenRouter" else "OpenRouter:$m", e.brainOnly) }, { Text(m) })
-        }
-    }
-    missing(e.brain, shop, state.ai, secrets)?.let { Body(it, color = Danger) }
-    when {
-        e.brain.isEmpty() -> Note("AI yang sedang longgar dipilihkan untuk tiap tugas.")
-        e.brain.startsWith("Claude") -> Note("Memakai login langganan Claude di Bengkel, bukan API. Opus paling pintar tetapi paling cepat menghabiskan jatah langgananmu; Haiku paling hemat.")
-        e.brain.startsWith("ChatGPT") -> Note("Memakai login langganan ChatGPT di Bengkel, bukan API. Modelnya dipilih di sana.")
-        else -> Note("Memakai jatah gratisnya.")
-    }
+    BrainPicker(app, e.brain) { choose(it, e.brainOnly) }
     if (e.role == Role.MODELER && e.brain.isNotEmpty() && !e.brain.startsWith("Claude") && !e.brain.startsWith("ChatGPT")) Note("Hanya Claude dan ChatGPT yang bisa mengoperasikan Blender dan SolidCraft. Dengan otak ini, benda disusun dari bentuk dasar.", color = Danger)
     if (e.brain.isNotEmpty()) Toggle("Jangan digantikan AI lain", "Bila jatahnya habis, tugasnya menunggu dan video bisa terlambat. Bila dimatikan, AI lain menggantikan sementara", e.brainOnly) { choose(e.brain, it) }
+
+    var spread by remember(e.id, e.brain) { mutableStateOf(false) }
+    OutlinedButton({ applyAll(app, e.brain, e.brainOnly); spread = true }) { Text("Terapkan ke semua tim") }
+    if (spread) Note("Semua orang di semua channel sekarang memakai ${brainName(e.brain)}.")
 
     Text("Skill", style = MaterialTheme.typography.titleMedium)
     for (id in e.skills) {

@@ -59,7 +59,7 @@ object PlatformName : KSerializer<Platform> {
 }
 
 /** Untuk siapa channelnya, apa isinya, dan tampilan videonya. OTOMATIS: dikenali tim dari akunnya. */
-enum class Viewer(val label: String) { OTOMATIS("Otomatis"), ANAK("Anak-anak"), REMAJA("Remaja"), DEWASA("Dewasa"), KELUARGA("Keluarga"), UMUM("Semua umur") }
+enum class Viewer(val label: String) { OTOMATIS("Otomatis"), ANAK("Anak-anak"), REMAJA("Remaja"), MAHASISWA("Mahasiswa dan anak muda"), DEWASA("Dewasa"), PEKERJA("Pekerja dan pebisnis"), ORANG_TUA("Orang tua"), LANSIA("Lansia"), KELUARGA("Keluarga"), UMUM("Semua umur") }
 enum class Genre(val label: String) {
     OTOMATIS("Otomatis"), EDUKASI("Edukasi"), FAKTA("Fakta unik"), CERITA("Cerita atau dongeng"), TUTORIAL("Tutorial"), TEKNOLOGI("Teknologi"), DAFTAR("Daftar peringkat"),
     KOMEDI("Komedi"), MOTIVASI("Motivasi"), BISNIS("Bisnis dan keuangan"), KESEHATAN("Kesehatan"), MISTERI("Misteri dan sejarah"), PRODUK("Rekomendasi produk"),
@@ -327,6 +327,8 @@ data class Job(
     val plan: String = "",
     /** Judul video terhapus yang digantikan video ini. */
     val standsIn: String = "",
+    /** Nama gaya gambar film AI-nya; kosong untuk film bawaan. */
+    val lookName: String = "",
 )
 
 /** Langkah satu video, menurut urutannya. */
@@ -387,6 +389,8 @@ data class ChannelSettings(
     val postsPerDay: Int = 1,
     val seconds: Int = 30,
     val autoPublish: Boolean = true,
+    /** Tayang begitu selesai dirender, bukan menunggu jam ramainya. */
+    val instant: Boolean = true,
     val privacy: String = "public",
     /** Nama suara Gemini. */
     val voice: String = "Puck",
@@ -394,7 +398,8 @@ data class ChannelSettings(
     val voiceSpare: VoiceSpare = VoiceSpare.AI,
     /** Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja. */
     val board: String = "",
-    val viewer: Viewer = Viewer.OTOMATIS,
+    /** Penonton yang dituju, boleh beberapa; kosong berarti dikenali tim. */
+    val viewers: List<Viewer> = emptyList(),
     val genre: Genre = Genre.OTOMATIS,
     val style: Style = Style.OTOMATIS, /** Kode gaya yang boleh dipakai; kosong berarti dipilih tim. */ val looks: List<String> = emptyList(),
     val frame: Frame = Frame.TEGAK, /** Sisi pendek video; 0 mengikuti Pengaturan. */ val pixels: Int = 0,
@@ -528,7 +533,7 @@ data class Wish(
 @Serializable
 data class FreeAi(
     val day: String = "", val calls: Int = 0, val switches: Int = 0,
-    val lastModel: String = "", val models: List<String> = emptyList(), val refreshedAt: Long = 0,
+    val lastModel: String = "", val models: List<String> = emptyList(), /** Model gratis di OpenCode. */ val openCode: List<String> = emptyList(), val refreshedAt: Long = 0,
     val blockedUntil: Long = 0, val note: String = "",
     /** Yang hari ini diambil alih Claude lewat akun pemilik. */
     val claudeCalls: Int = 0, val claudeTokens: Long = 0, val gptCalls: Int = 0, val gptTokens: Long = 0,

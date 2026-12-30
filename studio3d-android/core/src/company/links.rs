@@ -111,7 +111,7 @@ impl Company {
     /// Channel yang boleh memuat tautan: menyala, dipilih pemilik, dan bukan channel anak.
     fn sellers(&self) -> Vec<Platform> {
         let s = self.s();
-        s.channels.iter().filter(|c| c.settings.enabled && c.viewer() != Viewer::ANAK && (s.company.sheet_platforms.is_empty() || s.company.sheet_platforms.contains(&c.platform))).map(|c| c.platform).collect()
+        s.channels.iter().filter(|c| c.settings.enabled && !c.kids() && (s.company.sheet_platforms.is_empty() || s.company.sheet_platforms.contains(&c.platform))).map(|c| c.platform).collect()
     }
 
     /// Tiap channel mendapat jatah tautan per hari; yang paling lama menunggu didahulukan.
@@ -182,7 +182,7 @@ impl Company {
                  Tentukan pembeli yang paling mungkin membutuhkannya dan berbeda dari yang sudah dicoba. audience: siapa mereka dan kapan mereka butuh barang ini. angle: satu masalah nyata mereka. hook: kalimat pembuka. \
                  channel: kode channel di atas yang penontonnya paling dekat. brief: alur video 2-4 kalimat. why: satu kalimat kenapa cara lama gagal. Jangan mengarang fakta, diskon, atau testimoni.",
                 p.why, p.name, p.price, take(&p.facts, 600), or(p.target.clone(), "belum ditentukan"),
-                joined(&on, "\n", |x| { let c = s.channel(*x); format!("- {}: {}, untuk {}, isinya {}, niche {}", x.name(), s.called(*x), c.viewer().label(), c.genre().label(), c.niche()) }),
+                joined(&on, "\n", |x| { let c = s.channel(*x); format!("- {}: {}, untuk {}, isinya {}, niche {}", x.name(), s.called(*x), c.crowd(), c.genre().label(), c.niche()) }),
             ), |r: &Rebuild| ensure(!r.audience.trim().is_empty() && !r.angle.trim().is_empty() && !r.brief.trim().is_empty(), "Rencana kosong"))?;
             let to = Platform::parse(r.channel.trim()).filter(|x| on.contains(x)).unwrap_or(on[p.rounds as usize % on.len()]);
             let job = self.sell(&p, to, Some(&r)); let at = job.slot_at; let now = self.now();

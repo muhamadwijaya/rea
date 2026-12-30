@@ -101,6 +101,7 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Batas OpenRouter untuk akun gratis: 50 panggilan per hari, atau 1.000 bila pernah membeli kredit \$10. Satu video memakai sekitar 6-9 panggilan.")
             }
         }
+        Section("Otak semua tim") { Panel { EveryMind(app) } }
         Section("Suara AI") {
             Panel {
                 Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator, transkrip klip, serta memilih benda 3D dan mencocokkan gambar dengan naskah.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }

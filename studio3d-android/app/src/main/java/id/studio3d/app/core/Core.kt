@@ -31,7 +31,7 @@ val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInpu
 @Serializable private class Snap(val state: AppState, val working: Map<String, Working>, val shop: Shop)
 
 fun args(vararg pairs: Pair<String, Any?>) = JsonObject(pairs.associate { (k, v) ->
-    k to when (v) { null -> JsonNull; is JsonElement -> v; is Boolean -> JsonPrimitive(v); is Number -> JsonPrimitive(v); is Enum<*> -> JsonPrimitive(v.name); else -> JsonPrimitive(v.toString()) }
+    k to when (v) { null -> JsonNull; is JsonElement -> v; is Boolean -> JsonPrimitive(v); is Number -> JsonPrimitive(v); is Enum<*> -> JsonPrimitive(v.name); is List<*> -> kotlinx.serialization.json.JsonArray(v.map { JsonPrimitive(it.toString()) }); else -> JsonPrimitive(v.toString()) }
 })
 
 /** Cermin baca-saja dari state di inti Rust, ditambah perintah untuk mengubahnya. */

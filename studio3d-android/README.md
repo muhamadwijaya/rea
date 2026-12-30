@@ -87,7 +87,7 @@ ikut dipakai begitu tersedia di sana. AI yang jatahnya habis diistirahatkan lalu
 ## Beberapa channel YouTube
 
 - Tombol **+** di halaman YouTube membuat channel dengan akun, tim, jadwal, dan analitik sendiri (`Platform` di `model.rs`).
-- Penonton dan tipe konten bisa dipilih, atau dikenali tim dari isi channel-nya. Channel anak ditandai "dibuat untuk anak-anak",
+- Penonton (boleh beberapa sekaligus) dan tipe konten bisa dipilih, atau dikenali tim dari isi channel-nya. Bila anak termasuk penontonnya, videonya ditandai "dibuat untuk anak-anak",
   memakai dunia cerah, dan tidak pernah memuat tautan belanja.
 - Semua channel yang memakai Client ID yang sama berbagi jatah harian API YouTube.
 
@@ -173,7 +173,8 @@ direkrut pemilik untuk semua tim.
 Di tab **Tim**, tekan **Ubah** pada karyawan.
 
 - **Otak**: Otomatis, Claude Opus/Sonnet/Haiku atau ChatGPT Plus (login langganan di Bengkel, bukan API), DeepSeek, Antigravity, Gemini, atau
-  satu model gratis OpenRouter. Bila AI pilihan tidak bisa dipakai, AI lain menggantikan dan alasannya tampil di kartunya, atau
+  satu model gratis OpenRouter atau OpenCode. Pilih AI-nya dulu, lalu modelnya. **Terapkan ke semua tim** memakainya untuk semua orang di semua channel,
+  dan tombol yang sama ada di Pengaturan bagian **Otak semua tim**. Bila AI pilihan tidak bisa dipakai, AI lain menggantikan dan alasannya tampil di kartunya, atau
   tugasnya menunggu bila **Jangan digantikan AI lain** dinyalakan. Obrolan santai di kantor tetap memakai AI otomatis, dan hanya Claude atau ChatGPT
   yang bisa mengoperasikan Blender.
 - **Skill**: cari repositori di GitHub atau tempel tautannya (boleh langsung ke satu folder). Hanya berkas panduan `.md` yang
@@ -210,10 +211,14 @@ Karyawan di kantor dan pemandu di dalam video (semua channel atau per channel) b
 
 Gaya **Otomatis** dan **Digambar AI** membuat gambar yang mengikuti naskah, bukan memilih dari adegan siap pakai.
 
+Naskahnya langsung digambar: tidak ada storyboard, rapat mutu, atau tokoh bawaan aplikasi, dan Claude sendiri yang menentukan pelakunya.
+Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila belum bisa digambar, videonya menunggu dengan alasannya di kartu.
+
 1. Narasi direkam dulu. Claude mendapat naskah beserta detik tiap katanya, lalu menulis satu berkas `film.js`: satu adegan Canvas 2D untuk
    tiap baris, dan tiap benda muncul saat namanya diucapkan (`at(i, 'kata')`). Perkakasnya di `core/src/reel/kit.js`.
-2. Halamannya dijalankan di WebView proses `:render`. Dua gambar tiap baris ditata menjadi lembar, lalu Claude melihatnya dan membetulkan
-   bagian yang salah atau tidak nyambung dengan mengganti potongan kodenya saja. Paling banyak dua putaran.
+2. Halamannya dijalankan di WebView proses `:render`. Dua gambar tiap baris ditata menjadi lembar, lalu Gemini gratis
+   memeriksa kecocokan gambar dengan naskah dan gayanya. Bila lolos, Claude tidak dipanggil lagi; bila tidak, Claude membetulkan potongan kodenya saja.
+   Tanpa kunci Google AI Studio, Claude yang melihatnya. Paling banyak dua putaran.
    Aplikasi juga memeriksa sendiri: benda naskah yang diucapkan tetapi tidak dimunculkan pada katanya, dan baris yang gambarnya tidak mengikuti ucapan,
    dikembalikan ke Claude untuk dibetulkan.
 3. Rendernya tidak memakai AI: ponsel mengambil 30 gambar per detik dari halaman itu, menambahkan teks narasi, logo channel, musik, dan bunyi.
@@ -225,8 +230,10 @@ Gaya **Otomatis** dan **Digambar AI** membuat gambar yang mengikuti naskah, buka
 - Pemilik boleh memilih satu gaya, atau beberapa supaya bergantian. Bila dibiarkan Otomatis, tim memilih menurut isi video tanpa mengulang enam gaya terakhir.
 - **Ukuran video** di tab Atur berlaku per channel untuk semua gaya video: 9:16, 4:5, 1:1, atau 16:9, pada 540p, 720p, atau 1080p. Letak benda dan teks
   mengikuti bentuknya. Facebook Reels selalu 9:16.
-- Kira-kira 60 ribu token langganan per video (perkiraan, belum diukur). Bila jatahnya habis dan jam tayangnya masih lebih dari 90 menit, tim menunggu; film yang
-  terputus dilanjutkan dari kode terakhirnya. Bila Claude belum masuk, atau filmnya tetap rusak, videonya memakai film ninja 2D.
+- Paling banyak sekitar 60 ribu token langganan per video (perkiraan, belum diukur). Bila jatahnya habis, videonya menunggu; film yang terputus atau rusak
+  dilanjutkan dari kode terakhirnya. Film ninja 2D hanya menggantikan bila gayanya Otomatis tanpa pilihan, dan Claude maupun ChatGPT belum masuk atau
+  ponselnya tidak bisa merekam halamannya.
+- **Gambar ulang** di kartu video yang belum tayang memakai gaya, bentuk, dan ketajaman yang sekarang dipilih dengan naskah yang sama.
 - Kode filmnya tidak dipercaya: internetnya tertutup, hanya berkas film itu yang bisa dibaca, dan yang macet dihentikan setelah 30 detik.
 - Panduan gayanya milik [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) dan tidak dibawa di dalam APK. Ponsel mengunduhnya dari sumbernya
   untuk film pemilik sendiri, seperti yang diizinkan lisensinya. Gaya yang aslinya
@@ -262,6 +269,8 @@ Gaya **Otomatis** dan **Digambar AI** membuat gambar yang mengikuti naskah, buka
 - Video YouTube, Instagram, dan Facebook yang dihapus pemilik dikenali dari API: dua kali tidak ditemukan berarti dihapus, lalu dibuatkan satu pengganti
   dengan topik lain (paling banyak tiga sehari). TikTok tidak memberi tahu, jadi di sana tekan **Sudah kuhapus** di kartu videonya.
 - Catatan di papan tulis dikerjakan direktur begitu pemilik berhenti mengetik: jawabannya dan yang dilakukan tampil di bawah catatan.
+- Menulis, menggambar, merender, dan mengunggah berjalan di jalurnya sendiri (`core/src/company/lanes.rs`), jadi yang sudah siap tidak menunggu yang lain.
+  Bawaannya video tayang begitu selesai sampai target harian (paling banyak 10); matikan **Langsung tayang begitu selesai** untuk menunggu jam ramai.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
 - Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok
   berhenti di target tiga hari. Video yang gagal diulang otomatis sampai tiga kali.
