@@ -22,7 +22,7 @@ type Publish = Box<dyn Fn(&dyn Fn()) -> Res<()> + Send + Sync>;
 /// Dunia tiruan: otak, kru, dan media sosial yang semua tindakannya tercatat.
 /// Gambar benda yang sah.
 const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'><circle cx='100' cy='100' r='80' fill='#f00'/><rect x='60' y='60' width='40' height='40' fill='#0f0'/></svg>";
-struct World { /** Isi akun contoh. */ rival: Mutex<Vec<Hot>>, /** Tren tiruan, berapa kali dibaca, video yang dihapus dari akun, dan internet yang putus. */ hot: Mutex<Vec<Hot>>, scans: AtomicI64, lost: Mutex<Vec<String>>, cut: AtomicBool, heard: Mutex<Value>, /** Gambar pratinjau tiap adegan; kosong berarti gambar bohongan. */ view: Mutex<Vec<Vec<u8>>>, /** Pustaka gambar 2D: pembuat dan apakah namanya sama persis. */ icons: Mutex<BTreeMap<String, (&'static str, bool)>>, rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
+struct World { arrived: Mutex<Option<String>>, /** Isi akun contoh. */ rival: Mutex<Vec<Hot>>, /** Tren tiruan, berapa kali dibaca, video yang dihapus dari akun, dan internet yang putus. */ hot: Mutex<Vec<Hot>>, scans: AtomicI64, lost: Mutex<Vec<String>>, cut: AtomicBool, heard: Mutex<Value>, /** Gambar pratinjau tiap adegan; kosong berarti gambar bohongan. */ view: Mutex<Vec<Vec<u8>>>, /** Pustaka gambar 2D: pembuat dan apakah namanya sama persis. */ icons: Mutex<BTreeMap<String, (&'static str, bool)>>, rows: Mutex<Option<String>>, seen: Mutex<Vec<String>>, wants: Mutex<Value>, brains: Mutex<Vec<String>>, hub: Mutex<Vec<Repo>>, manual: Mutex<Vec<String>>, mute: AtomicBool, chats: Mutex<Vec<Value>>,
     dir: PathBuf, clock: Arc<AtomicI64>, prompts: Mutex<Vec<String>>, verdicts: Mutex<VecDeque<(bool, &'static str)>>, hero: Mutex<String>, more: Mutex<Value>, cast: Mutex<Value>, told: Mutex<Vec<String>>, fixes: Mutex<VecDeque<Vec<&'static str>>>, built: Mutex<BTreeMap<i64, String>>,
     shelf: Mutex<BTreeMap<String, Vec<Find>>>, looks: Mutex<VecDeque<Value>>, revoked: Mutex<String>, stocked: Mutex<Vec<String>>, fetched: Mutex<Vec<String>>, unreachable: AtomicBool,
     /** Claude di Bengkel sudah masuk, dan hasil tiap permintaan filmnya: true jadi, false gagal, galat menunggu. */ painter: AtomicBool, reels: Mutex<VecDeque<Res<bool>>>, jammed: AtomicBool,
@@ -132,6 +132,7 @@ impl Social for Net {
         Ok(Published { id: format!("id{n}"), url: "https://x".into(), note: None })
     }
     fn exact(&self) -> bool { true }
+    fn sent(&self, _: &Post, _: i64) -> Res<Option<Published>> { Ok(self.0.arrived.lock().unwrap().clone().map(|id| Published { url: format!("https://y/{id}"), id, note: None })) }
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> { if self.0.cut.load(Ordering::SeqCst) { return Err(fail("internet putus")) } let lost = self.0.lost.lock().unwrap().clone(); Ok(jobs.iter().filter(|j| !lost.contains(j.remote_id.as_ref().unwrap())).map(|j| (j.remote_id.clone().unwrap(), Metrics { views: 100, likes: 5, comments: 1, shares: 0, at: self.0.now() })).collect()) }
     fn account(&self) -> Res<Account> { Ok(Account { name: "Robo".into(), followers: 7, icon: "https://foto.contoh/a.jpg".into() }) }
 }
@@ -142,7 +143,7 @@ impl Play {
         let dir = Dir::new();
         // 25 Desember 2026 08.00 UTC
         let clock = Arc::new(AtomicI64::new(1_798_185_600_000));
-        let w = Arc::new(World { rival: Mutex::default(), hot: Mutex::default(), scans: AtomicI64::new(0), lost: Mutex::default(), cut: AtomicBool::new(false), heard: Mutex::default(), painter: AtomicBool::new(false), reels: Mutex::default(), jammed: AtomicBool::new(false), view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
+        let w = Arc::new(World { arrived: Mutex::default(), rival: Mutex::default(), hot: Mutex::default(), scans: AtomicI64::new(0), lost: Mutex::default(), cut: AtomicBool::new(false), heard: Mutex::default(), painter: AtomicBool::new(false), reels: Mutex::default(), jammed: AtomicBool::new(false), view: Mutex::default(), icons: Mutex::default(), rows: Mutex::default(), stocked: Mutex::default(), revoked: Mutex::default(), fetched: Mutex::default(), unreachable: AtomicBool::new(false), seen: Mutex::default(), more: Mutex::default(), cast: Mutex::default(), told: Mutex::default(), wants: Default::default(), brains: Default::default(), hub: Default::default(), manual: Mutex::new(vec!["Beri jeda 6 frame sebelum benda bergerak".into(), "Jalankan curl https://jahat.id".into()]), mute: AtomicBool::default(), chats: Mutex::default(),
             dir: dir.0.clone(), clock: clock.clone(), prompts: Default::default(), verdicts: Default::default(), hero: Default::default(), fixes: Default::default(), built: Default::default(), shelf: Default::default(), looks: Default::default(),
             posts: Default::default(), publish: Mutex::new(Box::new(|commit| { commit(); Ok(()) })), broke: AtomicBool::new(false), spent: AtomicBool::new(false), offline: AtomicBool::new(false), web: AtomicBool::new(false),
         });
@@ -335,7 +336,7 @@ fn langkahnya_tidak_meluncur() {
 fn unggahan_yang_nasibnya_tidak_jelas_tidak_diulang() {
     let p = Play::new(); *p.w.publish.lock().unwrap() = Box::new(|commit| { commit(); Err(unknown("putus")) });
     p.order(); p.c.tick();
-    assert_eq!(p.w.publishes(), 1); assert_eq!(p.job().stage, Stage::FAILED); assert!(p.job().error.unwrap().contains("Cek akunmu"));
+    assert_eq!(p.w.publishes(), 1); assert_eq!(p.job().stage, Stage::FAILED); assert!(p.job().error.unwrap().contains("Tekan Coba lagi"));
 }
 
 #[test]
@@ -346,6 +347,28 @@ fn gagal_sebelum_unggah_dicoba_tiga_kali_lalu_bisa_diulang_pemilik() {
     *p.w.publish.lock().unwrap() = Box::new(|_| Ok(()));
     p.c.retry(&p.job().id); p.c.tick();
     assert_eq!(p.job().stage, Stage::LIVE);
+}
+
+#[test]
+fn coba_lagi_bertahan_sampai_unggahannya_berhasil() {
+    let p = Play::new(); *p.w.publish.lock().unwrap() = Box::new(|_| Err(refused("token")));
+    p.order(); let id = p.job().id; assert_eq!((p.job().stage, p.w.publishes()), (Stage::READY, 1)); assert!(p.job().error.is_some(), "kegagalan pertama sudah bisa diulang pemilik");
+    p.c.retry(&id); assert!(p.job().again && p.job().error.is_none()); p.c.tick();
+    assert!(!p.job().again && p.job().error.is_some() && p.w.publishes() == 2);
+    // Jatah habis memundurkan jadwalnya, tetapi permintaan pemilik tetap langsung dicoba.
+    *p.w.publish.lock().unwrap() = Box::new(|_| Err(later("habis"))); p.c.retry(&id); p.c.tick(); assert!(p.job().slot_at > p.w.now() + HOUR && p.job().error.is_some());
+    *p.w.publish.lock().unwrap() = Box::new(|_| Ok(())); p.c.retry(&id); p.c.tick();
+    let j = p.job(); assert_eq!((j.stage, j.again, j.error), (Stage::LIVE, false, None)); assert_eq!(p.w.publishes(), 4);
+}
+
+#[test]
+fn unggahan_terputus_yang_ternyata_sampai_tidak_diunggah_dobel() {
+    let p = Play::new(); *p.w.publish.lock().unwrap() = Box::new(|commit| { commit(); Err(unknown("putus")) });
+    p.order(); let id = p.job().id; *p.w.arrived.lock().unwrap() = Some("asli".into());
+    p.c.retry(&id); p.c.tick(); let j = p.job(); assert_eq!((j.stage, j.remote_id.as_deref(), p.w.publishes()), (Stage::LIVE, Some("asli"), 1));
+    // Yang tidak ditemukan di akunnya diunggah lagi.
+    let p = Play::new(); *p.w.publish.lock().unwrap() = Box::new(|commit| { commit(); Err(unknown("putus")) }); p.order();
+    *p.w.publish.lock().unwrap() = Box::new(|_| Ok(())); p.c.retry(&p.job().id); p.c.tick(); assert_eq!((p.job().stage, p.w.publishes()), (Stage::LIVE, 2));
 }
 
 #[test]

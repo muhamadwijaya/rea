@@ -151,6 +151,15 @@ class ScreensTest {
         shot("catatan")
     }
 
+    @Test fun `coba lagi tampil sampai unggahannya berhasil`() {
+        val job = androidx.compose.runtime.mutableStateOf(sample().jobs.first { it.stage == Stage.LIVE }.copy(stage = Stage.READY, error = "YouTube menolak: token kedaluwarsa"))
+        show { Column { JobCard(app, job.value, emptyMap()) } }
+        rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-gagal")
+        job.value = job.value.copy(error = null, again = true); rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-diulang")
+        job.value = job.value.copy(error = "Unggahan terputus", again = false, stage = Stage.FAILED); rule.onNodeWithText("Coba lagi").assertIsDisplayed()
+        job.value = job.value.copy(error = null, stage = Stage.LIVE); rule.onNodeWithText("Coba lagi").assertDoesNotExist()
+    }
+
     @Test fun `video yang dihapus tidak lagi dihitung tayang`() {
         val j = sample().jobs.first { it.stage == Stage.LIVE }
         show { Column { JobCard(app, j.copy(stage = Stage.REMOVED), emptyMap()); JobCard(app, j.copy(id = "9", stage = Stage.IDEA, standsIn = "Judul lama"), emptyMap()) } }

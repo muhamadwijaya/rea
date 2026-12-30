@@ -920,3 +920,20 @@ fn chatgpt_menggantikan_claude_dan_sebaliknya() {
     let web = |b: &FreeBrain| b.research(&Choice::default(), "s", "p").unwrap(); let r = web(&b); assert_eq!((r.value.as_str(), r.by.as_str()), ("web ", "Claude Sonnet"));
     b.claude = pair(&[("gpt", 1)]); assert_eq!(web(&b).value, "web gpt"); assert_eq!(p.1.lock().unwrap().first().map(String::as_str), Some("gpt"));
 }
+
+#[test]
+fn youtube_mencari_unggahan_yang_nasibnya_tidak_jelas() {
+    let find = |items: Value, code: u16| {
+        let s = Server::new(move |_, q| match q.path.as_str() {
+            "/token" => ok(r#"{"access_token":"T","expires_in":3600}"#),
+            p if p.contains("/channels") => ok(r#"{"items":[{"contentDetails":{"relatedPlaylists":{"uploads":"UU1"}}}]}"#),
+            _ => ok(items.to_string()).code(code),
+        });
+        let yt = YouTube::new(keys(&[("yt.client_id", "i"), ("yt.client_secret", "s"), ("yt.refresh", "r")]).0, &s.url, &s.url, studio::model::Platform::YOUTUBE);
+        yt.sent(&post(&Dir::new(), "public", false), stamp("2026-12-30T10:00:00Z")).map(|x| x.map(|x| x.id))
+    };
+    let title = post(&Dir::new(), "public", false).script.title; let item = |id: &str, t: &str, at: &str| json!({"snippet": {"title": t, "publishedAt": at, "resourceId": {"videoId": id}}});
+    let all = json!({"items": [item("lain", "Judul lain", "2026-12-30T12:00:00Z"), item("lama", &title, "2026-12-01T10:00:00Z"), item("ini", &title, "2026-12-30T11:00:00Z")]});
+    assert_eq!(find(all, 200).unwrap().as_deref(), Some("ini")); assert_eq!(find(json!({"items": []}), 200).unwrap(), None);
+    assert_eq!(find(json!({"error": {"code": 404, "message": "x", "errors": [{"reason": "playlistNotFound"}]}}), 404).unwrap(), None); assert!(find(json!({"error": {"code": 500, "message": "x"}}), 500).is_err());
+}

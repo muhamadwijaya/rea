@@ -38,6 +38,8 @@ pub trait Social: Send + Sync {
     fn exact(&self) -> bool { false }
     /// Bahan untuk mengenali channel ini untuk siapa; kosong bila platformnya tidak memberi.
     fn about(&self) -> Res<About> { Ok(About::default()) }
+    /// Video yang sama yang sudah ada di akunnya sejak [since]; dipakai sebelum mengulang unggahan yang nasibnya tidak jelas.
+    fn sent(&self, _post: &Post, _since: i64) -> Res<Option<Published>> { Ok(None) }
     /// Draf [id] yang sudah diterbitkan pemiliknya sendiri di aplikasi platformnya.
     fn landed(&self, _id: &str) -> Res<Option<Published>> { Ok(None) }
 }
@@ -175,6 +177,19 @@ impl Social for YouTube {
         let note = done["status"]["privacyStatus"].text().filter(|a| *a != post.privacy)
             .map(|a| format!("YouTube menyetel video ini \"{a}\", bukan \"{}\". Proyek API mungkin belum lolos audit.", post.privacy));
         Ok(Published { url: format!("https://www.youtube.com/shorts/{id}"), id, note })
+    }
+
+    fn sent(&self, post: &Post, since: i64) -> Res<Option<Published>> {
+        let r = self.get("channels", &[("part", "contentDetails"), ("mine", "true")])?;
+        let Some(list) = r["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"].text() else { return Ok(None) };
+        let all = match self.get("playlistItems", &[("part", "snippet"), ("playlistId", &list), ("maxResults", "50")]) {
+            // Channel yang belum punya video belum punya daftarnya.
+            Err(e) if matches!(&e.kind, Kind::Refused(c) if c == "playlistNotFound") => return Ok(None),
+            r => r?,
+        };
+        let title = plain(&take(&post.script.title, 100));
+        Ok(all["items"].items().iter().map(|v| &v["snippet"]).find(|v| v["title"].text().is_some_and(|t| t.trim() == title.trim()) && v["publishedAt"].text().is_some_and(|t| stamp(&t) >= since))
+            .and_then(|v| v["resourceId"]["videoId"].text()).map(|id| Published { url: format!("https://www.youtube.com/shorts/{id}"), id, note: None }))
     }
 
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {

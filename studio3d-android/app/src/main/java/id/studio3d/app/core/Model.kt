@@ -301,6 +301,8 @@ data class Job(
     /** Tahap yang diulang ketika pemilik menekan "Coba lagi". */
     val failedStage: Stage? = null,
     val attempts: Int = 0,
+    /** Pemilik menekan Coba lagi dan hasilnya belum ada. */
+    val again: Boolean = false,
     val kind: JobKind = JobKind.SHORT,
     val clip: ClipCut? = null,
     val productId: String? = null,

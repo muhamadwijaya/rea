@@ -301,6 +301,8 @@ data! {
         reel: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(),
         /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
         seen: bool = false,
+        /// again: pemilik menekan Coba lagi dan hasilnya belum ada. doubt: unggahan sebelumnya mungkin sudah sampai, jadi dicek dulu di akunnya.
+        again: bool = false, doubt: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
         /// Sebab TikTok di dalam aplikasi berhenti dan butuh pemilik. Kosong: belum pernah dicoba di sana.

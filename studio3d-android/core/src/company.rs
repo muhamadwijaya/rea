@@ -182,7 +182,7 @@ fn hold(r: Role) -> usize { if r == Role::SCOUT { usize::MAX } else { SKILLS } }
 const FROM_BOSS: &str = "Arahan direktur utama";
 /// Menunggu diterbitkan pemilik padahal belum pernah dikirim ke mana pun.
 fn waiting(j: &Job, p: Platform) -> bool { j.platform == p && j.stage == Stage::SHARE && j.share_to.is_none() && j.remote_id.is_none() && j.error.is_none() && j.video_path.is_some() }
-const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. Cek akunmu dulu: bila videonya sudah ada, hapus pekerjaan ini; bila belum, tekan Coba lagi.";
+const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. Tekan Coba lagi. Untuk YouTube, akunnya dicek dulu supaya tidak dobel; untuk yang lain, cek akunmu dulu dan hapus pekerjaan ini bila videonya sudah ada.";
 /// Bidang yang masuk akal untuk studio video saat analis merekrut sendiri.
 const HIRING: [&str; 6] = ["Marketing", "Design", "Paid Media", "Product", "Academic", "Support"];
 
@@ -296,6 +296,8 @@ impl Company {
         self.halted.store(false, Ordering::Relaxed);
         self.drop_old_videos();
         if self.s().closed() { return true }
+        // Yang diminta pemilik diulang tidak mengantre di belakang riset dan render.
+        for j in self.s().jobs.iter().filter(|j| j.again && j.stage == Stage::READY) { self.guarded(Some(j.platform), || self.advance(&j.id)) }
         if self.thinks() { self.heed() }
         self.meet(); self.read_sheet(); self.crew.styles(false);
         for w in self.s().wishes.iter().filter(|w| w.stage == WishStage::READ && w.platforms.iter().any(|p| self.s().on(*p))) { if self.thinks() { self.guarded(None, || self.grant(&w.id)) } }
@@ -713,7 +715,16 @@ impl Company {
         self.crew.notify(&format!("{} sekarang terbit otomatis", p.label()), &text);
     }
     pub fn retry(&self, id: &str) {
-        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED || j.stage == Stage::SHARE && j.error.is_some()) { j.stage = j.failed_stage.take().unwrap_or(if j.stage == Stage::SHARE { Stage::READY } else { Stage::IDEA }); j.error = None; j.attempts = 0 })
+        let now = self.now();
+        self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::FAILED || matches!(j.stage, Stage::SHARE | Stage::READY) && j.error.is_some()) {
+            j.stage = j.failed_stage.take().unwrap_or(if j.stage == Stage::FAILED { Stage::IDEA } else { Stage::READY });
+            j.doubt |= j.error.as_deref() == Some(UNKNOWN_UPLOAD); j.error = None; j.attempts = 0;
+            // Unggahan diulang sekarang juga, bukan menunggu slot berikutnya; berkas yang sudah terhapus dirender ulang dulu.
+            if j.stage == Stage::READY {
+                j.again = true; j.slot_at = now;
+                if !j.video_path.as_ref().is_some_and(|f| Path::new(f).exists()) && (j.storyboard.is_some() || j.clip.is_some()) { j.stage = Stage::RENDER; j.video_path = None }
+            }
+        })
     }
     /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
     pub fn revoice(&self, id: &str) {
@@ -963,7 +974,7 @@ impl Company {
     fn run_channel(&self, p: Platform) -> Res<()> {
         // Proses mati di tengah unggahan: hasilnya tidak diketahui, jadi tidak boleh otomatis diulang.
         if self.s().jobs.iter().any(|j| j.platform == p && j.stage == Stage::UPLOADING) {
-            self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| j.platform == p && j.stage == Stage::UPLOADING) { j.stage = Stage::FAILED; j.failed_stage = Some(Stage::READY); j.error = Some(UNKNOWN_UPLOAD.into()) });
+            self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| j.platform == p && j.stage == Stage::UPLOADING) { lost(j) });
         }
         self.guarded(Some(p), || self.refresh_metrics(p, false));
         self.guarded(Some(p), || self.watch_trends(p));
@@ -1230,7 +1241,7 @@ impl Company {
     }
 
     /// Unggahan yang sudah berangkat saat dihentikan tidak diketahui hasilnya, jadi tidak pernah diulang sendiri.
-    fn unsent(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::UPLOADING) { j.stage = Stage::FAILED; j.failed_stage = Some(Stage::READY); j.error = Some(UNKNOWN_UPLOAD.into()) }) }
+    fn unsent(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::UPLOADING) { lost(j) }) }
 
     /// Jatah unggah platform ini habis: semua video yang sudah jadi mundur bersama, lalu tayang bergiliran.
     fn hold(&self, p: Platform) {
@@ -1246,17 +1257,20 @@ impl Company {
     fn wait(&self, job: &Job, e: Fail) {
         let text = format!("Menunggu, dicoba lagi otomatis. {e}");
         // Gambarnya sudah dicocokkan sebelum menunggu; tidak perlu diperiksa ulang tiap putaran.
-        let new = self.store.update(|s| s.job_mut(&job.id).is_some_and(|j| { j.seen = true; j.error.replace(text.clone()).as_ref() != Some(&text) }));
+        let new = self.store.update(|s| s.job_mut(&job.id).is_some_and(|j| { j.seen = true; j.again = false; j.error.replace(text.clone()).as_ref() != Some(&text) }));
         if new { self.store.log(text, None, Some(job.platform), true) }
     }
 
     fn failed(&self, job: &Job, e: Fail) {
         let Some(now) = self.s().job(&job.id).cloned() else { return };
         let uploading = now.stage == Stage::UPLOADING;
+        let at = self.now() + 15 * MINUTE;
         let give_up = uploading || now.attempts >= 2;
         let text = if uploading && !matches!(e.kind, Kind::Refused(_)) { UNKNOWN_UPLOAD.into() } else { e.text };
         self.store.update(|s| if let Some(j) = s.job_mut(&job.id) {
             if give_up { j.stage = Stage::FAILED; j.failed_stage = Some(job.stage) } else { j.attempts += 1 }
+            // Yang baru diulang pemilik tidak dicoba lagi pada putaran yang sama.
+            if std::mem::take(&mut j.again) { j.slot_at = at }
             j.error = Some(text.clone())
         });
         self.store.log(if give_up { text } else { format!("{text} (dicoba lagi pada putaran berikutnya)") }, None, Some(job.platform), true);
@@ -1782,7 +1796,10 @@ impl Company {
             let post = self.post_of(job)?;
             let commit = || self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING });
             if self.drafts(job.platform) && !api.unattended() { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
-            let done = match api.publish(&post, &commit) {
+            let there = if job.doubt { api.sent(&post, job.created_at)?.filter(|x| !self.s().jobs.iter().any(|j| j.remote_id.as_ref() == Some(&x.id))) } else { None };
+            if job.doubt { self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.doubt = false }) }
+            if there.is_some() { self.store.log(format!("\"{}\" ternyata sudah sampai di {}, jadi tidak diunggah lagi", post.script.title, job.platform.label()), Some(&e), None, false) }
+            let done = match there.map_or_else(|| api.publish(&post, &commit), Ok) {
                 // Belum ada yang ditekan, jadi pasti belum terbit. Halaman yang macet dicoba lagi dua putaran; login dan verifikasi langsung ke pemilik.
                 Err(x) if matches!(&x.kind, Kind::Refused(c) if c == BY_HAND || c == STUCK) => {
                     self.store.update(|s| if let Some(j) = s.job_mut(&job.id).filter(|j| j.stage == Stage::UPLOADING) { j.stage = Stage::READY });
@@ -1793,7 +1810,7 @@ impl Company {
             };
             let now = self.now();
             self.show(&e, "Video tayang", &post.script.title, &done.url);
-            self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now });
+            self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now; j.again = false });
             self.store.log(format!("Tayang: {}", post.script.title), Some(&e), None, false);
             self.say(&e, &self.who(job.platform, Role::CHANNEL_HEAD), format!("\"{}\" sudah tayang!", post.script.title), "", false);
             if let Some(n) = done.note { self.store.log(n, Some(&e), None, false) }
@@ -1946,6 +1963,8 @@ fn script(j: &Job) -> Res<&Script> { j.script.as_ref().ok_or_else(|| fail("Naska
 fn board(j: &Job) -> Res<&Storyboard> { j.storyboard.as_ref().ok_or_else(|| fail("Storyboard belum ada")) }
 fn good_hour(h: &HourScore) -> bool { (1..=7).contains(&h.day) && (0..24).contains(&h.hour) }
 fn drop_reel(j: &Job) { if j.reel.len() > 1 { let _ = std::fs::remove_dir_all(&j.reel); } }
+/// Unggahan yang terputus: hasilnya tidak diketahui, jadi menunggu pemilik.
+fn lost(j: &mut Job) { j.stage = Stage::FAILED; j.failed_stage = Some(Stage::READY); j.again = false; j.error = Some(UNKNOWN_UPLOAD.into()) }
 fn drop_files(j: &Job) {
     if let Some(v) = &j.video_path { let _ = std::fs::remove_file(v); }
     drop_reel(j);

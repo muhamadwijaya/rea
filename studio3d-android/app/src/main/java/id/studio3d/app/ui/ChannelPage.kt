@@ -115,7 +115,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                             if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
                         }
                     }
-                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedByDescending { it.slotAt }, key = { it.id }) { JobCard(app, it, secrets) }
+                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedWith(compareByDescending<Job> { it.stuck }.thenByDescending { it.slotAt }), key = { it.id }) { JobCard(app, it, secrets) }
                     item { Rising(app, ch) }
                     item { IdeaDesk(app, ch) }
                 }
@@ -207,6 +207,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
     }
 }
 
+/** Penayangannya pernah gagal dan belum berhasil. Tombol Coba lagi tampil selama ini benar. */
+private val Job.stuck get() = stage == Stage.FAILED || again && stage != Stage.LIVE && stage != Stage.REMOVED || error != null && (stage == Stage.READY || stage == Stage.SHARE)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets.values.collectAsStateWithLifecycle().value) {
@@ -230,10 +233,19 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             else if (inside && job.halt.isEmpty()) "Diterbitkan sendiri oleh tim pada putaran berikutnya."
             else if (inside) "${job.halt}. Buka TikTok dan selesaikan; sesudah itu videonya terbit sendiri."
             else "Tekan Bagikan ke ${job.platform.label}. Caption ikut tersalin, tinggal tempel lalu terbitkan.", color = Muted)
+        if (job.again && job.stuck) {
+            val state by app.core.state.collectAsStateWithLifecycle()
+            when {
+                job.stage == Stage.UPLOADING -> Note("Sedang diunggah lagi")
+                !state.channel(job.platform).settings.enabled -> Body("Kantor ${job.platform.label} sedang mati. Nyalakan sakelarnya supaya videonya diunggah.", color = Danger)
+                !connected(job.platform, secrets) -> Body("Akun ${job.platform.label} belum terhubung. Hubungkan dulu di tab Atur.", color = Danger)
+                else -> Note("Percobaan ulang sedang berjalan. Tombolnya hilang sendiri setelah videonya tayang.")
+            }
+        }
         if (job.crew.isNotEmpty()) Members(job)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
-            if (job.stage == Stage.FAILED || job.stage == Stage.SHARE && job.error != null) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Coba lagi") }
+            if (job.stuck) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }, enabled = job.stage != Stage.UPLOADING) { Text(if (job.stage == Stage.UPLOADING) "Mengunggah" else "Coba lagi") }
             if (job.videoPath != null) {
                 OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
                 if (job.stage == Stage.SHARE && inside && job.error == null && job.halt.isNotEmpty()) Button({ window = true }) { Text("Buka TikTok") }
