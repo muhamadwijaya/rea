@@ -22,6 +22,10 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -414,6 +418,59 @@ class ScreensTest {
         shot("channel-gaya")
         rule.onNodeWithText("Semua").performScrollTo().performClick(); rule.onNodeWithText("Dipilih tim").performClick(); assertTrue(ch.settings.looks.isEmpty())
         rule.onNodeWithText("16:9 lebar").performScrollTo().performClick(); rule.onNodeWithText("540p, paling cepat").performScrollTo().performClick(); rule.onNodeWithText("Video berikutnya 960 x 540 piksel.").performScrollTo().assertIsDisplayed(); shot("channel-ukuran")
+    }
+
+    private val looks = Looks(1L, listOf(Look("manga", "Manga hitam", "Komik"), Look("cat-air", "Cat air", "Lukisan")))
+    private fun plan() = app.core.state.value.channel(Platform.YOUTUBE).settings.long
+
+    @Test fun `video panjang punya kartu sendiri di tab atur`() {
+        val yt = Platform.YOUTUBE; app.core.channel(yt) { it.copy(enabled = true) }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { LongVideo(app, s.channel(yt), looks) { f -> app.core.channel(yt, f) } } }
+        rule.onNodeWithText("Durasi", substring = true).assertDoesNotExist(); rule.onNode(isToggleable()).performClick(); rule.waitUntil(5_000) { plan().enabled }
+        rule.onNodeWithText("Durasi sekitar 10 menit").assertExists()
+        fun slide(to: Float) = rule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo(plan().minutes.toFloat(), 5f..20f, 14)))[0].performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+        slide(99f); rule.waitUntil(5_000) { plan().minutes == 20 }; slide(0f); rule.waitUntil(5_000) { plan().minutes == 5 }; shot("panjang-durasi")
+        rule.onNodeWithText("Tambah tokoh").performScrollTo().performClick(); rule.onNodeWithText("Nama tokoh 1").performScrollTo().performTextInput("Raka"); rule.waitUntil(5_000) { plan().people.single().name == "Raka" }; assertEquals(4, plan().narrators.size); shot("panjang-tokoh")
+        rule.onNodeWithText("Charon").performScrollTo().performClick(); rule.onNodeWithText("Sadaltager, berwibawa (Pria)").performClick(); rule.waitUntil(5_000) { plan().narrators[0].voice == "Sadaltager" }
+        rule.onNodeWithText("Manga hitam").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { plan().looks == listOf("manga") }; shot("panjang-gaya")
+        rule.onNodeWithText("Cerita film").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().mode == TaleMode.FILM }; rule.onNodeWithText("Tambah tokoh").assertDoesNotExist(); rule.onNodeWithText("Pilih film dari ponsel").assertExists()
+        rule.onNodeWithText("Atau tautan film").performScrollTo().performTextInput("https://contoh.id/filmku.mp4"); rule.waitForIdle(); rule.onNodeWithText("Atau tautan film").assertExists(); shot("panjang-film")
+        rule.onNodeWithText("Buat satu sekarang").performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("Centang dulu", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { app.core.state.value.channel(yt).settings.long.filmUri.isNotEmpty() }
+    }
+
+    @Test fun `video panjang memperlihatkan kemajuan bab dan meja editornya`() {
+        val lines = listOf(Speech(1, "Malam itu lampu rumah di ujung jalan menyala lagi, padahal pemiliknya sudah lama pergi."), Speech(3, "Siapa di sana? Tolong jangan bercanda."))
+        val tale = Tale(minutes = 5, narrators = plan().narrators, chapters = listOf(Chapter("Lampu yang menyala", lines = lines, reel = "x"), Chapter("Langkah kaki", lines = lines), Chapter("Pintu terakhir", lines = lines)))
+        val job = Job(id = "p1", platform = Platform.YOUTUBE, createdAt = now, slotAt = now, stage = Stage.MODEL, kind = JobKind.LONG, tale = tale, script = Script("Rahasia Rumah di Ujung Jalan", "", emptyList(), emptyList()))
+        app.core.channel(Platform.YOUTUBE) { it.copy(long = it.long.copy(enabled = true)) }
+        show { Column(Modifier.verticalScroll(rememberScrollState())) { JobCard(app, job); JobCard(app, job.copy(id = "p2", tale = tale.copy(mode = TaleMode.FILM, movie = Movie("Film Lama (1940)", "https://archive.org/details/x", "Domain publik")))) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Berhenti, karena", substring = true).fetchSemanticsNodes().size == 1 }
+        rule.onAllNodesWithText("1 dari 3 bab sudah digambar")[0].assertExists(); rule.onNodeWithText("Berhenti, karena", substring = true).assertExists()
+        rule.onAllNodesWithText("Sunting video")[0].performScrollTo().performClick(); rule.onNodeWithText("Bab 2").performScrollTo().performClick(); rule.onNodeWithText("Langkah kaki").assertExists(); shot("panjang-editor")
+        rule.onAllNodesWithText("Ubah")[1].performSemanticsAction(SemanticsActions.OnClick); rule.onNodeWithText("Bab 2 baris 2").assertExists()
+        rule.onNodeWithText("Minta ubahan ke AI").performScrollTo().performTextInput("lebih tegang"); rule.onNodeWithText("Kerjakan").performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("Video itu sudah dihapus").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun `logo berpindah tanpa menutupi teks dan tombol`() {
+        val icon = File(app.filesDir, "ikon.png").apply { outputStream().use { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF0000.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
+        for ((w, h) in listOf(720 to 1280, 720 to 900, 720 to 720, 1280 to 720)) for (seed in 1..20) {
+            val o = id.studio3d.app.media.Overlay(w, h, -1, logo = icon, roam = seed * 37); val side = minOf(w.toFloat(), h * 0.75f) * 0.12f; val all = (0..1800).map { o.badgeAt(it / 30f) }
+            assertTrue(all.all { (x, y) -> x >= 0 && x + side <= w && y >= 0 && y + side < h * 0.6f }); assertTrue("tidak melompat", all.zipWithNext().all { (a, b) -> kotlin.math.hypot(a.first - b.first, a.second - b.second) < w * 0.16f })
+            val stops = (0..12).map { o.badgeAt(it * 4.5f + 2f) }; assertTrue(stops.zipWithNext().all { (a, b) -> a != b } && stops.toSet().size >= 4)
+            if (h == 1280) assertTrue("di atas tombol aplikasi", stops.all { (x, y) -> x < 360 || y + side < 560 })
+        }
+        val still = id.studio3d.app.media.Overlay(1280, 720, -1, logo = icon); assertEquals(1, (0..60).map { still.badgeAt(it * 1f) }.toSet().size)
+        val o = id.studio3d.app.media.Overlay(720, 1280, -1, logo = icon, roam = 5); assertTrue(o.draw(emptyList(), 0f, "", 0, 0f)); assertTrue("diam tidak digambar ulang", !o.draw(emptyList(), 0f, "", 0, 1f)); assertTrue(o.draw(emptyList(), 0f, "", 0, 4.7f))
+    }
+
+    @Test fun `teks manga tetap di kiri tengah dan muat di layar`() {
+        for (t in listOf("Lari!", "Ia tidak sadar pintunya sudah terkunci rapat", "Mempertanggungjawabkan ketidakbertanggungjawaban")) {
+            val b = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888); id.studio3d.app.media.mangaNote(android.graphics.Canvas(b), 1280, 720, t)
+            val px = IntArray(1280 * 720); b.getPixels(px, 0, 1280, 0, 0, 1280, 720); val on = px.indices.filter { px[it] != 0 }; val x = on.map { it % 1280 }; val y = on.map { it / 1280 }
+            assertTrue("$t ${x.min()}..${x.max()} ${y.min()}..${y.max()}", x.min() > 20 && x.max() < 640 && kotlin.math.abs((y.min() + y.max()) / 2 - 360) < 30 && y.max() - y.min() < 300)
+            if (t.startsWith("Ia")) File("build/screens").apply { mkdirs() }.resolve("teks-manga.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     @Test fun `ukuran karakter dibandingkan dulu sebelum dipakai`() {

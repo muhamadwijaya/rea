@@ -239,6 +239,29 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
   untuk film pemilik sendiri, seperti yang diizinkan lisensinya. Gaya yang aslinya
   3D, memakai peta sungguhan, atau memerlukan pembuat gambar tidak dipilih otomatis; bila pemilik memilihnya, Claude menggambar versi 2D-nya.
 
+## Video panjang YouTube
+
+Kartu **Video panjang YouTube** di tab Atur channel YouTube: 5 sampai 20 menit, 16:9, 0 sampai 7 video per minggu, atau dipesan dengan **Buat satu
+sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhenti di tempatnya sampai dipilih lagi (`core/src/company/saga.rs`).
+
+| | Cerita buatan sendiri | Cerita film |
+|---|---|---|
+| Bahan | Judul atau tautan berita dari pemilik; bila kosong, dipilih dari riset tren | Berkas atau tautan film milik pemilik, judul di Internet Archive, atau pilihan tim dari riset |
+| Gambar | Digambar AI dengan gaya Lemo-Opuscar pilihan pemilik; tokoh bab pertama dipakai lagi di semua bab | Selalu adegan asli filmnya, urut dari awal sampai akhir |
+| Suara | Sampai empat pencerita, berganti menurut tokoh dan suasana | Satu pencerita |
+
+- Dikerjakan per bab sekitar dua menit, dan tiap bagian langsung tersimpan. Aplikasi yang tertutup atau jatah yang habis dilanjutkan dari bab terakhir.
+- Suaranya mendahulukan Gemini Live. Keterangan videonya memuat daftar bab, sumber cerita, dan lisensi film.
+- **Kisah nyata** hanya disebut bila sumbernya benar-benar ditemukan; alamat yang tidak ada di catatan riset dibuang. Tanpa sumber, videonya menyebut diri rekaan.
+- Film diambil dari Internet Archive hanya bila berlabel domain publik, CC BY, atau CC BY-SA (`core/src/movies.rs`). Label itu diisi pengunggahnya dan bisa
+  keliru, jadi periksa sebelum tayang. Situs film bajakan tidak didukung, dan potongannya tidak diatur untuk menghindari pemeriksaan hak cipta.
+- Gemini menonton satu gambar tiap 8 detik atau lebih jarang (paling banyak 420). Adegan berdarah dijadikan abu-abu; adegan telanjang dan yang tidak terbaca
+  tidak dipakai. Halaman manga dari 3 sampai 5 wajah muncul paling banyak dua kali per bab (`core/src/comic.rs`).
+- **Sunting video** di kartu videonya adalah meja editor: tulis permintaan dan AI yang mengubah barisnya, atau ubah sendiri. Hanya bab yang berubah
+  dikerjakan ulang.
+- Perkiraan, belum diukur: sampai 60 ribu token langganan per bab cerita buatan sendiri; cerita film jauh lebih sedikit. Video 20 menit sekitar 450-675 MB.
+  YouTube hanya menerima video di atas 15 menit dari channel yang sudah diverifikasi nomor telepon.
+
 ## Banyak tokoh, video 2D, dan logo
 
 - Satu adegan bisa berisi sampai 12 tokoh yang mengobrol, memegang dan menggotong benda, menari, atau bertarung. Sutradara 3D yang
@@ -247,7 +270,8 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
 - Tokohnya dibuat sendiri; karakter anime milik orang lain tidak dipakai. Karakter 3D unggahan hanya tampil di gaya 3D.
 - Benda 3D yang menutupi hampir seluruh layar diganti benda bawaan sebelum dirender.
 - Gaya 3D tetap bisa dipilih per channel. Kartun dari model 3D memakai panggung yang sama dengan warna rata dan garis tepi (`core/src/toon.rs`).
-- Foto profil channel tampil bundar di pojok kanan atas dari awal sampai akhir video. Gambarnya bisa diganti di tab Atur.
+- Foto profil channel tampil bundar dari awal sampai akhir video. Di video pendek dan klip ia berpindah tempat tiap beberapa detik (`media/Overlay.kt`) supaya sulit
+  dipotong atau ditutup pembajak, tanpa menutupi teks dan tombol aplikasi; bisa dimatikan. Di video panjang ia diam di kanan atas. Gambarnya bisa diganti di tab Atur.
 
 ## Batasan
 
@@ -256,7 +280,7 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
 - Gudang model adalah layanan pihak lain dan bisa berhenti; bila tidak terjangkau, aplikasi memakai Claude dan properti bawaan.
 - Claude Code memakai jatah langganan Claude; maksimal tiga benda 3D per video. Pengambilalihan saat jatah habis bisa dimatikan di Pengaturan.
 - Isi tugas yang dikirim ke tingkat gratis Google AI Studio boleh dipakai Google untuk menyempurnakan produknya.
-- Durasi terpanjang: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
+- Durasi terpanjang video pendek: YouTube dan TikTok 120 detik, Instagram 85, Facebook 80.
 - Tren dipantau tiap 4 jam atau lebih jarang (`core/src/company/pulse.rs`), tanpa AI: Shorts tiga hari terakhir yang paling cepat ditonton di
   negara penonton lewat YouTube Data API, dan Google Trends. AI baru dipakai untuk menulis ide bila trennya berganti dan riset terakhir sudah
   berumur 12 jam (6 jam bila hemat token dimatikan), atau idenya habis. Arahan direktur utama kedaluwarsa setelah sehari.

@@ -51,7 +51,9 @@ impl Company {
     /// Satu langkah. Yang tidak maju (gagal, menunggu jatah) baru dicoba lagi pada putaran berikutnya.
     fn step(&self, j: &Job) -> Res<()> {
         let done = self.advance(&j.id);
-        if self.s().job(&j.id).is_some_and(|x| x.stage == j.stage) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(j.id.clone()); }
+        // Video panjang maju sebagian demi sebagian di tahap yang sama.
+        let size = |j: &Job| j.tale.as_ref().map_or(0, Tale::progress);
+        if self.s().job(&j.id).is_some_and(|x| x.stage == j.stage && size(x) <= size(j)) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(j.id.clone()); }
         done
     }
     fn take_next(&self, lane: Lane) -> Option<Job> {
@@ -64,7 +66,7 @@ impl Company {
     }
     fn is_rested(&self, id: &str) -> bool { self.rested.lock().unwrap_or_else(|e| e.into_inner()).contains(id) }
     fn movable(&self, s: &AppState, j: &Job) -> bool {
-        let Some(lane) = Lane::of(j.stage) else { return false }; if self.is_rested(&j.id) || !self.may(Some(j.platform)) { return false }
+        let Some(lane) = Lane::of(j.stage) else { return false }; if self.is_rested(&j.id) || !self.may(Some(j.platform)) || self.idle_saga(s, j) { return false }
         match lane {
             // Jatah AI habis: tunda tahap yang butuh berpikir, tetapi render dan penayangan tetap jalan.
             Lane::Write => self.brain.available(),
@@ -73,7 +75,7 @@ impl Company {
             Lane::Ship => self.due(s, j) && (self.drafts(j.platform) || self.by_app(j.platform) || self.social(j.platform).connected()),
         }
     }
-    fn wants_idea(&self, j: &Job) -> bool { j.stage == Stage::IDEA && !self.is_rested(&j.id) && self.may(Some(j.platform)) && self.brain.available() }
+    fn wants_idea(&self, j: &Job) -> bool { j.stage == Stage::IDEA && !self.idle_saga(&self.s(), j) && !self.is_rested(&j.id) && self.may(Some(j.platform)) && self.brain.available() }
     /// Topik dipilih satu per satu di tiap channel, supaya dua video tidak mengambil ide yang sama.
     pub(super) fn pick_ideas(&self, p: Platform) {
         loop {
@@ -89,8 +91,8 @@ impl Company {
     /// Boleh tayang tanpa menunggu slotnya: pemilik memilih langsung tayang dan target hari ini belum penuh.
     fn at_once(&self, s: &AppState, j: &Job) -> bool {
         let c = s.channel(j.platform); if !c.settings.instant || self.now() < c.held_until { return false }
-        let today = Local::of(self.now()).date(); let up = s.jobs.iter().filter(|x| x.platform == j.platform && x.stage == Stage::LIVE && Local::of(x.published_at).date() == today).count() as i64;
-        c.settings.posts_per_day <= 0 || up < c.settings.posts_per_day
+        let today = Local::of(self.now()).date(); let up = s.jobs.iter().filter(|x| x.platform == j.platform && x.kind != JobKind::LONG && x.stage == Stage::LIVE && Local::of(x.published_at).date() == today).count() as i64;
+        j.kind == JobKind::LONG || c.settings.posts_per_day <= 0 || up < c.settings.posts_per_day
     }
     /// Detak datang tiap 15 menit, jadi slot yang sebentar lagi ikut diambil. Tumpukan yang terlambat tayang satu per putaran.
     fn due(&self, s: &AppState, j: &Job) -> bool {

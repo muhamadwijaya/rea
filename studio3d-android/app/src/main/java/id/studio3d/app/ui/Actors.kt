@@ -81,7 +81,8 @@ fun Badge(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> ChannelSettin
             } catch (x: CancellationException) { throw x } catch (x: Exception) { x.message }
         }
     }
-    Toggle("Tampilkan logo", "Ikon kecil di pojok kanan atas, dari awal sampai akhir video", ch.settings.logo) { v -> edit { it.copy(logo = v) } }
+    Toggle("Tampilkan logo", "Ikon kecil dari awal sampai akhir video", ch.settings.logo) { v -> edit { it.copy(logo = v) } }
+    if (ch.settings.logo) Toggle("Logo berpindah tempat", "Di video pendek logonya pindah tiap beberapa detik, supaya sulit dipotong atau ditutup pembajak", ch.settings.logoRoams) { v -> edit { it.copy(logoRoams = v) } }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         picture?.let { Image(it, "Logo channel", Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop) }
         OutlinedButton({ pick.launch(arrayOf("image/*")) }) { Text(if (ch.logo.isEmpty()) "Pilih gambar sendiri" else "Ganti gambar") }

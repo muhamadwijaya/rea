@@ -26,6 +26,7 @@ mod links;
 mod scout;
 mod cinema;
 mod lanes;
+pub mod saga;
 pub use scout::LIBRARIES;
 pub use cinema::vary;
 mod things;
@@ -96,6 +97,16 @@ pub trait Crew: Send + Sync {
     /// Berkas video dan nama suara narator yang dipakai.
     fn film(&self, job: &Job, channel: &Channel) -> Res<(PathBuf, String)>;
     fn clip(&self, job: &Job) -> Res<PathBuf>;
+    /// Film utuh berlisensi bebas; [words] kosong berarti yang paling banyak ditonton.
+    fn movies(&self, _words: &str) -> Res<Vec<Movie>> { Err(fail("Koleksi film tidak tersedia")) }
+    /// Menyiapkan berkas filmnya di ponsel, lengkap dengan lamanya.
+    fn obtain(&self, _job: &Job, _m: &Movie) -> Res<Movie> { Err(fail("Koleksi film tidak tersedia")) }
+    /// Isi film dari awal sampai akhir; disimpan, jadi hanya ditonton sekali.
+    fn scenes(&self, _job: &Job, _m: &Movie) -> Res<Vec<crate::movies::Scene>> { Err(fail("Film tidak bisa ditonton")) }
+    /// Lama sebuah video dalam detik.
+    fn length(&self, _file: &Path) -> f64 { 0.0 }
+    /// Menyatukan bab-bab menjadi satu video.
+    fn join(&self, _job: &Job, _parts: &[PathBuf]) -> Res<PathBuf> { Err(fail("Bab tidak bisa disatukan")) }
     /// Mengunduh sumber dan mengembalikan alamat berkas lokalnya.
     fn download(&self, source: &ClipSource) -> Res<String>;
     fn transcribe(&self, source: &ClipSource) -> Res<Vec<SpokenWord>>;
@@ -748,6 +759,7 @@ impl Company {
     /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
     pub fn revoice(&self, id: &str) {
         let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+            if let Some(t) = &mut j.tale { for c in &mut t.chapters { let _ = std::fs::remove_file(std::mem::take(&mut c.video)); } }
             j.kept = j.page().is_some(); j.stage = Stage::RENDER; j.error = None; j.attempts = 0; j.voice.clear(); j.video_path.take()
         }));
         if let Some(f) = old { let _ = std::fs::remove_file(f); }
@@ -756,12 +768,14 @@ impl Company {
     pub fn redraw(&self, id: &str) {
         let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
             drop_reel(j); j.reel.clear(); j.look.clear(); j.look_name.clear(); j.kept = false; j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); j.seen = false;
-            j.stage = Stage::STORYBOARD; j.failed_stage = None; j.error = None; j.attempts = 0; j.again = false; j.remote_id = None; j.video_path.take()
+            // Cerita film tidak digambar; adegannya cukup dipotong ulang.
+            j.stage = Stage::STORYBOARD; if j.tale.is_some() { drop_chapters(j); for c in j.tale.iter_mut().flat_map(|t| &mut t.chapters) { c.reel.clear(); c.video.clear() } j.stage = Stage::MODEL }
+            j.failed_stage = None; j.error = None; j.attempts = 0; j.again = false; j.remote_id = None; j.video_path.take()
         }));
         if let Some(f) = old { let _ = std::fs::remove_file(f); }
     }
     pub fn discard(&self, id: &str) {
-        if let Some(j) = self.s().job(id) { drop_files(j); self.store.record("pemilik", None, Some(j.platform), &format!("Menghapus video {}: {}", name(j), j.brief)) }
+        if let Some(j) = self.s().job(id) { drop_files(j); if j.kind == JobKind::LONG { self.crew.forget(id) } self.store.record("pemilik", None, Some(j.platform), &format!("Menghapus video {}: {}", name(j), j.brief)) }
          self.store.update(|s| s.jobs.retain(|j| j.id != id))
     }
 
@@ -1002,7 +1016,7 @@ impl Company {
         self.guarded(Some(p), || self.refresh_metrics(p, false));
         self.guarded(Some(p), || self.watch_trends(p));
         self.guarded(Some(p), || self.recognize_channel(p));
-        self.push_failed(p); if self.brain.ready() { self.plan_target(p) }
+        self.push_failed(p); if self.brain.ready() { self.plan_target(p); self.plan_long(p) }
         self.take_over(p);
         self.study_rivals(p);
         if self.thinks() && self.stale(p) { self.store.update(|s| s.channel_mut(p).tried_at = self.now()); self.guarded(Some(p), || self.research_ideas(p)) }
@@ -1022,7 +1036,7 @@ impl Company {
             // Klip dan afiliasi memakai slot yang sama supaya channel tidak dibanjiri.
             let slot = self.slot(p, 1);
             // Tanpa akun atau izin, stok berhenti di tiga hari supaya ponsel tidak penuh.
-            let stock = self.s().jobs.iter().filter(|j| j.platform == p && j.share_to.is_none() && (j.stage.open() || j.stage == Stage::APPROVAL)).count() as i64;
+            let stock = self.s().jobs.iter().filter(|j| j.platform == p && j.kind != JobKind::LONG && j.share_to.is_none() && (j.stage.open() || j.stage == Stage::APPROVAL)).count() as i64;
             if slot - self.now() > DAY || stock >= per_day * 3 { return }
             let j = self.job_at(p, slot); self.store.update(|s| s.jobs.push(j));
         }
@@ -1221,6 +1235,7 @@ impl Company {
         let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
         let mut redo = false;
         let done = match job.stage {
+            Stage::IDEA | Stage::SCRIPT | Stage::MODEL | Stage::RENDER if job.kind == JobKind::LONG => { redo = true; self.saga(&job) }
             Stage::IDEA => self.pick_idea(&job),
             Stage::SCRIPT => self.write_script(&job),
             Stage::STORYBOARD => self.direct(&job),
@@ -1791,7 +1806,7 @@ impl Company {
         let video = PathBuf::from(job.video_path.as_ref().ok_or_else(|| refused("Berkas video tidak ditemukan"))?);
         if !video.exists() { return Err(refused("Berkas video sudah terhapus")) }
         let s = self.s(); let c = s.channel(job.platform);
-        Ok(Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy: c.settings.privacy.clone(), ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, kids: job.product_id.is_none() && c.kids() })
+        Ok(Post { video, script: job.post().ok_or_else(|| fail("Naskah belum ada"))?, privacy: c.settings.privacy.clone(), ad: job.product_id.is_some(), ai: job.kind != JobKind::CLIP, long: job.kind == JobKind::LONG, kids: job.product_id.is_none() && c.kids() })
     }
 
     fn publish(&self, job: &Job) -> Res<()> {
@@ -1817,6 +1832,8 @@ impl Company {
             let now = self.now();
             self.show(&e, "Video tayang", &post.script.title, &done.url);
             self.save(&job.id, |j| { j.stage = Stage::LIVE; j.remote_id = Some(done.id); j.url = Some(done.url); j.published_at = now; j.again = false });
+            // Potongan bab dan filmnya besar; setelah tayang tidak dibutuhkan lagi.
+            if job.kind == JobKind::LONG { drop_chapters(job); self.crew.forget(&job.id) }
             self.store.log(format!("Tayang: {}", post.script.title), Some(&e), None, false);
             self.say(&e, &self.who(job.platform, Role::CHANNEL_HEAD), format!("\"{}\" sudah tayang!", post.script.title), "", false);
             if let Some(n) = done.note { self.store.log(n, Some(&e), None, false) }
@@ -1971,7 +1988,10 @@ fn good_hour(h: &HourScore) -> bool { (1..=7).contains(&h.day) && (0..24).contai
 fn drop_reel(j: &Job) { if j.reel.len() > 1 { let _ = std::fs::remove_dir_all(&j.reel); } }
 /// Unggahan yang terputus: hasilnya tidak diketahui, jadi menunggu pemilik.
 fn lost(j: &mut Job) { j.stage = Stage::FAILED; j.failed_stage = Some(Stage::READY); j.again = false; j.error = Some(UNKNOWN_UPLOAD.into()) }
+/// Gambar dan potongan setiap bab video panjang.
+fn drop_chapters(j: &Job) { for c in j.tale.iter().flat_map(|t| &t.chapters) { if c.reel.len() > 1 { let _ = std::fs::remove_dir_all(&c.reel); } if !c.video.is_empty() { let _ = std::fs::remove_file(&c.video); } } }
 fn drop_files(j: &Job) {
+    drop_chapters(j);
     if let Some(v) = &j.video_path { let _ = std::fs::remove_file(v); }
     drop_reel(j);
     if let Some(d) = j.models.values().next().and_then(|m| Path::new(m).parent()) { let _ = std::fs::remove_dir_all(d); }

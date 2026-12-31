@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Memutar satu contoh suara; yang baru menghentikan yang lama. */
-private class Listener {
+internal class Listener {
     private var player: MediaPlayer? = null
     fun play(file: String, done: () -> Unit) {
         stop()
@@ -110,7 +110,7 @@ fun VoiceSettings(app: StudioApp, p: Platform, s: ChannelSettings, edit: ((Chann
 private const val FEW = 5
 
 /** Suara bawaan Gemini dan sifatnya; lima pertama tiap kelompok paling cocok untuk video pendek. */
-private val VOICES = listOf(
+internal val VOICES = listOf(
     "Pria" to linkedMapOf(
         "Puck" to "ceria", "Sadaltager" to "berwibawa", "Fenrir" to "semangat", "Charon" to "informatif", "Achird" to "ramah", "Sadachbia" to "lincah", "Zubenelgenubi" to "santai", "Umbriel" to "tenang",
         "Algieba" to "halus", "Iapetus" to "jelas", "Rasalgethi" to "penjelas", "Orus" to "mantap", "Alnilam" to "tegas", "Schedar" to "datar", "Enceladus" to "berbisik", "Algenib" to "serak",

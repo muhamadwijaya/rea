@@ -70,6 +70,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                     "klip" -> Clipper(app).cut(
                         Cut(File(dir, "sumber.mp4").toURI().toString(), 2.0, 8.0, "Ini teks uji untuk potongan klip".split(" ").mapIndexed { i, w -> WordTime(w, i * 1f, i + 1f) }, true, 360, 640, 1_500_000, 0x6A4BD8, File(dir, "klip.mp4").path),
                     ) { false }
+                    "film" -> weave()
                     "model" -> shoot(scenes().run { copy(shots = shots.take(2)) }, mapOf("0" to File(dir, "model.glb").path, "1" to File(dir, "model.glb").path))
                     "foto" -> shoot(scenes().run { copy(shots = shots.take(2)) }, photo = File(cacheDir, "foto.png").also { f -> f.outputStream().use { photo().compress(Bitmap.CompressFormat.PNG, 100, it) } }.path)
                     "diam" -> stills()
@@ -96,6 +97,21 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
                 Log.e("UJI", "GAGAL", e)
             }
         }
+    }
+
+    /** Cerita film: baca bingkai dan wajah dari film.mp4, rangkai dua bab beserta halaman komik dan sensornya, lalu satukan. */
+    private fun weave() {
+        val w = id.studio3d.app.media.Weaver(app); val film = File(dir, "film.mp4").toURI().toString(); val out = File(dir, "bingkai").apply { mkdirs() }
+        val seen = w.frames(id.studio3d.app.media.Shots(film, listOf(1.0, 8.0, 15.0), 384, true, out.path)) { false }; Log.i("UJI", "film ${seen.seconds} detik, ${seen.files}, wajah ${seen.face}")
+        val sound = File(dir, "narasi.wav"); val page = seen.files[0]
+        fun chapter(n: Int, from: Long) = File(dir, "bab-$n.mp4").also { f ->
+            val items = listOf(id.studio3d.app.media.Piece(ms = 700, image = page), id.studio3d.app.media.Piece(ms = 800, image = seen.files[1]), id.studio3d.app.media.Piece(from, 2_500), id.studio3d.app.media.Piece(from + 5_000, 2_000, true))
+            val texts = listOf(id.studio3d.app.media.Note("Ia tidak sadar pintunya terkunci", 0f, 2.5f), id.studio3d.app.media.Note("Lari!", 3f, 5f))
+            w.weave(id.studio3d.app.media.Weave(film, items, texts, sound.path, 640, 360, 1_200_000, null, f.path)) { false }; Log.i("UJI", "bab $n ${f.length()}")
+        }
+        val a = chapter(1, 2_000); val b = chapter(2, 9_000)
+        w.join(id.studio3d.app.media.Join(listOf(a.path, b.path), File(dir, "utuh.mp4").path, 640, 360, 1_200_000)) { false }
+        Log.i("UJI", "utuh ${w.frames(id.studio3d.app.media.Shots(File(dir, "utuh.mp4").toURI().toString(), emptyList(), 0, false, "")) { false }.seconds} detik")
     }
 
     private fun bare() {

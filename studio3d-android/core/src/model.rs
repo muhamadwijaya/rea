@@ -85,7 +85,10 @@ names! {
     MusicMood { CERIA, TEGANG, SANTAI, EPIK }
     /// REMOVED: pernah tayang, lalu dihapus pemilik dari platformnya.
     Stage { IDEA, SCRIPT, STORYBOARD, QC, MODEL, RENDER, APPROVAL, READY, UPLOADING, LIVE, SHARE, FAILED, REMOVED }
-    JobKind { SHORT, CLIP, AFFILIATE }
+    /// LONG: video panjang untuk YouTube, dibuat per bab; lihat company/saga.rs.
+    JobKind { SHORT, CLIP, AFFILIATE, LONG }
+    /// Sumber cerita video panjang. Hanya satu yang berjalan pada satu waktu.
+    TaleMode { CERITA = "cerita buatan sendiri", FILM = "cerita film" }
     SourceStage { DOWNLOAD, LISTEN, PICK, DONE, FAILED }
     AffiliateStore {
         SHOPEE = "Shopee", TIKTOK_SHOP = "TikTok Shop", TOKOPEDIA = "Tokopedia", LAZADA = "Lazada", YOUTUBE = "YouTube Shopping", LAIN = "Lainnya"
@@ -190,6 +193,9 @@ impl Platform {
     }
     pub fn label(self) -> &'static str { self.media.label() }
 }
+impl Default for JobKind { fn default() -> Self { JobKind::SHORT } }
+impl Default for TaleMode { fn default() -> Self { TaleMode::CERITA } }
+impl Default for MusicMood { fn default() -> Self { MusicMood::SANTAI } }
 impl Default for Platform { fn default() -> Self { Platform::YOUTUBE } }
 impl Serialize for Platform { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(&self.name()) } }
 impl<'de> Deserialize<'de> for Platform {
@@ -324,6 +330,8 @@ data! {
         crew: Vec<Duty> = vec![], plan: String = String::new(),
         /// Pertama kali tidak ditemukan lagi di platformnya, 0 bila masih ada. stands_in: judul video terhapus yang digantikan video ini.
         missing_at: i64 = 0, stands_in: String = String::new(),
+        /// Isi video panjang; kosong untuk video lain.
+        tale: Option<Tale> = None,
     }
     /// Tugas satu orang di satu video. done: kapan selesai, 0 bila belum. note: masukan yang benar-benar ia berikan.
     Duty { who: String = String::new(), name: String = String::new(), title: String = String::new(), #[serde(deserialize_with = "lenient")] step: Step = Step::default(), task: String = String::new(), lead: bool = false, done: i64 = 0, note: String = String::new() }
@@ -355,7 +363,50 @@ data! {
         crowd: i64 = 6,
         /// Ikon channel tampil di pojok kanan atas sepanjang video.
         logo: bool = true,
+        /// Di video pendek logonya berpindah tempat supaya sulit dipotong atau ditutup pembajak.
+        logo_roams: bool = true,
+        /// Video panjang channel ini.
+        long: LongPlan = LongPlan::default(),
     }
+    /// Pengaturan video panjang. minutes: 5 sampai 20. per_week: 0 berarti hanya bila dipesan. wish, film_uri, dan film_title dipakai untuk satu video lalu dikosongkan.
+    LongPlan {
+        enabled: bool = false, minutes: i64 = 10, per_week: i64 = 1, #[serde(deserialize_with = "lenient")] mode: TaleMode = TaleMode::CERITA,
+        /// Jenis ceritanya, misalnya "horor"; kosong berarti menurut riset.
+        theme: String = String::new(), wish: String = String::new(),
+        /// Diminta berdasarkan kisah nyata: tim mencari beritanya lebih dulu.
+        truth: bool = false, people: Vec<Hero> = vec![], narrators: Vec<Narrator> = narrators(),
+        /// Gaya gambar cerita buatan sendiri; kosong mengikuti channel.
+        looks: Vec<String> = vec![],
+        /// Film milik pemilik: berkas di ponsel atau tautan langsung. film_mine: ia menyatakan punya haknya.
+        film_uri: String = String::new(), film_title: String = String::new(), film_mine: bool = false,
+        /// Potongan wajah ditata seperti halaman komik di bagian yang seru.
+        comic: bool = true,
+    }
+    /// Tokoh cerita: nama, ciri dan penampilannya.
+    Hero { name: String = String::new(), look: String = String::new() }
+    /// Satu cara bercerita: sebutannya, suara Gemini, dan gaya bicaranya.
+    Narrator { name: String = String::new(), voice: String = String::new(), style: String = String::new() }
+    /// Isi satu video panjang. voices, theme, dan comic disalin dari pengaturan saat dipesan supaya videonya seragam.
+    Tale {
+        #[serde(deserialize_with = "lenient")] mode: TaleMode = TaleMode::CERITA, minutes: i64 = 10, theme: String = String::new(), truth: bool = false, comic: bool = true,
+        people: Vec<Hero> = vec![], narrators: Vec<Narrator> = vec![], chapters: Vec<Chapter> = vec![], movie: Option<Movie> = None,
+        /// Halaman film pilihan tim yang ternyata tidak bisa dipakai.
+        skipped: Vec<String> = vec![],
+        /// Berita atau laman yang dipakai sebagai bahan: judul dan alamatnya.
+        links: Vec<Link> = vec![],
+        /// Keterangan video tanpa daftar bab dan sumbernya; bagian itu disusun setelah semua bab jadi.
+        about: String = String::new(),
+    }
+    Link { title: String = String::new(), url: String = String::new() }
+    /// Satu bab sekitar dua menit. reel: folder gambarnya, video: potongan yang sudah jadi, from dan to: bagian film yang diceritakan, detik.
+    Chapter {
+        title: String = String::new(), plot: String = String::new(), #[serde(deserialize_with = "lenient")] music: MusicMood = MusicMood::SANTAI, lines: Vec<Speech> = vec![], objects: Vec<Object> = vec![],
+        reel: String = String::new(), video: String = String::new(), seconds: f64 = 0.0, from: f64 = 0.0, to: f64 = 0.0,
+    }
+    /// Satu baris narasi. who: nomor pencerita. cuts: detik di film tempat cuplikannya dimulai. grey: adegan berdarah, warnanya dihilangkan. comic: diawali halaman komik.
+    Speech { who: i64 = 0, text: String = String::new(), shows: String = String::new(), cuts: Vec<f64> = vec![], grey: bool = false, comic: bool = false }
+    /// Film yang diceritakan. mine: milik pemilik sendiri, selain itu berlisensi bebas. page: laman asalnya.
+    Movie { title: String = String::new(), about: String = String::new(), uri: String = String::new(), page: String = String::new(), license: String = String::new(), credit: String = String::new(), mine: bool = false, seconds: f64 = 0.0, views: i64 = 0 }
     /// Yang dikenali tim dari akunnya. kids: YouTube sendiri menandai channel ini dibuat untuk anak.
     Nature { #[serde(deserialize_with = "lenient")] viewer: Viewer = Viewer::default(), #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), niche: String = String::new(), why: String = String::new(), kids: bool = false, account: String = String::new(), at: i64 = 0 }
     /// Satu hal yang sedang naik, dengan angka dari sumbernya. origin: "Shorts sebidang", "Shorts umum", atau "Google".
@@ -514,6 +565,19 @@ impl AppState {
 impl Job {
     /// Folder film buatan Claude untuk video ini.
     pub fn page(&self) -> Option<&std::path::Path> { Some(std::path::Path::new(&self.reel)).filter(|d| self.reel.len() > 1 && d.join("film.js").exists()) }
+}
+/// Empat cara bercerita bawaan.
+pub fn narrators() -> Vec<Narrator> {
+    [("Pencerita", "Charon", "tenang dan hangat, seperti pendongeng yang dekat dengan pendengarnya"), ("Suara tegang", "Enceladus", "pelan, berbisik, dan menegangkan"),
+     ("Tokoh pertama", "Kore", "sebagai tokoh cerita, percakapan alami penuh perasaan"), ("Tokoh kedua", "Puck", "sebagai tokoh cerita lain, percakapan alami dan bersemangat")]
+        .map(|(n, v, s)| Narrator { name: n.into(), voice: v.into(), style: s.into() }).into()
+}
+impl Tale {
+    /// Suara satu baris; nomor yang tidak ada dibacakan pencerita utama.
+    pub fn voice(&self, who: i64) -> Narrator { usize::try_from(who - 1).ok().and_then(|i| self.narrators.get(i)).or(self.narrators.first()).cloned().unwrap_or_else(|| narrators().remove(0)) }
+    pub fn film(&self) -> bool { self.mode == TaleMode::FILM }
+    /// Banyaknya pekerjaan yang sudah tersimpan; bertambah berarti videonya maju.
+    pub fn progress(&self) -> usize { usize::from(self.movie.as_ref().is_some_and(|m| m.seconds > 0.0)) + self.chapters.iter().map(|c| 1 + usize::from(!c.lines.is_empty()) + usize::from(!c.reel.is_empty()) + usize::from(!c.video.is_empty())).sum::<usize>() }
 }
 impl Step {
     /// Jabatan inti yang mengerjakannya bila direktur tidak menunjuk orang lain.

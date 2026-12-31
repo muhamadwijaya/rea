@@ -110,23 +110,36 @@ impl Company {
          Jangan membuat tokoh tetap dan jangan memberi nama orang; pelakunya disebut menurut perannya, misalnya petani, lebah, atau jantung. Jangan menyebut gaya gambar, kamera, atau adegan.\n".into()
     }
 
+    /// Gaya satu video: pilihan pemilik bergiliran, atau yang paling cocok menurut AI.
+    fn pick_look(&self, job: &Job, e: &Employee, mine: &[String], all: &[crate::looks::Look], x: &Script) -> Res<String> {
+        let s = self.s();
+        // Kapan tiap gaya terakhir dipakai channel ini, supaya videonya tidak seragam.
+        let last = |slug: &str| s.jobs.iter().filter(|j| j.platform == job.platform && j.id != job.id && j.look == slug).map(|j| j.created_at).max().unwrap_or(0);
+        if !job.look.is_empty() && (mine.is_empty() || mine.contains(&job.look)) { Ok(job.look.clone()) }
+            // Pilihan pemilik cukup digilir; tidak perlu bertanya kepada AI.
+            else if let Some(l) = mine.iter().min_by_key(|l| last(l)) { Ok(l.clone()) } else {
+                let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| l.auto).collect(); let mut used: Vec<&str> = from.iter().map(|l| l.slug.as_str()).filter(|l| last(l) > 0).collect();
+                used.sort_by_key(|l| -last(l)); used.truncate(from.len().saturating_sub(1).min(6)); from.retain(|l| !used.contains(&l.slug.as_str()));
+                let ask = format!("{}\nPilih satu gaya gambar yang paling memperjelas isi video ini dan disukai penontonnya. Cerita dan tokoh cocok dengan kartun, cara kerja dengan gaya penampang atau papan tulis, sejarah dengan gaya cetak atau kertas. Isi look dengan kode di depan namanya.\nJudul: {}\nNaskah: {}\nGaya:\n{}", self.about_channel(job.platform), x.title, x.lines.join(" "), joined(from.iter(), "\n", |l| format!("{}: {}{}", l.slug, l.name, if l.uses.is_empty() { String::new() } else { format!(" ({})", l.uses) })));
+                self.think(e, "Gaya film", &ask, |t: &Taste| ensure(from.iter().any(|l| l.slug == t.look.trim()), "Kode gaya itu tidak ada di daftar")).map(|t| t.look.trim().to_string())
+            }
+    }
+    /// Gaya cerita panjang: pilihan di kartu Video panjang, lalu pilihan channel, lalu yang cocok dengan alurnya.
+    pub(super) fn long_look(&self, job: &Job, t: &Tale, e: &Employee) -> Res<String> {
+        let s = self.s(); let ch = s.channel(job.platform); let all = self.crew.styles(false).all;
+        let mut mine: Vec<String> = ch.settings.long.looks.iter().filter(|l| all.iter().any(|x| x.slug == **l)).cloned().collect(); if mine.is_empty() { mine = self.picked_looks(ch, &all) }
+        let x = Script { title: title(job).into(), caption: String::new(), hashtags: vec![], lines: t.chapters.iter().map(|c| c.plot.clone()).collect(), shows: vec![], objects: vec![] };
+        let look = self.pick_look(job, e, &mine, &all, &x)?; let label = all.iter().find(|l| l.slug == look).map_or_else(|| look.clone(), |l| l.name.clone());
+        self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label }); Ok(look)
+    }
+
     /// Menggambar seluruh filmnya dengan gaya yang dipilih pemilik. Tidak pernah diganti gaya lain diam-diam: bila belum bisa, videonya menunggu.
     pub(super) fn compose(&self, job: &Job, e: &Employee, orders: &str) -> Res<()> {
         let s = self.s(); let ch = s.channel(job.platform); let x = script(job)?; let all = self.crew.styles(false).all; let mine = self.picked_looks(ch, &all);
         let called = |slug: &str| all.iter().find(|l| l.slug == slug).map_or_else(|| slug.to_string(), |l| l.name.clone());
         if !self.crew.paints(e) { return Err(later(format!("Gaya {} hanya bisa digambar Claude atau ChatGPT, dan keduanya belum masuk. Masuk dulu di Bengkel 3D", if mine.is_empty() { "ini".into() } else { joined(&mine, " atau ", |l| called(l)) }))) }
         self.store.busy(e, format!("Menggambar film \"{}\"", title(job)), || {
-            // Kapan tiap gaya terakhir dipakai channel ini, supaya videonya tidak seragam.
-            let last = |slug: &str| s.jobs.iter().filter(|j| j.platform == job.platform && j.id != job.id && j.look == slug).map(|j| j.created_at).max().unwrap_or(0);
-            let look = if !job.look.is_empty() && (mine.is_empty() || mine.contains(&job.look)) { job.look.clone() }
-                // Pilihan pemilik cukup digilir; tidak perlu bertanya kepada AI.
-                else if let Some(l) = mine.iter().min_by_key(|l| last(l)) { l.clone() } else {
-                    let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| l.auto).collect(); let mut used: Vec<&str> = from.iter().map(|l| l.slug.as_str()).filter(|l| last(l) > 0).collect();
-                    used.sort_by_key(|l| -last(l)); used.truncate(from.len().saturating_sub(1).min(6)); from.retain(|l| !used.contains(&l.slug.as_str()));
-                    let ask = format!("{}\nPilih satu gaya gambar yang paling memperjelas isi video ini dan disukai penontonnya. Cerita dan tokoh cocok dengan kartun, cara kerja dengan gaya penampang atau papan tulis, sejarah dengan gaya cetak atau kertas. Isi look dengan kode di depan namanya.\nJudul: {}\nNaskah: {}\nGaya:\n{}", self.about_channel(job.platform), x.title, x.lines.join(" "), joined(from.iter(), "\n", |l| format!("{}: {}{}", l.slug, l.name, if l.uses.is_empty() { String::new() } else { format!(" ({})", l.uses) })));
-                    self.think(e, "Gaya film", &ask, |t: &Taste| ensure(from.iter().any(|l| l.slug == t.look.trim()), "Kode gaya itu tidak ada di daftar"))?.look.trim().to_string()
-                };
-            let label = called(&look); let frame = ch.frame();
+            let look = self.pick_look(job, e, &mine, &all, x)?; let label = called(&look); let frame = ch.frame();
             self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label.clone(); j.frame = frame; j.storyboard = None });
             // Kalimatnya dari naskah; storyboard dari versi lama tidak ikut menentukan.
             let plain = Job { storyboard: None, look: look.clone(), frame, ..job.clone() };

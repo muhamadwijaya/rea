@@ -11,6 +11,7 @@ import id.studio3d.app.core.Media
 import id.studio3d.app.media.Clipper
 import id.studio3d.app.media.Narrator
 import id.studio3d.app.media.Renderer
+import id.studio3d.app.media.Weaver
 import id.studio3d.app.media.Site
 import id.studio3d.app.media.WebDesk
 import id.studio3d.app.work.CompanyWorker
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +46,9 @@ class Phone(private val app: StudioApp) {
             "film" -> return Renderer(app).run(cmd, arg, stopped) { progress.value = it }
             "stills", "page" -> return Renderer(app).run(cmd, arg, stopped)
             "cut" -> Clipper(app).cut(AppJson.decodeFromJsonElement(arg), stopped)
+            "frames" -> return AppJson.encodeToJsonElement(Weaver(app).frames(AppJson.decodeFromJsonElement(arg), stopped))
+            "weave" -> Weaver(app).weave(AppJson.decodeFromJsonElement(arg), stopped)
+            "join" -> Weaver(app).join(AppJson.decodeFromJsonElement(arg), stopped)
             "audio" -> Clipper(app).audio(arg.jsonObject.getValue("uri").jsonPrimitive.content, arg.jsonObject.getValue("out").jsonPrimitive.content, stopped)
             "open" -> app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(arg.jsonPrimitive.content)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "notify" -> arg.jsonObject.let { CompanyWorker.tell(app, it.getValue("title").jsonPrimitive.content, it.getValue("text").jsonPrimitive.content) }

@@ -27,13 +27,13 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, /** Gambar benda 2D. */ pub icons: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Film bebas. */ pub archive: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, /** Gambar benda 2D. */ pub icons: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), icons: "https://api.iconify.design".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), archive: crate::movies::ARCHIVE.into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), icons: "https://api.iconify.design".into(), poll: 5000,
         }
     }
 }
@@ -41,7 +41,7 @@ impl Default for Links {
 pub struct Setup { pub files: PathBuf, #[serde(default)] pub natives: PathBuf, #[serde(default)] pub arm: bool, #[serde(default)] pub ca: Option<String>, #[serde(default)] pub links: Links }
 
 pub struct App {
-    pub store: Arc<Store>, pub company: Company, pub workshop: Arc<Workshop>, studio: Arc<Studio>, brain: Arc<FreeBrain>,
+    pub store: Arc<Store>, pub company: Company, pub workshop: Arc<Workshop>, pub studio: Arc<Studio>, brain: Arc<FreeBrain>,
     /// Akun YouTube tiap channel; daftarnya bertambah selama aplikasi dipakai.
     youtube: RwLock<HashMap<Platform, Arc<YouTube>>>, door: Box<dyn Fn(Platform) -> Arc<YouTube> + Send + Sync>, tiktok: Arc<TikTok>, meta: Arc<Meta>, host: Arc<dyn Host>, stop_login: AtomicBool,
 }
@@ -80,7 +80,7 @@ impl App {
         depot.tidy();
         // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
         if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
-        let studio = Arc::new(Studio { instagram: Instagram(meta.clone()), tube: "https://www.youtube.com".into(), depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let studio = Arc::new(Studio { instagram: Instagram(meta.clone()), tube: "https://www.youtube.com".into(), depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), archive: l.archive.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
         let mut socials: Socials = [
             (Platform::TIKTOK, tiktok.clone() as Arc<dyn Social>),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -209,6 +209,10 @@ impl App {
             "removeWish" => self.store.update(|s| s.wishes.retain(|w| w.id != id())),
             "seen" => { let (p, text): (Platform, String) = (get(a, "platform")?, get(a, "text")?); let at = now(); self.store.update(|s| { let c = s.channel_mut(p); c.seen = take(&text, 4000); c.seen_at = at }) }
             "order" => c.order_now(get(a, "platform")?)?,
+            "orderLong" => c.order_long(get(a, "platform")?)?,
+            "editLine" => c.edit_line(&id(), get(a, "chapter")?, get(a, "line")?, a["text"].as_str().unwrap_or(""))?,
+            "redoChapter" => c.redo_chapter(&id(), get(a, "chapter")?)?,
+            "askEdit" => return Ok(json!(c.ask_edit(&id(), a["want"].as_str().unwrap_or(""))?)),
             "addRival" => { let r = c.add_rival(get(a, "platform")?, &get::<String>(a, "url")?)?; return Ok(json!(r)) }
             "removeRival" => c.remove_rival(get(a, "platform")?, &id()),
             "retryRival" => c.retry_rival(get(a, "platform")?, &id()),
@@ -241,10 +245,10 @@ impl App {
                 // Film gambar Claude punya contoh bawaan, jadi bisa dilihat sebelum Claude masuk di Bengkel.
                 let page = if s.channel(Platform::YOUTUBE).drawn() && s.channel(Platform::YOUTUBE).frame() == Frame::TEGAK { let d = Path::new(&out).with_file_name("contoh-film"); std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), crate::reel::SAMPLE)?; Some(d) } else { None };
                 if page.is_none() && s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
-                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
+                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, None, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
             }
             // Hanya dipakai layar uji debug.
-            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
+            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), None, &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
 
             "models" => { let more = self.brain.meet(); return match self.brain.refresh() { Ok(all) => Ok(json!(all.len() + more)), Err(_) if more > 0 => Ok(json!(more)), Err(e) => Err(e) } }
             "openrouterLogin" => {

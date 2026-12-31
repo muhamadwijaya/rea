@@ -333,3 +333,24 @@ fn paket_codex_ditaruh_tanpa_folder_jenis_prosesor() {
     assert_eq!(packed("package/vendor/aarch64-unknown-linux-musl/bin/codex").as_deref(), Some("bin/codex"));
     assert_eq!(packed("package/claude").as_deref(), Some("claude")); assert_eq!(packed("package/vendor/aarch64-unknown-linux-musl/codex-resources/voice/x"), None);
 }
+
+#[test]
+fn halaman_komik_terisi_panel_demi_panel() {
+    use studio::comic::{page, Panel}; let red = || Panel { image: image::RgbImage::from_pixel(90, 60, image::Rgb([220, 40, 40])), face: (0.5, 0.4), grey: false };
+    let count = |p: &image::RgbImage| p.pixels().filter(|c| c.0[0] > 180 && c.0[1] < 90).count() * 100 / (320 * 180);
+    for n in 2..=5 { let all: Vec<Panel> = (0..n).map(|_| red()).collect(); let filled: Vec<usize> = (1..=n).map(|k| count(&page(&all, k, 320, 180))).collect(); assert!(filled.windows(2).all(|w| w[0] < w[1]) && filled[n - 1] > 75, "{n} panel: {filled:?}") }
+    let grey = page(&[Panel { grey: true, ..red() }, red()], 1, 320, 180); assert!(grey.pixels().all(|c| c.0.iter().max().unwrap() - c.0.iter().min().unwrap() < 30), "adegan berdarah tanpa warna");
+}
+
+#[test]
+fn potongan_film_dan_teks_manga_mengikuti_narasi() {
+    use studio::{film::{chunks, cuts}, movies, reel, transcript::WordTime};
+    let c = cuts(&[10.0, 20.0, 30.0, 40.0], 9_000, 600.0, false); assert_eq!(c.len(), 3); assert_eq!(c.iter().map(|x| x["ms"].as_i64().unwrap()).sum::<i64>(), 9_000); assert_eq!(cuts(&[10.0, 20.0], 1_200, 600.0, true).len(), 1); assert!(cuts(&[], 5_000, 600.0, false).is_empty());
+    let w: Vec<WordTime> = "Malam itu, ia pulang sendirian lewat jalan kecil yang gelap dan sepi sekali.".split(' ').enumerate().map(|(i, w)| WordTime { word: w.into(), start: i as f32 * 0.4, end: i as f32 * 0.4 + 0.3 }).collect();
+    let t = chunks(&w); assert!(t.iter().all(|x| x.0.split(' ').count() <= 7)); assert_eq!(t.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(" "), w.iter().map(|x| x.word.as_str()).collect::<Vec<_>>().join(" ")); assert!(t.windows(2).all(|a| a[0].2 <= a[1].1 + 0.01));
+    assert!(movies::free("http://creativecommons.org/licenses/by-nc-sa/3.0/").is_none() && movies::free("https://creativecommons.org/licenses/by-nd/4.0/").is_none() && movies::free("").is_none()); assert_eq!(movies::free("http://creativecommons.org/licenses/by-sa/3.0/"), Some("CC BY-SA"));
+    assert_eq!(movies::id_of("https://archive.org/details/his_girl_friday?x=1").as_deref(), Some("his_girl_friday")); assert_eq!(movies::id_of("https://contoh.id/film.mp4"), None);
+    assert!(movies::points(7_200.0).len() <= 420 && movies::points(300.0).len() > 30);
+    let code = "const w = 3;\n// TOKOH MULAI\nfunction tokohRaka(c, x, y) { c.fillRect(x, y, 3, 3) }\n// TOKOH SELESAI\nscene(0, a);"; let kin = reel::cast_in(code).unwrap(); assert!(kin.contains("tokohRaka") && !kin.contains("const w") && reel::cast_in(&kin).is_some()); assert!(reel::cast_in("scene(0, a)").is_none());
+    assert_eq!((studio::company::saga::whole_id("abc-b12"), studio::company::saga::clock(3_725.0)), ("abc", "1:02:05".to_string()));
+}

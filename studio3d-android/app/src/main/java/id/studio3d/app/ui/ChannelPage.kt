@@ -45,6 +45,7 @@ import id.studio3d.app.core.JobKind
 import id.studio3d.app.core.Media
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Role
+import id.studio3d.app.core.TaleMode
 import id.studio3d.app.core.DeviceCode
 import id.studio3d.app.core.MetaPage
 import id.studio3d.app.core.AppJson
@@ -101,7 +102,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
                 item { Lessons(state, p) }
                 item { Section("Riwayat perkembangan", frame = 260.dp) { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", Modifier.padding(8.dp), color = Muted) else ch.playbook.history.forEach { Body(it, Modifier.padding(horizontal = 8.dp)) } } }
             }
-            else -> { item { Account(app, p, ch.settings, secrets, ::edit) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { StyleGallery(app, ch, ::edit) }; item { VideoSize(ch, state.company.fullHd, ::edit) }; item { Settings(p, ch.settings, !webbed(p, secrets), ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE.name) } }; item {
+            else -> { item { Account(app, p, ch.settings, secrets, ::edit) }; if (p.media == Media.YOUTUBE) item { LongVideo(app, ch, edit = ::edit) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { StyleGallery(app, ch, ::edit) }; item { VideoSize(ch, state.company.fullHd, ::edit) }; item { Settings(p, ch.settings, !webbed(p, secrets), ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE.name) } }; item {
                 Section("Karakter di dalam video") { Panel {
                     val own = state.mascots[p.name].orEmpty()
                     Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
@@ -196,6 +197,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
         if (job.stage.going) StageBar(job)
         if (job.standsIn.isNotEmpty()) Note("Pengganti \"${job.standsIn}\" yang kamu hapus")
         Note(if (job.stage == Stage.REMOVED) "Sudah dihapus dari ${job.platform.label}, terakhir ${job.metrics.views.compact()} tayangan" else if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
+        job.tale?.let { t -> val plan = channels.channel(job.platform).settings.long; TaleProgress(job, t, job.stage in setOf(Stage.IDEA, Stage.SCRIPT, Stage.MODEL, Stage.RENDER) && (!plan.enabled || plan.mode != t.mode)) }
         if (job.lookName.isNotEmpty()) Note("Gaya gambar: ${job.lookName}")
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         if (job.sources.isNotEmpty()) Note("Sumber benda: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
@@ -216,7 +218,11 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             }
         }
         if (job.crew.isNotEmpty()) Members(job)
+        var cutting by rememberSaveable(job.id) { mutableStateOf(false) }
+        val cuttable = job.tale?.takeIf { t -> t.chapters.any { it.lines.isNotEmpty() } && job.stage !in setOf(Stage.UPLOADING, Stage.LIVE, Stage.REMOVED) }
+        if (cutting && cuttable != null) TaleEditor(app, job, cuttable)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (cuttable != null) OutlinedButton({ cutting = !cutting }) { Text(if (cutting) "Tutup editor" else "Sunting video") }
             if (job.stage == Stage.APPROVAL) Button({ app.core.send("approve", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Izinkan tayang") }
             if (job.stuck) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }, enabled = job.stage != Stage.UPLOADING) { Text(if (job.stage == Stage.UPLOADING) "Mengunggah" else "Coba lagi") }
             if (job.videoPath != null) {
@@ -227,7 +233,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             }
             if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
             if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
-            if (job.kind != JobKind.CLIP && job.script != null && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("redraw", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Gambar ulang") }
+            if (job.kind != JobKind.CLIP && job.script != null && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("redraw", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text(if (job.tale?.mode == TaleMode.FILM) "Potong ulang semua" else "Gambar ulang") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
             if (job.stage == Stage.LIVE) {
                 var sure by remember(job.id) { mutableStateOf(false) }

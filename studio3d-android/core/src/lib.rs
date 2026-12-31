@@ -18,6 +18,8 @@ pub mod mates;
 pub mod mesh;
 pub mod mp4;
 pub mod model;
+pub mod movies;
+pub mod comic;
 pub mod net;
 pub mod office;
 pub mod place;

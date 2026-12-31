@@ -13,7 +13,7 @@ import android.graphics.Typeface
 import id.studio3d.app.core.WordTime
 
 /** Menggambar teks dan headline; hanya menggambar ulang bila isinya berubah. */
-class Overlay(val width: Int, val height: Int, private val accent: Int, private val neon: Boolean = false, private val brand: String = "", private val total: Int = 0, /** Berkas ikon channel, tampil terus di pojok kanan atas. */ logo: String? = null) {
+class Overlay(val width: Int, val height: Int, private val accent: Int, private val neon: Boolean = false, private val brand: String = "", private val total: Int = 0, /** Berkas ikon channel, tampil dari awal sampai akhir. */ logo: String? = null, /** Ikonnya berpindah tempat; angkanya menentukan urutannya. Null: diam di pojok kanan atas. */ private val roam: Int? = null) {
     val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
     private var last: Any? = null
@@ -38,15 +38,33 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
     /** Garis dasar teks narasi; di video tegak lebih tinggi karena bawahnya tertutup tombol aplikasi. Sama dengan zones() di core/src/reel.rs. */
     private val line = height * if (height > width * 1.5f) 0.72f else 0.88f
 
-    fun draw(words: List<WordTime>, t: Float, headline: String, index: Int = 0): Boolean {
+    /** Tempat singgah ikon: tepi kiri atau kanan dan bagian tinggi layar. Semuanya di atas teks narasi, dan yang kanan di atas tombol aplikasi. */
+    private val spots = listOf(false to 0.04f, true to 0.34f, false to 0.30f, true to 0.49f) + if (neon) emptyList() else listOf(true to 0.04f)
+    /** Urutannya diacak per putaran: semua tempat disinggahi, dan yang baru ditinggalkan tidak langsung diulang. */
+    private val route = ArrayList<Int>().apply { add(0) }
+    private fun spot(n: Int): Int {
+        while (route.size <= n) { val r = java.util.Random((roam ?: 0) * 31L + route.size); route += spots.indices.shuffled(r).let { if (it[0] == route.last()) it.drop(1) + it[0] else it } }
+        return route[n]
+    }
+    /** Letak kiri atas ikon pada detik [at]. Ia menetap beberapa detik lalu meluncur ke tempat berikutnya, jadi tidak pernah hilang. */
+    fun badgeAt(at: Float): Pair<Float, Float> {
+        val side = badge?.width ?: 0; fun of(i: Int) = spots[i].let { (left, y) -> (if (left) right else width - right - side) to height * y }
+        if (roam == null) return of(0)
+        val n = (at / STAY).toInt(); val since = at - n * STAY; val (x, y) = of(spot(n)); if (n == 0 || since >= GLIDE) return x to y
+        val (a, b) = of(spot(n - 1)); val k = since / GLIDE; val e = k * k * (3 - 2 * k); return a + (x - a) * e to b + (y - b) * e
+    }
+
+    /** [t]: detik sejak adegannya mulai. [at]: detik sejak videonya mulai. */
+    fun draw(words: List<WordTime>, t: Float, headline: String, index: Int = 0, at: Float = 0f): Boolean {
         val active = words.indexOfFirst { t < it.end }.let { if (it < 0) words.lastIndex else it }
         // Judul neon datang dalam beberapa gambar pertama; sesudahnya hanya digambar ulang saat katanya berganti.
         val enter = if (neon) (t / 0.4f).coerceIn(0f, 1f) else 1f
-        val key = listOf(System.identityHashCode(words), active, headline, enter)
+        val place = if (badge == null) null else badgeAt(at)
+        val key = listOf(System.identityHashCode(words), active, headline, enter, place)
         if (key == last) return false
         last = key
         bitmap.eraseColor(0)
-        badge?.let { canvas.drawBitmap(it, width - right - it.width, height * 0.04f, null) }
+        if (badge != null && place != null) canvas.drawBitmap(badge, place.first, place.second, null)
         if (neon) title(headline.trim().uppercase(), index, enter) else if (headline.isNotBlank()) headline(headline.uppercase())
         if (active >= 0) {
             val from = active / 3 * 3
@@ -122,5 +140,5 @@ class Overlay(val width: Int, val height: Int, private val accent: Int, private 
         canvas.drawText(s, left, y - pad * 0.1f, paint)
     }
 
-    private companion object { /** Bagian dari lebar video. */ const val LOGO = 0.12f }
+    private companion object { /** Bagian dari lebar video. */ const val LOGO = 0.12f; /** Lamanya di satu tempat dan lamanya berpindah, detik. */ const val STAY = 4.5f; const val GLIDE = 0.5f }
 }

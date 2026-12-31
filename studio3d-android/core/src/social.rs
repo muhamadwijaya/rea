@@ -22,7 +22,8 @@ pub struct Account { pub name: String, pub followers: i64, pub icon: String }
 #[derive(Default)]
 pub struct About { pub text: String, pub titles: Vec<String>, pub kids: bool }
 /// ad: konten afiliasi berbayar. ai: gambar dan suaranya buatan AI.
-pub struct Post { pub video: PathBuf, pub script: Script, pub privacy: String, pub ad: bool, pub ai: bool, /** Dibuat untuk anak; YouTube mewajibkannya dinyatakan. */ pub kids: bool }
+pub struct Post { pub video: PathBuf, pub script: Script, pub privacy: String, pub ad: bool, pub ai: bool, /** Dibuat untuk anak; YouTube mewajibkannya dinyatakan. */ pub kids: bool, /** Video panjang, bukan Shorts. */ pub long: bool }
+impl Post { fn link(&self, id: &str) -> String { if self.long { format!("https://www.youtube.com/watch?v={id}") } else { format!("https://www.youtube.com/shorts/{id}") } } }
 
 pub trait Social: Send + Sync {
     fn connected(&self) -> bool;
@@ -176,7 +177,7 @@ impl Social for YouTube {
         let id = done["id"].text().ok_or_else(|| unknown("YouTube tidak mengembalikan ID video"))?;
         let note = done["status"]["privacyStatus"].text().filter(|a| *a != post.privacy)
             .map(|a| format!("YouTube menyetel video ini \"{a}\", bukan \"{}\". Proyek API mungkin belum lolos audit.", post.privacy));
-        Ok(Published { url: format!("https://www.youtube.com/shorts/{id}"), id, note })
+        Ok(Published { url: post.link(&id), id, note })
     }
 
     fn sent(&self, post: &Post, since: i64) -> Res<Option<Published>> {
@@ -189,7 +190,7 @@ impl Social for YouTube {
         };
         let title = plain(&take(&post.script.title, 100));
         Ok(all["items"].items().iter().map(|v| &v["snippet"]).find(|v| v["title"].text().is_some_and(|t| t.trim() == title.trim()) && v["publishedAt"].text().is_some_and(|t| stamp(&t) >= since))
-            .and_then(|v| v["resourceId"]["videoId"].text()).map(|id| Published { url: format!("https://www.youtube.com/shorts/{id}"), id, note: None }))
+            .and_then(|v| v["resourceId"]["videoId"].text()).map(|id| Published { url: post.link(&id), id, note: None }))
     }
 
     fn metrics(&self, jobs: &[&Job]) -> Res<HashMap<String, Metrics>> {

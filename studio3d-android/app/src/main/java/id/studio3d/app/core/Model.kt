@@ -215,7 +215,8 @@ enum class Stage(val label: String) {
 @Serializable
 data class Metrics(val views: Long = 0, val likes: Long = 0, val comments: Long = 0, val shares: Long = 0, val at: Long = 0)
 
-@Serializable enum class JobKind(val label: String) { SHORT("Video 3D"), CLIP("Klip"), AFFILIATE("Afiliasi") }
+@Serializable enum class JobKind(val label: String) { SHORT("Video 3D"), CLIP("Klip"), AFFILIATE("Afiliasi"), LONG("Video panjang") }
+@Serializable enum class TaleMode(val label: String) { CERITA("Cerita buatan sendiri"), FILM("Cerita film") }
 
 /** Potongan dari [ClipSource], dalam detik. */
 @Serializable data class ClipCut(val sourceId: String, val start: Double, val end: Double)
@@ -329,6 +330,8 @@ data class Job(
     val standsIn: String = "",
     /** Nama gaya gambar film AI-nya; kosong untuk film bawaan. */
     val lookName: String = "",
+    /** Isi video panjang; kosong untuk video lain. */
+    val tale: Tale? = null,
 )
 
 /** Langkah satu video, menurut urutannya. */
@@ -413,6 +416,28 @@ data class ChannelSettings(
     val crowd: Int = 6,
     /** Ikon channel tampil di pojok kanan atas sepanjang video. */
     val logo: Boolean = true,
+    /** Di video pendek ikonnya berpindah tempat supaya sulit dipotong atau ditutup pembajak. */
+    val logoRoams: Boolean = true,
+    /** Video panjang channel ini. */
+    val long: LongPlan = LongPlan(),
+)
+
+/** Tokoh cerita dan cara bercerita; lihat LongPlan di core/src/model.rs. */
+@Serializable data class Hero(val name: String = "", val look: String = "")
+@Serializable data class Narrator(val name: String = "", val voice: String = "", val style: String = "")
+@Serializable data class LongPlan(
+    val enabled: Boolean = false, val minutes: Int = 10, val perWeek: Int = 1, val mode: TaleMode = TaleMode.CERITA, val theme: String = "", val wish: String = "", val truth: Boolean = false,
+    val people: List<Hero> = emptyList(), val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
+    val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true,
+)
+@Serializable data class Speech(val who: Int = 0, val text: String = "", val shows: String = "", val cuts: List<Double> = emptyList(), val grey: Boolean = false, val comic: Boolean = false)
+@Serializable data class Chapter(val title: String = "", val plot: String = "", val lines: List<Speech> = emptyList(), val reel: String = "", val video: String = "", val seconds: Double = 0.0)
+@Serializable data class Movie(val title: String = "", val page: String = "", val license: String = "", val mine: Boolean = false, val seconds: Double = 0.0)
+@Serializable data class Link(val title: String = "", val url: String = "")
+/** Isi satu video panjang. */
+@Serializable data class Tale(
+    val mode: TaleMode = TaleMode.CERITA, val minutes: Int = 10, val truth: Boolean = false, val people: List<Hero> = emptyList(), val narrators: List<Narrator> = emptyList(),
+    val chapters: List<Chapter> = emptyList(), val movie: Movie? = null, val links: List<Link> = emptyList(),
 )
 
 @Serializable

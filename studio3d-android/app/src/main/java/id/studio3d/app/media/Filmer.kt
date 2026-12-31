@@ -34,7 +34,7 @@ class Film(
     val accent: Int, val mascot: String? = null, val size: Float = 1f, val photo: String? = null, val out: String,
     /** Gambar partikel milik pemilik menurut nama efeknya. */ val sprites: Map<String, String> = emptyMap(),
     /** Gaya menara neon, dengan nama channel di pojoknya. */ val neon: Boolean = false, val brand: String = "",
-    /** Digambar sebagai kartun 2D. */ val flat: Boolean = false, val troupe: List<Player> = emptyList(), val logo: String? = null,
+    /** Digambar sebagai kartun 2D. */ val flat: Boolean = false, val troupe: List<Player> = emptyList(), val logo: String? = null, /** Ikonnya berpindah tempat. */ val roam: Boolean = false,
     /** Susunan film ninja 2D; bila ada, gambarnya dibuat inti Rust dan Filament tidak dipakai. */ val anime: JsonElement? = null,
     /** Folder film yang digambar Claude; menang atas [anime]. */ val page: String? = null,
 )
@@ -136,7 +136,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
             else {
             val stage = Stage3D(surface, film.width, film.height, context.assets.open("robot.glb").use { it.readBytes() }, film.accent, film.photo?.let(::photo), film.mascot?.let(::read), film.size, gentle, film.neon, film.flat).apply { sprites = film.sprites; players = film.troupe }
             try {
-                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size, film.logo)
+                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), film.neon, film.brand, film.shots.size, film.logo, film.talk.size.takeIf { film.roam })
                 var index = -1
                 for ((f, talk) in film.talk.withIndex()) {
                     if (stopped()) throw IOException("Render dihentikan")
@@ -148,7 +148,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
                         if (!stage.begin(s.shot, now, s.model?.let(::File)?.takeIf { it.exists() }?.readBytes(), s, now == film.shots.lastIndex)) skipped += now
                     }
                     val t = at - s.start
-                    if (overlay.draw(s.words, t, s.shot.headline, now)) stage.setOverlay(overlay.bitmap)
+                    if (overlay.draw(s.words, t, s.shot.headline, now, at)) stage.setOverlay(overlay.bitmap)
                     stage.frame(t, t / s.seconds, talk, f * 1_000_000_000L / film.fps)
                     sink.drain(false)
                     if (f % film.fps == 0) progress(f * 100 / film.talk.size)
@@ -176,12 +176,12 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
         try {
             Projector(surface, film.width, film.height).use { screen ->
                 val page = ByteBuffer.allocateDirect(film.width * film.height * 4)
-                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), false, film.brand, film.shots.size, film.logo)
+                val overlay = Overlay(film.width, film.height, film.accent or (0xFF shl 24), false, film.brand, film.shots.size, film.logo, film.talk.size.takeIf { film.roam })
                 for (f in film.talk.indices) {
                     if (stopped()) throw IOException("Render dihentikan")
                     val at = f / film.fps.toFloat(); val now = film.shots.indexOfLast { it.start <= at }.coerceAtLeast(0); val s = film.shots[now]
                     if (web != null) web.next(f, page) else check(Native.animeNext(id, page)) { "Gambar film habis sebelum suaranya selesai" }
-                    if (overlay.draw(s.words, at - s.start, s.shot.headline, now)) screen.caption(overlay.bitmap)
+                    if (overlay.draw(s.words, at - s.start, s.shot.headline, now, at)) screen.caption(overlay.bitmap)
                     screen.show(page, f * 1_000_000_000L / film.fps)
                     sink.drain(false)
                     if (f % film.fps == 0) progress(f * 100 / film.talk.size)

@@ -16,7 +16,7 @@ use studio::store::Store;
 
 fn post(d: &Dir, privacy: &str, ad: bool) -> Post {
     let video = d.file("v.mp4"); std::fs::write(&video, vec![0; 1000]).unwrap();
-    Post { video, script: Script { title: "Judul".into(), caption: "Halo".into(), hashtags: vec!["fakta".into(), "#3d".into()], lines: vec!["a".into()], shows: vec![], objects: vec![] }, privacy: privacy.into(), ad, ai: true, kids: false }
+    Post { video, script: Script { title: "Judul".into(), caption: "Halo".into(), hashtags: vec!["fakta".into(), "#3d".into()], lines: vec!["a".into()], shows: vec![], objects: vec![] }, privacy: privacy.into(), ad, ai: true, kids: false, long: false }
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn story() -> (Script, Vec<studio::reel::Line>) {
 fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) { paint_by(d, answers, tries, None) }
 fn paint_by(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>, judged: Option<Vec<String>>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
     let (script, times) = story(); let asked = std::cell::RefCell::new(vec![]); let left = std::cell::RefCell::new(answers.iter().map(|a| a.to_string()).collect::<std::collections::VecDeque<_>>()); let tries = std::cell::RefCell::new(std::collections::VecDeque::from(tries));
-    let b = studio::reel::Brief { title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", style: "Cat air", frame: studio::model::Frame::TEGAK };
+    let b = studio::reel::Brief { saga: None, title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", style: "Cat air", frame: studio::model::Frame::TEGAK };
     let r = studio::reel::compose(&|_, _, p, see| { asked.borrow_mut().push((p.to_string(), see.map(String::from))); left.borrow_mut().pop_front().map(|a| (a, 1000)) }, &b, &times, "# Gaya\nPANDUAN-GAYA\n## 1. Essence\nciri utamanya\n", &d.0, "/kerja/j/film",
         &|at| { assert_eq!(at.len(), 4); Ok(tries.borrow_mut().pop_front().unwrap_or_default()) }, &|_| judged.clone(), &|_| ());
     (r, asked.into_inner())
@@ -974,4 +974,61 @@ fn youtube_mencari_unggahan_yang_nasibnya_tidak_jelas() {
     let all = json!({"items": [item("lain", "Judul lain", "2026-12-30T12:00:00Z"), item("lama", &title, "2026-12-01T10:00:00Z"), item("ini", &title, "2026-12-30T11:00:00Z")]});
     assert_eq!(find(all, 200).unwrap().as_deref(), Some("ini")); assert_eq!(find(json!({"items": []}), 200).unwrap(), None);
     assert_eq!(find(json!({"error": {"code": 404, "message": "x", "errors": [{"reason": "playlistNotFound"}]}}), 404).unwrap(), None); assert!(find(json!({"error": {"code": 500, "message": "x"}}), 500).is_err());
+}
+
+// ---------------------------------------------------------------- Cerita film
+
+/// Ponsel tiruan yang filmnya berisi gambar buatan; mencatat rangkaian yang diminta.
+struct Cinema(Mutex<Vec<(String, Value)>>);
+impl studio::film::Host for Cinema {
+    fn on(&self, cmd: &str, arg: Value) -> Res<Value> {
+        if cmd != "secret" && cmd != "changed" { self.0.lock().unwrap().push((cmd.into(), arg.clone())) }
+        match cmd {
+            "secret" => Ok(if arg == "gemini.key" { json!("g") } else { Value::Null }),
+            "frames" => {
+                let files: Vec<Value> = arg["at"].as_array().unwrap().iter().enumerate().map(|(i, t)| { let f = std::path::Path::new(arg["dir"].as_str().unwrap()).join(format!("bingkai-{i}.jpg")); image::RgbImage::from_pixel(64, 48, image::Rgb([200, (t.as_f64().unwrap() as u32 % 200) as u8, 40])).save(&f).unwrap(); json!(f) }).collect();
+                Ok(json!({"seconds": 1600.0, "face": files.iter().map(|_| json!([0.5, 0.4])).collect::<Vec<_>>(), "files": files}))
+            }
+            "weave" => { assert!(std::fs::metadata(arg["sound"].as_str().unwrap()).unwrap().len() > 48_000); for i in arg["items"].as_array().unwrap() { if let Some(f) = i["image"].as_str() { assert_eq!(image::image_dimensions(f).unwrap(), (1920, 1080)) } } std::fs::write(arg["out"].as_str().unwrap(), "v").unwrap(); Ok(Value::Null) }
+            _ => Ok(Value::Null),
+        }
+    }
+}
+
+#[test]
+fn film_bebas_dicari_diunduh_ditonton_lalu_dirangkai() {
+    use base64::Engine; use studio::company::Crew; use studio::model::*;
+    let tone: Vec<f32> = (0..48_000 * 12).map(|i| (i as f32 * 0.05).sin() * 0.3).collect(); let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
+    let film = |id: &str, title: &str, l: &str, topic: &str| json!({"identifier": id, "title": title, "licenseurl": l, "subject": topic, "year": "1940", "downloads": 9});
+    let (pd, nc) = ("http://creativecommons.org/publicdomain/mark/1.0/", "http://creativecommons.org/licenses/by-nc/4.0/");
+    let s = Server::new(move |_, q| match q.path.as_str() {
+        p if p.starts_with("/advancedsearch") => ok(json!({"response": {"docs": [film("gadis", "Gadis Berita", pd, "komedi"), film("nc", "Tidak Komersial", nc, ""), film("buruk", "Kisah Aneh", pd, "exploitation"), film("essex", "Essex Road", pd, "drama")]}}).to_string()),
+        "/metadata/gadis" => ok(json!({"metadata": film("gadis", "Gadis Berita", pd, "komedi"), "files": [
+            {"name": "besar.mp4", "size": "9000000000", "length": "5400", "height": "1080"}, {"name": "kecil.mp4", "size": "50", "length": "5400", "height": "120"}, {"name": "pas 1.mp4", "size": "500", "length": "5400", "height": "480"}, {"name": "gadis.asr.srt", "size": "9"}]}).to_string()),
+        "/metadata/nc" => ok(json!({"metadata": film("nc", "Tidak Komersial", nc, ""), "files": []}).to_string()),
+        "/download/gadis/pas%201.mp4" => ok("berkas film").with("Content-Type", "video/mp4".into()),
+        "/download/gadis/gadis.asr.srt" => ok("1\n00:00:03,500 --> 00:00:05,000\nHalo <i>semua</i>\n\n2\n00:00:11,000 --> 00:00:12,000\nLari!\n"),
+        _ if q.body.contains("frames") => ok(json!({"steps": [{"type": "model_output", "content": [{"type": "text", "text": json!({"frames": (1..=36).map(|n| json!({"number": n, "about": format!("orang berjalan {n}"), "faces": 2, "violent": n == 3, "bare": n == 5})).collect::<Vec<_>>()}).to_string()}]}]}).to_string()),
+        _ => ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": sound}]}]}).to_string()),
+    });
+    let d = Dir::new(); let host = Arc::new(Cinema(Default::default()));
+    let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"gemini": s.url, "archive": s.url}})).unwrap(), host.clone()); let studio = &app.studio;
+    let all = studio.movies("").unwrap(); assert_eq!(all.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["Gadis Berita (1940)", "Essex Road (1940)"], "hanya yang boleh dipakai komersial dan pantas"); assert_eq!(all[0].license, "Domain publik");
+    studio.movies("gadis berita").unwrap(); assert!(s.all().last().unwrap().path.contains("title"));
+    let mut job = Job { id: "f1".into(), kind: JobKind::LONG, frame: Frame::LEBAR, ..Default::default() }; let m = studio.obtain(&job, &Movie { page: format!("{}/details/gadis", "https://archive.org"), uri: "gadis".into(), ..Default::default() }).unwrap();
+    assert_eq!(std::fs::read_to_string(m.uri.trim_start_matches("file://")).unwrap(), "berkas film"); assert_eq!(m.seconds, 1600.0); assert!(matches!(studio.obtain(&Job { id: "f2".into(), ..Default::default() }, &Movie { uri: "nc".into(), ..Default::default() }).unwrap_err().kind, Kind::Refused(_)));
+    let scenes = studio.scenes(&job, &m).unwrap(); assert_eq!(scenes.len(), studio::movies::points(1600.0).len()); assert!(scenes[0].said == "Halo semua" && scenes[1].said == "Lari!" && scenes[2].violent && scenes[4].bare);
+    let n = s.all().len(); studio.scenes(&job, &m).unwrap(); assert_eq!(s.all().len(), n, "film hanya ditonton sekali");
+    // Satu bab: komik di baris pertama, lalu potongan film yang berdarah.
+    let line = |text: &str, cuts: Vec<f64>, comic: bool| Speech { who: 1, text: text.into(), cuts, grey: !comic, comic, ..Default::default() };
+    let part = Chapter { title: "Awal".into(), music: MusicMood::TEGANG, from: 0.0, to: 200.0, lines: vec![line("Seorang wartawan perempuan masuk ke kantor lamanya dan semua orang langsung menoleh kepadanya.", vec![10.0, 26.0], true), line("Ia tidak tahu mantan suaminya sudah menyiapkan rencana besar.", vec![1599.0], false)], ..Default::default() };
+    let script = Script { title: "Gadis".into(), caption: String::new(), hashtags: vec![], lines: part.lines.iter().map(|l| l.text.clone()).collect(), shows: vec![], objects: vec![] };
+    job.id = "f1-b1".into(); job.script = Some(script); job.tale = Some(Tale { mode: TaleMode::FILM, narrators: narrators().into_iter().take(1).collect(), movie: Some(m), chapters: vec![part], comic: true, ..Default::default() });
+    let ch = Channel { settings: ChannelSettings { pixels: 1080, ..Default::default() }, ..Default::default() }; let (file, voice) = studio.film(&job, &ch).unwrap(); assert!(file.exists() && voice.contains("Charon"), "{voice}");
+    let asked = host.0.lock().unwrap(); let w = &asked.iter().find(|a| a.0 == "weave").unwrap().1; let items = w["items"].as_array().unwrap(); let pages = items.iter().filter(|i| !i["image"].is_null()).count(); assert_eq!(pages, 5, "panelnya muncul satu per satu");
+    let long: i64 = items.iter().map(|i| i["ms"].as_i64().unwrap()).sum(); assert!((long - 12_000).abs() < 2_000, "gambarnya sepanjang suaranya: {long}");
+    let last = items.last().unwrap(); assert_eq!(last["grey"], true); assert!(last["from"].as_i64().unwrap() + last["ms"].as_i64().unwrap() <= 1_600_000, "tidak melewati akhir film"); assert!(items.iter().filter(|i| i["image"].is_null()).all(|i| i["ms"].as_i64().unwrap() >= 2_000));
+    assert!(w["texts"].as_array().unwrap().iter().all(|t| t["text"].as_str().unwrap().split(' ').count() <= 7)); assert_eq!((w["width"].as_i64(), w["height"].as_i64()), (Some(1920), Some(1080)));
+    // Baris panjang dibacakan suaranya masing-masing, dan rekaman sementaranya dibersihkan.
+    assert!(!std::fs::read_dir(d.0.join("video")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".suara")));
 }
