@@ -72,7 +72,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
     fun ask(n: Need) = WorkshopWorker.run(app, n)
     // Halaman masuk dibuka otomatis satu kali; tombolnya tetap ada bila tertutup.
     LaunchedEffect(shop.loginPage) { if (shop.loginCode == null) shop.loginPage?.let { openPage(context, it) } }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Page(rememberPlan("bengkel"), emptyList(), 0, {}, { Column {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
             Text("Bengkel 3D", style = MaterialTheme.typography.titleLarge)
@@ -82,88 +82,106 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
             Modifier.padding(horizontal = 16.dp), color = Muted,
         )
         shop.error?.let { Panel(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)) { Body(it, color = Danger) } }
-        Section("1. Pasang") { Panel { Install(shop, { ask(Need.INSTALL) }, { ask(Need.UPDATE) }, { WorkshopWorker.cancel(app) }) } }
-        Section("2. Masuk ke Claude") {
-            Panel {
-                when {
-                    shop.waiting("Claude") -> Entering(app, shop, "Setujui di peramban. Setelah itu halaman ini berubah sendiri.", "Hanya bila peramban menampilkan kode untuk disalin")
-                    shop.loggedIn == true -> {
-                        Body("Sudah masuk. Pemakaian mengurangi jatah langganan Claude-mu, sama seperti memakai Claude Code di komputer.")
-                        TextButton({ app.core.send("logOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
-                    }
-                    else -> {
-                        Body("Halaman masuk resmi Anthropic terbuka di peramban. Aplikasi ini tidak melihat atau menyimpan kata sandi maupun token akunmu; Claude Code menyimpannya sendiri.")
-                        Button({ ask(Need.LOGIN) }, enabled = shop.installed && shop.doing == null) { Text("Masuk ke Claude") }
+    } }) {
+        card("pasang", "Pasang") {
+            Section("1. Pasang") { Panel { Install(shop, { ask(Need.INSTALL) }, { ask(Need.UPDATE) }, { WorkshopWorker.cancel(app) }) } }
+        }
+        card("claude", "Masuk ke Claude") {
+            Section("2. Masuk ke Claude") {
+                Panel {
+                    when {
+                        shop.waiting("Claude") -> Entering(app, shop, "Setujui di peramban. Setelah itu halaman ini berubah sendiri.", "Hanya bila peramban menampilkan kode untuk disalin")
+                        shop.loggedIn == true -> {
+                            Body("Sudah masuk. Pemakaian mengurangi jatah langganan Claude-mu, sama seperti memakai Claude Code di komputer.")
+                            TextButton({ app.core.send("logOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Claude") }
+                        }
+                        else -> {
+                            Body("Halaman masuk resmi Anthropic terbuka di peramban. Aplikasi ini tidak melihat atau menyimpan kata sandi maupun token akunmu; Claude Code menyimpannya sendiri.")
+                            Button({ ask(Need.LOGIN) }, enabled = shop.installed && shop.doing == null) { Text("Masuk ke Claude") }
+                        }
                     }
                 }
             }
         }
-        Section("3. ChatGPT Plus") { ChatGpt(app, state, shop) }
-        Section("4. Regu AI gratis") {
-            Panel {
-                Text("DeepSeek", style = MaterialTheme.typography.titleMedium)
-                Body("DeepSeek V4.1 Flash lewat OpenCode, gratis tanpa akun dan tanpa kunci. Qwen ikut dipakai otomatis bila OpenCode menggratiskannya.")
-                if (shop.openCode) Body("Terpasang. ${state.ai.crew["OpenCode"].work()}")
-                else Button({ ask(Need.OPENCODE) }, enabled = shop.installed && shop.doing == null) { Text("Pasang DeepSeek (sekitar 220 MB)") }
-                Note("Jatahnya dihitung per jaringan internet dan bisa berubah sewaktu-waktu. Tugas pada model gratis selain DeepSeek boleh dipakai pembuatnya untuk melatih model.")
-            }
-            Panel {
-                Text("Google Antigravity", style = MaterialTheme.typography.titleMedium)
-                Body("Gemini lewat program resmi Google. Masuk dengan akun Google biasa; jatah gratisnya diperbarui tiap minggu.")
-                when {
-                    !shop.antigravity -> Button({ ask(Need.ANTIGRAVITY) }, enabled = shop.installed && shop.doing == null) { Text("Pasang Antigravity (sekitar 380 MB)") }
-                    shop.waiting("Google") -> Entering(app, shop, "Masuk di peramban, lalu salin kode yang ditampilkan Google dan tempel di sini.", "Tempel kode dari halaman Google")
-                    shop.googleIn == true -> {
-                        Body("Sudah masuk. ${state.ai.crew["Antigravity"].work()}")
-                        TextButton({ app.core.send("googleOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Google") }
-                    }
-                    else -> Button({ ask(Need.GOOGLE) }, enabled = shop.doing == null) { Text("Masuk dengan Google") }
-                }
-            }
-            if (!shop.installed) Note("Pasang bengkel di langkah 1 dulu.", Modifier.padding(horizontal = 16.dp))
+        card("chatgpt", "ChatGPT Plus") {
+            Section("3. ChatGPT Plus") { ChatGpt(app, state, shop) }
         }
-        Section("Cara Claude dan ChatGPT bekerja") {
-            Panel {
-                Body("Alat membuat benda 3D")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (t in Tool.entries) FilterChip(state.company.tool == t, { app.core.company { it.copy(tool = t) } }, { Text(t.label) })
+        card("gratis", "Regu AI gratis") {
+            Section("4. Regu AI gratis") {
+                Panel {
+                    Text("DeepSeek", style = MaterialTheme.typography.titleMedium)
+                    Body("DeepSeek V4.1 Flash lewat OpenCode, gratis tanpa akun dan tanpa kunci. Qwen ikut dipakai otomatis bila OpenCode menggratiskannya.")
+                    if (shop.openCode) Body("Terpasang. ${state.ai.crew["OpenCode"].work()}")
+                    else Button({ ask(Need.OPENCODE) }, enabled = shop.installed && shop.doing == null) { Text("Pasang DeepSeek (sekitar 220 MB)") }
+                    Note("Jatahnya dihitung per jaringan internet dan bisa berubah sewaktu-waktu. Tugas pada model gratis selain DeepSeek boleh dipakai pembuatnya untuk melatih model.")
                 }
-                Note(if (state.company.tool == Tool.BLENDER) "Bentuk halus dan bisa bergerak. Dipakai SolidCraft bila Blender belum terpasang." else "Bentuk padat yang bisa diubah lagi di SolidCraft Web.")
-                Body("Model Claude")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((id, name) in claudeModels) {
-                        FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text(name) })
+                Panel {
+                    Text("Google Antigravity", style = MaterialTheme.typography.titleMedium)
+                    Body("Gemini lewat program resmi Google. Masuk dengan akun Google biasa; jatah gratisnya diperbarui tiap minggu.")
+                    when {
+                        !shop.antigravity -> Button({ ask(Need.ANTIGRAVITY) }, enabled = shop.installed && shop.doing == null) { Text("Pasang Antigravity (sekitar 380 MB)") }
+                        shop.waiting("Google") -> Entering(app, shop, "Masuk di peramban, lalu salin kode yang ditampilkan Google dan tempel di sini.", "Tempel kode dari halaman Google")
+                        shop.googleIn == true -> {
+                            Body("Sudah masuk. ${state.ai.crew["Antigravity"].work()}")
+                            TextButton({ app.core.send("googleOut") }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Keluar dari akun Google") }
+                        }
+                        else -> Button({ ask(Need.GOOGLE) }, enabled = shop.doing == null) { Text("Masuk dengan Google") }
                     }
                 }
-                Toggle("Riset web dengan Claude atau ChatGPT", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
-                Note("Benda dicari dulu di gudang model gratis; Claude atau ChatGPT hanya membuat yang tidak ada di sana, paling banyak dua per video.")
+                if (!shop.installed) Note("Pasang bengkel di langkah 1 dulu.", Modifier.padding(horizontal = 16.dp))
             }
         }
-        Section("SolidCraft Web") {
-            Panel {
-                Body("Buka dan ubah model buatan tim di dalam aplikasi, tanpa internet setelah diunduh.")
-                if (shop.web) Button({ onOpenModel("") }) { Text("Buka SolidCraft") }
-                else Button({ ask(Need.WEB) }, enabled = shop.doing == null) { Text("Unduh (120 MB)") }
-                Note("Butuh memori besar; ponsel dengan RAM di bawah 6 GB bisa menutup halamannya.")
+        card("cara", "Cara Claude dan ChatGPT bekerja") {
+            Section("Cara Claude dan ChatGPT bekerja") {
+                Panel {
+                    Body("Alat membuat benda 3D")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (t in Tool.entries) FilterChip(state.company.tool == t, { app.core.company { it.copy(tool = t) } }, { Text(t.label) })
+                    }
+                    Note(if (state.company.tool == Tool.BLENDER) "Bentuk halus dan bisa bergerak. Dipakai SolidCraft bila Blender belum terpasang." else "Bentuk padat yang bisa diubah lagi di SolidCraft Web.")
+                    Body("Model Claude")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((id, name) in claudeModels) {
+                            FilterChip(state.company.claudeModel == id, { app.core.company { it.copy(claudeModel = id) } }, { Text(name) })
+                        }
+                    }
+                    Toggle("Riset web dengan Claude atau ChatGPT", "Tren dan jam tayang dicari langsung di web. Bila mati, tim memakai data tren saja", state.company.claudeResearch) { v -> app.core.company { it.copy(claudeResearch = v) } }
+                    Note("Benda dicari dulu di gudang model gratis; Claude atau ChatGPT hanya membuat yang tidak ada di sana, paling banyak dua per video.")
+                }
+            }
+        }
+        card("solidcraft", "SolidCraft Web") {
+            Section("SolidCraft Web") {
+                Panel {
+                    Body("Buka dan ubah model buatan tim di dalam aplikasi, tanpa internet setelah diunduh.")
+                    if (shop.web) Button({ onOpenModel("") }) { Text("Buka SolidCraft") }
+                    else Button({ ask(Need.WEB) }, enabled = shop.doing == null) { Text("Unduh (120 MB)") }
+                    Note("Butuh memori besar; ponsel dengan RAM di bawah 6 GB bisa menutup halamannya.")
+                }
             }
         }
         val models = state.jobs.sortedByDescending { it.createdAt }.flatMap { j -> j.models.values.map { j to File(it) } }.filter { it.second.exists() }.take(12)
-        Section("Model terbaru") {
-            if (models.isEmpty()) Panel { Body("Benda 3D untuk videomu akan muncul di sini.", color = Muted) }
-            for ((job, file) in models) Panel {
-                val picture = remember(file.path) { listOf(".png", ".webp").firstNotNullOfOrNull { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + it) }?.asImageBitmap() }
-                picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
-                // Kunci mulai seribu adalah benda tambahan di adegan yang sama; lihat slot() di core/src/model.rs.
-                val shot = job.models.entries.first { it.value == file.path }.key
-                val scene = job.storyboard?.shots?.getOrNull(shot % EXTRA)
-                Text((if (shot < EXTRA) scene?.hero else scene?.extras?.getOrNull(shot / EXTRA - 1)?.hero).orEmpty(), style = MaterialTheme.typography.titleMedium)
-                Note("Untuk \"${job.script?.title}\"" + job.credits[shot]?.let { ". Model: $it" }.orEmpty())
-                if (shop.web && File(file.path.removeSuffix(".glb") + ".sc").exists()) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
+        card("model", "Model terbaru") {
+            Section("Model terbaru") {
+                if (models.isEmpty()) Panel { Body("Benda 3D untuk videomu akan muncul di sini.", color = Muted) }
+                for ((job, file) in models) Panel {
+                    val picture = remember(file.path) { listOf(".png", ".webp").firstNotNullOfOrNull { BitmapFactory.decodeFile(file.path.removeSuffix(".glb") + it) }?.asImageBitmap() }
+                    picture?.let { Image(it, null, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop) }
+                    // Kunci mulai seribu adalah benda tambahan di adegan yang sama; lihat slot() di core/src/model.rs.
+                    val shot = job.models.entries.first { it.value == file.path }.key
+                    val scene = job.storyboard?.shots?.getOrNull(shot % EXTRA)
+                    Text((if (shot < EXTRA) scene?.hero else scene?.extras?.getOrNull(shot / EXTRA - 1)?.hero).orEmpty(), style = MaterialTheme.typography.titleMedium)
+                    Note("Untuk \"${job.script?.title}\"" + job.credits[shot]?.let { ". Model: $it" }.orEmpty())
+                    if (shop.web && File(file.path.removeSuffix(".glb") + ".sc").exists()) OutlinedButton({ onOpenModel("${job.id}/${file.nameWithoutExtension}.sc") }) { Text("Buka di SolidCraft") }
+                }
             }
         }
-        if (shop.installed) TextButton({ app.core.send("removeWorkshop") }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
-        Note("Memakai Claude Code (Anthropic), Codex (OpenAI, Apache-2.0), OpenCode (MIT), Antigravity (Google), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
-        Spacer(Modifier.height(12.dp))
+        card("tentang", "Hapus bengkel dan lisensi") {
+            Column {
+                if (shop.installed) TextButton({ app.core.send("removeWorkshop") }, Modifier.padding(16.dp), enabled = shop.doing == null, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus bengkel dan kosongkan ruang") }
+                Note("Memakai Claude Code (Anthropic), Codex (OpenAI, Apache-2.0), OpenCode (MIT), Antigravity (Google), Blender (GPL), SolidCraft (MIT/Apache-2.0), Ubuntu Base, dan PRoot (GPL-2.0). Aplikasi ini tidak berafiliasi dengan pembuatnya.", Modifier.padding(16.dp))
+            }
+        }
     }
 }
 

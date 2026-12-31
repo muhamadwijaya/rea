@@ -1,5 +1,9 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ScrollState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -109,7 +113,8 @@ fun StudioTheme(content: @Composable () -> Unit) = MaterialTheme(
 fun Section(title: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}, frame: Dp? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            val arrange = LocalArrange.current
+            Text(title, Modifier.weight(1f).then(if (arrange == null) Modifier else Modifier.pointerInput(arrange) { detectTapGestures(onLongPress = { arrange() }) }), style = MaterialTheme.typography.titleLarge)
             action()
         }
         if (frame == null) content() else Frame(frame, content = content)
@@ -122,14 +127,15 @@ private val Edge = Brush.verticalGradient(listOf(Color(0xFF2C5DA6), Color(0xFF15
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
-    modifier.fillMaxWidth().clip(Round).background(Deep).border(1.dp, Edge, Round).padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
-)
+    modifier.fillMaxWidth().heightIn(min = LocalFill.current ?: 0.dp).clip(Round).background(Deep).border(1.dp, Edge, Round).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+) { CompositionLocalProvider(LocalFill provides null) { content() } }
 
 /** Jarak kartu di dalam [Roll]. */
 fun Modifier.card() = padding(horizontal = 8.dp, vertical = 4.dp)
 
-private fun Modifier.framed(max: Dp) = fillMaxWidth().heightIn(max = max).clip(Round).background(Color(0x66030C22)).border(1.dp, Edge, Round)
+/** Tinggi bingkai: ukuran pilihan pemilik mengalahkan [max] bawaannya. */
+@Composable private fun Modifier.framed(max: Dp) = fillMaxWidth().then(LocalTall.current?.let { Modifier.height((it - 62.dp).coerceAtLeast(96.dp)) } ?: Modifier.heightIn(max = max)).clip(Round).background(Color(0x66030C22)).border(1.dp, Edge, Round)
 /** Batang gulir di tepi kanan; [part] mengembalikan awal dan panjang bagian yang tampak, 0..1. */
 private fun Modifier.bar(part: () -> Pair<Float, Float>) = drawWithContent {
     drawContent(); val (from, long) = part(); if (long >= 0.999f) return@drawWithContent
@@ -137,14 +143,19 @@ private fun Modifier.bar(part: () -> Pair<Float, Float>) = drawWithContent {
     drawRoundRect(Rim, Offset(size.width - w - 3.dp.toPx(), 8.dp.toPx()), Size(w, room), CornerRadius(w)); drawRoundRect(Sun, Offset(size.width - w - 3.dp.toPx(), 8.dp.toPx() + (room - h) * from.coerceIn(0f, 1f)), Size(w, h), CornerRadius(w))
 }
 
+internal fun Modifier.bar(s: ScrollState) = bar { val all = s.maxValue + s.viewportSize; if (s.maxValue in 1 until Int.MAX_VALUE) s.value.toFloat() / s.maxValue to s.viewportSize.toFloat() / all else 0f to 1f }
+
+/** Isi bingkai memakai ukurannya sendiri, bukan ukuran kartu yang memuatnya. */
+@Composable private fun Inner(content: @Composable () -> Unit) = CompositionLocalProvider(LocalTall provides null, LocalFill provides null, content = content)
+
 /** Bingkai setinggi [max] yang isinya digulir sendiri. */
 @Composable
 fun Frame(max: Dp, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val s = rememberScrollState()
     Column(
-        modifier.framed(max).bar { val all = s.maxValue + s.viewportSize; if (s.maxValue in 1 until Int.MAX_VALUE) s.value.toFloat() / s.maxValue to s.viewportSize.toFloat() / all else 0f to 1f }.verticalScroll(s).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
-    )
+        modifier.framed(max).bar(s).verticalScroll(s).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { Inner { content() } }
 }
 
 /** Seperti [Frame] untuk daftar panjang: hanya yang tampak yang digambar. Kosong bila tidak ada isinya. */
@@ -160,7 +171,7 @@ fun <T> Roll(all: List<T>, key: ((T) -> Any)? = null, max: Dp = 440.dp, modifier
                 (if (!s.canScrollForward) 1f else at / (n - whole + 1).coerceAtLeast(1f)) to (whole / n).coerceAtMost(0.95f)
             }
         }, s, contentPadding = PaddingValues(vertical = 4.dp),
-    ) { items(all, key) { row(it) } }
+    ) { items(all, key) { Inner { row(it) } } }
 }
 
 @Composable
@@ -179,6 +190,12 @@ fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
 
 @Composable fun Body(text: String, modifier: Modifier = Modifier, color: Color = Ink, style: TextStyle = MaterialTheme.typography.bodyMedium) = Text(text, modifier, color = color, style = style)
 @Composable fun Note(text: String, modifier: Modifier = Modifier, color: Color = Muted) = Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall)
+
+/** Angka-angka ringkas sebaris; di kartu setengah lebar menjadi dua per baris. */
+@Composable
+fun Stats(vararg all: Pair<String, String>) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (row in all.toList().chunked(if (LocalNarrow.current) 2 else 4)) Row { for ((label, v) in row) Column(Modifier.weight(1f)) { Text(v, style = MaterialTheme.typography.titleLarge); Note(label) } }
+}
 
 /** Wajah karyawan: mata terbuka dan berkedip saat bekerja, terpejam saat menunggu tugas. */
 @Composable

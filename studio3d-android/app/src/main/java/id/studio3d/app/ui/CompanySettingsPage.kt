@@ -1,5 +1,7 @@
 package id.studio3d.app.ui
 
+import kotlinx.coroutines.CoroutineScope
+import android.content.Context
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -39,13 +41,11 @@ import java.io.File
 
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onWorkshop: () -> Unit) {
+/** Kartu-kartu pengaturan perusahaan di jendela Atur milik kantor. */
+fun Cards.companySettings(app: StudioApp, state: AppState, secrets: Map<String, String>, scope: CoroutineScope, context: Context, onWorkshop: () -> Unit) {
     val c = state.company
     fun edit(f: (CompanySettings) -> CompanySettings) = app.core.company(f)
-    val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Column {
+    card("otak", "Otak karyawan") {
         Section("Otak karyawan") {
             Panel {
                 val linked = secrets[SecretKeys.OPENROUTER].orEmpty().isNotEmpty()
@@ -89,13 +89,19 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Batas OpenRouter untuk akun gratis: 50 panggilan per hari, atau 1.000 bila pernah membeli kredit \$10. Satu video memakai sekitar 6-9 panggilan.")
             }
         }
+    }
+    card("otak-tim", "Otak semua tim") {
         Section("Otak semua tim") { Panel { EveryMind(app) } }
+    }
+    card("suara", "Suara AI") {
         Section("Suara AI") {
             Panel {
                 Field("Kunci Google AI Studio", secrets[SecretKeys.GEMINI].orEmpty(), "Gratis dari aistudio.google.com/apikey. Dipakai untuk suara narator, transkrip klip, serta memilih benda 3D dan mencocokkan gambar dengan naskah.", secret = true) { app.secrets.put(SecretKeys.GEMINI to it.trim().ifEmpty { null }) }
                 Note("Coba dan pilih suaranya per channel di tab Atur, termasuk apa yang dilakukan saat jatah gratisnya habis.")
             }
         }
+    }
+    card("bengkel", "Bengkel 3D") {
         Section("Bengkel 3D") {
             Panel {
                 val shop by app.core.shop.collectAsStateWithLifecycle()
@@ -109,6 +115,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 if (shop.supported) Button(onWorkshop) { Text("Buka bengkel") }
             }
         }
+    }
+    card("pasar", "Pasar dan bahasa") {
         Section("Pasar dan bahasa") {
             Panel {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -117,6 +125,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Menentukan sumber tren, jam tayang, bahasa naskah, dan suara narator.")
             }
         }
+    }
+    card("karakter", "Karakter di dalam video") {
         Section("Karakter di dalam video") {
             Panel {
                 Body("Mengganti robot pemandu di video semua channel. Tiap channel bisa punya karakter sendiri di tab Atur.")
@@ -125,6 +135,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Actors(app, state, null)
             }
         }
+    }
+    card("mesin", "Mesin 3D") {
         Section("Mesin 3D") {
             Panel {
                 Toggle("Layar kantor memuat web asli", "TV dan monitor membuka YouTube, Google Trends, dan Wikipedia selama kantor dilihat. Memakai kuota internet", c.liveScreens) { v -> edit { it.copy(liveScreens = v) } }
@@ -147,6 +159,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 Note("Bisa dicoba sebelum mengisi kunci apa pun; dengan kunci Google AI Studio, contohnya langsung bersuara AI.")
             }
         }
+    }
+    card("belajar", "Pelajaran tim") {
         Section("Pelajaran tim") {
             Panel {
                 Toggle("Tim mencari keahlian sendiri", "Jabatan yang belum punya skill dipasangkan satu dari daftar saran, dan tautan contoh darimu dicarikan panduannya di GitHub. Hanya yang lisensinya bebas dipakai", c.selfTaught) { v -> edit { it.copy(selfTaught = v) } }
@@ -162,6 +176,8 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 training?.let { Note(it) }
             }
         }
+    }
+    card("latar", "Kerja di latar belakang") {
         Section("Kerja di latar belakang") {
             Panel {
                 val exempt = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)
@@ -171,7 +187,6 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 }) { Text("Izinkan kerja tanpa henti") }
             }
         }
-        Spacer(Modifier.height(28.dp))
     }
 }
 

@@ -1,21 +1,17 @@
 package id.studio3d.app.ui
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Rect
 import android.os.Build
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
@@ -185,16 +181,17 @@ fun Masthead(state: AppState, name: String, team: String, boss: Employee?, goal:
 
 val officeTabs = listOf("Kantor" to Icons.Filled.Home, "Konten" to Icons.Outlined.VideoLibrary, "Analitik" to Icons.Filled.BarChart, "Tim" to Icons.Outlined.Groups, "Atur" to Icons.Outlined.Settings)
 
-/** Bilah tab; yang terpilih menyala merah. */
+/** Bilah tab; yang terpilih menyala merah. Saat kartu dibawa ke atasnya, tab [over] menyala kuning; [door] mencatat letak tiap tab. */
 @Composable
-fun Tabs(all: List<Pair<String, ImageVector>>, at: Int, go: (Int) -> Unit) {
+fun Tabs(all: List<Pair<String, ImageVector>>, at: Int, go: (Int) -> Unit, over: Int = -1, door: ((Int, Rect) -> Unit)? = null) {
     val pill = RoundedCornerShape(25.dp)
     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0xF2020A1E), 0.85f to Color(0xF2020A1E), 1f to Color.Transparent)).padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth().height(46.dp).clip(pill).background(Color(0xFF061736)).border(1.dp, Rim, pill), verticalAlignment = Alignment.CenterVertically) {
             all.forEachIndexed { i, (label, icon) ->
                 val on = i == at
                 Row(
-                    Modifier.weight(if (on) 1.15f else 1f).height(46.dp).clip(pill).then(if (on) Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFF3A55), Color(0xFFD90A2C)))).border(1.dp, Color(0xFFFF7F92), pill) else Modifier).clickable { go(i) },
+                    Modifier.weight(if (on) 1.15f else 1f).height(46.dp).clip(pill).then(if (on) Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFF3A55), Color(0xFFD90A2C)))).border(1.dp, Color(0xFFFF7F92), pill) else Modifier).then(if (i == over) Modifier.border(2.5.dp, Sun, pill) else Modifier)
+                        .then(if (door != null) Modifier.onGloballyPositioned { door(i, it.boundsInRoot()) } else Modifier).clickable { go(i) },
                     Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
                 ) {
                     Icon(icon, null, Modifier.size(16.dp), tint = Color.White)
@@ -231,19 +228,6 @@ fun BottomBar(items: List<NavItem>, at: String, onAdd: () -> Unit, go: (String) 
 @Composable
 private fun BoxScope.Plus(onAdd: () -> Unit) = Box(Modifier.align(Alignment.TopCenter).offset(y = 1.dp).size(40.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFFFFE04A), Color(0xFFFFC300)))).border(2.dp, Color(0xFF041029), CircleShape).clickable(onClick = onAdd), Alignment.Center) {
     Icon(Icons.Filled.Add, "Buat baru", Modifier.size(26.dp), tint = Coal)
-}
-
-/** Kerangka halaman bertab: kepalanya ikut tergulir, bilah tabnya tetap menempel di atas. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun Page(tabs: List<Pair<String, ImageVector>>, at: Int, go: (Int) -> Unit, head: @Composable () -> Unit, body: LazyListScope.() -> Unit) {
-    val list = rememberLazyListState()
-    LaunchedEffect(at) { if (list.firstVisibleItemIndex > 1) list.scrollToItem(1) }
-    LazyColumn(Modifier.fillMaxSize().testTag("halaman"), list, contentPadding = PaddingValues(bottom = 28.dp)) {
-        item(key = "kepala") { head() }
-        if (tabs.isNotEmpty()) stickyHeader(key = "tab") { Tabs(tabs, at, go) }
-        body()
-    }
 }
 
 private val frames = LruCache<String, ImageBitmap>(24)

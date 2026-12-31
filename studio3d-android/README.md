@@ -314,6 +314,18 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
 - Menulis, menggambar, merender, dan mengunggah berjalan di jalurnya sendiri (`core/src/company/lanes.rs`), jadi yang sudah siap tidak menunggu yang lain.
   Film panjang punya jalur, meja AI, dan proses render (`:render2`) sendiri, jadi Short tetap jalan selagi filmnya dikerjakan. Bila memori ponsel sempit,
   keduanya bergiliran merender. Di tab Konten keduanya dipisah menjadi **Short** dan **Film panjang**.
+
+## Menata tampilan sendiri
+
+Tombol **Tata tampilan** ada di ujung bawah setiap halaman dan di tombol tambah. Menahan judul kartu juga membukanya.
+
+- Geser titik-titik di kiri kartu untuk memindahkannya. Jatuhkan di nama tab untuk memindahkannya ke jendela lain di halaman yang sama, atau
+  tahan sebentar di atas tab itu untuk memilih letaknya.
+- Tarik garis kuning di bawah kartu untuk mengubah tingginya. Tombol **1/2** membuatnya setengah lebar; dua kartu setengah lebar yang berurutan
+  tampil berdampingan.
+- Kartu bisa disembunyikan dan ditampilkan lagi. **Urungkan** membatalkan satu langkah, **Susunan awal** mengembalikan bawaannya.
+- Tiap halaman menyimpan susunannya sendiri di ponsel ini. Susunan satu channel bisa dipakai di semua channel.
+- Kartu baru dari versi berikutnya muncul di tempat bawaannya tanpa mengubah susunan pemilik (`ui/Plan.kt`).
   Bawaannya video tayang begitu selesai sampai target harian (paling banyak 10); matikan **Langsung tayang begitu selesai** untuk menunggu jam ramai.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
 - Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok

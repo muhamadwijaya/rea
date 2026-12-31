@@ -70,42 +70,52 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
     val ch = state.channel(p)
     fun edit(f: (ChannelSettings) -> ChannelSettings) = app.core.channel(p, f)
     val jobs = state.jobs.filter { it.platform == p && it.shareTo == null }; val staff = state.staffOf(p)
-    val room = if (tab == 0) rememberRoom(p.name, p, staff, working, p.accent, state) else null
+    val plan = rememberPlan(p.name); val tall = p.media == Media.YOUTUBE; var picked by rememberSaveable(p) { mutableStateOf(false) }; val long = tall && picked
+    val room = if (plan.tabOf("ruang", 0) == tab) rememberRoom(p.name, p, staff, working, p.accent, state) else null
     val team = if (ch.accountName.isNotEmpty()) "${ch.accountName} Creative Team" else run { listOf(ch.title, if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung").filter { it.isNotEmpty() }.joinToString(", ") }
     val goal = state.strategy?.orders?.firstOrNull { it.platform == p }?.goal ?: 0
-    Page(officeTabs, tab, { tab = it }, {
+    Page(plan, officeTabs, tab, { tab = it }, {
         Masthead(state, p.media.label, team, state.employee(p, Role.CHANNEL_HEAD), if (state.company.godAmount > 0) goal else 0, ch.settings.enabled, p, { on -> edit { it.copy(enabled = on) }; if (on) CompanyWorker.runNow(app) }, onOpen)
         if (p.media == Media.YOUTUBE) ChannelSwitch(app, state, p) { onOpen(it.name) }
-    }) {
-        when (tab) {
-            0 -> office(room, p.label, staff, working, jobs, state.log.filter { it.platform == p }, state, ch.settings.board, p, onOpen) { t -> edit { it.copy(board = t) } }
-            1 -> {
-                item { Prayers(state, p) }
-                item { WishBox(app, state, p) }
-                item { Production(app, ch, jobs, secrets) { tab = 4 } }
-                item { Rising(app, ch) }
-                item { IdeaDesk(app, ch) }
+    }, state.platforms.filter { it != p }.map { it.name }) {
+        tab(0) { office(room, p.label, staff, working, jobs, state.log.filter { it.platform == p }, state, ch.settings.board, p, onOpen) { t -> edit { it.copy(board = t) } } }
+        tab(1) {
+            card("doa", "Pray for Director", praying(state, p)) { Prayers(state, p) }
+            card("tautan", "Minta konten dari tautan") { WishBox(app, state, p) }
+            card("produksi", "Produksi") { Production(app, ch, jobs, secrets, long, { picked = it }) { tab = plan.tabOf("film", 4).takeIf { it >= 0 } ?: 4 } }
+            card("html", "Video dari animasi HTML") { HtmlVideo(app, ch, long) }
+            card("naik", "Sedang naik sekarang") { Rising(app, ch) }
+            card("ide", "Ide di meja riset") { IdeaDesk(app, ch) }
+        }
+        tab(2) { analytics(state, ch) }
+        tab(3) {
+            card("tim", "Tim ${p.label}") {
+                Section("Tim ${p.label} (${staff.size})") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") }
+                Roll(staff, { it.id }, 520.dp) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
             }
-            2 -> analytics(state, ch)
-            3 -> {
-                item { Prayers(state, p) }
-                item {
-                    Section("Tim ${p.label} (${staff.size})") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") }
-                    Roll(staff, { it.id }, 520.dp) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
-                }
-                item { Recruit(app, state, p) }
-                item { Lessons(state, p) }
-                item { Section("Riwayat perkembangan", frame = 260.dp) { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", Modifier.padding(8.dp), color = Muted) else ch.playbook.history.forEach { Body(it, Modifier.padding(horizontal = 8.dp)) } } }
-            }
-            else -> { item { Account(app, p, ch.settings, secrets, ::edit) }; if (p.media == Media.YOUTUBE) item { LongVideo(app, ch, edit = ::edit) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { StyleGallery(app, ch, ::edit) }; item { VideoSize(ch, state.company.fullHd, ::edit) }; item { Settings(p, ch.settings, !webbed(p, secrets), ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE.name) } }; item {
+            card("rekrut", "Rekrut karyawan") { Recruit(app, state, p) }
+            card("pelajaran", "Pelajaran tim") { Lessons(state, p) }
+            card("riwayat", "Riwayat perkembangan") { Section("Riwayat perkembangan", frame = 260.dp) { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", Modifier.padding(8.dp), color = Muted) else ch.playbook.history.forEach { Body(it, Modifier.padding(horizontal = 8.dp)) } } }
+        }
+        tab(4) {
+            card("akun", "Akun") { Account(app, p, ch.settings, secrets, ::edit) }
+            if (tall) card("film", "Video panjang YouTube") { LongVideo(app, ch, edit = ::edit) }
+            card("suara", "Suara narator") { VoiceSettings(app, p, ch.settings, ::edit) }
+            card("jenis", "Jenis channel") { ChannelKind(app, ch, ::edit) }
+            card("gaya", "Gaya gambar video") { StyleGallery(app, ch, ::edit) }
+            card("ukuran", "Ukuran video") { VideoSize(ch, state.company.fullHd, ::edit) }
+            card("arah", "Arah konten") { Direction(ch.settings, ::edit) }
+            card("tayang", "Produksi dan tayang") { Schedule(p, ch.settings, !webbed(p, secrets), ::edit) }
+            card("pemandu", "Karakter di dalam video") {
                 Section("Karakter di dalam video") { Panel {
                     val own = state.mascots[p.name].orEmpty()
                     Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
                     ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p), false, p.accent) { s -> guides(s, p) }
                 } }
-                Section("Pemain tambahan") { Panel { Actors(app, state, p); Crowd(ch.settings.crowd) { v -> edit { it.copy(crowd = v) } } } }
-                Section("Logo di video") { Panel { Badge(app, ch, ::edit) } }
-            } }
+            }
+            card("pemain", "Pemain tambahan") { Section("Pemain tambahan") { Panel { Actors(app, state, p); Crowd(ch.settings.crowd) { v -> edit { it.copy(crowd = v) } } } } }
+            card("logo", "Logo di video") { Section("Logo di video") { Panel { Badge(app, ch, ::edit) } } }
+            if (p.number > 1) card("lepas", "Lepas channel") { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE.name) } }
         }
     }
 }
@@ -125,25 +135,21 @@ private fun Rising(app: StudioApp, ch: Channel) {
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppState, ch: Channel) {
+private fun Cards.analytics(state: AppState, ch: Channel) {
     val mine = state.jobs.filter { it.platform == ch.platform }
     val live = mine.filter { it.stage == Stage.LIVE }
-    item {
+    card("ringkasan", "Ringkasan") {
         Section("Ringkasan") {
             Panel {
-                Row {
-                    @Composable fun stat(label: String, v: String) = Column(Modifier.weight(1f)) { Text(v, style = MaterialTheme.typography.titleLarge); Note(label) }
-                    val s = ch.snapshots.lastOrNull()
-                    stat("Tayangan", s?.views?.compact() ?: "-"); stat("Suka", s?.likes?.compact() ?: "-")
-                    stat("Pengikut", s?.followers?.compact() ?: "-"); stat("Video", live.size.toString())
-                }
+                val s = ch.snapshots.lastOrNull()
+                Stats("Tayangan" to (s?.views?.compact() ?: "-"), "Suka" to (s?.likes?.compact() ?: "-"), "Pengikut" to (s?.followers?.compact() ?: "-"), "Video" to live.size.toString())
                 if (ch.metricsAt > 0) Note("Diperbarui ${ch.metricsAt.at("d MMM HH.mm")}. Hanya menghitung video yang dibuat aplikasi ini.")
             }
         }
     }
-    state.reach[ch.platform]?.let { r -> item { Spread("", r) } }
-    item { Section("Tayangan kumulatif") { Panel { if (ch.snapshots.isEmpty()) Body("Belum ada data.", color = Muted) else ViewsLine(ch.snapshots, ch.platform.color) } } }
-    item {
+    val reach = state.reach[ch.platform]; card("sebar", "Penyebaran video", reach != null) { if (reach != null) Spread("", reach) }
+    card("kumulatif", "Tayangan kumulatif") { Section("Tayangan kumulatif") { Panel { if (ch.snapshots.isEmpty()) Body("Belum ada data.", color = Muted) else ViewsLine(ch.snapshots, ch.platform.color) } } }
+    card("jam", "Jam FYP") {
         Section("Jam FYP") {
             Panel {
                 val hours = state.fyp[ch.platform] ?: ch.hours
@@ -152,7 +158,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
             }
         }
     }
-    item {
+    card("terbaik", "Video terbaik") {
         Section("Video terbaik", frame = 320.dp) {
             if (live.isEmpty()) Body("Belum ada video tayang.", Modifier.padding(8.dp), color = Muted)
             for (j in live.sortedByDescending { it.metrics.views }.take(30)) Row(Modifier.padding(horizontal = 8.dp)) {
@@ -161,7 +167,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
             }
         }
     }
-    item {
+    card("playbook", "Playbook") {
         Section("Playbook", frame = 320.dp) {
             if (ch.playbook.version == 0) Body("Aturan yang terbukti berhasil akan ditulis di sini.", Modifier.padding(8.dp), color = Muted)
             ch.playbook.rules.forEach { Body("Lakukan: $it", Modifier.padding(horizontal = 8.dp)) }
@@ -379,7 +385,7 @@ private fun ByLogin(app: StudioApp, site: Site, s: ChannelSettings, signed: Bool
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Settings(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
+private fun Direction(s: ChannelSettings, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     Section("Arah konten") {
         Panel {
             Field("Niche", s.niche, lines = 2) { v -> edit { it.copy(niche = v) } }
@@ -387,6 +393,11 @@ private fun Settings(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((C
             Field("Gaya bicara", s.tone) { v -> edit { it.copy(tone = v) } }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Schedule(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     Section("Produksi dan tayang") {
         Panel {
             Body(if (s.postsPerDay == 0) "Hanya saat kamu pesan" else "${s.postsPerDay} video per hari")

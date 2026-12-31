@@ -54,33 +54,31 @@ fun Tracks(jobs: List<Job>, long: Boolean, pick: (Boolean) -> Unit) = Row(Modifi
             Modifier.weight(1f).clip(shape).background(if (on) Color(0xFF1C4FB8) else Color(0xFF0B1F45)).glow(14.dp).selectable(on, role = Role.Tab) { pick(l) }.padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Text("${if (l) "Film panjang" else "Short"} (${mine.size})", color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-            Text(if (stuck > 0) "$stuck butuh perhatian" else if (busy > 0) "$busy sedang berjalan" else "Tidak ada yang berjalan", color = if (stuck > 0) Color(0xFFFFB4AB) else Color(0xFFC5D4F2), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(if (stuck > 0) "$stuck butuh perhatian" else if (busy > 0) "$busy sedang berjalan" else "Tidak ada yang berjalan", color = if (stuck > 0) Color(0xFFFFB4AB) else Color(0xFFC5D4F2), style = MaterialTheme.typography.bodySmall, maxLines = 2)
         }
     }
 }
 
 /** Produksi satu channel. Film panjang hanya ada di YouTube, jadi channel lain tidak memakai tab. */
 @Composable
-fun Production(app: StudioApp, ch: Channel, jobs: List<Job>, secrets: Map<String, String>, settings: () -> Unit) {
+fun Production(app: StudioApp, ch: Channel, jobs: List<Job>, secrets: Map<String, String>, long: Boolean, pick: (Boolean) -> Unit, settings: () -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val both = ch.platform.media == Media.YOUTUBE; val on = ch.settings.enabled
-    var picked by rememberSaveable(ch.platform) { mutableStateOf(false) }; val long = both && picked
     var said by remember(ch.platform, long) { mutableStateOf<String?>(null) }
     val mine = if (both) jobs.filter { it.long == long } else jobs
     fun order() { scope.launch { said = try { app.core.call(if (long) "orderLong" else "order", args("platform" to ch.platform)); CompanyWorker.runNow(context); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message } } }
     Section(if (jobs.isEmpty()) "Produksi" else "Produksi (${jobs.size})", action = { if (!long || ch.settings.long.enabled) TextButton(::order, enabled = on) { Text(if (!on) "Kantor mati" else if (long) "Buat film sekarang" else "Buat video sekarang") } }) {
-        if (both) Tracks(jobs, long) { picked = it }
+        if (both) Tracks(jobs, long, pick)
         said?.let { Body(it, Modifier.padding(horizontal = 16.dp), color = Danger) }
         if (long && !ch.settings.long.enabled) Panel { Body("Film panjang belum dinyalakan di channel ini.", color = Muted); OutlinedButton(settings) { Text("Atur film panjang") } }
         else if (mine.isEmpty()) Panel { Body(if (long) "Belum ada film panjang. Short tetap berjalan selagi filmnya dikerjakan." else "Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
     }
     Roll(mine.sortedWith(compareByDescending<Job> { it.stuck }.thenByDescending { it.slotAt }), { it.id }, 460.dp) { JobCard(app, it, secrets) }
-    HtmlVideo(app, ch, long)
 }
 
 /** Animasi HTML milik pemilik direkam menjadi video di ponsel, tanpa token AI. */
 @Composable
-private fun HtmlVideo(app: StudioApp, ch: Channel, long: Boolean) {
+fun HtmlVideo(app: StudioApp, ch: Channel, long: Boolean) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     var open by rememberSaveable(ch.platform) { mutableStateOf(false) }
     var title by rememberSaveable(ch.platform) { mutableStateOf("") }; var code by remember(ch.platform) { mutableStateOf("") }; var file by remember(ch.platform) { mutableStateOf<Uri?>(null) }

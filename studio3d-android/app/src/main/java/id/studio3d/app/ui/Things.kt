@@ -72,7 +72,7 @@ fun Things(room: String, state: AppState, broken: List<String>) {
         Icon(Icons.Filled.OpenWith, null, Modifier.size(22.dp), tint = Sun)
         Text("Atur Benda di Ruangan Ini", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
         Note(if (all.isEmpty()) "" else "${all.size}", Modifier.weight(1f).padding(start = 8.dp), color = Sun)
-        Orbit()
+        if (!LocalNarrow.current) Orbit()
     }
     if (!open) return
     val scope = rememberCoroutineScope()

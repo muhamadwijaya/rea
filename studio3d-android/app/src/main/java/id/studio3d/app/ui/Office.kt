@@ -1,5 +1,7 @@
 package id.studio3d.app.ui
 
+import id.studio3d.app.core.DailyReport
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,75 +69,73 @@ fun connected(p: Platform, secrets: Map<String, String>) = webbed(p, secrets) ||
 @Composable
 fun Office(
     state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit,
-    start: Int = 0, visit: Int = 0, onActive: (Boolean) -> Unit = {}, settings: @Composable () -> Unit = {},
+    start: Int = 0, visit: Int = 0, onActive: (Boolean) -> Unit = {}, onWorkshop: () -> Unit = {},
 ) {
     var tab by rememberSaveable(visit) { mutableIntStateOf(start) }; var long by rememberSaveable { mutableStateOf(false) }
-    val room = if (tab == 0) rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state) else null
-    val app = LocalContext.current.applicationContext as? StudioApp
+    val plan = rememberPlan("kantor"); val scope = rememberCoroutineScope(); val context = LocalContext.current
+    val room = if (plan.tabOf("ruang", 0) == tab) rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state) else null
+    val app = context.applicationContext as? StudioApp
     val boss = state.employee(null, Role.DIRECTOR_GENERAL)
-    Page(officeTabs, tab, { tab = it }, { Masthead(state, "Kantor", "${state.staff.size} karyawan, ${state.channels.size} channel", boss, state.company.godAmount, state.channels.any { it.settings.enabled }, null, onActive, onOpen) }) {
-        when (tab) {
-            0 -> {
-                if (room != null) item(key = "ruang") { OfficeView(room, working, state, state.company.board, working.size, "${state.staff.size} karyawan di ${state.channels.size} tim.\n${aiNote(state)}") }
-                item { NoteBox(state, "", state.company.board, boss, onNote) }
-                item { Desks(state, working, onOpen) }
-                item { Setup(state, secrets, workshopReady, onOpen) }
-                state.report?.let { r ->
-                    item {
-                        Section("Resume harian") {
-                            Panel {
-                                Text(r.headline, style = MaterialTheme.typography.titleLarge)
-                                for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
-                                Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
-                                Note("${boss?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}")
-                            }
-                        }
-                    }
-                }
-                item { Activity("Aktivitas", state.log, state) }
-            }
-            1 -> {
-                item { Prayers(state, null) }
-                item { WishBox(app, state) }
-                val jobs = state.jobs.filter { it.shareTo == null }; val mine = jobs.filter { it.long == long }
-                item { Section("Produksi (${jobs.size})") { Tracks(jobs, long) { long = it } } }
-                item {
-                    val queue = state.jobs.filter { it.long == long && it.stage.going }.sortedBy { it.slotAt }
-                    Section("Jadwal tayang", frame = 340.dp) {
-                        if (queue.isEmpty()) Body(if (long) "Belum ada film panjang dalam produksi. Pesan dari halaman channel YouTube." else "Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", Modifier.padding(8.dp), color = Muted)
-                        for (job in queue) Rundown(job, state.called(job.platform)) { onOpen("${job.platform.name}#1") }
-                    }
-                }
-                if (app != null && mine.isNotEmpty()) item { Section(if (long) "Semua film panjang (${mine.size})" else "Semua video (${mine.size})") {}; Roll(mine.sortedByDescending { it.slotAt }, { it.id }, 460.dp) { JobCard(app, it, secrets) } }
-            }
-            2 -> {
-                item { GodTarget(app, state) }
-                item {
-                    Section("Tayangan per channel") {
-                        Panel {
-                            if (state.channels.all { it.snapshots.isEmpty() }) Body("Angka muncul setelah akun terhubung dan video pertama tayang.", color = Muted)
-                            else ChannelBars(state.channels.map { it.platform to (it.snapshots.lastOrNull()?.views ?: 0) })
-                        }
-                    }
-                }
-                for (c in state.channels) state.reach[c.platform]?.takeIf { it.blocked }?.let { r -> item { Spread(state.called(c.platform), r) } }
-            }
-            3 -> if (app != null) headTeam(app, state, working)
-            else -> item { settings() }
+    Page(plan, officeTabs, tab, { tab = it }, { Masthead(state, "Kantor", "${state.staff.size} karyawan, ${state.channels.size} channel", boss, state.company.godAmount, state.channels.any { it.settings.enabled }, null, onActive, onOpen) }) {
+        tab(0) {
+            card("ruang", "Kantor 3D", base = ROOM) { if (room != null) OfficeView(room, working, state, state.company.board, working.size, "${state.staff.size} karyawan di ${state.channels.size} tim.\n${aiNote(state)}") }
+            card("catatan", "Catatan untuk Direktur") { NoteBox(state, "", state.company.board, boss, onNote) }
+            card("kerja", "Sedang dikerjakan", working.isNotEmpty()) { Desks(state, working, onOpen) }
+            val steps = steps(state, secrets, workshopReady); card("siap", "Sebelum tim mulai", steps.isNotEmpty()) { Setup(steps, onOpen) }
+            card("resume", "Resume harian", state.report != null) { state.report?.let { Report(it, boss?.name) } }
+            card("aktivitas", "Aktivitas") { Activity("Aktivitas", state.log, state) }
         }
+        tab(1) {
+            card("doa", "Pray for Director", praying(state, null)) { Prayers(state, null) }
+            card("tautan", "Minta konten dari tautan") { WishBox(app, state) }
+            val jobs = state.jobs.filter { it.shareTo == null }; val mine = jobs.filter { it.long == long }
+            card("produksi", "Produksi") { Section("Produksi (${jobs.size})") { Tracks(jobs, long) { long = it } } }
+            card("jadwal", "Jadwal tayang") {
+                val queue = state.jobs.filter { it.long == long && it.stage.going }.sortedBy { it.slotAt }
+                Section("Jadwal tayang", frame = 340.dp) {
+                    if (queue.isEmpty()) Body(if (long) "Belum ada film panjang dalam produksi. Pesan dari halaman channel YouTube." else "Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", Modifier.padding(8.dp), color = Muted)
+                    for (job in queue) Rundown(job, state.called(job.platform)) { onOpen("${job.platform.name}#1") }
+                }
+            }
+            if (app != null) card("video", "Semua video", mine.isNotEmpty()) { Section(if (long) "Semua film panjang (${mine.size})" else "Semua video (${mine.size})") {}; Roll(mine.sortedByDescending { it.slotAt }, { it.id }, 460.dp) { JobCard(app, it, secrets) } }
+        }
+        tab(2) {
+            card("god", "Target GOD") { GodTarget(app, state) }
+            card("tayangan", "Tayangan per channel") {
+                Section("Tayangan per channel") {
+                    Panel {
+                        if (state.channels.all { it.snapshots.isEmpty() }) Body("Angka muncul setelah akun terhubung dan video pertama tayang.", color = Muted)
+                        else ChannelBars(state.channels.map { it.platform to (it.snapshots.lastOrNull()?.views ?: 0) })
+                    }
+                }
+            }
+            for (c in state.channels) card("sebar-${c.platform.name}", "Penyebaran video ${state.called(c.platform)}", state.reach[c.platform]?.blocked == true) { state.reach[c.platform]?.let { Spread(state.called(c.platform), it) } }
+        }
+        if (app != null) tab(3) { headTeam(app, state, working) }
+        if (app != null) tab(4) { companySettings(app, state, secrets, scope, context, onWorkshop) }
+    }
+}
+
+@Composable
+private fun Report(r: DailyReport, boss: String?) = Section("Resume harian") {
+    Panel {
+        Text(r.headline, style = MaterialTheme.typography.titleLarge)
+        for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
+        Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
+        Note("${boss ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}")
     }
 }
 
 /** Karyawan kantor pusat dan spesialis yang membantu semua channel. */
-private fun LazyListScope.headTeam(app: StudioApp, state: AppState, working: Map<String, Working>) {
+private fun Cards.headTeam(app: StudioApp, state: AppState, working: Map<String, Working>) {
     val (guests, core) = state.staff.filter { it.platform == null }.partition { it.role == Role.SPECIALIST }
-    item { Section("Kantor pusat (${core.size})") { Note("Direktur utama memimpin keempat direktur channel.") }; Roll(core, { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) } }
-    item {
+    card("pusat", "Kantor pusat") { Section("Kantor pusat (${core.size})") { Note("Direktur utama memimpin keempat direktur channel.") }; Roll(core, { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) } }
+    card("spesialis", "Spesialis untuk semua channel") {
         Section("Spesialis untuk semua channel") { Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.") }
         Roll(guests, { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
     }
-    item { Recruit(app, state, null) }
-    item { Lessons(state, null) }
+    card("rekrut", "Rekrut karyawan") { Recruit(app, state, null) }
+    card("pelajaran", "Pelajaran tim") { Lessons(state, null) }
 }
 
 /** Catatan kegiatan dalam bingkai yang digulir sendiri. */
@@ -195,16 +194,17 @@ fun Desks(state: AppState, working: Map<String, Working>, onOpen: (String) -> Un
     }
 }
 
+/** Yang belum disiapkan pemilik: judul, alasan, dan halaman tempat menyelesaikannya. */
+private fun steps(state: AppState, secrets: Map<String, String>, workshopReady: Boolean) = buildList {
+    if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "kantor#4"))
+    if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "kantor#4"))
+    if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dan ChatGPT dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
+    for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", "${p.name}#4"))
+    if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
+}
+
 @Composable
-private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
-    val steps = buildList {
-        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "kantor#4"))
-        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "kantor#4"))
-        if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dan ChatGPT dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
-        for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", "${p.name}#4"))
-        if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
-    }
-    if (steps.isEmpty()) return
+private fun Setup(steps: List<Triple<String, String, String>>, onOpen: (String) -> Unit) {
     Section("Sebelum tim mulai") {
         Panel {
             for ((title, why, to) in steps) Row(Modifier.fillMaxWidth().clickable { onOpen(to) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

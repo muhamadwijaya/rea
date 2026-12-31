@@ -1,5 +1,6 @@
 package id.studio3d.app.ui
 
+import androidx.compose.material.icons.filled.Dashboard
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -99,8 +100,8 @@ fun StudioUi(app: StudioApp) = StudioTheme {
         Box(Modifier.padding(inner)) {
             when (name) {
                 "kantor" -> Office(
-                    state, working, secrets, shop.loggedIn == true || shop.gptIn == true || !shop.supported, onNote = { t -> app.core.company { it.copy(board = t) } }, onOpen = ::open, start = tab, visit = visit, onActive = { power(app, state, it) },
-                ) { CompanySettingsPage(app, state, secrets) { open("bengkel") } }
+                    state, working, secrets, shop.loggedIn == true || shop.gptIn == true || !shop.supported, onNote = { t -> app.core.company { it.copy(board = t) } }, onOpen = ::open, start = tab, visit = visit, onActive = { power(app, state, it) }, onWorkshop = { open("bengkel") },
+                )
                 "bengkel" -> WorkshopPage(app, state, onBack = { open("kantor#4") }, onOpenModel = { open("bengkel:$it") })
                 "clipper" -> ClipperPage(app, state, working, tab, visit, ::open)
                 "aset" -> AssetPage(app, state, ::open)
@@ -113,13 +114,14 @@ fun StudioUi(app: StudioApp) = StudioTheme {
             }
         }
     }
-    if (adding) Create(app, state, { adding = false }) { adding = false; open(it) }
+    // Halaman yang tidak punya kartu tidak bisa ditata.
+    if (adding) Create(app, state, if (name.startsWith("bengkel:")) null else ({ Tidy.page = name; adding = false }), { adding = false }) { adding = false; open(it) }
 }
 
 /** Lembar tombol tambah: jalan pintas ke semua yang bisa dibuat pemilik. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Create(app: StudioApp, state: AppState, close: () -> Unit, open: (String) -> Unit) = ModalBottomSheet(close, containerColor = Color(0xFF071635), contentColor = Ink) {
+private fun Create(app: StudioApp, state: AppState, arrange: (() -> Unit)?, close: () -> Unit, open: (String) -> Unit) = ModalBottomSheet(close, containerColor = Color(0xFF071635), contentColor = Ink) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Buat baru", style = MaterialTheme.typography.titleLarge)
         @Composable fun row(icon: ImageVector, title: String, why: String, tint: Color, go: () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = go).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -135,5 +137,6 @@ private fun Create(app: StudioApp, state: AppState, close: () -> Unit, open: (St
         row(Icons.Outlined.Link, "Konten dari tautan", "Tempel tautan contoh, tim membuat versi kita", Sun) { open("kantor#1") }
         row(Icons.Filled.ContentCut, "Klip dari video panjang", "Potong otomatis jadi beberapa short", Sun) { open("clipper") }
         row(Icons.Outlined.ViewInAr, "Aset 3D", "Tambah model, material, atau partikel ke gudang", Sun) { open("aset") }
+        if (arrange != null) row(Icons.Filled.Dashboard, "Tata tampilan halaman ini", "Pindahkan, ubah ukuran, atau sembunyikan kartunya", Sky, arrange)
     }
 }

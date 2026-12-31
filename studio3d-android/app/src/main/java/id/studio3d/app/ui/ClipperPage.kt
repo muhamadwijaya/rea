@@ -61,24 +61,22 @@ fun ClipperPage(app: StudioApp, state: AppState, working: Map<String, Working>, 
     val offers = state.jobs.filter { it.kind == JobKind.AFFILIATE }
     val ids = setOf("clipper", "affiliate", "rebuilder")
     val crew = state.staff.filter { it.id == "ceo" || it.id in ids } + state.staff.filter { it.role == Role.PUBLISHER }
-    val room = if (tab == 3) rememberRoom("clipper", null, crew, working, 0x6A4BD8, state) else null
-    Page(clipperTabs, tab, { tab = it }, { Masthead(state, "Clipper", "${clips.size} klip, ${offers.size} video afiliasi", state.employee(null, Role.DIRECTOR_GENERAL), state.company.godAmount, null, onOpen = onOpen) }) {
-        when (tab) {
-            0 -> {
-                item { NewSource(app, state) }
-                if (state.sources.isNotEmpty()) item { Section("Sumber (${state.sources.size})") {}; Roll(state.sources.sortedByDescending { it.createdAt }, { it.id }, 340.dp) { SourceCard(app, state, it) } }
-                if (clips.isNotEmpty()) item { Section("Klip (${clips.size})") {}; Roll(clips.sortedByDescending { it.createdAt }, { it.id }, 460.dp) { JobCard(app, it) } }
-            }
-            1 -> {
-                item { SheetBox(app, state) }
-                item { Links(app, state) }
-                item { NewProduct(app, state) }
-                item { Roll(state.products.filter { !it.sheet }, { it.id }, 420.dp) { ProductCard(app, state, it) } }
-                if (offers.isNotEmpty()) item { Section("Video afiliasi (${offers.size})") {}; Roll(offers.sortedByDescending { it.createdAt }, { it.id }, 460.dp) { JobCard(app, it) } }
-            }
-            2 -> item { Results(state) }
-            else -> office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state, state.company.board, null, onOpen) { t -> app.core.company { it.copy(board = t) } }
+    val plan = rememberPlan("clipper"); val room = if (plan.tabOf("ruang", 3) == tab) rememberRoom("clipper", null, crew, working, 0x6A4BD8, state) else null
+    Page(plan, clipperTabs, tab, { tab = it }, { Masthead(state, "Clipper", "${clips.size} klip, ${offers.size} video afiliasi", state.employee(null, Role.DIRECTOR_GENERAL), state.company.godAmount, null, onOpen = onOpen) }) {
+        tab(0) {
+            card("sumber-baru", "Video panjang jadi klip") { NewSource(app, state) }
+            card("sumber", "Sumber", state.sources.isNotEmpty()) { Section("Sumber (${state.sources.size})") {}; Roll(state.sources.sortedByDescending { it.createdAt }, { it.id }, 340.dp) { SourceCard(app, state, it) } }
+            card("klip", "Klip", clips.isNotEmpty()) { Section("Klip (${clips.size})") {}; Roll(clips.sortedByDescending { it.createdAt }, { it.id }, 460.dp) { JobCard(app, it) } }
         }
+        tab(1) {
+            card("sheet", "Google Sheet afiliasi") { SheetBox(app, state) }
+            card("tautan-sheet", "Tautan dari sheet", state.products.any { it.sheet }) { Links(app, state) }
+            card("produk-baru", "Produk afiliasi") { NewProduct(app, state) }
+            val own = state.products.filter { !it.sheet }; card("produk", "Daftar produk", own.isNotEmpty()) { Roll(own, { it.id }, 420.dp) { ProductCard(app, state, it) } }
+            card("afiliasi", "Video afiliasi", offers.isNotEmpty()) { Section("Video afiliasi (${offers.size})") {}; Roll(offers.sortedByDescending { it.createdAt }, { it.id }, 460.dp) { JobCard(app, it) } }
+        }
+        tab(2) { results(state) }
+        tab(3) { office(room, "Clipper", crew, working, clips + offers, state.log.filter { it.employeeId in ids }, state, state.company.board, null, onOpen) { t -> app.core.company { it.copy(board = t) } } }
     }
 }
 
@@ -225,33 +223,28 @@ private fun ProductCard(app: StudioApp, state: AppState, p: Product) = Panel(Mod
     }
 }
 
-@Composable
-private fun Results(state: AppState) {
+private fun Cards.results(state: AppState) {
     val live = state.jobs.filter { it.kind != JobKind.SHORT && it.stage == Stage.LIVE }
-    Section("Ringkasan") {
+    card("ringkasan", "Ringkasan") { Section("Ringkasan") {
         Panel {
-            Row {
-                @Composable fun stat(label: String, v: String) = Column(Modifier.weight(1f)) { Text(v, style = MaterialTheme.typography.titleLarge); Note(label) }
-                stat("Tayangan klip", live.filter { it.kind == JobKind.CLIP }.sumOf { it.metrics.views }.compact())
-                stat("Tayangan afiliasi", live.filter { it.kind == JobKind.AFFILIATE }.sumOf { it.metrics.views }.compact())
-                stat("Video tayang", live.size.toString())
-            }
+            fun views(k: JobKind) = live.filter { it.kind == k }.sumOf { it.metrics.views }.compact()
+            Stats("Tayangan klip" to views(JobKind.CLIP), "Tayangan afiliasi" to views(JobKind.AFFILIATE), "Video tayang" to live.size.toString())
             Note("Komisi penjualan hanya terlihat di aplikasi afiliasi masing-masing marketplace.")
         }
-    }
+    } }
     val paid = state.sources.filter { it.ratePerMille > 0 }
-    if (paid.isNotEmpty()) Section("Perkiraan bayaran kampanye", frame = 260.dp) {
+    card("bayaran", "Perkiraan bayaran kampanye", paid.isNotEmpty()) { Section("Perkiraan bayaran kampanye", frame = 260.dp) {
         for (s in paid) Row(Modifier.padding(horizontal = 8.dp)) {
             val views = live.filter { it.clip?.sourceId == s.id }.sumOf { it.metrics.views }
             Column(Modifier.weight(1f)) { Body(s.title); Note("${views.compact()} tayangan x Rp${s.ratePerMille.compact()} per 1.000") }
             Text("Rp${(views * s.ratePerMille / 1000).compact()}", style = MaterialTheme.typography.titleMedium)
         }
-    }
-    Section("Video terbaik", frame = 320.dp) {
+    } }
+    card("terbaik", "Video terbaik") { Section("Video terbaik", frame = 320.dp) {
         if (live.isEmpty()) Body("Angka muncul setelah klip atau video afiliasi pertama tayang.", Modifier.padding(8.dp), color = Muted)
         for (j in live.sortedByDescending { it.metrics.views }.take(30)) Row(Modifier.padding(horizontal = 8.dp)) {
             Column(Modifier.weight(1f)) { Body(j.script?.title.orEmpty()); Note("${j.kind.label}, ${j.platform.label}") }
             Text(j.metrics.views.compact(), style = MaterialTheme.typography.titleMedium)
         }
-    }
+    } }
 }

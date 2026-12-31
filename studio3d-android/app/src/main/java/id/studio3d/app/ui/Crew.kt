@@ -35,6 +35,9 @@ import id.studio3d.app.core.args
 import id.studio3d.app.work.CompanyWorker
 
 /** Permohonan anggota baru dari direktur. [only] null berarti semua channel. */
+/** Ada permohonan yang perlu ditampilkan. Riwayatnya hanya tampil di halaman channel. */
+fun praying(state: AppState, only: Platform?) = state.prayers.any { (only == null || it.platform == only) && (only != null || it.stage == PrayerStage.ASKED) }
+
 @Composable
 fun Prayers(state: AppState, only: Platform?) {
     val mine = state.prayers.filter { only == null || it.platform == only }

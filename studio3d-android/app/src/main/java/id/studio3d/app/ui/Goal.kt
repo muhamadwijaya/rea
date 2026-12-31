@@ -80,7 +80,7 @@ fun GodTarget(app: StudioApp?, state: AppState) = Section("Target GOD") {
             return@Panel
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(rupiah(c.godAmount), style = MaterialTheme.typography.headlineLarge); Note("per ${c.godPeriod.label}, sudah masuk ${rupiah(state.earnedAll)}") }
+            Column(Modifier.weight(1f)) { Text(rupiah(c.godAmount), style = MaterialTheme.typography.run { if (LocalNarrow.current) titleLarge else headlineLarge }); Note("per ${c.godPeriod.label}, sudah masuk ${rupiah(state.earnedAll)}") }
             TextButton({ editing = true }) { Text("Ubah") }
         }
         LinearProgressIndicator({ (state.earnedAll.toFloat() / c.godAmount).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)), color = Earned, trackColor = Line)

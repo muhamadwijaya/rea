@@ -71,7 +71,7 @@ fun ViewsLine(data: List<Snapshot>, color: Color) {
     Body("${day(p)}: ${p.views.compact()} tayangan, ${p.followers.compact()} pengikut")
     val top = data.maxOf { it.views }.coerceAtLeast(1)
     Canvas(
-        Modifier.fillMaxWidth().height(150.dp).semantics { contentDescription = data.joinToString { "${day(it)} ${it.views}" } }
+        Modifier.fillMaxWidth().height(LocalTall.current?.let { (it - 180.dp).coerceAtLeast(110.dp) } ?: 150.dp).semantics { contentDescription = data.joinToString { "${day(it)} ${it.views}" } }
             .pointerInput(data) { detectTapGestures { o -> picked = (o.x / size.width * (data.size - 1) + 0.5f).toInt().coerceIn(data.indices) } },
     ) {
         val pad = 8.dp.toPx()

@@ -73,8 +73,8 @@ fun AssetPage(app: StudioApp, state: AppState, onOpen: (String) -> Unit = {}) {
     fun browse(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
     val done = state.assets.filter { it.stage == AssetStage.DONE }
     val stock = if (done.isEmpty()) "Tim gudang sedang mendaftar pustaka model gratis" else "${done.sumOf { it.models }} model, ${done.sumOf { it.materials }} material, ${done.sumOf { it.particles }} partikel"
-    Page(emptyList(), 0, {}, { Masthead(state, "Aset 3D", stock, state.employee(null, Role.DIRECTOR_GENERAL), state.company.godAmount, null, onOpen = onOpen) }) {
-        item {
+    Page(rememberPlan("aset"), emptyList(), 0, {}, { Masthead(state, "Aset 3D", stock, state.employee(null, Role.DIRECTOR_GENERAL), state.company.godAmount, null, onOpen = onOpen) }) {
+        card("tambah", "Tambah aset") {
             Section("Tambah aset") {
                 Panel {
                     Body("Tempel tautan repo GitHub, halaman unduhan, atau berkas GLB, glTF, USDZ, ZIP, dan PNG.", color = Muted)
@@ -88,7 +88,7 @@ fun AssetPage(app: StudioApp, state: AppState, onOpen: (String) -> Unit = {}) {
                 }
             }
         }
-        item {
+        card("gudang", "Tim gudang") {
             Section("Tim gudang") {
                 Panel {
                     for (e in state.staff.filter { it.role == Role.SCOUT }) Body("${e.name}, ${e.title}. ${e.skills.size} skill")
@@ -99,11 +99,11 @@ fun AssetPage(app: StudioApp, state: AppState, onOpen: (String) -> Unit = {}) {
                 }
             }
         }
-        item {
+        card("isi", "Isi gudang") {
             Section("Isi gudang (${state.assets.size})") { if (state.assets.isEmpty()) Panel { Body("Belum ada. Tim gudang mengisinya pada putaran kerja berikutnya.", color = Muted) } }
             Roll(state.assets, { it.id }, 420.dp) { AssetCard(app, it) { link -> browse(link) } }
         }
-        item {
+        card("sumber", "Sumber gratis") {
             Section("Sumber gratis") {
                 Panel {
                     for (s in sources) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +114,7 @@ fun AssetPage(app: StudioApp, state: AppState, onOpen: (String) -> Unit = {}) {
                 }
             }
         }
-        item {
+        card("pemakai", "Yang memakainya") {
             Section("Yang memakainya") {
                 Panel {
                     for (p in state.platforms) { val team = listOfNotNull(state.employee(p, Role.DIRECTOR), state.employee(p, Role.MODELER) ?: state.employee(null, Role.MODELER)); if (team.isNotEmpty()) Body("${p.label}: ${team.joinToString { "${it.name} (${it.title})" }}") }

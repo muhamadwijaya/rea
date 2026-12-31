@@ -40,10 +40,10 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -80,6 +80,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -238,14 +239,17 @@ internal fun seat(old: List<Employee>, staff: List<Employee>, working: Map<Strin
 }
 
 /** Pandangan ke dalam ruang kerja satu tim: siapa di mejanya, siapa yang berjalan-jalan, dan apa yang dikerjakan. */
-fun LazyListScope.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, platform: Platform? = null, onOpen: (String) -> Unit = {}, onNote: (String) -> Unit) {
+fun Cards.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, platform: Platform? = null, onOpen: (String) -> Unit = {}, onNote: (String) -> Unit) {
     val busy = staff.filter { it.id in working }
-    if (room != null) item(key = "ruang") { OfficeView(room, working, state, note, busy.size, "${staff.size} karyawan di tim $name.\n" + (jobs.filter { it.stage.going }.minByOrNull { it.slotAt }?.let { "Berikutnya tayang ${it.slotAt.at("EEE HH.mm")}." } ?: "Papan produksi kosong.")) }
-    item { NoteBox(state, platform?.name.orEmpty(), note, state.employee(platform, if (platform == null) Role.DIRECTOR_GENERAL else Role.CHANNEL_HEAD), onNote) }
-    item { Desks(state, busy.associate { it.id to working.getValue(it.id) }, onOpen) }
-    item { Talks(state, staff) }
-    item { Activity("Aktivitas ruang ini", log, state) }
+    card("ruang", "Kantor 3D", base = ROOM) { if (room != null) OfficeView(room, working, state, note, busy.size, "${staff.size} karyawan di tim $name.\n" + (jobs.filter { it.stage.going }.minByOrNull { it.slotAt }?.let { "Berikutnya tayang ${it.slotAt.at("EEE HH.mm")}." } ?: "Papan produksi kosong.")) }
+    card("catatan", "Catatan untuk Direktur") { NoteBox(state, platform?.name.orEmpty(), note, state.employee(platform, if (platform == null) Role.DIRECTOR_GENERAL else Role.CHANNEL_HEAD), onNote) }
+    card("kerja", "Sedang dikerjakan", busy.isNotEmpty()) { Desks(state, busy.associate { it.id to working.getValue(it.id) }, onOpen) }
+    val talks = talks(state, staff); card("obrolan", "Obrolan tim", talks.isNotEmpty()) { Talks(state, talks) }
+    card("aktivitas", "Aktivitas ruang ini") { Activity("Aktivitas ruang ini", log, state) }
 }
+
+/** Tinggi ruang 3D bila pemilik belum mengaturnya. */
+internal val ROOM = 380.dp
 
 /** Panjang catatan yang ditawarkan; catatan lama yang lebih panjang tidak dipotong. */
 private const val LETTERS = 500
@@ -281,7 +285,7 @@ fun NoteBox(state: AppState, key: String, note: String, boss: Employee?, onNote:
 @Composable
 fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note: String, busy: Int, about: String) = Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
     Box(
-        Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(22.dp))
+        Modifier.fillMaxWidth().height((LocalTall.current ?: ROOM).coerceAtLeast(200.dp)).clip(RoundedCornerShape(22.dp))
             .background(Brush.verticalGradient(listOf(Color(0xFF05070F), Color(0xFF0B1A45)))).glow(22.dp)
             .semantics { contentDescription = "Kantor 3D, ${room.seats.count { it.id in working }} dari ${room.seats.size} karyawan sedang bekerja" },
     ) {
@@ -291,7 +295,7 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
         else key(room) { Scene(room, scene, working, state, note) }
         if (!room.open) Column(Modifier.matchParentSize().background(Color(0xCC05070F)), Arrangement.Center, Alignment.CenterHorizontally) {
             Text("Kantor sedang mati", color = Color.White, style = MaterialTheme.typography.titleLarge)
-            Body("Tidak ada yang bekerja dan tidak ada token AI yang terpakai.", color = Color.White)
+            Text("Tidak ada yang bekerja dan tidak ada token AI yang terpakai.", Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         } else if (room.picked == null) {
             Box(Modifier.fillMaxWidth().height(130.dp).background(Brush.verticalGradient(listOf(Color(0xD9030A1C), Color.Transparent))))
             Column(Modifier.padding(start = 18.dp, top = 16.dp, end = 90.dp)) {
@@ -306,10 +310,10 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
             Box(Modifier.size(7.dp).background(Neon, CircleShape)); Text("${scene.fps} fps", Modifier.padding(start = 6.dp), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
         }
         if (scene != null && room.open) Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val far = scene.zoom >= Office3D.OUT; val pill = RoundedCornerShape(18.dp)
+            val narrow = LocalNarrow.current; val far = scene.zoom >= Office3D.OUT; val pill = RoundedCornerShape(18.dp)
             @Composable fun look(label: String, icon: ImageVector, on: Boolean, go: () -> Unit) = Row(
                 Modifier.weight(1f).height(34.dp).clip(pill).background(if (on) Sun else Color(0xE6071A3C)).border(1.dp, if (on) Color(0xFFFFE98A) else Rim, pill).clickable(onClick = go), Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
-            ) { Icon(icon, null, Modifier.size(15.dp), tint = if (on) Coal else Color.White); Text(label, color = if (on) Coal else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
+            ) { Icon(icon, label.takeIf { narrow }, Modifier.size(15.dp), tint = if (on) Coal else Color.White); if (!narrow) Text(label, color = if (on) Coal else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
             look("Ruangan", Icons.Outlined.ViewInAr, room.picked == null && !far) { room.picked = null; scene.zoom = Office3D.HOME }
             look("TV Besar", Icons.Outlined.DesktopWindows, room.picked == SCREEN) { room.picked = SCREEN }
             look("Dari Luar", Icons.Outlined.PhotoCamera, room.picked == null && far) { room.picked = null; scene.zoom = Office3D.AFAR }
@@ -443,7 +447,7 @@ private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, 
         measure.measure(text, TextStyle(color = Coal, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 6, constraints = Constraints(maxWidth = with(density) { 196.dp.roundToPx() }))
     }
     AndroidView(
-        modifier = Modifier.fillMaxWidth().height(380.dp)
+        modifier = Modifier.fillMaxSize()
             .drawWithContent { drawContent(); scene.frame; labels(scene, names, room, working, ::bubble) }
             .pointerInput(scene) {
                 awaitEachGesture {
@@ -538,13 +542,12 @@ private fun DrawScope.labels(scene: LiveOffice, texts: List<TextLayoutResult>, r
     }
 }
 
+private fun talks(state: AppState, staff: List<Employee>): List<Talk> { val ids = staff.map { it.id }.toSet(); return state.talks.filter { it.from in ids && it.to in ids }.take(30) }
+
 /** Percakapan terakhir di ruangan ini, supaya yang terlewat di balon tetap bisa dibaca. */
 @Composable
-private fun Talks(state: AppState, staff: List<Employee>) {
-    val ids = staff.map { it.id }.toSet()
-    val mine = state.talks.filter { it.from in ids && it.to in ids }.take(30)
-    if (mine.isEmpty()) return
-    fun name(id: String) = staff.firstOrNull { it.id == id }?.name ?: "Mantan karyawan"
+private fun Talks(state: AppState, mine: List<Talk>) {
+    fun name(id: String) = state.staff.firstOrNull { it.id == id }?.name ?: "Mantan karyawan"
     Section("Obrolan tim", frame = 300.dp) {
         for (t in mine) Column(Modifier.padding(horizontal = 8.dp)) {
             Note("${t.at.at("HH.mm")}  ${name(t.from)} ${if (t.scold) "menegur" else "kepada"} ${name(t.to)}", color = if (t.scold) Danger else Muted)

@@ -19,6 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -230,14 +236,81 @@ class ScreensTest {
         rule.onNodeWithText("ChatGPT dulu").assertExists(); rule.onNodeWithText("Keluar dari akun ChatGPT").assertExists(); shot("chatgpt-masuk")
     }
 
+    private fun handle(title: String) = rule.onNodeWithContentDescription("Geser $title", useUnmergedTree = true)
+    private fun saved(page: String) = id.studio3d.app.ui.Plan(app.getSharedPreferences("tampilan", 0), page).spots
+    private fun order(page: String, tab: Int) = saved(page).filter { it.tab == tab && !it.off }.map { it.key }
+    private fun tidy(page: String) { rule.runOnUiThread { id.studio3d.app.ui.Tidy.page = page }; rule.waitForIdle() }
+    /** Jari menahan gagang kartu, bergerak bertahap ke [to], lalu lepas. Titiknya menurut layar. */
+    private fun pull(title: String, to: androidx.compose.ui.geometry.Offset, before: () -> Unit = {}) {
+        val b = handle(title).fetchSemanticsNode().boundsInRoot; val from = androidx.compose.ui.geometry.Offset(b.left + 30, b.center.y); val page = rule.onRoot()
+        page.performTouchInput { down(from); for (i in 1..10) { moveTo(from + (to - from) * (i / 10f)); advanceEventTime(30) } }; rule.waitForIdle(); before()
+        page.performTouchInput { moveTo(to); up() }; rule.waitForIdle()
+    }
+
+    @Test fun `kartu dipindah diubah ukurannya dan disembunyikan`() {
+        val s = sample(); val page = androidx.compose.runtime.mutableStateOf(0)
+        show { androidx.compose.runtime.key(page.value) { ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), 2) } }
+        rule.onNode(sheet).performScrollToNode(hasText("Tata tampilan")); rule.onNodeWithText("Tata tampilan").performClick()
+        rule.onNode(sheet).performScrollToIndex(0); rule.onNodeWithText("Selesai").assertIsDisplayed(); shot("tata")
+        // Digeser ke bawah kartu berikutnya di jendela yang sama.
+        val start = handle("Ringkasan").fetchSemanticsNode().boundsInRoot.center
+        pull("Ringkasan", start.copy(y = start.y + 70 * rule.density.density)) { rule.onNodeWithTag("digeser").assertExists(); shot("tata-geser") }
+        assertEquals(listOf("sebar", "ringkasan", "kumulatif", "jam", "terbaik", "playbook"), order("YOUTUBE", 2))
+        // Dijatuhkan di atas nama tab: pindah jendela dan jendelanya terbuka.
+        rule.onNode(sheet).performScrollToNode(hasContentDescription("Geser Ringkasan"))
+        val door = rule.onNodeWithText("Tim").fetchSemanticsNode().boundsInRoot.center
+        pull("Ringkasan", door)
+        assertEquals("ringkasan", order("YOUTUBE", 3).first()); handle("Tim YouTube").assertExists()
+        // Ukuran: setengah lebar berpasangan, tinggi ditarik dari garis bawah.
+        rule.onNodeWithContentDescription("Setengah lebar Ringkasan").performClick(); rule.onNodeWithContentDescription("Setengah lebar Tim YouTube").performClick()
+        val a = handle("Ringkasan").fetchSemanticsNode().boundsInRoot; val b = handle("Tim YouTube").fetchSemanticsNode().boundsInRoot
+        assertEquals(a.top, b.top, 1f); assert(b.left > a.right)
+        rule.onNodeWithContentDescription("Ubah tinggi Ringkasan").performTouchInput { down(center); for (i in 1..10) moveBy(androidx.compose.ui.geometry.Offset(0f, 12f * density)); up() }; rule.waitForIdle()
+        assert(saved("YOUTUBE").first { it.key == "ringkasan" }.tall in 150..500) { saved("YOUTUBE") }; shot("tata-ukuran")
+        // Disembunyikan, diurungkan, lalu disembunyikan lagi dan ditampilkan.
+        rule.onNodeWithContentDescription("Pilihan Ringkasan").performClick(); rule.onNodeWithText("Sembunyikan").performClick(); assert(saved("YOUTUBE").first { it.key == "ringkasan" }.off)
+        rule.onNodeWithText("Urungkan").performClick(); assert(!saved("YOUTUBE").first { it.key == "ringkasan" }.off)
+        rule.onNodeWithContentDescription("Pilihan Ringkasan").performClick(); rule.onNodeWithText("Sembunyikan").performClick()
+        rule.onNode(sheet).performScrollToNode(hasText("Tampilkan di sini")); shot("tata-sembunyi"); rule.onNodeWithText("Tampilkan di sini").performClick(); assertEquals("ringkasan", order("YOUTUBE", 3).last())
+        // Susunannya tetap ada saat halaman dibuka lagi, dan bisa dipakai channel lain.
+        rule.onNode(sheet).performScrollToIndex(0); rule.onNodeWithText("Pakai susunan ini di semua channel").performClick(); assertEquals(saved("YOUTUBE"), saved("TIKTOK"))
+        rule.onNodeWithText("Selesai").performClick(); page.value = 1; rule.onNodeWithText("Tim").performClick()
+        rule.onNode(sheet).performScrollToNode(hasText("Ringkasan")); shot("tata-jadi")
+        tidy("YOUTUBE"); rule.onNodeWithText("Susunan awal").performClick(); assertEquals(emptyList<id.studio3d.app.ui.Spot>(), saved("YOUTUBE"))
+    }
+
+    @Test fun `menahan kartu di atas tab membuka jendelanya untuk memilih letak`() {
+        val s = sample(); show { ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), 2) }; tidy("YOUTUBE")
+        val door = rule.onNodeWithText("Tim").fetchSemanticsNode().boundsInRoot; val d = rule.density.density
+        val b = handle("Ringkasan").fetchSemanticsNode().boundsInRoot; val from = androidx.compose.ui.geometry.Offset(b.left + 30, b.center.y)
+        rule.onRoot().performTouchInput { down(from); moveTo(from + androidx.compose.ui.geometry.Offset(0f, 60f)); moveTo(door.center) }
+        rule.mainClock.advanceTimeBy(700); rule.waitForIdle()
+        rule.onRoot().performTouchInput { moveTo(androidx.compose.ui.geometry.Offset(200f, door.bottom + 54 * d * 2.5f + 10 * d)) }; rule.waitForIdle(); shot("tata-jendela")
+        rule.onRoot().performTouchInput { up() }; rule.waitForIdle()
+        assertEquals(listOf("tim", "rekrut", "ringkasan", "pelajaran", "riwayat"), order("YOUTUBE", 3))
+    }
+
+    @Test fun `semua halaman bisa ditata`() {
+        val s = sample(); val at = androidx.compose.runtime.mutableStateOf("kantor" to 0)
+        show { androidx.compose.runtime.key(at.value) { when (at.value.first) {
+            "kantor" -> Office(s, emptyMap(), emptyMap(), false, {}, {}, start = at.value.second); "clipper" -> ClipperPage(app, s, emptyMap(), at.value.second)
+            "aset" -> AssetPage(app, s); "bengkel" -> WorkshopPage(app, s, {}, {}); else -> ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), at.value.second)
+        } } }
+        for ((page, tabs) in listOf("kantor" to 5, "YOUTUBE" to 5, "clipper" to 4, "aset" to 1, "bengkel" to 1)) for (t in 0 until tabs) {
+            at.value = page to t; rule.waitForIdle(); tidy(page)
+            assert(rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("gagang") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.any { it.startsWith("Geser ") } == true }, true).fetchSemanticsNodes().isNotEmpty()) { "$page#$t" }
+            shot("tata-$page-$t"); tidy("")
+        }
+    }
+
     @Test fun `bengkel dan pengaturan`() {
         val page = androidx.compose.runtime.mutableStateOf(0)
         val state = sample().copy(ai = id.studio3d.app.core.FreeAi(crew = mapOf(
             "OpenRouter" to id.studio3d.app.core.Mate(14, "contoh:free"), "OpenCode" to id.studio3d.app.core.Mate(6, "opencode/contoh-free", now + 3_000_000, "Jatah gratis habis"),
         )))
-        show { if (page.value == 0) WorkshopPage(app, state, {}, {}) else Column(Modifier.verticalScroll(rememberScrollState())) { CompanySettingsPage(app, state, emptyMap()) {} } }
+        show { if (page.value == 0) WorkshopPage(app, state, {}, {}) else Office(state, emptyMap(), emptyMap(), true, {}, {}, start = 4) }
         shot("bengkel")
-        rule.onNodeWithText("Pasang DeepSeek", substring = true).performScrollTo()
+        rule.onNode(sheet).performScrollToNode(hasText("Pasang DeepSeek", substring = true))
         shot("bengkel-regu"); page.value = 1; shot("pengaturan")
         rule.onNodeWithText("Masuk dengan OpenRouter").assertExists()
         rule.onNodeWithText("OpenCode: 6 tugas hari ini", substring = true).assertExists()
