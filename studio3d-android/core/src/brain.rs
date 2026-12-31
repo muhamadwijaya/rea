@@ -1,4 +1,5 @@
 use crate::base::*;
+use base64::Engine;
 use crate::gemini::Gemini;
 use crate::model::{FreeAi, Mate as Record};
 use crate::net::{Net, Req};
@@ -75,7 +76,7 @@ pub fn decide<T: Shape + DeserializeOwned>(b: &dyn Brain, who: &Choice, system: 
 
 /// Satu model gratis. schema: menerima JSON Schema; json: hanya mode JSON biasa.
 #[derive(Debug, Clone, PartialEq)]
-pub struct FreeModel { pub id: String, pub schema: bool, pub json: bool }
+pub struct FreeModel { pub id: String, pub schema: bool, pub json: bool, /** Bisa melihat gambar. */ pub eyes: bool }
 
 const ROUTER: &str = "openrouter/free";
 const REFRESH: i64 = 6 * HOUR;
@@ -138,8 +139,13 @@ impl FreeBrain {
     }
     fn pause(&self, until: i64, why: &str) -> Fail { self.note(|a| { a.blocked_until = until; a.note = why.into() }); paused(why) }
 
-    /// [one] membatasi ke satu model gratis pilihan pemilik. Jawabannya beserta nama modelnya.
-    fn ask(&self, one: &str, system: &str, prompt: &str, schema: Option<&Value>, read: &dyn Fn(&str) -> Res<Value>) -> Res<(Value, String)> {
+    /// Menjawab pertanyaan tentang gambar dengan model gratis yang bisa melihat, untuk saat Gemini tidak bisa dipakai.
+    pub fn look(&self, ask: &str, pictures: &[(String, Vec<u8>)], schema: &Value) -> Res<Value> {
+        self.ask("", "Kamu pemeriksa gambar yang teliti. Jawab hanya dengan JSON sesuai skemanya.", &format!("{ask}\n\nSkema jawaban:\n{schema}"), pictures, Some(schema), &|t| Ok(serde_json::from_str(object_in(t)?)?)).map(|x| x.0)
+    }
+
+    /// [one] membatasi ke satu model gratis pilihan pemilik. Bila ada [pictures], hanya model yang bisa melihat yang ditanya. Jawabannya beserta nama modelnya.
+    fn ask(&self, one: &str, system: &str, prompt: &str, pictures: &[(String, Vec<u8>)], schema: Option<&Value>, read: &dyn Fn(&str) -> Res<Value>) -> Res<(Value, String)> {
         let key = (self.secret)("openrouter.key").ok_or_else(|| fail("Kunci OpenRouter belum diisi di Pengaturan"))?;
         if self.store.now() < self.store.get().ai.blocked_until { return Err(paused(self.store.get().ai.note.clone())) }
         if self.resting.lock().unwrap().get(one).is_some_and(|t| *t > self.store.now()) { return Err(paused(format!("{one} sedang istirahat setelah gagal"))) }
@@ -147,17 +153,17 @@ impl FreeBrain {
         let mut last = "tidak ada jawaban".to_string();
         // Putaran kedua memakai daftar terbaru, untuk model yang baru muncul sejak daftar terakhir.
         for round in 0..2 {
-            if !one.is_empty() && !tried.is_empty() { break }
+            if (!one.is_empty() || !pictures.is_empty()) && !tried.is_empty() { break }
             let (empty, at) = { let m = self.models.lock().unwrap(); (m.0.is_empty(), m.1) };
             if round == 1 || empty || self.store.now() - at > REFRESH {
                 if let Err(e) = self.refresh() { if empty { return Err(paused(format!("Daftar model OpenRouter tidak bisa diambil: {e}"))) } }
             }
-            let mut queue: Vec<FreeModel> = self.models.lock().unwrap().0.iter().filter(|m| !tried.contains(&m.id) && (one.is_empty() || m.id == one)).cloned().collect();
+            let mut queue: Vec<FreeModel> = self.models.lock().unwrap().0.iter().filter(|m| !tried.contains(&m.id) && (one.is_empty() || m.id == one) && (pictures.is_empty() || m.eyes)).cloned().collect();
             let now = self.store.now();
             { let rest = self.resting.lock().unwrap(); queue.sort_by_key(|m| rest.get(&m.id).copied().filter(|t| *t > now).unwrap_or(0)); }
             for m in queue {
                 tried.push(m.id.clone());
-                let (why, rest) = match self.call(&key, &m, system, prompt, schema) {
+                let (why, rest) = match self.call(&key, &m, system, prompt, pictures, schema) {
                     Ok(text) => match read(&text) {
                         Ok(v) => {
                             self.resting.lock().unwrap().remove(&m.id);
@@ -174,13 +180,19 @@ impl FreeBrain {
                 self.note(|a| { a.calls += 1; a.switches += 1 });
             }
         }
-        // Satu model yang bermasalah tidak menghentikan model gratis lain.
+        // Satu model atau pemeriksa gambar yang bermasalah tidak menghentikan model gratis lain.
+        if !pictures.is_empty() { return Err(paused(format!("Pemeriksa gambar gratis belum bisa dipakai: {last}"))) }
         if !one.is_empty() { return Err(paused(if tried.is_empty() { format!("{one} sudah tidak gratis di OpenRouter") } else { last })) }
         Err(self.pause(self.store.now() + 10 * MINUTE, &format!("Semua {} model gratis sedang bermasalah, dicoba lagi otomatis. Terakhir {last}", tried.len())))
     }
 
-    fn call(&self, key: &str, m: &FreeModel, system: &str, prompt: &str, schema: Option<&Value>) -> Result<String, Miss> {
-        let mut body = json!({"model": m.id, "max_tokens": 12000, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]});
+    fn call(&self, key: &str, m: &FreeModel, system: &str, prompt: &str, pictures: &[(String, Vec<u8>)], schema: Option<&Value>) -> Result<String, Miss> {
+        let content = if pictures.is_empty() { json!(prompt) } else {
+            let mut all = vec![json!({"type": "text", "text": prompt})];
+            for (label, b) in pictures { if let Some(mime) = crate::gemini::picture_type(b) { all.push(json!({"type": "text", "text": label})); all.push(json!({"type": "image_url", "image_url": {"url": format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b))}})) } }
+            json!(all)
+        };
+        let mut body = json!({"model": m.id, "max_tokens": 12000, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]});
         if let Some(s) = schema {
             if m.schema { body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "jawaban", "strict": true, "schema": s}}) }
             else if m.json { body["response_format"] = json!({"type": "json_object"}) }
@@ -319,7 +331,7 @@ impl FreeBrain {
     /// Mengerjakan satu tugas dengan AI bernama [ai].
     fn sit(&self, ai: &str, model: &str, system: &str, prompt: &str, schema: Option<&Value>, read: &dyn Fn(&str) -> Res<Value>) -> Res<(Value, String)> {
         match ai {
-            OPENROUTER => self.ask(model, system, prompt, schema, read),
+            OPENROUTER => self.ask(model, system, prompt, &[], schema, read),
             GEMINI => self.by_spare(system, prompt, schema, read),
             CLAUDE => self.ask_claude(model, system, prompt, read).ok_or_else(|| paused("Claude sedang tidak bisa menjawab")),
             CHATGPT => self.ask_claude(if model.is_empty() { GPT } else { model }, system, prompt, read).ok_or_else(|| paused("ChatGPT sedang tidak bisa menjawab")),
@@ -442,7 +454,7 @@ pub fn free_models(list: &Value) -> Vec<FreeModel> {
             && price.contains_key("prompt") && price.values().all(zero)
             && m["architecture"]["output_modalities"] == json!(["text"]) && m["context_length"].long() >= 32_000 && billions(&id).is_none_or(|b| b >= 12.0);
         let has = |p: &str| m["supported_parameters"].items().iter().any(|v| v == p);
-        wanted.then(|| (m["created"].long(), FreeModel { schema: has("structured_outputs"), json: has("response_format"), id }))
+        wanted.then(|| (m["created"].long(), FreeModel { schema: has("structured_outputs"), json: has("response_format"), eyes: m["architecture"]["input_modalities"].items().iter().any(|v| v == "image"), id }))
     }).collect();
     found.sort_by_key(|(at, m)| (m.id == ROUTER, !m.schema, !m.json, -at));
     found.into_iter().map(|f| f.1).collect()

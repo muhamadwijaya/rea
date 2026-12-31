@@ -34,6 +34,8 @@ pub struct Studio {
     pub instagram: crate::social::Instagram, pub tube: String,
     /// Alamat Google Sheet; lain hanya saat pengujian.
     pub sheets: String,
+    /// Pemeriksa gambar gratis cadangan, untuk saat Gemini tidak bisa dipakai.
+    pub eyes: Arc<crate::brain::FreeBrain>,
     /// Alamat Internet Archive; lain hanya saat pengujian.
     pub archive: String,
 }
@@ -520,7 +522,7 @@ impl Crew for Studio {
         // Bab lanjutan memakai kode tokoh bab pertama.
         let saga = job.tale.as_ref().map(|_| { let first = crate::company::saga::part_id(crate::company::saga::whole_id(&job.id), 0); if first == job.id { String::new() } else { std::fs::read_to_string(self.workshop.models_of(&first).join("film/film.js")).ok().and_then(|c| reel::cast_in(&c)).unwrap_or_default() } });
         let brief = reel::Brief { saga, title: &script.title, about, orders, learned: &take(&s.studied(by, &lines.join(" ")), 1500), script, kids: ch.kids(), photo, look, style: &style, frame };
-        let judge = |files: &[PathBuf]| -> Option<Vec<String>> { let all: Vec<_> = files.iter().enumerate().filter_map(|(i, f)| Some((format!("Lembar {}", i + 1), std::fs::read(f).ok()?))).collect(); let v = self.look(&reel::question(&brief, &times, &guide), &all, &reel::Verdict::schema())?; Some(reel::faults(serde_json::from_value(v).ok()?, times.len())) };
+        let judge = |files: &[PathBuf]| -> Option<Vec<String>> { let all: Vec<_> = files.iter().enumerate().filter_map(|(i, f)| Some((format!("Lembar {}", i + 1), std::fs::read(f).ok()?))).collect(); let (ask, schema) = (reel::question(&brief, &times, &guide), reel::Verdict::schema()); let v = self.look(&ask, &all, &schema).or_else(|| self.eyes.look(&ask, &all, &schema).ok())?; Some(reel::faults(serde_json::from_value(v).ok()?, times.len())) };
         let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()) { if f.extension().is_some_and(|x| x == "jpg") { let _ = std::fs::remove_file(f); } }
         match made {

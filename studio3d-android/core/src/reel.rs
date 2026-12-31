@@ -16,6 +16,9 @@ const TOOLS: &str = include_str!("reel/perkakas.md");
 pub const SHELL: &str = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'self'; img-src 'self' data:; connect-src 'none'\"></head><body><canvas id='c'></canvas><script src='data.js'></script><script src='kit.js'></script><script src='film.js'></script></body></html>";
 /// Perbaikan setelah versi pertama. Setiap putaran memakan jatah langganan pemilik.
 const ROUNDS: usize = 2;
+/// Kode yang lebih panjang dari ini dibaca dari berkasnya; gambar yang lebih berat dari ini (milidetik) diringankan.
+const LONG: usize = 90_000;
+const SLOW: f32 = 150.0;
 pub const MISS: &str = "tidak nyambung";
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,14 +125,41 @@ pub fn code_in(answer: &str) -> Option<String> {
     best.contains("scene(").then_some(best)
 }
 
+/// Potongan berkas menurut baris yang mulai di tepi kiri. true: satu adegan utuh yang tidak termasuk [only].
+fn parts(code: &str, only: Option<&[usize]>) -> Vec<(std::ops::Range<usize>, bool)> {
+    let mut starts = vec![0]; let mut at = 0;
+    for l in code.split_inclusive('\n') { if at > 0 && l.starts_with(|c: char| c.is_alphabetic() || c == '/') { starts.push(at) } at += l.len() }
+    starts.push(code.len());
+    starts.windows(2).map(|w| { let part = &code[w[0]..w[1]]; (w[0]..w[1], only.is_some_and(|o| scene_no(part).is_some_and(|n| !o.contains(&n)) && part.matches("scene(").count() == 1)) }).collect()
+}
+fn scene_no(part: &str) -> Option<usize> { part.strip_prefix("scene(")?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok() }
+/// Kode yang dikirim untuk diperbaiki: bagian bersama dan adegan yang salah saja.
+pub fn excerpt(code: &str, only: Option<&[usize]>) -> String {
+    parts(code, only).into_iter().map(|(r, hidden)| if hidden { format!("// scene({}) sudah benar, tidak ditampilkan\n", scene_no(&code[r]).unwrap_or(0)) } else { code[r].to_string() }).collect()
+}
+/// Nomor baris narasi yang disebut satu kesalahan. None: letaknya bukan di satu adegan.
+fn line_of(e: &str) -> Option<usize> {
+    if e.starts_with("film.js") { return None }
+    let (_, rest) = ["scene ", "at(", "baris "].iter().find_map(|k| if *k == "baris " { e.split_once(k) } else { e.strip_prefix(k).map(|r| ("", r)) })?;
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+/// Adegan yang harus dibetulkan, bila semua kesalahannya diketahui letaknya.
+pub fn wrong_scenes(errors: &[String], lines: usize) -> Option<Vec<usize>> {
+    let mut all = errors.iter().filter(|e| !e.starts_with("sound")).map(|e| line_of(e).filter(|n| *n < lines)).collect::<Option<Vec<_>>>()?; all.sort(); all.dedup(); (!all.is_empty()).then_some(all)
+}
+
 /// Menerapkan potongan <<<LAMA ... ===BARU ... >>>. Potongan yang tidak ditemukan tepat sekali dilewati. Hasilnya kode baru dan banyaknya yang terpasang.
-pub fn patch(code: &str, answer: &str) -> (String, usize) {
+/// Bila hanya sebagian adegan yang diperlihatkan ([only]), potongannya dicari di bagian itu dulu.
+pub fn patch(code: &str, answer: &str, only: Option<&[usize]>) -> (String, usize) {
     let mut out = code.to_string(); let mut n = 0;
     for part in answer.split("<<<LAMA\n").skip(1) {
         let Some((old, rest)) = part.split_once("\n===BARU\n") else { continue };
         // Potongan yang isinya dihapus tidak punya baris di antara kedua penandanya.
         let new = if let Some(end) = rest.find("\n>>>") { &rest[..end] } else if rest.starts_with(">>>") { "" } else { continue };
-        if !old.trim().is_empty() && out.matches(old).count() == 1 { out = out.replacen(old, new, 1); n += 1 }
+        if old.trim().is_empty() { continue }
+        let seen: Vec<usize> = parts(&out, only).into_iter().filter(|p| !p.1).flat_map(|(r, _)| out[r.clone()].match_indices(old).map(|m| r.start + m.0).collect::<Vec<_>>()).collect();
+        let at = if let [one] = seen[..] { one } else if out.matches(old).count() == 1 { out.find(old).unwrap() } else { continue };
+        out.replace_range(at..at + old.len(), new); n += 1
     }
     (out, n)
 }
@@ -138,22 +168,22 @@ pub fn patch(code: &str, answer: &str) -> (String, usize) {
 pub fn moments(lines: &[Line]) -> Vec<f32> { lines.iter().flat_map(|l| [l.start + l.seconds * 0.38, l.start + l.seconds * 0.88]).collect() }
 
 /// Menata gambar pemeriksaan jadi beberapa lembar, dua baris berisi empat gambar.
-fn sheets(files: &[String], dir: &Path) -> Vec<PathBuf> {
+fn sheets(files: &[&String], dir: &Path, name: &str) -> Vec<PathBuf> {
     const PER: usize = 8; const COLS: u32 = 4; const GAP: u32 = 8;
     files.chunks(PER).enumerate().filter_map(|(n, few)| {
         let all: Vec<_> = few.iter().filter_map(|f| image::open(f).ok()).map(|i| i.thumbnail(480, 640).to_rgb8()).collect(); let (w, h) = all.first()?.dimensions();
         let rows = (all.len() as u32).div_ceil(COLS); let mut page = image::RgbImage::from_pixel(COLS * (w + GAP) - GAP, rows * (h + GAP) - GAP, image::Rgb([255, 0, 255]));
         for (k, i) in all.iter().enumerate() { image::imageops::replace(&mut page, i, ((k as u32 % COLS) * (w + GAP)) as i64, ((k as u32 / COLS) * (h + GAP)) as i64) }
-        let f = dir.join(format!("lembar{}.jpg", n + 1)); image::DynamicImage::ImageRgb8(page).save(&f).ok()?; Some(f)
+        let f = dir.join(format!("{name}{}.jpg", n + 1)); image::DynamicImage::ImageRgb8(page).save(&f).ok()?; Some(f)
     }).collect()
 }
 
-fn fix(b: &Brief, lines: &[Line], guide: &str, code: &str, tried: &Tried, sheets: &[String], inside: &str) -> String {
+fn fix(b: &Brief, lines: &[Line], guide: &str, code: &str, tried: &Tried, only: Option<&[usize]>, seen: &[usize], sheets: &[String], inside: &str) -> String {
     // Satu argumen proses di Linux paling besar 128 KB, jadi kode yang sangat panjang dibaca dari berkasnya.
-    let code = if code.len() > 90_000 { format!("Kode: baca {inside}/film.js dengan alat Read.") } else { format!("Kode:\n```js\n{code}\n```") };
+    let code = &excerpt(code, only); let code = if code.len() > LONG { format!("Kode: baca {inside}/film.js dengan alat Read.") } else { format!("Kode:\n```js\n{code}\n```") };
     let errors = if tried.errors.is_empty() { String::new() } else { format!("Kesalahan saat dijalankan, wajib dibetulkan:\n{}\n", tried.errors.iter().map(|e| format!("- {}\n", take(e, 300))).collect::<String>()) };
-    let slow = if tried.cost > 150.0 { format!("Gambar terberat makan {:.0} milidetik; pindahkan bagian yang diam ke cache().\n", tried.cost) } else { String::new() };
-    let look = if sheets.is_empty() { String::new() } else { format!("Lihat hasilnya dengan alat Read: {}. Tiap lembar dibaca dari kiri ke kanan lalu ke bawah; dua gambar berurutan milik satu baris naskah (awal dan akhir barisnya), mulai dari baris 0.\nUntuk tiap baris sebutkan dalam hati benda dan perbuatan yang diucapkan, lalu tanyakan: tanpa suara, apakah gambarnya memperagakan kalimat itu? Apakah bendanya dikenali, tidak terpotong, tidak kosong, tidak saling menimpa, cukup besar, dan tidak berada di tempat teks narasi? {} Apakah tokohnya utuh dan anggota badannya tersambung? Apakah semuanya jelas bergaya {}?\nCiri gayanya:\n{}\n", sheets.join(", "), zones(b.frame, b.saga.is_none()), b.style, crate::looks::essence(guide)) };
+    let slow = if tried.cost > SLOW { format!("Gambar terberat makan {:.0} milidetik; pindahkan bagian yang diam ke cache().\n", tried.cost) } else { String::new() };
+    let look = if sheets.is_empty() { String::new() } else { format!("Lihat hasilnya dengan alat Read: {}. Tiap lembar dibaca dari kiri ke kanan lalu ke bawah; dua gambar berurutan milik satu baris naskah (awal dan akhir barisnya), untuk baris {}.\nUntuk tiap baris itu sebutkan dalam hati benda dan perbuatan yang diucapkan, lalu tanyakan: tanpa suara, apakah gambarnya memperagakan kalimat itu? Apakah bendanya dikenali, tidak terpotong, tidak kosong, tidak saling menimpa, cukup besar, dan tidak berada di tempat teks narasi? {} Apakah tokohnya utuh dan anggota badannya tersambung? Apakah semuanya jelas bergaya {}?\nCiri gayanya:\n{}\n", sheets.join(", "), seen.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "), zones(b.frame, b.saga.is_none()), b.style, crate::looks::essence(guide)) };
     format!("Ini film.js buatanmu untuk film \"{}\".\n{errors}{slow}{look}\nNaskah:\n{}\n{code}\n\n{TOOLS}\n\
          Betulkan semua yang salah atau tidak nyambung sekaligus, dengan mengganti potongan kodenya saja. Bila semuanya sudah benar, jawab hanya COCOK. Selain itu jawab hanya dengan potongan berbentuk persis:\n<<<LAMA\nbaris kode yang sekarang, disalin persis dan hanya ada sekali di berkas\n===BARU\npenggantinya\n>>>", b.title, script_of(b, lines))
 }
@@ -179,22 +209,32 @@ pub fn compose(mind: Mind, b: &Brief, lines: &[Line], guide: &str, dir: &Path, i
             Err(e) => { tell(&format!("Film buatan AI tidak bisa dijalankan: {e}")); None }
         }
     };
-    let mut now = view(&code)?;
-    for round in 0..ROUNDS {
-        // Putaran pertama selalu melihat gambarnya; berikutnya hanya bila masih ada yang rusak.
-        if round > 0 && !now.broken() { break }
-        let files = sheets(&now.stills, dir);
-        if round == 0 && !now.broken() && !files.is_empty() { if let Some(bad) = judge(&files) {
-            // Yang melihat gambarnya lebih tahu daripada perkiraan dari kata-katanya.
-            now.errors.retain(|e| !e.starts_with(MISS)); now.errors.extend(bad); if now.errors.is_empty() { break }
-        } }
-        let pages: Vec<String> = files.iter().filter_map(|f| Some(format!("{inside}/{}", f.file_name()?.to_str()?))).collect();
-        let Some((answer, t)) = mind("Memeriksa film", SYSTEM, &fix(b, lines, guide, &code, &now, &pages, inside), Some(inside)) else { if now.broken() { tell("Perbaikan film ditunda, Claude dan ChatGPT sedang tidak bisa dipakai"); return None } break }; spent += t;
-        let (new, n) = patch(&code, &answer); if n == 0 { break }
+    let mut now = view(&code)?; let mut judged = false;
+    for _ in 0..ROUNDS {
+        // Claude hanya menulis kode: gambarnya dilihat pemeriksa gratis, sekali, begitu filmnya bisa dijalankan.
+        let mut seen = vec![];
+        if !now.broken() {
+            if judged { break }
+            judged = true;
+            let files = sheets(&now.stills.iter().collect::<Vec<_>>(), dir, "lembar");
+            match if files.is_empty() { None } else { judge(&files) } {
+                // Yang melihat gambarnya lebih tahu daripada perkiraan dari kata-katanya.
+                Some(bad) => { now.errors.retain(|e| !e.starts_with(MISS)); seen = bad.iter().filter_map(|e| line_of(e)).filter(|n| *n < lines.len()).collect(); seen.sort(); seen.dedup(); now.errors.extend(bad) }
+                None => tell("Pemeriksa gambar gratis sedang tidak bisa dipakai, filmnya diperiksa aplikasi dari kode dan kata-katanya"),
+            }
+            if now.errors.iter().all(|e| e.starts_with("sound")) { break }
+        }
+        // Yang dikirim ulang hanya adegan yang salah beserta gambarnya, supaya jatah pemilik tidak membayar adegan yang sudah benar.
+        let only = if now.cost > SLOW { None } else { wrong_scenes(&now.errors, lines.len()) }; let only = only.as_deref();
+        let shown: Vec<&String> = seen.iter().flat_map(|n| [n * 2, n * 2 + 1]).filter_map(|k| now.stills.get(k)).collect();
+        let pages: Vec<String> = sheets(&shown, dir, "salah").iter().filter_map(|f| Some(format!("{inside}/{}", f.file_name()?.to_str()?))).collect();
+        let see = (!pages.is_empty() || excerpt(&code, only).len() > LONG).then_some(inside);
+        let Some((answer, t)) = mind("Memeriksa film", SYSTEM, &fix(b, lines, guide, &code, &now, only, &seen, &pages, inside), see) else { if now.broken() { tell("Perbaikan film ditunda, Claude dan ChatGPT sedang tidak bisa dipakai"); return None } break }; spent += t;
+        let (new, n) = patch(&code, &answer, only); if n == 0 { break }
         let Some(after) = view(&new) else { break };
         // Perbaikan yang malah merusak tidak dipakai.
         if after.broken() && (!now.broken() || after.errors.len() > now.errors.len()) { std::fs::write(&file, &code).ok()?; continue }
-        tell(&format!("AI membetulkan {n} bagian setelah mencocokkan gambarnya dengan naskah")); code = new; now = after;
+        tell(&format!("AI membetulkan {n} bagian yang salah")); code = new; now = after;
     }
     std::fs::write(&file, &code).ok()?;
     // Yang masih rusak dilanjutkan dari kode ini pada percobaan berikutnya, bukan ditulis dari awal.

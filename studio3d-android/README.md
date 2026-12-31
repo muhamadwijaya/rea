@@ -216,11 +216,11 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
 
 1. Narasi direkam dulu. Claude mendapat naskah beserta detik tiap katanya, lalu menulis satu berkas `film.js`: satu adegan Canvas 2D untuk
    tiap baris, dan tiap benda muncul saat namanya diucapkan (`at(i, 'kata')`). Perkakasnya di `core/src/reel/kit.js`.
-2. Halamannya dijalankan di WebView proses `:render`. Dua gambar tiap baris ditata menjadi lembar, lalu Gemini gratis
-   memeriksa kecocokan gambar dengan naskah dan gayanya. Bila lolos, Claude tidak dipanggil lagi; bila tidak, Claude membetulkan potongan kodenya saja.
-   Tanpa kunci Google AI Studio, Claude yang melihatnya. Paling banyak dua putaran.
-   Aplikasi juga memeriksa sendiri: benda naskah yang diucapkan tetapi tidak dimunculkan pada katanya, dan baris yang gambarnya tidak mengikuti ucapan,
-   dikembalikan ke Claude untuk dibetulkan.
+2. Claude hanya menulis kode. Halamannya dijalankan di WebView proses `:render`, dua gambar tiap baris ditata menjadi lembar, lalu pemeriksa gratis
+   mencocokkannya dengan naskah dan gayanya: Gemini, atau model OpenRouter gratis yang bisa melihat bila Gemini habis. Bila lolos, Claude tidak dipanggil lagi.
+   Aplikasi juga memeriksa sendiri: benda naskah yang diucapkan tetapi tidak dimunculkan pada katanya, dan baris yang gambarnya tidak mengikuti ucapan.
+   Bila ada yang salah, Claude hanya menerima adegan itu beserta gambarnya, bukan seluruh film, dan menjawab dengan potongan kodenya. Paling banyak dua putaran.
+   Bila kedua pemeriksa gratis habis, Claude tidak menggantikannya; hanya pemeriksaan aplikasi yang berlaku.
 3. Rendernya tidak memakai AI: ponsel mengambil 30 gambar per detik dari halaman itu, menambahkan teks narasi, logo channel, musik, dan bunyi.
    Mengganti suara tidak menggambar ulang filmnya.
 

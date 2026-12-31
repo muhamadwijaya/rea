@@ -529,7 +529,8 @@ fn film_claude_ditulis_dilihat_lalu_dibetulkan_potongannya_saja() {
     let (r, asked) = paint(&d, &["Ini filmnya:\n```js\nscene(0, a);\nscene(1, x);\n```", "<<<LAMA\nscene(1, x);\n===BARU\nscene(1, b);\n>>>\n<<<LAMA\ntidak ada\n===BARU\nz\n>>>"], vec![seen]);
     assert_eq!(r.unwrap().1, 2000); assert_eq!(std::fs::read_to_string(d.0.join("film.js")).unwrap().trim(), "scene(0, a);\nscene(1, b);");
     let (first, see) = &asked[0]; assert!(first.contains("PANDUAN-GAYA") && first.contains("Lebah minum nektar.") && first.contains("at(i, 'kata')") && first.contains("anak-anak") && see.is_none());
-    let (second, see) = &asked[1]; assert!(second.contains("x is not defined") && second.contains("/kerja/j/film/lembar1.jpg") && !second.contains("PANDUAN-GAYA"), "perbaikan tidak membayar panduannya lagi"); assert_eq!(see.as_deref(), Some("/kerja/j/film"));
+    let (second, see) = &asked[1]; assert!(second.contains("x is not defined") && !second.contains("PANDUAN-GAYA"), "perbaikan tidak membayar panduannya lagi"); assert!(see.is_none() && !second.contains(".jpg"), "kode yang rusak tidak perlu dilihat gambarnya");
+    assert!(second.contains("scene(1, x);") && !second.contains("scene(0, a);") && second.contains("scene(0) sudah benar"), "adegan yang benar tidak dibayar lagi");
 }
 
 #[test]
@@ -538,7 +539,36 @@ fn film_yang_lolos_pemeriksa_gratis_hanya_memanggil_claude_sekali() {
     let seen = |d: &Dir| studio::reel::Tried { stills: vec![still(d)], ..Default::default() };
     let d = Dir::new(); let (r, asked) = paint_by(&d, &[code], vec![seen(&d)], Some(vec![])); assert_eq!((r.unwrap().1, asked.len()), (1000, 1)); assert!(asked[0].0.contains("GAYA WAJIB: Cat air"));
     // Yang dikeluhkan pemeriksanya sampai ke Claude, bersama gayanya.
-    let d = Dir::new(); let (r, asked) = paint_by(&d, &[code, "COCOK"], vec![seen(&d)], Some(vec![format!("{}: baris 1: madunya tidak terlihat", studio::reel::MISS)])); assert!(r.is_some()); assert_eq!(asked.len(), 2); assert!(asked[1].0.contains("madunya tidak terlihat") && asked[1].0.contains("bergaya Cat air"));
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[code, "COCOK"], vec![seen(&d)], Some(vec![format!("{}: baris 1: madunya tidak terlihat", studio::reel::MISS)])); assert!(r.is_some()); assert_eq!(asked.len(), 2); assert!(asked[1].0.contains("madunya tidak terlihat"));
+    // Hanya gambar baris yang salah yang ikut, dan Claude tidak pernah dipanggil sekadar untuk melihat.
+    let two = |d: &Dir| { let f = still(d); studio::reel::Tried { stills: vec![f.clone(), f.clone(), f.clone(), f], ..Default::default() } }; let split = "```js\nconst A = 1;\nscene(0, a);\nscene(1, b);\n```"; let edit = "<<<LAMA\nscene(1, b);\n===BARU\nscene(1, c);\n>>>";
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[split, edit], vec![two(&d)], Some(vec![format!("{}: baris 1: madunya tidak terlihat", studio::reel::MISS)])); assert!(r.is_some()); let (p, see) = &asked[1];
+    assert!(p.contains("/kerja/j/film/salah1.jpg") && p.contains("untuk baris 1.") && p.contains("bergaya Cat air") && p.contains("const A = 1;") && !p.contains("scene(0, a)") && see.is_some(), "{p}"); assert!(std::fs::read_to_string(d.0.join("film.js")).unwrap().contains("scene(0, a);\nscene(1, c);"));
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[code], vec![two(&d)], None); assert!(r.is_some()); assert_eq!(asked.len(), 1, "pemeriksa gratis habis: Claude tidak menggantikannya");
+    // Film yang tadinya rusak tetap dilihat pemeriksa gratis setelah bisa dijalankan.
+    let d = Dir::new(); let (r, asked) = paint_by(&d, &[split, edit, "COCOK"], vec![wrong("scene 1: rusak"), two(&d)], Some(vec![format!("{}: baris 0: lebahnya terpotong", studio::reel::MISS)])); assert!(r.is_some()); assert!(asked.len() == 3 && asked[2].0.contains("lebahnya terpotong"));
+}
+
+#[test]
+fn perbaikan_film_hanya_mengirim_adegan_yang_salah() {
+    use studio::reel::{excerpt, patch, wrong_scenes, SAMPLE}; let e = |x: &str| vec![x.to_string()];
+    assert_eq!(wrong_scenes(&e("scene 2: x"), 4), Some(vec![2])); assert_eq!(wrong_scenes(&[e("at(1): kata \"9\" tidak"), e("tidak nyambung: baris 3: kosong"), e("sound: baris 9 tidak ada")].concat(), 4), Some(vec![1, 3]));
+    for x in ["film.js baris 2: Unexpected token", "over: x", "cut 2: x", "at: baris 9 tidak ada"] { assert_eq!(wrong_scenes(&[e("scene 0: y"), e(x)].concat(), 4), None, "{x}") }
+    let part = excerpt(SAMPLE, Some(&[2])); assert_eq!(excerpt(SAMPLE, None), SAMPLE); assert!(part.contains("\nscene(2,") && part.contains("function venus(") && !part.contains("\nscene(1,")); println!("contoh: {} -> {} huruf", SAMPLE.len(), part.len());
+    // Potongan yang kembar di adegan lain tetap terpasang di adegan yang diperlihatkan.
+    let code = "scene(0, () => {\n  a();\n});\nscene(1, () => {\n  a();\n});\n"; let edit = "<<<LAMA\n  a();\n===BARU\n  b();\n>>>"; assert_eq!(patch(code, edit, None).1, 0); assert_eq!(patch(code, edit, Some(&[1])).0, "scene(0, () => {\n  a();\n});\nscene(1, () => {\n  b();\n});\n");
+}
+
+#[test]
+fn gambar_diperiksa_model_gratis_yang_bisa_melihat() {
+    let see = |id: &str, at: i64, eyes: &[&str]| { let mut m = model(id, at, json!({}), &["response_format"]); m["architecture"]["input_modalities"] = json!(eyes); m };
+    let list = json!({"data": [see("a/buta:free", 9, &["text"]), see("b/lihat:free", 8, &["text", "image"]), see("c/lihat:free", 7, &["image", "text"])]}).to_string(); let bad = Arc::new(std::sync::atomic::AtomicBool::new(false)); let down = bad.clone();
+    let s = Server::new(move |_, q| if q.path.contains("models") { ok(list.clone()) } else if down.load(Ordering::SeqCst) || q.json()["model"] == "b/lihat:free" { answer("tidak tahu") } else { answer("{\"scenes\":[]}") });
+    let d = Dir::new(); let b = brain(&s, &d); let png = |n: u8| { let mut v = vec![]; image::RgbImage::from_pixel(2, 2, image::Rgb([n, 0, 0])).write_to(&mut std::io::Cursor::new(&mut v), image::ImageFormat::Png).unwrap(); ("Lembar 1".to_string(), v) };
+    assert_eq!(b.look("cek", &[png(1)], &json!({"type": "object"})).unwrap(), json!({"scenes": []})); assert_eq!(asked(&s), ["b/lihat:free", "c/lihat:free"]);
+    let sent = s.all().last().unwrap().json(); assert!(sent["messages"][1]["content"][2]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+    // Pemeriksa gambar yang habis tidak menghentikan tim yang bekerja dengan teks.
+    bad.store(true, Ordering::SeqCst); assert!(b.look("cek", &[png(2)], &json!({})).is_err()); assert_eq!(b.store.get().ai.blocked_until, 0);
 }
 
 #[test]
@@ -552,7 +582,7 @@ fn film_claude_yang_rusak_tidak_dipakai_dan_yang_terputus_dilanjutkan() {
     let code = "```js\nscene(0, a); scene(1, b);\n```"; let edit = "<<<LAMA\nscene(1, b);\n===BARU\nscene(1, c);\n>>>";
     let d = Dir::new(); let bad = || wrong("scene 0: rusak"); assert!(paint(&d, &[code, edit, "COCOK"], vec![bad(), bad()]).0.is_none());
     // Perbaikan yang merusak film yang tadinya jalan dibuang.
-    let d = Dir::new(); let (r, _) = paint(&d, &[code, edit], vec![Default::default(), bad()]); assert!(r.is_some()); assert!(std::fs::read_to_string(d.0.join("film.js")).unwrap().contains("scene(1, b)"));
+    let d = Dir::new(); let (r, _) = paint(&d, &[code, edit], vec![wrong("at(1): kata \"x\" tidak diucapkan di baris ini"), bad()]); assert!(r.is_some()); assert!(std::fs::read_to_string(d.0.join("film.js")).unwrap().contains("scene(1, b)"));
     // Jatah habis saat memperbaiki: berikutnya tidak menulis dari awal.
     let d = Dir::new(); assert!(paint(&d, &[code], vec![bad()]).0.is_none()); let (r, asked) = paint(&d, &[edit], vec![bad(), Default::default()]); assert!(r.is_some()); assert!(asked.len() == 1 && asked[0].0.contains("scene 0: rusak"));
     // Kata yang meleset tidak membatalkan filmnya; jawaban tanpa kode membatalkannya.
