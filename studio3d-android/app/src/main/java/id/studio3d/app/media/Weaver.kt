@@ -39,7 +39,8 @@ import java.nio.ByteBuffer
 /** Satu potongan: adegan film mulai [from], atau halaman komik [image]; keduanya selama [ms] milidetik. */
 @Serializable class Piece(val from: Long = 0, val ms: Long, val grey: Boolean = false, val image: String? = null)
 @Serializable class Note(val text: String, val start: Float, val end: Float)
-@Serializable class Weave(val uri: String, val items: List<Piece>, val texts: List<Note>, val sound: String, val width: Int, val height: Int, val bitrate: Int, val logo: String? = null, val out: String)
+@Serializable class Weave(val uri: String, val items: List<Piece>, val texts: List<Note>, val sound: String, val width: Int, val height: Int, val bitrate: Int, val logo: String? = null, val out: String,
+    /** Warna gaya pilihan pemilik untuk kotak teksnya. */ val paper: Int = 0xFFFFFF, val ink: Int = 0x111114, val accent: Int = 0x111114)
 @Serializable class Join(val parts: List<String>, val out: String, val width: Int, val height: Int, val bitrate: Int)
 
 /** Merangkai adegan asli sebuah film mengikuti narasi, dan menyatukan bab-bab video panjang. */
@@ -93,14 +94,14 @@ class Weaver(private val context: Context) {
         export(context, all, File(w.out), w.bitrate, stopped)
     }
 
-    /** Teks kecil bergaya manga di kiri tengah: huruf tebal hitam di kotak putih bergaris tinta. */
+    /** Teks kecil bergaya manga di kiri tengah: huruf tebal di kotak bergaris tinta. */
     private class MangaNotes(private val w: Weave) : BitmapOverlay() {
         private val base = Overlay(w.width, w.height, Color.WHITE, logo = w.logo).apply { draw(emptyList(), 0f, "") }.bitmap
         private var at = -2
         private var shown: Bitmap = base.copy(Bitmap.Config.ARGB_8888, false)
         override fun getBitmap(presentationTimeUs: Long): Bitmap {
             val t = presentationTimeUs / 1e6f; val now = w.texts.indexOfLast { it.start <= t }.takeIf { it >= 0 && t < w.texts[it].end + 0.25f } ?: -1
-            if (now != at) { at = now; shown = base.copy(Bitmap.Config.ARGB_8888, true).also { if (now >= 0) mangaNote(Canvas(it), w.width, w.height, w.texts[now].text) } }
+            if (now != at) { at = now; shown = base.copy(Bitmap.Config.ARGB_8888, true).also { if (now >= 0) mangaNote(Canvas(it), w.width, w.height, w.texts[now].text, w.paper, w.ink, w.accent) } }
             return shown
         }
     }
@@ -152,13 +153,14 @@ class Weaver(private val context: Context) {
 }
 
 /** Kotak teks manga; lebarnya paling banyak seperempat layar, tingginya mengikuti isinya. */
-internal fun mangaNote(c: Canvas, width: Int, height: Int, text: String) {
-    val size = minOf(width * 0.75f, height.toFloat()) * 0.036f; val ink = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC); textSize = size; color = 0xFF111114.toInt() }
-    val said = text.uppercase(); val most = width * 0.23f; val wide = said.split(' ').maxOf { ink.measureText(it) }.coerceAtLeast(minOf(most, ink.measureText(said))).coerceAtMost(width * 0.4f)
-    val rows = StaticLayout.Builder.obtain(said, 0, said.length, ink, kotlin.math.ceil(wide).toInt() + 1).setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, 1.05f).setIncludePad(false).build()
+internal fun mangaNote(c: Canvas, width: Int, height: Int, text: String, paper: Int = 0xFFFFFF, ink: Int = 0x111114, accent: Int = ink) {
+    val black = ink or 0xFF000000.toInt()
+    val size = minOf(width * 0.75f, height.toFloat()) * 0.036f; val pen = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC); textSize = size; color = black }
+    val said = text.uppercase(); val most = width * 0.23f; val wide = said.split(' ').maxOf { pen.measureText(it) }.coerceAtLeast(minOf(most, pen.measureText(said))).coerceAtMost(width * 0.4f)
+    val rows = StaticLayout.Builder.obtain(said, 0, said.length, pen, kotlin.math.ceil(wide).toInt() + 1).setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, 1.05f).setIncludePad(false).build()
     val pad = size * 0.6f; val left = width * 0.035f; val top = (height - rows.height) / 2f - pad; val right = left + rows.width + pad * 2; val bottom = top + rows.height + pad * 2
-    val p = Paint(Paint.ANTI_ALIAS_FLAG); p.color = 0xFF111114.toInt(); val line = size * 0.14f
+    val p = Paint(Paint.ANTI_ALIAS_FLAG); p.color = accent or 0xFF000000.toInt(); val line = size * 0.14f
     c.drawRect(left + line * 2, top + line * 2, right + line * 2, bottom + line * 2, p)
-    p.color = Color.WHITE; c.drawRect(left, top, right, bottom, p); p.style = Paint.Style.STROKE; p.strokeWidth = line; p.color = 0xFF111114.toInt(); c.drawRect(left, top, right, bottom, p)
+    p.color = paper or 0xFF000000.toInt(); c.drawRect(left, top, right, bottom, p); p.style = Paint.Style.STROKE; p.strokeWidth = line; p.color = black; c.drawRect(left, top, right, bottom, p)
     c.save(); c.translate(left + pad, top + pad); rows.draw(c); c.restore()
 }

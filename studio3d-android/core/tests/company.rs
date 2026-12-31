@@ -109,6 +109,7 @@ impl Crew for Hands {
         Ok(if self.0.reels.lock().unwrap().pop_front().unwrap_or(Ok(true))? { std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), "scene(0)")?; Some(d) } else { None })
     }
     fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if self.0.stuck.lock().unwrap().iter().any(|x| j.id.ends_with(x.as_str())) { return Err(fail("layar macet")) } if j.tale.is_some() { self.0.parts.lock().unwrap().push(j.clone()) } if j.page().is_some() && self.0.jammed.load(Ordering::SeqCst) { return Err(fail("WebView macet")) } if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
+    fn keep_html(&self, j: &Job, html: &str) -> Res<String> { let d = self.0.dir.join(format!("{}-html", j.id)); std::fs::create_dir_all(&d)?; std::fs::write(d.join("animasi.html"), html)?; Ok(d.display().to_string()) }
     fn movies(&self, words: &str) -> Res<Vec<Movie>> { Ok(self.0.films.lock().unwrap().iter().filter(|m| m.title.to_lowercase().contains(&words.to_lowercase())).cloned().collect()) }
     fn obtain(&self, _: &Job, m: &Movie) -> Res<Movie> { if m.title == "Rusak" { return Err(refused("berkasnya terlalu kecil")) } Ok(Movie { uri: "file:///film.mp4".into(), seconds: 600.0, ..m.clone() }) }
     fn scenes(&self, _: &Job, m: &Movie) -> Res<Vec<studio::movies::Scene>> { assert!(m.seconds > 0.0); self.0.watched.fetch_add(1, Ordering::SeqCst); Ok((0..60).map(|i| studio::movies::Scene { at: i as f64 * 10.0, about: format!("adegan {i}"), faces: (i % 3) as i64, violent: i == 10, bare: i == 20, said: String::new() }).collect()) }
@@ -1164,6 +1165,25 @@ fn panjang(f: impl Fn(&mut LongPlan)) -> Play {
     let p = Play::new(); p.manual(); p.w.painter.store(true, Ordering::SeqCst);
     p.c.store.update(|s| { let l = &mut s.channel_mut(YT).settings; l.instant = true; l.long.enabled = true; l.long.per_week = 0; l.long.minutes = 5; f(&mut l.long) }); p
 }
+
+#[test]
+fn video_pendek_tayang_selagi_film_panjang_masih_digambar() {
+    let p = panjang(|_| {}); p.w.slow.store(600, Ordering::SeqCst); p.c.order_long(YT).unwrap(); p.c.order_now(YT).unwrap();
+    std::thread::scope(|t| { t.spawn(|| p.c.tick()); let began = std::time::Instant::now(); loop {
+        let s = p.s(); let at = |k: JobKind| s.jobs.iter().find(|j| j.kind == k).unwrap().stage;
+        if at(JobKind::SHORT) == Stage::LIVE { assert_ne!(at(JobKind::LONG), Stage::LIVE); break }
+        assert!(began.elapsed().as_millis() < 1150, "video pendek mengantre di belakang film"); std::thread::sleep(std::time::Duration::from_millis(5)) } });
+    assert!(p.s().jobs.iter().all(|j| j.stage == Stage::LIVE), "keduanya selesai");
+}
+
+#[test]
+fn animasi_html_pemilik_tayang_tanpa_bertanya_ke_ai() {
+    let p = Play::new(); assert!(p.c.import_html(YT, "<html></html>", "x", 0.0, false).is_err(), "kantor mati"); p.manual(); p.c.store.update(|s| s.channel_mut(YT).settings.instant = true); p.w.prompts.lock().unwrap().clear();
+    assert!(p.c.import_html(YT, "bukan kode", "x", 0.0, false).is_err()); assert!(p.c.import_html(YT, "<p>a</p>", "", 0.0, false).is_err(), "tanpa judul"); p.c.store.update(|s| s.channel_mut(Platform::TIKTOK).settings.enabled = true); assert!(p.c.import_html(Platform::TIKTOK, "<p>a</p>", "x", 0.0, true).unwrap_err().to_string().contains("hanya untuk YouTube")); p.c.store.update(|s| s.channel_mut(Platform::TIKTOK).settings.enabled = false); assert!(p.s().jobs.is_empty());
+    p.c.import_html(YT, "<html><head><title>Bola Memantul</title></head></html>", " ", 9999.0, true).unwrap(); let j = p.job(); assert_eq!((j.stage, j.kind, j.frame, j.seconds), (Stage::RENDER, JobKind::LONG, Frame::LEBAR, 1200.0)); assert!(j.html());
+    p.c.tick(); let j = p.job(); assert_eq!(j.stage, Stage::LIVE, "{:?}", j.error); assert_eq!(j.script.as_ref().unwrap().title, "Bola Memantul"); let asked: Vec<String> = p.w.prompts.lock().unwrap().iter().filter(|p| p.contains("Bola Memantul") && !p.contains("Data tren di bawah ini")).cloned().collect(); assert!(asked.is_empty(), "hanya riset tren harian yang boleh menyebutnya: {asked:?}");
+    p.c.redraw(&j.id); p.c.revoice(&j.id); assert_eq!(p.job().stage, Stage::LIVE);
+}
 fn chapters(p: &Play) -> Vec<Chapter> { p.job().tale.unwrap().chapters }
 
 #[test]
@@ -1186,13 +1206,13 @@ fn kisah_nyata_hanya_menyebut_sumber_yang_ditemukan() {
 
 #[test]
 fn cerita_film_memakai_adegan_film_dan_menyebut_lisensinya() {
-    let p = panjang(|l| l.mode = TaleMode::FILM); p.w.painter.store(false, Ordering::SeqCst);
+    let p = panjang(|l| { l.mode = TaleMode::FILM; l.looks = vec!["manga-panels".into(), "blueprint".into()] }); p.w.painter.store(false, Ordering::SeqCst);
     let film = |t: &str| Movie { title: t.into(), uri: t.to_lowercase(), page: format!("https://archive.org/details/{}", t.to_lowercase()), license: "Domain publik".into(), ..Default::default() }; *p.w.films.lock().unwrap() = vec![film("Rusak"), film("Lama"), film("Baru")];
     p.c.order_long(YT).unwrap(); p.c.tick(); let j = p.job(); assert_eq!(j.stage, Stage::LIVE, "{:?}", j.error); let t = j.tale.unwrap(); assert_eq!(t.narrators.len(), 1);
     let lines: Vec<&Speech> = t.chapters.iter().flat_map(|c| &c.lines).collect(); assert!(lines.iter().all(|l| l.who == 1 && !l.cuts.is_empty())); assert!(lines.iter().all(|l| !l.cuts.contains(&200.0)), "adegan telanjang tidak pernah dipakai");
     assert!(lines.iter().filter(|l| l.cuts.contains(&100.0)).all(|l| l.grey), "adegan berdarah jadi abu-abu"); for c in &t.chapters { let n = c.lines.iter().filter(|l| l.comic).count(); assert!(n <= 2, "halaman komik hanya sesekali: {n}") }
     assert!(lines.windows(2).all(|w| w[0].cuts[0] <= w[1].cuts[0]), "urut dari awal sampai akhir"); let c = j.script.unwrap().caption; assert!(c.contains("Lisensi: Domain publik") && c.contains("archive.org/details/lama"), "{c}");
-    p.c.order_long(YT).unwrap(); p.c.tick(); assert_eq!(p.s().jobs[1].tale.as_ref().unwrap().movie.as_ref().unwrap().title, "Baru", "film yang sama tidak diulang");
+    p.c.order_long(YT).unwrap(); p.c.tick(); let s = p.s(); assert_eq!(s.jobs[1].tale.as_ref().unwrap().movie.as_ref().unwrap().title, "Baru", "film yang sama tidak diulang"); assert_eq!((s.jobs[0].look.as_str(), s.jobs[1].look.as_str()), ("manga-panels", "blueprint"), "gaya pilihan bergiliran");
 }
 
 #[test]

@@ -37,7 +37,10 @@ fun args(vararg pairs: Pair<String, Any?>) = JsonObject(pairs.associate { (k, v)
 /** Cermin baca-saja dari state di inti Rust, ditambah perintah untuk mengubahnya. */
 class Core(setup: JsonObject, private val host: (String, JsonElement) -> JsonElement) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val orders = Channel<Pair<String, JsonElement>>(Channel.UNLIMITED)
+    private class Order(val cmd: String, val arg: JsonElement, val guess: ((AppState) -> AppState)?) { @Volatile var done = false }
+    private val orders = Channel<Order>(Channel.UNLIMITED)
+    /** Perubahan yang sudah tampil tetapi belum pasti ada di salinan dari inti. */
+    private val pending = MutableStateFlow(emptyList<Order>())
     private val stale = Channel<Unit>(Channel.CONFLATED)
     private val id = Native.open(setup.toString(), this)
 
@@ -52,13 +55,17 @@ class Core(setup: JsonObject, private val host: (String, JsonElement) -> JsonEle
     init {
         scope.launch {
             for (x in stale) {
-                pull().let { _state.update { old -> it.state.keep(old) }; _working.value = it.working; _shop.value = it.shop }
+                // Salinan ini pasti memuat perubahan yang selesai sebelum diambil. Sisanya dipasang lagi, sebab perubahan berikutnya disusun dari setelan yang tampil dan akan menghapusnya.
+                val kept = pending.value.filter { it.done }.toSet(); val snap = pull()
+                _state.update { old -> pending.value.filter { it !in kept }.fold(snap.state) { s, o -> o.guess?.invoke(s) ?: s }.keep(old) }
+                pending.update { it.filter { o -> o !in kept } }
+                _working.value = snap.working; _shop.value = snap.shop
                 // Perubahan yang beruntun digabung, supaya tampilan tidak menyusun ulang puluhan kali per detik.
                 delay(100)
             }
         }
         // Satu antrean, supaya perubahan pengaturan tersimpan sesuai urutan mengetik.
-        scope.launch(Dispatchers.IO) { for ((cmd, arg) in orders) runCatching { now(cmd, arg) } }
+        scope.launch(Dispatchers.IO) { for (o in orders) { runCatching { now(o.cmd, o.arg) }; o.done = true; if (o.guess != null) stale.trySend(Unit) } }
     }
 
     /** Dipanggil dari Rust, di thread mana pun. */
@@ -79,8 +86,9 @@ class Core(setup: JsonObject, private val host: (String, JsonElement) -> JsonEle
 
     /** Mengirim perintah tanpa menunggu. [guess] langsung ditampilkan selagi inti memprosesnya. */
     fun send(cmd: String, arg: JsonElement = JsonNull, guess: ((AppState) -> AppState)? = null) {
-        guess?.let { _state.update(it) }
-        orders.trySend(cmd to arg)
+        val order = Order(cmd, arg, guess)
+        if (guess != null) { pending.update { it + order }; _state.update(guess) }
+        orders.trySend(order)
     }
 
     /** Menjalankan perintah sampai selesai. Bila pemanggilnya dibatalkan, [stop] menghentikan pekerjaannya di inti. */

@@ -3,6 +3,7 @@ package id.studio3d.app.ui
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -69,7 +70,7 @@ fun Office(
     state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit,
     start: Int = 0, visit: Int = 0, onActive: (Boolean) -> Unit = {}, settings: @Composable () -> Unit = {},
 ) {
-    var tab by rememberSaveable(visit) { mutableIntStateOf(start) }
+    var tab by rememberSaveable(visit) { mutableIntStateOf(start) }; var long by rememberSaveable { mutableStateOf(false) }
     val room = if (tab == 0) rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state) else null
     val app = LocalContext.current.applicationContext as? StudioApp
     val boss = state.employee(null, Role.DIRECTOR_GENERAL)
@@ -97,15 +98,16 @@ fun Office(
             1 -> {
                 item { Prayers(state, null) }
                 item { WishBox(app, state) }
+                val jobs = state.jobs.filter { it.shareTo == null }; val mine = jobs.filter { it.long == long }
+                item { Section("Produksi (${jobs.size})") { Tracks(jobs, long) { long = it } } }
                 item {
-                    val queue = state.jobs.filter { it.stage.going }.sortedBy { it.slotAt }
+                    val queue = state.jobs.filter { it.long == long && it.stage.going }.sortedBy { it.slotAt }
                     Section("Jadwal tayang", frame = 340.dp) {
-                        if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", Modifier.padding(8.dp), color = Muted)
+                        if (queue.isEmpty()) Body(if (long) "Belum ada film panjang dalam produksi. Pesan dari halaman channel YouTube." else "Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", Modifier.padding(8.dp), color = Muted)
                         for (job in queue) Rundown(job, state.called(job.platform)) { onOpen("${job.platform.name}#1") }
                     }
                 }
-                val jobs = state.jobs.filter { it.shareTo == null }
-                if (app != null && jobs.isNotEmpty()) item { Section("Semua video (${jobs.size})") {}; Roll(jobs.sortedByDescending { it.slotAt }, { it.id }, 460.dp) { JobCard(app, it, secrets) } }
+                if (app != null && mine.isNotEmpty()) item { Section(if (long) "Semua film panjang (${mine.size})" else "Semua video (${mine.size})") {}; Roll(mine.sortedByDescending { it.slotAt }, { it.id }, 460.dp) { JobCard(app, it, secrets) } }
             }
             2 -> {
                 item { GodTarget(app, state) }

@@ -128,6 +128,8 @@ impl Company {
     pub(super) fn long_look(&self, job: &Job, t: &Tale, e: &Employee) -> Res<String> {
         let s = self.s(); let ch = s.channel(job.platform); let all = self.crew.styles(false).all;
         let mut mine: Vec<String> = ch.settings.long.looks.iter().filter(|l| all.iter().any(|x| x.slug == **l)).cloned().collect(); if mine.is_empty() { mine = self.picked_looks(ch, &all) }
+        // Cerita film digilir di gaya yang wajahnya tetap mudah dikenali, tanpa bertanya kepada AI.
+        if mine.is_empty() && t.film() { mine = all.iter().filter(|l| l.auto && ["Kartun", "Lukisan", "Cetakan"].contains(&l.group.as_str())).map(|l| l.slug.clone()).collect() }
         let x = Script { title: title(job).into(), caption: String::new(), hashtags: vec![], lines: t.chapters.iter().map(|c| c.plot.clone()).collect(), shows: vec![], objects: vec![] };
         let look = self.pick_look(job, e, &mine, &all, &x)?; let label = all.iter().find(|l| l.slug == look).map_or_else(|| look.clone(), |l| l.name.clone());
         self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label }); Ok(look)
@@ -166,7 +168,7 @@ impl Company {
 
     /// Gambar yang disiapkan untuk gaya, bentuk, atau cara lain dibuat ulang sebelum dirender. true: pekerjaannya sudah dipindah ke tahap yang benar.
     pub(super) fn restyle(&self, job: &Job) -> bool {
-        if job.kind == JobKind::CLIP || job.script.is_none() { return false }
+        if job.kind == JobKind::CLIP || job.script.is_none() || job.html() { return false }
         let s = self.s(); let ch = s.channel(job.platform); let back = |stage: Stage| { drop_reel(job); self.save(&job.id, |j| { j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); if stage == Stage::MODEL || j.reel != "-" { j.reel.clear() } j.look_name.clear(); j.kept = false; j.seen = false; j.stage = stage }) };
         if self.by_ai(job) {
             if job.stage == Stage::MODEL { return false }

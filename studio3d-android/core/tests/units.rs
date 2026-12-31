@@ -5,6 +5,13 @@ use studio::base::*;
 use studio::gemini::SpokenWord;
 use studio::model::*;
 use studio::store::Store;
+
+#[test]
+fn jam_maya_masuk_sebelum_skrip_halamannya() {
+    use studio::reel::{clocked, titled}; let j = "<script src=\"jam.js\"></script>";
+    assert_eq!(clocked("<!DOCTYPE html><html><HEAD lang=x><script>a</script></HEAD>"), format!("<!DOCTYPE html><html><HEAD lang=x>{j}<script>a</script></HEAD>")); assert_eq!(clocked("<!doctype html><header>a</header>"), format!("<!doctype html>{j}<header>a</header>")); assert_eq!(clocked("<p>é</p>"), format!("{j}<p>é</p>"));
+    assert_eq!(titled("<TITLE> Bola é </TITLE>"), "Bola é"); assert_eq!(titled("<title>tanpa tutup"), "");
+}
 use studio::{archive, brain, mesh, roster, schedule, social, transcript};
 use std::sync::Arc;
 
@@ -336,10 +343,19 @@ fn paket_codex_ditaruh_tanpa_folder_jenis_prosesor() {
 
 #[test]
 fn halaman_komik_terisi_panel_demi_panel() {
-    use studio::comic::{page, Panel}; let red = || Panel { image: image::RgbImage::from_pixel(90, 60, image::Rgb([220, 40, 40])), face: (0.5, 0.4), grey: false };
+    use studio::{busana::Dress, comic::{dressed, page, Panel}}; let page = |all: &[Panel], k: usize, w: u32, h: u32| page(&dressed(all.to_vec(), &Dress::default()), k, w, h, &Dress::default()); let red = || Panel { image: image::RgbImage::from_pixel(90, 60, image::Rgb([220, 40, 40])), face: (0.5, 0.4), grey: false };
     let count = |p: &image::RgbImage| p.pixels().filter(|c| c.0[0] > 180 && c.0[1] < 90).count() * 100 / (320 * 180);
     for n in 2..=5 { let all: Vec<Panel> = (0..n).map(|_| red()).collect(); let filled: Vec<usize> = (1..=n).map(|k| count(&page(&all, k, 320, 180))).collect(); assert!(filled.windows(2).all(|w| w[0] < w[1]) && filled[n - 1] > 75, "{n} panel: {filled:?}") }
     let grey = page(&[Panel { grey: true, ..red() }, red()], 1, 320, 180); assert!(grey.pixels().all(|c| c.0.iter().max().unwrap() - c.0.iter().min().unwrap() < 30), "adegan berdarah tanpa warna");
+}
+
+#[test]
+fn semua_gaya_opuscar_terpakai_di_cerita_film_dan_hurufnya_terbaca() {
+    use studio::busana::{contrast, Dress, Touch}; let dir = std::env::temp_dir().join("tanpa-katalog"); let all = studio::looks::catalog(&dir).all; assert!(all.len() >= 99);
+    let face = image::RgbImage::from_fn(120, 90, |x, y| if (x as i32 - 60).pow(2) + (y as i32 - 45).pow(2) < 900 { image::Rgb([224, 172, 140]) } else { image::Rgb([20 + x as u8, 60, 40 + y as u8]) });
+    for l in &all { let d = Dress::of(&l.slug, &l.group, ""); assert_ne!(d, Dress::default(), "{} belum punya busana", l.slug); assert!(contrast(d.paper, d.ink) >= 6.0, "{}", l.slug); let a = d.paint(&face, false); assert_eq!(a.dimensions(), (120, 90)); assert!(a != face, "{}", l.slug) }
+    let g = "- **Paper** `#F3F0E8`, **ink** `#121212`\n- Spot `#F03C1E`, key `#00FF00`\n| PAPER | `#000000` |"; let d = Dress::of("manga-panels", "Kartun", g); assert_eq!((d.paper, d.ink, d.accent, d.touch), ([0xF3, 0xF0, 0xE8], [0x12, 0x12, 0x12], [0xF0, 0x3C, 0x1E], Touch::Manga));
+    let d = Dress::of("x", "Cahaya", "background #101018, text #181820, glow #40E0FF"); assert_eq!(d.paper, [16, 16, 24]); assert!(contrast(d.paper, d.ink) >= 6.0, "huruf gelap di latar gelap diganti"); assert_eq!(Dress::of("baru", "Kelompok baru", g), Dress::default());
 }
 
 #[test]

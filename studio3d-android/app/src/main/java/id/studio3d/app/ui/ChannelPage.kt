@@ -82,12 +82,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             1 -> {
                 item { Prayers(state, p) }
                 item { WishBox(app, state, p) }
-                item {
-                    Section(if (jobs.isEmpty()) "Produksi" else "Produksi (${jobs.size})", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }, enabled = ch.settings.enabled) { Text(if (ch.settings.enabled) "Buat video sekarang" else "Kantor mati") } }) {
-                        if (jobs.isEmpty()) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
-                    }
-                    Roll(jobs.sortedWith(compareByDescending<Job> { it.stuck }.thenByDescending { it.slotAt }), { it.id }, 460.dp) { JobCard(app, it, secrets) }
-                }
+                item { Production(app, ch, jobs, secrets) { tab = 4 } }
                 item { Rising(app, ch) }
                 item { IdeaDesk(app, ch) }
             }
@@ -176,7 +171,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
 }
 
 /** Penayangannya pernah gagal dan belum berhasil. Tombol Coba lagi tampil selama ini benar. */
-private val Job.stuck get() = stage == Stage.FAILED || again && stage != Stage.LIVE && stage != Stage.REMOVED || error != null && (stage == Stage.READY || stage == Stage.SHARE)
+internal val Job.stuck get() = stage == Stage.FAILED || again && stage != Stage.LIVE && stage != Stage.REMOVED || error != null && (stage == Stage.READY || stage == Stage.SHARE)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -232,8 +227,8 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
             if (job.stage == Stage.SHARE && job.shareTo == null) OutlinedButton({ app.core.send("posted", args("id" to job.id)) }) { Text("Sudah kuterbitkan") }
-            if (job.kind != JobKind.CLIP && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
-            if (job.kind != JobKind.CLIP && job.script != null && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("redraw", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text(if (job.tale?.mode == TaleMode.FILM) "Potong ulang semua" else "Gambar ulang") }
+            if (job.kind != JobKind.CLIP && !job.ready && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("revoice", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text("Ganti suara") }
+            if (job.kind != JobKind.CLIP && !job.ready && job.script != null && job.stage in setOf(Stage.APPROVAL, Stage.READY, Stage.SHARE)) OutlinedButton({ app.core.send("redraw", args("id" to job.id)); CompanyWorker.runNow(context) }) { Text(if (job.tale?.mode == TaleMode.FILM) "Potong ulang semua" else "Gambar ulang") }
             if (!job.url.isNullOrEmpty()) OutlinedButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.url))) }) { Text("Buka di ${job.platform.label}") }
             if (job.stage == Stage.LIVE) {
                 var sure by remember(job.id) { mutableStateOf(false) }

@@ -35,6 +35,7 @@
             </intent-filter>
         </activity>
         <service android:name=".media.RenderService" android:exported="false" android:process=":render" />
+        <service android:name=".media.LongRenderService" android:exported="false" android:process=":render2" />
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

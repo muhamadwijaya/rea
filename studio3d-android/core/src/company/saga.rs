@@ -66,7 +66,7 @@ impl Company {
     /// Menjaga jumlah video panjang per minggu, satu per satu.
     pub(super) fn plan_long(&self, p: Platform) {
         let s = self.s(); let plan = &s.channel(p).settings.long; if !plan.enabled || plan.per_week <= 0 || p.media != Media::YOUTUBE { return }
-        let mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.kind == JobKind::LONG).collect();
+        let mine: Vec<&Job> = s.jobs.iter().filter(|j| j.platform == p && j.kind == JobKind::LONG && j.tale.is_some()).collect();
         if mine.iter().any(|j| (j.stage.open() || matches!(j.stage, Stage::APPROVAL | Stage::FAILED)) && !self.idle_saga(&s, j)) { return }
         if mine.iter().map(|j| j.created_at).max().is_some_and(|at| self.now() - at < 7 * DAY / plan.per_week.min(7)) { return }
         if let Err(e) = self.long_job(p, self.now()) { self.store.log(format!("Video panjang belum bisa dimulai: {e}"), None, Some(p), true) }
@@ -82,7 +82,9 @@ impl Company {
                 if tale.chapters.is_empty() { return if tale.film() { self.outline_film(job, tale) } else { self.outline_story(job, tale) } }
                 match tale.chapters.iter().position(|c| c.lines.is_empty()) { Some(n) if tale.film() => self.write_cues(job, tale, n), Some(n) => self.write_chapter(job, tale, n), None => { self.save(&job.id, |j| j.stage = Stage::MODEL); Ok(()) } }
             }
-            Stage::MODEL => match tale.chapters.iter().position(|c| c.reel.is_empty()).filter(|_| !tale.film()) { Some(n) => self.draw_chapter(job, tale, n), None => { self.save(&job.id, |j| j.stage = Stage::RENDER); Ok(()) } },
+            Stage::MODEL => match tale.chapters.iter().position(|c| c.reel.is_empty()).filter(|_| !tale.film()) { Some(n) => self.draw_chapter(job, tale, n), None => {
+                // Gaya cerita film hanya untuk teks dan halaman panelnya.
+                if tale.film() && job.look.is_empty() { self.long_look(job, tale, &self.who(job.platform, Role::RENDER))?; } self.save(&job.id, |j| j.stage = Stage::RENDER); Ok(()) } },
             Stage::RENDER => match tale.chapters.iter().position(|c| c.video.is_empty() || !Path::new(&c.video).exists()) { Some(n) => self.film_chapter(job, tale, n), None => self.join_chapters(job, tale) },
             _ => Ok(()),
         }
@@ -286,7 +288,7 @@ impl Company {
     // ------------------------------------------------------------ Merender dan menyatukan
 
     fn film_chapter(&self, job: &Job, t: &Tale, n: usize) -> Res<()> {
-        let e = self.who(job.platform, Role::RENDER); let _desk = self.desk.lock().unwrap_or_else(|e| e.into_inner()); if !self.alive() { return Ok(()) } let all = t.chapters.len();
+        let e = self.who(job.platform, Role::RENDER); if !self.alive() { return Ok(()) } let all = t.chapters.len();
         self.store.busy(&e, format!("Merender bab {} dari {all} \"{}\"", n + 1, title(job)), || {
             let s = self.s(); let part = self.part(job, t, n);
             let (file, voice) = match self.crew.film(&part, s.channel(job.platform)) {
@@ -300,7 +302,7 @@ impl Company {
     }
 
     fn join_chapters(&self, job: &Job, t: &Tale) -> Res<()> {
-        let e = self.who(job.platform, Role::RENDER); let _desk = self.desk.lock().unwrap_or_else(|e| e.into_inner()); if !self.alive() { return Ok(()) }
+        let e = self.who(job.platform, Role::RENDER); if !self.alive() { return Ok(()) }
         self.store.busy(&e, format!("Menyatukan {} bab \"{}\"", t.chapters.len(), title(job)), || {
             let file = self.crew.join(job, &t.chapters.iter().map(|c| PathBuf::from(&c.video)).collect::<Vec<_>>())?; let auto = self.s().channel(job.platform).settings.auto_publish; let caption = description(t);
             self.save(&job.id, |j| { j.video_path = Some(file.display().to_string()); if let Some(x) = &mut j.script { x.caption = caption; x.lines = t.chapters.iter().filter_map(|c| c.lines.first()).map(|l| l.text.clone()).collect() } j.stage = if auto { Stage::READY } else { Stage::APPROVAL } });

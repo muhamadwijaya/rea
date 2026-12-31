@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.Modifier
@@ -309,6 +310,23 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Buat baru").performClick(); rule.onNodeWithText("Konten dari tautan").performClick(); rule.onNodeWithText("Minta konten dari tautan").assertExists(); shot("utama-konten")
         rule.onAllNodesWithText("TikTok").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick(); rule.onAllNodesWithText("Kantor")[0].assertExists(); shot("utama-tiktok") }
 
+    @Test fun `produksi memisahkan short dan film panjang`() {
+        val s = sample().run { val j = jobs.first { it.stage == Stage.LIVE }; fun one(id: String, title: String, k: JobKind, at: Stage) = j.copy(id = id, kind = k, stage = at, url = null, script = Script(title, "", emptyList(), listOf("Satu kalimat.")))
+            copy(jobs = listOf(one("a", "Kucing kilat", JobKind.SHORT, Stage.RENDER), one("b", "Kucing tidur", JobKind.SHORT, Stage.LIVE), one("c", "Rumah tua di bukit", JobKind.LONG, Stage.MODEL))) }
+        app.core.channel(Platform.YOUTUBE) { it.copy(long = it.long.copy(enabled = false)) }
+        show { ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), 1) }
+        rule.onNode(sheet).performScrollToNode(hasText("Short (2)")); rule.onAllNodesWithText("1 sedang berjalan").assertCountEquals(2); rule.onNodeWithText("Kucing kilat").assertExists(); rule.onNodeWithText("Rumah tua di bukit").assertDoesNotExist(); shot("produksi-short")
+        rule.onNodeWithText("Film panjang (1)").performClick(); rule.onNodeWithText("Rumah tua di bukit").assertExists(); rule.onNodeWithText("Kucing kilat").assertDoesNotExist(); rule.onNodeWithText("Atur film panjang").assertExists(); shot("produksi-film")
+        rule.onNode(sheet).performScrollToNode(hasText("Video dari animasi HTML")); rule.onNodeWithText("Buka").performClick(); rule.onNodeWithText("Atau tempel kodenya").performScrollTo().performTextInput("<p>halo</p>"); shot("produksi-html")
+    }
+
+    @Test fun `kantor memisahkan jadwal short dan film panjang`() {
+        val s = sample().run { val j = jobs.first(); copy(jobs = listOf(j.copy(id = "a", kind = JobKind.SHORT, stage = Stage.RENDER, script = Script("Kucing kilat", "", emptyList(), emptyList())), j.copy(id = "c", kind = JobKind.LONG, stage = Stage.MODEL, script = Script("Rumah tua", "", emptyList(), emptyList())))) }
+        show { Office(s, emptyMap(), emptyMap(), false, {}, {}, 1) }
+        rule.onNode(sheet).performScrollToNode(hasText("Semua video (1)")); rule.onAllNodesWithText("Rumah tua").assertCountEquals(0)
+        rule.onNode(sheet).performScrollToNode(hasText("Film panjang (1)")); rule.onNodeWithText("Film panjang (1)").performClick(); rule.onNode(sheet).performScrollToNode(hasText("Semua film panjang (1)")); rule.onAllNodesWithText("Kucing kilat").assertCountEquals(0); shot("kantor-film")
+    }
+
     @Test fun `bingkai menahan panjang halaman dan isinya tetap bisa digulir`() {
         val s = sample().run { val j = jobs.first { it.stage == Stage.LIVE }; copy(jobs = (1..60).map { j.copy(id = "v$it", slotAt = now - it, script = Script("Video nomor $it", "", emptyList(), emptyList())) }) }
         show { ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), 1) }
@@ -423,6 +441,15 @@ class ScreensTest {
     private val looks = Looks(1L, listOf(Look("manga", "Manga hitam", "Komik"), Look("cat-air", "Cat air", "Lukisan")))
     private fun plan() = app.core.state.value.channel(Platform.YOUTUBE).settings.long
 
+    @Test fun `setelan yang diubah beruntun tidak saling menghapus`() {
+        val p = Platform.TIKTOK
+        repeat(60) { i ->
+            app.core.channel(p) { it.copy(enabled = i % 2 == 0) }; Thread.sleep(i % 7L)
+            app.core.channel(p) { it.copy(long = it.long.copy(wish = "ke-$i")) }; Thread.sleep(i % 5L)
+            val now = app.core.state.value.channel(p).settings; assertEquals("putaran $i", (i % 2 == 0) to "ke-$i", now.enabled to now.long.wish)
+        }
+    }
+
     @Test fun `video panjang punya kartu sendiri di tab atur`() {
         val yt = Platform.YOUTUBE; app.core.channel(yt) { it.copy(enabled = true) }
         show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { LongVideo(app, s.channel(yt), looks) { f -> app.core.channel(yt, f) } } }
@@ -434,6 +461,7 @@ class ScreensTest {
         rule.onNodeWithText("Charon").performScrollTo().performClick(); rule.onNodeWithText("Sadaltager, berwibawa (Pria)").performClick(); rule.waitUntil(5_000) { plan().narrators[0].voice == "Sadaltager" }
         rule.onNodeWithText("Manga hitam").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { plan().looks == listOf("manga") }; shot("panjang-gaya")
         rule.onNodeWithText("Cerita film").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().mode == TaleMode.FILM }; rule.onNodeWithText("Tambah tokoh").assertDoesNotExist(); rule.onNodeWithText("Pilih film dari ponsel").assertExists()
+        rule.onNodeWithText("Editing cerita film").assertExists(); rule.onNodeWithText("Gaya Opuscar untuk teks dan halaman panel").performScrollTo(); rule.onNodeWithText("Cat air").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { "cat-air" in plan().looks }; shot("panjang-film-gaya")
         rule.onNodeWithText("Atau tautan film").performScrollTo().performTextInput("https://contoh.id/filmku.mp4"); rule.waitForIdle(); rule.onNodeWithText("Atau tautan film").assertExists(); shot("panjang-film")
         rule.onNodeWithText("Buat satu sekarang").performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("Centang dulu", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10_000) { app.core.state.value.channel(yt).settings.long.filmUri.isNotEmpty() }

@@ -16,6 +16,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import id.studio3d.app.core.AppJson
+import id.studio3d.app.core.args
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 import java.io.File
@@ -33,7 +34,7 @@ private const val DONE = 4
  * Mesin render hidup di prosesnya sendiri (":render"). Bila driver GPU, encoder, atau memorinya bermasalah, hanya proses
  * ini yang mati; aplikasi dan tim tetap berjalan, lalu rendernya diulang oleh [Renderer].
  */
-class RenderService : Service() {
+open class RenderService : Service() {
     @Volatile private var halted = false
     private val inbox by lazy {
         Messenger(object : Handler(mainLooper) {
@@ -53,7 +54,7 @@ class RenderService : Service() {
                 val made = when (val cmd = job.getString("cmd")) {
                     "film" -> filmer.shoot(AppJson.decodeFromJsonElement(plan), { halted }) { p -> tell(to, Message.obtain(null, PROGRESS, p, 0)) }
                     "stills" -> filmer.stills(AppJson.decodeFromJsonElement(plan)) { halted }
-                    "page" -> ReelPage.attempt(this, AppJson.decodeFromJsonElement(plan)) { halted }
+                    "page" -> AppJson.decodeFromJsonElement<Trial>(plan).let { t -> if (t.html) HtmlStage(this, File(t.dir), t.width, t.height, 30).use { args("seconds" to it.seconds) } else ReelPage.attempt(this, t) { halted } }
                     else -> error("Perintah $cmd tidak dikenal")
                 }
                 answer.putString("ok", made.toString())
@@ -69,13 +70,23 @@ class RenderService : Service() {
     private fun tell(to: Messenger, m: Message) { runCatching { to.send(m) } }
 }
 
+/** Mesin render kedua, khusus film panjang, supaya video pendek tetap dirender selagi filmnya dikerjakan. */
+class LongRenderService : RenderService()
+
 /** Menjalankan satu pekerjaan di proses render dan menunggunya. Proses yang mati mendadak dicoba lagi dengan gambar yang lebih ringan. */
-class Renderer(private val context: Context) {
+class Renderer(private val context: Context, private val long: Boolean = false) {
     fun run(cmd: String, arg: JsonElement, stopped: () -> Boolean, progress: (Int) -> Unit = {}): JsonElement {
-        // Memeriksa film dan merekam video memakai proses yang sama, jadi bergiliran supaya memori ponsel cukup.
+        // Memeriksa film dan merekam video memakai proses yang sama, jadi bergiliran. Proses untuk film panjang berjalan bersamaan selama memorinya lapang.
         while (!turn.tryAcquire(500, TimeUnit.MILLISECONDS)) if (stopped()) throw IOException("Render dihentikan")
-        try { return alone(cmd, arg, stopped, progress) } finally { turn.release() }
+        try {
+            while (!enter()) { if (stopped()) throw IOException("Render dihentikan"); Thread.sleep(500) }
+            try { return alone(cmd, arg, stopped, progress) } finally { synchronized(turns) { working-- } }
+        } finally { turn.release() }
     }
+
+    private val turn get() = turns[if (long) 1 else 0]
+    private fun enter(): Boolean = synchronized(turns) { (working == 0 || roomy()).also { if (it) working++ } }
+    private fun roomy(): Boolean = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.let { !it.lowMemory && it.availMem - it.threshold > SPACE }
 
     private fun alone(cmd: String, arg: JsonElement, stopped: () -> Boolean, progress: (Int) -> Unit): JsonElement {
         // Rencananya bisa lebih besar dari batas pesan antar proses, jadi lewat berkas.
@@ -107,7 +118,7 @@ class Renderer(private val context: Context) {
         }
         val since = System.currentTimeMillis()
         try {
-            if (!context.bindService(Intent(context, RenderService::class.java), link, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) throw IOException("Mesin render tidak bisa dinyalakan")
+            if (!context.bindService(Intent(context, if (long) LongRenderService::class.java else RenderService::class.java), link, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) throw IOException("Mesin render tidak bisa dinyalakan")
             var engine: Messenger? = null; var told = false
             while (true) {
                 if (stopped() && !told) { told = true; val e = engine ?: throw IOException("Render dihentikan"); runCatching { e.send(Message.obtain(null, HALT)) } }
@@ -131,10 +142,10 @@ class Renderer(private val context: Context) {
 
     private fun dead(since: Long): Bundle {
         Thread.sleep(1_500) // Android mencatat sebabnya sesaat setelah prosesnya hilang.
-        return Bundle().apply { putBoolean("retry", true); putString("error", Exits.why(context, since - 1_000) { it.endsWith(":render") } ?: "sebabnya tidak dicatat Android") }
+        return Bundle().apply { putBoolean("retry", true); putString("error", Exits.why(context, since - 1_000) { it.endsWith(if (long) ":render2" else ":render") } ?: "sebabnya tidak dicatat Android") }
     }
 
-    private companion object { const val TRIES = 3; val DEAD = Any(); val turn = java.util.concurrent.Semaphore(1, true) }
+    private companion object { const val TRIES = 3; val DEAD = Any(); const val SPACE = 700L shl 20; val turns = List(2) { java.util.concurrent.Semaphore(1, true) }; var working = 0 }
 }
 
 /** Alasan sebuah proses aplikasi ini mati, menurut catatan Android 11 ke atas. */

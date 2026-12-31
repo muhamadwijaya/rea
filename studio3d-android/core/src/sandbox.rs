@@ -59,8 +59,8 @@ impl Sandbox {
     pub fn has_open_code(&self) -> bool { self.installed() && self.has(OPENCODE_MARK) }
     pub fn has_antigravity(&self) -> bool { self.installed() && self.has(GOOGLE_MARK) }
     pub fn has_codex(&self) -> bool { self.installed() && self.has(CODEX_MARK) }
-    /// Berkas arahan untuk Codex, dan tempatnya bila dilihat dari dalam Linux mini.
-    pub fn orders(&self) -> (PathBuf, &'static str) { (self.linux.join("tmp/arahan.md"), "/tmp/arahan.md") }
+    /// Berkas arahan baru untuk satu tugas Codex, dan tempatnya bila dilihat dari dalam Linux mini. Dua tugas bisa berjalan bersamaan.
+    pub fn orders(&self) -> (PathBuf, String) { let n = format!("tmp/arahan-{}.md", random_hex(4)); (self.linux.join(&n), format!("/{n}")) }
     /// Berkas di folder kerja menurut alamatnya di dalam Linux mini.
     pub fn outside(&self, inside: &str) -> Option<PathBuf> { Some(self.work().join(inside.strip_prefix("/kerja/")?)) }
     pub fn claude_version(&self) -> String { fs::read_to_string(self.home.join(CLAUDE_MARK)).unwrap_or_default() }

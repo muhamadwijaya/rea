@@ -1,4 +1,5 @@
 //! Persiapan video: suara, musik, dan lini masa dihitung di sini; ponsel tinggal menggambar tiap frame.
+use crate::busana::Dress;
 use crate::anime::{self, Reel, Scene, Show};
 use crate::audio::{self, RATE};
 use crate::brain::Choice;
@@ -51,6 +52,7 @@ fn narrated(x: &Script, music: MusicMood) -> Storyboard {
 
 /// Video panjang memakai laju bit lebih rendah supaya berkasnya masih wajar diunggah dari ponsel.
 fn lighter(bitrate: u32) -> u32 { bitrate * 3 / 5 }
+fn hex(c: [u8; 3]) -> i64 { (c[0] as i64) << 16 | (c[1] as i64) << 8 | c[2] as i64 }
 fn or_calm(style: &str) -> &str { if style.trim().is_empty() { "tenang dan hangat" } else { style.trim() } }
 /// Video panjang selalu mendahulukan Gemini Live, yang jatah gratisnya paling longgar.
 fn long_voice(ch: &Channel, job: &Job) -> ChannelSettings { if job.tale.is_some() { ChannelSettings { voice_engine: VoiceEngine::LIVE, ..ch.settings.clone() } } else { ch.settings.clone() } }
@@ -67,11 +69,11 @@ impl Studio {
         let (m, part) = (t.movie.as_ref().ok_or_else(|| fail("Filmnya belum dipilih"))?, t.chapters.first().ok_or_else(|| fail("Babnya kosong"))?);
         let lines: Vec<String> = part.lines.iter().map(|l| l.text.clone()).collect(); let kept = out.with_extension("suara"); let c = long_voice(ch, job);
         let (clips, engine) = self.cast_voices(&lines, &c, Some(t), &kept)?; let (voice, times, _) = Self::timeline(&lines, &clips); let (w, h, bitrate) = self.size(Frame::LEBAR, c.pixels);
-        let scenes = self.scenes(job, m).unwrap_or_default(); let pages = self.dir("klip")?.join(format!("{}-komik", job.id)); std::fs::create_dir_all(&pages)?;
+        let scenes = self.scenes(job, m).unwrap_or_default(); let pages = self.dir("klip")?.join(format!("{}-komik", job.id)); std::fs::create_dir_all(&pages)?; let dress = self.dress(&job.look);
         let mut items: Vec<Value> = vec![]; let mut texts: Vec<Value> = vec![]; let ms = |s: f32| (s as f64 * 1000.0).round() as i64; let end = ms(voice.len() as f32 / RATE as f32);
         for (i, l) in part.lines.iter().enumerate() {
             let from = ms(times[i].start); let until = times.get(i + 1).map_or(end, |n| ms(n.start)); let mut left = until - from;
-            if l.comic { match self.comic(m, &scenes, part, l, &pages, i, w, h) {
+            if l.comic { match self.comic(m, &scenes, part, l, &pages, i, (w, h), &dress) {
                 Ok(all) if !all.is_empty() => { let page = (left * 45 / 100).min(4500); let each = (page / (all.len() as i64 + 1)).max(300); for (k, f) in all.iter().enumerate() { let long = if k + 1 == all.len() { page - each * (all.len() as i64 - 1) } else { each }; items.push(json!({"image": f, "ms": long})) } left -= page }
                 Ok(_) => (), Err(e) => self.store.log(format!("Halaman komik dilewati: {e}"), None, Some(job.platform), true),
             } }
@@ -80,19 +82,35 @@ impl Studio {
         }
         let sound = out.with_extension("wav"); let seed = fingerprint(&[&lines.concat()]); std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(part.music, voice.len(), seed), &[])))?;
         let began = std::time::Instant::now();
-        let done = self.host.on("weave", json!({"uri": m.uri, "items": items, "texts": texts, "sound": sound, "width": w, "height": h, "bitrate": lighter(bitrate), "logo": ch.badge(), "out": out}));
+        let done = self.host.on("weave", json!({"uri": m.uri, "items": items, "texts": texts, "paper": hex(dress.paper), "ink": hex(dress.ink), "accent": hex(dress.accent), "sound": sound, "width": w, "height": h, "bitrate": lighter(bitrate), "logo": ch.badge(), "out": out}));
         let _ = std::fs::remove_file(sound); let _ = std::fs::remove_dir_all(pages); done?; drop_voices(&kept);
         self.store.log(format!("Bab {} detik dirangkai dari {} potongan dalam {}", voice.len() / RATE, items.len(), took(began.elapsed().as_secs())), None, Some(job.platform), false);
         Ok((out.into(), if engine == VoiceEngine::PONSEL { engine.label().into() } else { format!("{}, {}", cast_names(t), engine.label()) }))
     }
+    /// Warna dan sentuhan gaya pilihan pemilik. Tanpa internet, warna dasar kelompoknya yang dipakai.
+    fn dress(&self, look: &str) -> Dress {
+        if look.is_empty() { return Dress::default() } let group = crate::looks::catalog(&self.files).all.into_iter().find(|l| l.slug == look).map(|l| l.group).unwrap_or_default();
+        Dress::of(look, &group, &crate::looks::guide(&self.net, &self.library.raw, &self.files, look).unwrap_or_default())
+    }
     /// Halaman komik dari wajah-wajah di sekitar adegan ini: satu berkas untuk tiap panel yang bertambah.
-    fn comic(&self, m: &Movie, scenes: &[crate::movies::Scene], part: &Chapter, l: &Speech, dir: &Path, n: usize, w: u32, h: u32) -> Res<Vec<PathBuf>> {
+    fn comic(&self, m: &Movie, scenes: &[crate::movies::Scene], part: &Chapter, l: &Speech, dir: &Path, n: usize, (w, h): (u32, u32), dress: &Dress) -> Res<Vec<PathBuf>> {
         let near = l.cuts.first().copied().unwrap_or(part.from); let mut from: Vec<&crate::movies::Scene> = scenes.iter().filter(|s| s.faces > 0 && !s.bare && s.at >= part.from && s.at <= part.to).collect();
         from.sort_by(|a, b| (a.at - near).abs().total_cmp(&(b.at - near).abs())); from.truncate(5); from.sort_by(|a, b| a.at.total_cmp(&b.at)); if from.len() < 3 { return Ok(vec![]) }
         let made = self.host.on("frames", json!({"uri": m.uri, "at": from.iter().map(|s| s.at).collect::<Vec<_>>(), "width": 960, "faces": true, "dir": dir}))?;
         let panels: Vec<crate::comic::Panel> = from.iter().enumerate().filter_map(|(i, s)| { let f = &made["face"][i]; Some(crate::comic::Panel { image: image::open(made["files"][i].text()?).ok()?.to_rgb8(), face: (f[0].as_f64().unwrap_or(0.5) as f32, f[1].as_f64().unwrap_or(0.4) as f32), grey: s.violent }) }).collect();
-        if panels.len() < 3 { return Ok(vec![]) }
-        (1..=panels.len()).map(|k| { let f = dir.join(format!("halaman-{n}-{k}.jpg")); crate::comic::page(&panels, k, w, h).save(&f).map_err(|e| fail(format!("Halaman komik tidak tersimpan: {e}")))?; Ok(f) }).collect()
+        if panels.len() < 3 { return Ok(vec![]) } let panels = crate::comic::dressed(panels, dress);
+        (1..=panels.len()).map(|k| { let f = dir.join(format!("halaman-{n}-{k}.jpg")); crate::comic::page(&panels, k, w, h, dress).save(&f).map_err(|e| fail(format!("Halaman komik tidak tersimpan: {e}")))?; Ok(f) }).collect()
+    }
+    /// Merekam animasi HTML pemilik dengan musik latar. Semuanya di ponsel.
+    fn play(&self, job: &Job, ch: &Channel, out: &Path) -> Res<(PathBuf, String)> {
+        let dir = Path::new(&job.reel); let long = job.kind == JobKind::LONG; let (w, h, bitrate) = self.size(job.frame, ch.settings.pixels);
+        let seconds = if job.seconds > 0.0 { job.seconds } else { let v = self.host.on("page", json!({"dir": dir, "width": w, "height": h, "html": true, "long": long}))?["seconds"].as_f64().unwrap_or(0.0); if v > 0.0 { v.clamp(2.0, if long { 1200.0 } else { 180.0 }) } else { 15.0 } };
+        let n = (seconds * RATE as f64) as usize; let sound = out.with_extension("wav"); let mood = if ch.kids() { MusicMood::CERIA } else { MusicMood::SANTAI };
+        std::fs::write(&sound, audio::write_wav(&audio::mix(&vec![0.0; n], &audio::music(mood, n, fingerprint(&[&job.id])), &[])))?;
+        let one = narrated(&Script { lines: vec![String::new()], title: String::new(), caption: String::new(), hashtags: vec![], shows: vec![], objects: vec![] }, mood).shots.remove(0); let began = std::time::Instant::now();
+        let done = self.host.on("film", json!({"page": dir, "html": true, "shots": [{"shot": one, "start": 0, "seconds": seconds, "words": [], "model": null}], "talk": vec![0.0; (seconds * FPS as f64) as usize], "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": if long { lighter(bitrate) } else { bitrate }, "accent": accent(job.platform), "logo": ch.badge(), "roam": ch.settings.logo_roams && !long, "brand": ch.name(), "out": out, "long": long}));
+        let _ = std::fs::remove_file(sound); done?; self.store.log(format!("Animasi HTML {} detik dirender dalam {}", seconds.round(), took(began.elapsed().as_secs())), None, Some(job.platform), false);
+        Ok((out.into(), "tanpa narator, hanya musik".into()))
     }
     fn dir(&self, name: &str) -> Res<PathBuf> { let d = self.files.join(name); std::fs::create_dir_all(&d)?; Ok(d) }
     /// Lebar, tinggi, dan laju bit. Gambar yang lebih besar tidak perlu laju bit sebanding luasnya.
@@ -150,7 +168,8 @@ impl Studio {
 
     /// Suara bawaan ponsel, satu rekaman per baris.
     fn phone(&self, lines: &[String], dir: &str) -> Res<Vec<Vec<f32>>> {
-        let language = self.store.get().company.language.clone(); let dir = self.dir(dir)?;
+        // Dua video bisa dibacakan bersamaan, jadi tiap permintaan punya folder sendiri.
+        let language = self.store.get().company.language.clone(); let dir = self.dir(&format!("{dir}-{}", random_hex(4)))?;
         let said = self.host.on("say", json!({"lines": lines, "language": language, "dir": dir}))?;
         let clips: Vec<Option<Vec<f32>>> = lines.iter().enumerate().map(|(i, _)| said[i].text().and_then(|f| std::fs::read(f).ok()).and_then(|b| audio::read_wav(&b).ok())).collect();
         let _ = std::fs::remove_dir_all(dir);
@@ -223,17 +242,17 @@ impl Studio {
         // Film yang sudah digambar tetap memakai bentuk saat ia digambar.
         let frame = page.map_or_else(|| if p.media == Media::FACEBOOK { Frame::TEGAK } else { c.frame }, |x| x.1); let page = page.map(|x| x.0); let (w, h, bitrate) = self.size(frame, c.pixels); let bitrate = if tale.is_some() { lighter(bitrate) } else { bitrate };
         // Waktunya ditulis ulang dari rekaman yang dipakai sekarang, jadi mengganti suara tidak perlu menggambar ulang filmnya.
-        let sounds = match page { Some(d) => { reel::write(d, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo.map(Path::new))?; reel::tried(self.host.on("page", reel::trial(d, w, h, &[]))?)?.sounds } None => vec![] };
+        let sounds = match page { Some(d) => { reel::write(d, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo.map(Path::new))?; reel::tried(self.host.on("page", reel::trial(d, w, h, &[], tale.is_some()))?)?.sounds } None => vec![] };
         let seed = fingerprint(&[&lines.concat()]);
         let sound = out.with_extension("wav");
         std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(board.music, voice.len(), seed), &reel::effects(&sounds, if sounds.is_empty() { 0 } else { voice.len() }))))?;
         let began = std::time::Instant::now();
         let reel = film.then(|| Reel { width: w, height: h, fps: FPS as u32, talk: talk.clone(), scenes, accent: accent(p), seed });
         let s = self.store.get(); let guide = s.mascot(p);
-        let done = self.host.on("film", json!({"anime": reel, "page": page, "shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "flat": s.channel(p).flat(), "troupe": troupe, "logo": s.channel(p).badge(), "roam": s.channel(p).settings.logo_roams && tale.is_none(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out}));
+        let done = self.host.on("film", json!({"anime": reel, "page": page, "shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "flat": s.channel(p).flat(), "troupe": troupe, "logo": s.channel(p).badge(), "roam": s.channel(p).settings.logo_roams && tale.is_none(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out, "long": tale.is_some()}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
-        self.store.log(format!("Video {} detik dirender dalam {}", voice.len() / RATE, took(began.elapsed().as_secs())), None, Some(p), false);
+        let hands = done["hands"].long(); self.store.log(format!("Video {} detik dirender dalam {}{}", voice.len() / RATE, took(began.elapsed().as_secs()), if hands > 1 { format!(" oleh {hands} juru gambar sekaligus") } else { String::new() }), None, Some(p), false);
         for s in done["skipped"].items() { self.store.log(format!("Model 3D untuk adegan {} tidak bisa dibuka, dipakai properti bawaan", s.long() + 1), None, Some(p), true) }
         drop_voices(&kept);
         Ok(engine)
@@ -502,6 +521,9 @@ impl Crew for Studio {
         }
         crate::looks::catalog(&self.files)
     }
+    fn keep_html(&self, job: &Job, html: &str) -> Res<String> {
+        let dir = self.workshop.models_of(&job.id).join("html"); std::fs::create_dir_all(&dir)?; std::fs::write(dir.join("animasi.html"), reel::clocked(html))?; std::fs::write(dir.join("jam.js"), reel::CLOCK)?; Ok(dir.display().to_string())
+    }
     fn paints(&self, by: &Employee) -> bool { let who = Choice::of(by); self.workshop.hand(&who).is_some() || self.workshop.tired(&who) }
     fn maker(&self) -> String { self.workshop.made_by() }
     fn compose(&self, job: &Job, by: &Employee, about: &str, orders: &str, look: &str) -> Res<Option<PathBuf>> {
@@ -523,7 +545,7 @@ impl Crew for Studio {
         let saga = job.tale.as_ref().map(|_| { let first = crate::company::saga::part_id(crate::company::saga::whole_id(&job.id), 0); if first == job.id { String::new() } else { std::fs::read_to_string(self.workshop.models_of(&first).join("film/film.js")).ok().and_then(|c| reel::cast_in(&c)).unwrap_or_default() } });
         let brief = reel::Brief { saga, title: &script.title, about, orders, learned: &take(&s.studied(by, &lines.join(" ")), 1500), script, kids: ch.kids(), photo, look, style: &style, frame };
         let judge = |files: &[PathBuf]| -> Option<Vec<String>> { let all: Vec<_> = files.iter().enumerate().filter_map(|(i, f)| Some((format!("Lembar {}", i + 1), std::fs::read(f).ok()?))).collect(); let (ask, schema) = (reel::question(&brief, &times, &guide), reel::Verdict::schema()); let v = self.look(&ask, &all, &schema).or_else(|| self.eyes.look(&ask, &all, &schema).ok())?; Some(reel::faults(serde_json::from_value(v).ok()?, times.len())) };
-        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at)).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
+        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at, job.tale.is_some())).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()) { if f.extension().is_some_and(|x| x == "jpg") { let _ = std::fs::remove_file(f); } }
         match made {
             Some(_) => Ok(Some(dir)),
@@ -537,6 +559,7 @@ impl Crew for Studio {
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|x| x == "suara")) {
             if f.file_stem().and_then(|n| n.to_str()).is_none_or(|n| s.job(crate::company::saga::whole_id(n.split("-s").next().unwrap_or(n))).is_none()) { let _ = std::fs::remove_file(f); }
         }
+        if job.html() { return self.play(job, ch, &out) }
         if let Some(t) = job.tale.as_ref().filter(|t| t.film()) { return self.weave(job, ch, t, &out) }
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
         // Film gambar AI langsung dari naskahnya, tanpa storyboard.

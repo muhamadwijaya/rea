@@ -318,6 +318,8 @@ data! {
         again: bool = false, doubt: bool = false,
         /// Berapa kali kepala channel sudah menyuruh mengulang pekerjaan yang gagal.
         pushes: i64 = 0,
+        /// Lama animasi HTML pilihan pemilik, detik; nol mengikuti animasinya.
+        seconds: f64 = 0.0,
         /// Sebab TikTok di dalam aplikasi berhenti dan butuh pemilik. Kosong: belum pernah dicoba di sana.
         halt: String = String::new(),
         /// Suara yang benar-benar dipakai di videonya.
@@ -375,7 +377,7 @@ data! {
         theme: String = String::new(), wish: String = String::new(),
         /// Diminta berdasarkan kisah nyata: tim mencari beritanya lebih dulu.
         truth: bool = false, people: Vec<Hero> = vec![], narrators: Vec<Narrator> = narrators(),
-        /// Gaya gambar cerita buatan sendiri; kosong mengikuti channel.
+        /// Gaya Lemo-Opuscar: gambar cerita buatan sendiri (kosong mengikuti channel), atau teks dan halaman panel cerita film.
         looks: Vec<String> = vec![],
         /// Film milik pemilik: berkas di ponsel atau tautan langsung. film_mine: ia menyatakan punya haknya.
         film_uri: String = String::new(), film_title: String = String::new(), film_mine: bool = false,
@@ -563,6 +565,8 @@ impl AppState {
     }
 }
 impl Job {
+    /// Folder animasi HTML yang dibawa pemilik sendiri; gambarnya direkam apa adanya.
+    pub fn html(&self) -> bool { self.reel.len() > 1 && std::path::Path::new(&self.reel).join("animasi.html").exists() }
     /// Folder film buatan Claude untuk video ini.
     pub fn page(&self) -> Option<&std::path::Path> { Some(std::path::Path::new(&self.reel)).filter(|d| self.reel.len() > 1 && d.join("film.js").exists()) }
 }

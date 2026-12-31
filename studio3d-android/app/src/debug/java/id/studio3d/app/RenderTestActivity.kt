@@ -320,14 +320,24 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
             "keluar" to "let r = 'belum'; fetch('https://example.com/').then(() => r = 'TEMBUS', () => r = 'ditolak'); const im = new Image(); im.onload = () => r = 'TEMBUS GAMBAR'; im.src = 'https://example.com/a.png'; let f = 'belum'; const x = new XMLHttpRequest(); try { x.open('GET', 'film.js', false); x.send(); f = 'TEMBUS XHR'; } catch (e) { f = 'ditolak'; } for (let i = 0; i < 4; i++) scene(i, c => { c.fillStyle = '#f00'; c.fillRect(0, 0, W, H); if (i === 3) throw 'internet ' + r + ', xhr ' + f; });",
             "macet" to "for (let i = 0; i < 4; i++) scene(i, () => { while (true); });",
         )) {
-            val d = File(dir, name).apply { mkdirs() }; for (f in listOf("index.html", "kit.js", "data.js")) File(home, f).copyTo(File(d, f), true); File(d, "film.js").writeText(code)
+            val d = File(dir, name).apply { mkdirs() }; for (f in listOf("index.html", "kit.js", "regu.js", "juru.js", "data.js")) File(home, f).copyTo(File(d, f), true); File(d, "film.js").writeText(code)
             Log.i("UJI", "$name: ${runCatching { attempt(d) }.fold({ it.toString() }, { "ditolak: ${it.message}" })}")
         }
-        val sound = File(dir, "hening.wav").apply { writeBytes(ByteArray(44 + 48_000 * 2)) }
-        val start = System.currentTimeMillis()
-        run("film", args("shots" to AppJson.encodeToJsonElement(listOf(id.studio3d.app.media.FilmShot(scenes().shots[0].copy(headline = ""), 0f, 4f, listOf(id.studio3d.app.core.WordTime("Uji", 0f, 1f))))), "talk" to AppJson.encodeToJsonElement(List(20) { 0f }),
-            "sound" to sound.path, "fps" to 30, "width" to 720, "height" to 1280, "bitrate" to 5_000_000, "accent" to 0xEC4647, "page" to home.path, "out" to File(dir, "uji.mp4").path))
-        Log.i("UJI", "20 gambar dalam ${System.currentTimeMillis() - start} ms, ${File(dir, "uji.mp4").length()} bita")
+        fun play(from: File, name: String, frames: Int, vararg more: Pair<String, Any?>) {
+            val sound = File(dir, "hening-$name.wav").apply { writeBytes(ByteArray(44 + 48_000 * 2 * frames / 30)) }; val start = System.currentTimeMillis(); val out = File(dir, "$name.mp4")
+            val made = id.studio3d.app.media.Renderer(this, more.any { it.first == "long" }).run("film", args("shots" to AppJson.encodeToJsonElement(listOf(id.studio3d.app.media.FilmShot(scenes().shots[0].copy(headline = ""), 0f, frames / 30f, emptyList()))), "talk" to AppJson.encodeToJsonElement(List(frames) { 0f }),
+                "sound" to sound.path, "fps" to 30, "width" to 360, "height" to 640, "bitrate" to 1_500_000, "accent" to 0xEC4647, "page" to from.path, "out" to out.path, *more), { false })
+            Log.i("UJI", "$name: $frames gambar dalam ${System.currentTimeMillis() - start} ms, ${out.length()} bita, $made")
+        }
+        val alone = File(dir, "urut").apply { mkdirs() }; for (f in home.listFiles()!!) f.copyTo(File(alone, f.name), true); File(alone, "film.js").run { writeText("document.title;" + readText()) }
+        val stuck = File(dir, "tersendat").apply { mkdirs() }; for (f in listOf("index.html", "kit.js", "regu.js", "juru.js", "data.js")) File(home, f).copyTo(File(stuck, f), true)
+        // Juru gambarnya macet di tengah jalan, halamannya tidak: videonya tetap harus jadi.
+        File(stuck, "film.js").writeText("let n = 0; for (let i = 0; i < 9; i++) scene(i, (c, t) => { if (!self.document && ++n > 8) while (true); c.fillStyle = 'hsl(' + t * 90 + ',80%,50%)'; c.fillRect(0, 0, W, H); });")
+        play(stuck, "tersendat", 24)
+        val html = File(dir, "html")
+        Log.i("UJI", "lama html ${runCatching { run("page", args("dir" to html.path, "width" to 720, "height" to 1280, "html" to true)) }}")
+        play(alone, "berurutan", 24); play(home, "regu", 24); runCatching { play(html, "html", 24, "html" to true) }
+        val a = Thread { play(home, "pendek", 24) }; val b = Thread { play(home, "panjang", 24, "long" to true) }; a.start(); b.start(); a.join(); b.join()
     }
 
     private suspend fun shoot(board: Storyboard, models: Map<String, String> = emptyMap(), photo: String? = null) =

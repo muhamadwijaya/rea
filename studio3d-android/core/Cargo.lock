@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "studio"
-version = "5.0.1"
+version = "5.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",

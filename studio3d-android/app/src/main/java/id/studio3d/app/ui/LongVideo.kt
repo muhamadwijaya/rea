@@ -85,19 +85,22 @@ fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, edit: ((Channel
             }
             if (plan.mode == TaleMode.CERITA) Panel { Heroes(plan, ::set) }
             Panel { Narrators(app, ch, plan, ::set) }
-            if (plan.mode == TaleMode.CERITA) Panel {
-                val list = looks ?: rememberLooks(app)
-                Text("Gaya gambar video panjang", style = MaterialTheme.typography.titleMedium)
+            if (plan.mode == TaleMode.FILM) Panel {
+                Text("Editing cerita film", style = MaterialTheme.typography.titleMedium)
+                Note("Tim memotong adegan asli filmnya apa adanya, tanpa zoom, lalu memasangnya di kalimat naskah yang sedang menjelaskan adegan itu, urut dari awal sampai akhir. Teksnya kecil bergaya manga di kiri tengah. Adegan berdarah dijadikan abu-abu, dan adegan telanjang tidak dipakai.")
+                Toggle("Halaman panel di bagian seru", "Sesekali 3 sampai 5 wajah dari filmnya digabung menjadi satu halaman bergaya pilihanmu", plan.comic) { v -> set { it.copy(comic = v) } }
+            }
+            Panel {
+                val list = looks ?: rememberLooks(app); val film = plan.mode == TaleMode.FILM
+                Text(if (film) "Gaya Opuscar untuk teks dan halaman panel" else "Gaya Opuscar video panjang", style = MaterialTheme.typography.titleMedium)
                 val names = list.all.filter { it.slug in plan.looks }.joinToString { it.name }
-                Body(if (names.isEmpty()) "Ikut gaya channel." else "Dipakai: $names.")
+                Body(if (names.isNotEmpty()) "Dipakai: $names." else if (film) "Bergantian tiap film: kartun, lukisan, dan cetakan." else "Ikut gaya channel.")
+                if (film) Note("Warna gayanya dipakai di kotak teks, dan wajah di halaman panel digambar ulang oleh ponsel dengan sentuhan gaya itu, tanpa token AI. Adegan filmnya tetap asli.")
                 StylePicker(list, plan.looks, { slug -> app.core.call("stylePicture", args("slug" to slug)).jsonPrimitive.content }) { next -> set { it.copy(looks = next) } }
-            } else Panel {
-                Toggle("Halaman manga di bagian seru", "Sesekali 3 sampai 5 wajah dari filmnya digabung menjadi panel komik", plan.comic) { v -> set { it.copy(comic = v) } }
-                Note("Gambarnya selalu adegan asli film. Teksnya kecil bergaya manga di kiri tengah. Adegan berdarah dijadikan abu-abu, dan adegan telanjang tidak dipakai.")
             }
             Panel {
                 Button({ scope.launch {
-                    said = try { app.core.call("orderLong", args("platform" to ch.platform)); CompanyWorker.runNow(context); "Dipesan. Lihat kemajuannya di tab Produksi." } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
+                    said = try { app.core.call("orderLong", args("platform" to ch.platform)); CompanyWorker.runNow(context); "Dipesan. Lihat kemajuannya di tab Konten, bagian Film panjang." } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
                 } }, enabled = ch.settings.enabled) { Text(if (ch.settings.enabled) "Buat satu sekarang" else "Kantor mati") }
                 said?.let { Body(it) }
                 Note(if (plan.mode == TaleMode.FILM) "Perkiraan: filmnya ditonton lewat jatah gratis Gemini, dan videonya memakai ratusan MB ruang ponsel." else "Perkiraan: sampai 60 ribu token Claude atau ChatGPT per 2 menit video, jadi sekitar ${plan.minutes * 30} ribu untuk ${plan.minutes} menit. Bila jatahnya habis, dilanjutkan dari bab terakhir.")

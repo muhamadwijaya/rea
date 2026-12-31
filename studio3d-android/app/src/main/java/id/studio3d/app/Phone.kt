@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -29,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Hal-hal yang hanya bisa dilakukan lewat Android, dipanggil oleh inti Rust: kunci terenkripsi, GPU, encoder, dan suara bawaan. */
 class Phone(private val app: StudioApp) {
-    /** Persen render yang sedang berjalan. */
-    val progress = MutableStateFlow(0)
+    /** Persen render yang sedang berjalan: video pendek, dan film panjang. */
+    val progress = MutableStateFlow(0); val longProgress = MutableStateFlow(0)
     private val halts = AtomicInteger()
     private val desks = java.util.concurrent.ConcurrentHashMap<Site, WebDesk>()
 
@@ -43,8 +44,8 @@ class Phone(private val app: StudioApp) {
             "window" -> return arg.jsonObject.let { val site = checkNotNull(Site.of(Media.valueOf(it.getValue("site").jsonPrimitive.content))); desks.getOrPut(site) { WebDesk(app, site) }.run(it.getValue("act").jsonPrimitive.content, it.getValue("post"), stopped) }
             "dns" -> return JsonArray(servers().map(::JsonPrimitive))
             "say" -> return JsonArray(Narrator(app).speak(AppJson.decodeFromJsonElement(arg)).map { JsonPrimitive(it) })
-            "film" -> return Renderer(app).run(cmd, arg, stopped) { progress.value = it }
-            "stills", "page" -> return Renderer(app).run(cmd, arg, stopped)
+            "film" -> return long(arg).let { l -> Renderer(app, l).run(cmd, arg, stopped) { (if (l) longProgress else progress).value = it } }
+            "stills", "page" -> return Renderer(app, long(arg)).run(cmd, arg, stopped)
             "cut" -> Clipper(app).cut(AppJson.decodeFromJsonElement(arg), stopped)
             "frames" -> return AppJson.encodeToJsonElement(Weaver(app).frames(AppJson.decodeFromJsonElement(arg), stopped))
             "weave" -> Weaver(app).weave(AppJson.decodeFromJsonElement(arg), stopped)
@@ -57,6 +58,8 @@ class Phone(private val app: StudioApp) {
         }
         return JsonNull
     }
+
+    private fun long(arg: JsonElement) = arg.jsonObject["long"]?.jsonPrimitive?.booleanOrNull == true
 
     private fun servers(): List<String> {
         val net = app.getSystemService(Application.CONNECTIVITY_SERVICE) as ConnectivityManager

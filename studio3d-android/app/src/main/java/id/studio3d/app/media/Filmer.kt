@@ -37,6 +37,7 @@ class Film(
     /** Digambar sebagai kartun 2D. */ val flat: Boolean = false, val troupe: List<Player> = emptyList(), val logo: String? = null, /** Ikonnya berpindah tempat. */ val roam: Boolean = false,
     /** Susunan film ninja 2D; bila ada, gambarnya dibuat inti Rust dan Filament tidak dipakai. */ val anime: JsonElement? = null,
     /** Folder film yang digambar Claude; menang atas [anime]. */ val page: String? = null,
+    /** Film panjang. */ val long: Boolean = false, /** [page] berisi animasi HTML milik pemilik. */ val html: Boolean = false,
 )
 /** Satu gambar kecil per adegan untuk diperiksa sebelum videonya dirender. */
 @Serializable class Stills(
@@ -57,6 +58,9 @@ class Film(
 
 /** Mengubah lini masa menjadi MP4 vertikal: Filament → MediaCodec H.264, suara → AAC. Konteks OpenGL-nya terikat pada thread pemanggil. */
 class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah mesin render sempat mati. */ private val gentle: Boolean = false) {
+    /** Juru gambar yang mengerjakan video terakhir sekaligus. */
+    private var hands = 1
+
     /** Mengembalikan nomor adegan yang modelnya tidak bisa dibuka. */
     fun shoot(film: Film, stopped: () -> Boolean, progress: (Int) -> Unit): JsonElement {
         progress(0)
@@ -67,7 +71,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
         try {
             val skipped = video(film, audio, part, stopped, progress)
             check(part.renameTo(out)) { "Tidak bisa menyimpan video" }
-            return args("skipped" to JsonArray(skipped.map(::JsonPrimitive)))
+            return args("skipped" to JsonArray(skipped.map(::JsonPrimitive)), "hands" to hands)
         } finally {
             part.delete()
         }
@@ -171,7 +175,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
 
     /** Gambar dari halaman film atau inti Rust ditempel ke encoder, lalu tulisan dan ikon channel di atasnya. */
     private fun drawn(film: Film, surface: android.view.Surface, sink: Sink, stopped: () -> Boolean, progress: (Int) -> Unit) {
-        val web = film.page?.let { PageFrames(context, it, film.width, film.height, film.fps) }
+        val web: Frames? = film.page?.let { if (film.html) HtmlStage(context, File(it), film.width, film.height, film.fps) else PageFrames(context, it, film.width, film.height, film.fps, if (gentle) 1 else ((Runtime.getRuntime().availableProcessors() + 1) / 2).coerceIn(1, if (film.long) 3 else 4), film.talk.size) }
         val id = if (web == null) Native.animeOpen(film.anime.toString()) else 0L
         try {
             Projector(surface, film.width, film.height).use { screen ->
@@ -187,6 +191,7 @@ class Filmer(private val context: Context, /** Tanpa efek berat; dipakai setelah
                     if (f % film.fps == 0) progress(f * 100 / film.talk.size)
                 }
             }
+            hands = web?.hands ?: 1
         } finally { web?.close(); if (web == null) Native.animeClose(id) }
     }
 

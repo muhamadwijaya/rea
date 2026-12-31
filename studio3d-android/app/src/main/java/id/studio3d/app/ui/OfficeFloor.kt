@@ -350,7 +350,7 @@ private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, 
     val app = context.applicationContext as? StudioApp
     /** Layar besar sudah memakai lembar film, jadi gambarnya boleh ditimpa. */
     var onFilm by remember(room) { mutableStateOf(false) }
-    val screens = remember(room) { Screens { app?.phone?.progress?.value ?: 0 } }
+    val screens = remember(room) { Screens { long -> app?.phone?.let { if (long) it.longProgress else it.progress }?.value ?: 0 } }
     // Kantor pusat memantau semua tim; ruang tim hanya orangnya sendiri.
     val watched by rememberUpdatedState(if (room.key == "kantor") state.staff else room.seats)
     LaunchedEffect(room.picked, room.seats) { scene.focus = when (room.picked) { null -> null; BOARD -> Office3D.BOARD; SCREEN -> Office3D.TV; else -> room.seats.indexOfFirst { it.id == room.picked }.takeIf { it >= 0 } } }

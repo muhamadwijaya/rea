@@ -117,6 +117,8 @@ pub trait Crew: Send + Sync {
     fn read(&self, url: &str) -> Res<(String, String)>;
     /// Menyimpan model susunan sendiri untuk shot ke-[n].
     fn keep(&self, job: &Job, n: i64, glb: &[u8]) -> Res<String>;
+    /// Menyimpan animasi HTML pemilik untuk direkam; hasilnya foldernya.
+    fn keep_html(&self, _job: &Job, _html: &str) -> Res<String> { Err(fail("Animasi tidak bisa disimpan")) }
     /// Nomor shot ke berkas GLB; kosong bila bengkel tidak siap.
     fn model(&self, job: &Job, by: &Employee) -> BTreeMap<i64, String>;
     /// Repositori keahlian di GitHub: mencari, membuka daftar panduannya, dan membaca isinya.
@@ -172,7 +174,7 @@ impl Social for Nobody {
 }
 pub struct Company {
     pub store: Arc<Store>, pub brain: Arc<dyn Brain>, pub crew: Arc<dyn Crew>, socials: RwLock<Socials>,
-    running: Mutex<()>, desk: Mutex<()>, studio: Mutex<()>, halted: AtomicBool,
+    running: Mutex<()>, studio: Mutex<()>, halted: AtomicBool,
     /// Yang sedang dikerjakan satu jalur, dan yang sudah dicoba pada putaran ini; lihat lanes.rs.
     held: Mutex<HashSet<String>>, rested: Mutex<HashSet<String>>,
     /// Dialog yang sudah ditulis tetapi belum diucapkan, beserta fakta yang mendasarinya.
@@ -280,7 +282,7 @@ pub fn line_range(seconds: i64) -> String { format!("{}-{}", (seconds / 9).max(4
 
 impl Company {
     pub fn new(store: Arc<Store>, brain: Arc<dyn Brain>, crew: Arc<dyn Crew>, socials: Socials) -> Company {
-        let c = Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), desk: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), held: Mutex::default(), rested: Mutex::default(), chats: Mutex::default(), wrote: Mutex::default() };
+        let c = Company { store, brain, crew, socials: RwLock::new(socials), running: Mutex::new(()), studio: Mutex::new(()), halted: AtomicBool::new(false), held: Mutex::default(), rested: Mutex::default(), chats: Mutex::default(), wrote: Mutex::default() };
         c.seed_tips(); c
     }
     /// Akun di balik satu channel. Channel yang belum tersambung ke mana pun dianggap belum terhubung.
@@ -652,6 +654,15 @@ impl Company {
 
     fn job_at(&self, p: Platform, slot: i64) -> Job { Job { id: random_hex(12), platform: p, slot_at: slot, created_at: self.now(), ..Default::default() } }
 
+    /// Animasi HTML milik pemilik menjadi video: langsung ke jalur render, tanpa naskah, gambar, atau token AI. [seconds] nol berarti mengikuti animasinya.
+    pub fn import_html(&self, p: Platform, html: &str, title: &str, seconds: f64, long: bool) -> Res<()> {
+        ensure(self.s().on(p), "Kantor ini sedang mati. Nyalakan dulu, baru pesan videonya")?; ensure(!long || p.media == Media::YOUTUBE, "Film panjang hanya untuk YouTube")?;
+        ensure(html.contains('<') && html.contains('>'), "Itu bukan kode HTML")?; ensure(html.len() <= 10 << 20, "HTML-nya lebih dari 10 MB")?;
+        let named = [title.trim().to_string(), crate::reel::titled(html)].into_iter().find(|t| !t.is_empty()).ok_or_else(|| fail("Isi judul videonya dulu"))?;
+        let mut job = Job { kind: if long { JobKind::LONG } else { JobKind::SHORT }, frame: if long { crate::model::Frame::LEBAR } else { self.s().channel(p).frame() }, stage: Stage::RENDER, seen: true, seconds: seconds.clamp(0.0, if long { 1200.0 } else { 180.0 }),
+            script: Some(Script { title: take(&named, 95), caption: named.clone(), hashtags: vec![], lines: vec![], shows: vec![], objects: vec![] }), ..self.job_at(p, self.now()) };
+        job.reel = self.crew.keep_html(&job, html)?; self.store.update(|s| s.jobs.push(job)); self.store.log(format!("Pemilik memasukkan animasi HTML \"{}\"", take(&named, 60)), None, Some(p), false); Ok(())
+    }
     pub fn order_now(&self, p: Platform) -> Res<()> {
         ensure(self.s().on(p), "Kantor ini sedang mati. Nyalakan dulu, baru pesan videonya")?;
         let job = self.job_at(p, self.now());
@@ -758,7 +769,7 @@ impl Company {
     }
     /// Merender ulang video yang belum tayang dengan suara channel yang sekarang dipilih.
     pub fn revoice(&self, id: &str) {
-        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && !j.html() && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
             if let Some(t) = &mut j.tale { for c in &mut t.chapters { let _ = std::fs::remove_file(std::mem::take(&mut c.video)); } }
             j.kept = j.page().is_some(); j.stage = Stage::RENDER; j.error = None; j.attempts = 0; j.voice.clear(); j.video_path.take()
         }));
@@ -766,7 +777,7 @@ impl Company {
     }
     /// Menggambar ulang video yang belum tayang dengan gaya, bentuk, dan ketajaman yang sekarang dipilih. Naskahnya tetap.
     pub fn redraw(&self, id: &str) {
-        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
+        let old = self.store.update(|s| s.job_mut(id).filter(|j| j.kind != JobKind::CLIP && !j.html() && j.script.is_some() && matches!(j.stage, Stage::READY | Stage::APPROVAL | Stage::SHARE)).and_then(|j| {
             drop_reel(j); j.reel.clear(); j.look.clear(); j.look_name.clear(); j.kept = false; j.storyboard = None; j.models.clear(); j.credits.clear(); j.sources.clear(); j.seen = false;
             // Cerita film tidak digambar; adegannya cukup dipotong ulang.
             j.stage = Stage::STORYBOARD; if j.tale.is_some() { drop_chapters(j); for c in j.tale.iter_mut().flat_map(|t| &mut t.chapters) { c.reel.clear(); c.video.clear() } j.stage = Stage::MODEL }
@@ -1235,7 +1246,7 @@ impl Company {
         let Some(job) = self.s().job(id).cloned() else { return Ok(()) };
         let mut redo = false;
         let done = match job.stage {
-            Stage::IDEA | Stage::SCRIPT | Stage::MODEL | Stage::RENDER if job.kind == JobKind::LONG => { redo = true; self.saga(&job) }
+            Stage::IDEA | Stage::SCRIPT | Stage::MODEL | Stage::RENDER if job.kind == JobKind::LONG && !job.html() => { redo = true; self.saga(&job) }
             Stage::IDEA => self.pick_idea(&job),
             Stage::SCRIPT => self.write_script(&job),
             Stage::STORYBOARD => self.direct(&job),
@@ -1771,10 +1782,9 @@ impl Company {
     fn render(&self, job: &Job) -> Res<()> {
         let clip = job.kind == JobKind::CLIP;
         let e = if clip { self.head(Role::CLIPPER) } else { self.who(job.platform, Role::RENDER) };
-        let _desk = self.desk.lock().unwrap_or_else(|e| e.into_inner());
         if !self.alive() { return Ok(()) }
         // Film buatan Claude sudah dicocokkan dengan naskahnya oleh pembuatnya.
-        if !clip && !job.seen && job.page().is_none() {
+        if !clip && !job.seen && job.page().is_none() && !job.html() {
             // Pemeriksaan ini penyempurnaan; kegagalannya tidak boleh menahan video.
             if let Err(x) = self.inspect(job) { self.store.log(format!("Gambar tidak sempat dicocokkan: {x}"), None, Some(job.platform), true) }
         }

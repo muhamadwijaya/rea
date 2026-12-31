@@ -9,11 +9,23 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub const KIT: &str = include_str!("reel/kit.js");
+/// Perekaman dengan beberapa juru gambar sekaligus.
+pub const CREW: &str = include_str!("reel/regu.js");
+pub const HAND: &str = include_str!("reel/juru.js");
+/// Jam maya untuk animasi HTML milik pemilik.
+pub const CLOCK: &str = include_str!("reel/jam.js");
+/// Animasi HTML dengan jam maya yang berjalan sebelum skripnya sendiri.
+pub fn clocked(html: &str) -> String {
+    let low = html.to_ascii_lowercase(); let after = |tag: &str| { let at = low.find(tag)?; if !low[at + tag.len()..].starts_with([' ', '>', '\n', '\t', '\r']) { return None } Some(at + low[at..].find('>')? + 1) };
+    let at = after("<head").or_else(|| after("<html")).or_else(|| after("<!doctype")).unwrap_or(0); format!("{}<script src=\"jam.js\"></script>{}", &html[..at], &html[at..])
+}
+/// Judul halamannya, untuk videonya.
+pub fn titled(html: &str) -> String { let low = html.to_ascii_lowercase(); low.find("<title>").and_then(|a| Some(html[a + 7..a + low[a..].find("</title>")?].trim().to_string())).unwrap_or_default() }
 /// Film contoh bawaan, untuk naskah contoh di app.rs.
 pub const SAMPLE: &str = include_str!("reel/contoh.js");
 const TOOLS: &str = include_str!("reel/perkakas.md");
 /// Skrip hanya boleh memakai berkas di foldernya sendiri; halaman ini tidak bisa menghubungi internet.
-pub const SHELL: &str = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'self'; img-src 'self' data:; connect-src 'none'\"></head><body><canvas id='c'></canvas><script src='data.js'></script><script src='kit.js'></script><script src='film.js'></script></body></html>";
+pub const SHELL: &str = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'self'; img-src 'self' data:; connect-src 'none'\"></head><body><canvas id='c'></canvas><script src='data.js'></script><script src='kit.js'></script><script src='regu.js'></script><script src='film.js'></script></body></html>";
 /// Perbaikan setelah versi pertama. Setiap putaran memakan jatah langganan pemilik.
 const ROUNDS: usize = 2;
 /// Kode yang lebih panjang dari ini dibaca dari berkasnya; gambar yang lebih berat dari ini (milidetik) diringankan.
@@ -57,6 +69,7 @@ pub struct Brief<'a> { pub title: &'a str, pub about: &'a str, pub orders: &'a s
 pub fn write(dir: &Path, d: &Data, photo: Option<&Path>) -> Res<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("index.html"), SHELL)?; std::fs::write(dir.join("kit.js"), KIT)?;
+    std::fs::write(dir.join("regu.js"), CREW)?; std::fs::write(dir.join("juru.js"), HAND)?;
     std::fs::write(dir.join("data.js"), format!("const DATA = {};", serde_json::to_string(d)?))?;
     if let Some(p) = photo.filter(|p| p.exists()) { std::fs::copy(p, dir.join("foto"))?; }
     Ok(())
@@ -278,4 +291,5 @@ pub fn effects(all: &[Sound], samples: usize) -> Vec<f32> {
 
 /// Jawaban "page" dari ponsel.
 pub fn tried(v: Value) -> Res<Tried> { Ok(serde_json::from_value(v)?) }
-pub fn trial(dir: &Path, width: u32, height: u32, times: &[f32]) -> Value { json!({"dir": dir, "width": width, "height": height, "times": times}) }
+/// [long]: milik film panjang, yang punya mesin render sendiri.
+pub fn trial(dir: &Path, width: u32, height: u32, times: &[f32], long: bool) -> Value { json!({"dir": dir, "width": width, "height": height, "times": times, "long": long}) }

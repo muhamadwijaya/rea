@@ -4,10 +4,15 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Lane { Write, Draw, Render, Ship }
-/// Banyaknya tangan tiap jalur. Menggambar dan merender memakai satu bengkel dan satu mesin video di ponsel, jadi satu per satu.
-const LANES: [(Lane, usize); 4] = [(Lane::Write, 3), (Lane::Draw, 1), (Lane::Render, 1), (Lane::Ship, 2)];
+/// Jalur, untuk film panjang atau bukan, dan banyaknya tangan. Film panjang punya tangan sendiri di tiap tahap, jadi video pendek tidak pernah mengantre di belakangnya.
+const LANES: [(Lane, bool, usize); 7] = [(Lane::Write, false, 3), (Lane::Write, true, 1), (Lane::Draw, false, 1), (Lane::Draw, true, 1), (Lane::Render, false, 1), (Lane::Render, true, 1), (Lane::Ship, false, 2)];
+fn long(j: &Job) -> bool { j.kind == JobKind::LONG }
 impl Lane {
-    fn of(s: Stage) -> Option<Lane> { Some(match s { Stage::SCRIPT | Stage::STORYBOARD | Stage::QC => Lane::Write, Stage::MODEL => Lane::Draw, Stage::RENDER => Lane::Render, Stage::READY => Lane::Ship, _ => return None }) }
+    fn of(j: &Job) -> Option<(Lane, bool)> { Some(match j.stage {
+        // Mencari film atau cerita panjang bisa lama, jadi tidak dikerjakan di meja pemilih ide video pendek.
+        Stage::IDEA if long(j) => (Lane::Write, true),
+        Stage::SCRIPT | Stage::STORYBOARD | Stage::QC => (Lane::Write, long(j)), Stage::MODEL => (Lane::Draw, long(j)), Stage::RENDER => (Lane::Render, long(j)), Stage::READY => (Lane::Ship, false), _ => return None,
+    }) }
 }
 /// Dilepas walau pekerjaannya panik, supaya jalur lain tidak menunggu selamanya.
 struct Count<'a>(&'a AtomicUsize);
@@ -22,7 +27,7 @@ impl Company {
         let (stop, busy) = (AtomicBool::new(false), AtomicUsize::new(0)); let (stop, busy) = (&stop, &busy);
         std::thread::scope(|t| {
             let _end = Bell(stop);
-            for (lane, hands) in LANES { for _ in 0..hands { t.spawn(move || self.lane(lane, stop, busy)); } }
+            for (lane, long, hands) in LANES { for _ in 0..hands { t.spawn(move || self.lane((lane, long), stop, busy)); } }
             office();
             while self.alive() {
                 let idle = busy.load(Ordering::SeqCst) == 0; let s = self.s();
@@ -35,12 +40,12 @@ impl Company {
         })
     }
 
-    fn lane(&self, lane: Lane, stop: &AtomicBool, busy: &AtomicUsize) {
+    fn lane(&self, lane: (Lane, bool), stop: &AtomicBool, busy: &AtomicUsize) {
         while self.alive() {
             busy.fetch_add(1, Ordering::SeqCst); let count = Count(busy);
             if let Some(j) = self.take_next(lane) {
                 self.guarded(Some(j.platform), || self.step(&j));
-                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner()); held.remove(&j.id); if lane == Lane::Ship { held.remove(&j.platform.name()); }
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner()); held.remove(&j.id); if lane.0 == Lane::Ship { held.remove(&j.platform.name()); }
                 continue
             }
             drop(count);
@@ -56,17 +61,17 @@ impl Company {
         if self.s().job(&j.id).is_some_and(|x| x.stage == j.stage && size(x) <= size(j)) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(j.id.clone()); }
         done
     }
-    fn take_next(&self, lane: Lane) -> Option<Job> {
+    fn take_next(&self, lane: (Lane, bool)) -> Option<Job> {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner()); let s = self.s();
         // Satu akun mengunggah satu video dalam satu waktu; akun lain tidak ikut menunggu.
-        let j = s.jobs.iter().filter(|j| Lane::of(j.stage) == Some(lane) && !held.contains(&j.id) && (lane != Lane::Ship || !held.contains(&j.platform.name())) && self.movable(&s, j)).min_by_key(|j| (!j.again, j.slot_at))?.clone();
+        let j = s.jobs.iter().filter(|j| Lane::of(j) == Some(lane) && !held.contains(&j.id) && (lane.0 != Lane::Ship || !held.contains(&j.platform.name())) && self.movable(&s, j)).min_by_key(|j| (!j.again, j.slot_at))?.clone();
         held.insert(j.id.clone());
-        if lane == Lane::Ship { held.insert(j.platform.name()); if self.tardy(&s, &j) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("terlambat {}", j.platform.name())); } }
+        if lane.0 == Lane::Ship { held.insert(j.platform.name()); if self.tardy(&s, &j) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(format!("terlambat {}", j.platform.name())); } }
         Some(j)
     }
     fn is_rested(&self, id: &str) -> bool { self.rested.lock().unwrap_or_else(|e| e.into_inner()).contains(id) }
     fn movable(&self, s: &AppState, j: &Job) -> bool {
-        let Some(lane) = Lane::of(j.stage) else { return false }; if self.is_rested(&j.id) || !self.may(Some(j.platform)) || self.idle_saga(s, j) { return false }
+        let Some((lane, _)) = Lane::of(j) else { return false }; if self.is_rested(&j.id) || !self.may(Some(j.platform)) || self.idle_saga(s, j) { return false }
         match lane {
             // Jatah AI habis: tunda tahap yang butuh berpikir, tetapi render dan penayangan tetap jalan.
             Lane::Write => self.brain.available(),
@@ -75,7 +80,7 @@ impl Company {
             Lane::Ship => self.due(s, j) && (self.drafts(j.platform) || self.by_app(j.platform) || self.social(j.platform).connected()),
         }
     }
-    fn wants_idea(&self, j: &Job) -> bool { j.stage == Stage::IDEA && !self.idle_saga(&self.s(), j) && !self.is_rested(&j.id) && self.may(Some(j.platform)) && self.brain.available() }
+    fn wants_idea(&self, j: &Job) -> bool { j.stage == Stage::IDEA && !long(j) && !self.is_rested(&j.id) && self.may(Some(j.platform)) && self.brain.available() }
     /// Topik dipilih satu per satu di tiap channel, supaya dua video tidak mengambil ide yang sama.
     pub(super) fn pick_ideas(&self, p: Platform) {
         loop {

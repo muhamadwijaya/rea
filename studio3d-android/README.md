@@ -223,6 +223,8 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
    Bila kedua pemeriksa gratis habis, Claude tidak menggantikannya; hanya pemeriksaan aplikasi yang berlaku.
 3. Rendernya tidak memakai AI: ponsel mengambil 30 gambar per detik dari halaman itu, menambahkan teks narasi, logo channel, musik, dan bunyi.
    Mengganti suara tidak menggambar ulang filmnya.
+   Beberapa juru gambar (Web Worker, `core/src/reel/regu.js`) mengerjakan gambar yang berbeda sekaligus, sebanyak separuh inti prosesor. Mereka berlatih
+   dulu: film yang gambarnya bergantung pada urutan, atau juru yang macet, dilanjutkan satu per satu seperti biasa.
 
 - **Gaya gambar video** di tab Atur berisi semua gaya di katalog Lemo-Opuscar beserta gambar contohnya. Daftarnya dibaca ulang dari cabang utama repo itu
   sekali sehari (`core/src/looks.rs`): gaya baru muncul bertanda **Baru** dan diumumkan lewat notifikasi, gaya yang dihapus hilang. Tombol **Cek gaya baru**
@@ -238,6 +240,16 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
 - Panduan gayanya milik [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) dan tidak dibawa di dalam APK. Ponsel mengunduhnya dari sumbernya
   untuk film pemilik sendiri, seperti yang diizinkan lisensinya. Gaya yang aslinya
   3D, memakai peta sungguhan, atau memerlukan pembuat gambar tidak dipilih otomatis; bila pemilik memilihnya, Claude menggambar versi 2D-nya.
+
+## Video dari animasi HTML
+
+Di tab Konten channel, bagian **Video dari animasi HTML**: pilih berkas `.html` atau tempel kodenya. Ponsel merekamnya di layar maya pribadi, menambahkan
+musik dan logo channel, lalu videonya mengikuti alur terbit biasa. Tidak ada token AI yang dipakai. Waktu halamannya digerakkan aplikasi
+(`core/src/reel/jam.js`), jadi CSS, SVG, Canvas, GSAP, dan Lottie tepat pada detiknya walau ponselnya lambat. WebGL, video di dalam halaman, dan suaranya
+tidak ikut terekam. Halamannya hanya boleh mengambil pustaka dari cdnjs, jsDelivr, unpkg, dan Google Fonts.
+
+Idenya dari Motion2Video Pro (github.com/imthedark-dark/motion2video-pro, MIT) dan AnimRender Studio (github.com/shaniram/animrenderstudio, tanpa
+lisensi): jam maya, layar maya, dan penggambaran yang berjalan bersama encoder. Kodenya ditulis sendiri; tidak ada kode keduanya di sini.
 
 ## Video panjang YouTube
 
@@ -256,7 +268,10 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
 - Film diambil dari Internet Archive hanya bila berlabel domain publik, CC BY, atau CC BY-SA (`core/src/movies.rs`). Label itu diisi pengunggahnya dan bisa
   keliru, jadi periksa sebelum tayang. Situs film bajakan tidak didukung, dan potongannya tidak diatur untuk menghindari pemeriksaan hak cipta.
 - Gemini menonton satu gambar tiap 8 detik atau lebih jarang (paling banyak 420). Adegan berdarah dijadikan abu-abu; adegan telanjang dan yang tidak terbaca
-  tidak dipakai. Halaman manga dari 3 sampai 5 wajah muncul paling banyak dua kali per bab (`core/src/comic.rs`).
+  tidak dipakai. Halaman panel dari 3 sampai 5 wajah muncul paling banyak dua kali per bab (`core/src/comic.rs`).
+- Semua gaya Lemo-Opuscar bisa dipilih untuk kedua jenis cerita. Di cerita film, warna gayanya dipakai di kotak teks dan gambar di halaman panel
+  disentuh ulang oleh ponsel (`core/src/busana.rs`), tanpa token AI. Adegannya sendiri dipotong apa adanya: tanpa zoom, tanpa efek, dan dipasang di
+  kalimat yang sedang menjelaskannya.
 - **Sunting video** di kartu videonya adalah meja editor: tulis permintaan dan AI yang mengubah barisnya, atau ubah sendiri. Hanya bab yang berubah
   dikerjakan ulang.
 - Perkiraan, belum diukur: sampai 60 ribu token langganan per bab cerita buatan sendiri; cerita film jauh lebih sedikit. Video 20 menit sekitar 450-675 MB.
@@ -297,6 +312,8 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
   dengan topik lain (paling banyak tiga sehari). TikTok tidak memberi tahu, jadi di sana tekan **Sudah kuhapus** di kartu videonya.
 - Catatan di papan tulis dikerjakan direktur begitu pemilik berhenti mengetik: jawabannya dan yang dilakukan tampil di bawah catatan.
 - Menulis, menggambar, merender, dan mengunggah berjalan di jalurnya sendiri (`core/src/company/lanes.rs`), jadi yang sudah siap tidak menunggu yang lain.
+  Film panjang punya jalur, meja AI, dan proses render (`:render2`) sendiri, jadi Short tetap jalan selagi filmnya dikerjakan. Bila memori ponsel sempit,
+  keduanya bergiliran merender. Di tab Konten keduanya dipisah menjadi **Short** dan **Film panjang**.
   Bawaannya video tayang begitu selesai sampai target harian (paling banyak 10); matikan **Langsung tayang begitu selesai** untuk menunggu jam ramai.
 - Tim memeriksa jadwal tiap 15 menit lewat WorkManager, jadi jam tayang bisa meleset beberapa menit.
 - Target 24 jam ke depan langsung dikerjakan, juga sebelum riset jam FYP selesai. Tanpa akun atau izin tayang, stok

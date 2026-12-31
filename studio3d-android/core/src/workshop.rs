@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 crate::names! { Need { INSTALL, LOGIN, WEB, UPDATE, OPENCODE, ANTIGRAVITY, GOOGLE, CODEX, CHATGPT } }
@@ -45,9 +45,9 @@ const MAX_MODELS: usize = 3;
 /// Bengkel 3D: Claude Code (dengan akun langganan pemilik) mengoperasikan Blender atau SolidCraft lewat MCP.
 /// Aplikasi tidak pernah membaca atau menyimpan token Claude; Claude Code mengurus loginnya sendiri di dalam Linux mini.
 pub struct Workshop {
-    pub bx: Sandbox, store: Arc<Store>, state: Mutex<Shop>, changed: Box<dyn Fn() + Send + Sync>, desk: Mutex<()>,
-    /// AI yang membuat karya terakhir, untuk dicatat di meja pembuatnya.
-    made_by: Mutex<String>,
+    pub bx: Sandbox, store: Arc<Store>, state: Mutex<Shop>, changed: Box<dyn Fn() + Send + Sync>,
+    /// Dua meja kerja, supaya film panjang dan video pendek digambar bersamaan. Meja kedua dibuka hanya bila memorinya lapang.
+    desks: [Mutex<()>; 2],
     login: Mutex<Option<ChildStdin>>,
     /// Sampai kapan tiap model Claude beristirahat, karena jatah langganannya bisa habis sendiri-sendiri. Kunci kosong berlaku untuk semuanya.
     rest: Mutex<HashMap<String, i64>>,
@@ -56,12 +56,20 @@ pub struct Workshop {
     /// Dipegang tiap AI tambahan yang sedang bekerja, supaya bengkel tidak dihapus di tengah jalan.
     house: RwLock<()>,
     /// Claude sedang bekerja, dan apakah ia dihentikan karena kantornya dimatikan.
-    busy: AtomicBool, quit: AtomicBool,
+    busy: AtomicUsize, quit: AtomicBool,
 }
+
+thread_local! {
+    /// AI yang membuat karya terakhir di jalur ini, untuk dicatat di meja pembuatnya.
+    static MADE_BY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+/// Memori kosong yang dibutuhkan Claude Code kedua, dalam KB.
+const ROOM: u64 = 1_500_000;
+fn roomy() -> bool { std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable"))?.split_whitespace().nth(1)?.parse::<u64>().ok()).is_some_and(|n| n >= ROOM) }
 
 impl Workshop {
     pub fn new(bx: Sandbox, store: Arc<Store>, changed: Box<dyn Fn() + Send + Sync>) -> Workshop {
-        let w = Workshop { bx, store, state: Default::default(), changed, desk: Mutex::new(()), made_by: Default::default(), login: Mutex::new(None), rest: Default::default(), extra: Default::default(), house: RwLock::new(()), busy: AtomicBool::new(false), quit: AtomicBool::new(false) };
+        let w = Workshop { bx, store, state: Default::default(), changed, desks: Default::default(), login: Mutex::new(None), rest: Default::default(), extra: Default::default(), house: RwLock::new(()), busy: AtomicUsize::new(0), quit: AtomicBool::new(false) };
         w.look();
         w
     }
@@ -146,7 +154,7 @@ impl Workshop {
     pub fn cancel(&self) { self.bx.stop.store(true, Ordering::Relaxed) }
 
     /// Kantornya dimatikan: Claude yang sedang berpikir dihentikan di tengah jalan. Pemasangan bengkel tidak ikut terhenti.
-    pub fn quit(&self) { self.quit.store(true, Ordering::Relaxed); if self.busy.load(Ordering::Relaxed) { self.cancel() } }
+    pub fn quit(&self) { self.quit.store(true, Ordering::Relaxed); if self.busy.load(Ordering::Relaxed) > 0 { self.cancel() } }
 
     fn claude_env(&self) -> Vec<(String, String)> { self.extra.lock().unwrap().clone() }
     fn run_claude(&self, args: &[&str], minutes: i64) -> Res<crate::sandbox::Ran> {
@@ -206,7 +214,7 @@ impl Workshop {
 
     pub fn paste_code(&self, code: &str) { if let Some(i) = self.login.lock().unwrap().as_mut() { let _ = writeln!(i, "{}", code.trim()); let _ = i.flush(); } }
     pub fn log_out(&self) { let _ = self.run_claude(&["auth", "logout"], 2); self.refresh_login(); }
-    pub fn remove(&self) { let _one = self.desk.lock(); let _all = self.house.write(); self.bx.remove(); *self.state.lock().unwrap() = Shop::default(); self.look() }
+    pub fn remove(&self) { let _one = self.desks[0].lock(); let _two = self.desks[1].lock(); let _all = self.house.write(); self.bx.remove(); *self.state.lock().unwrap() = Shop::default(); self.look() }
 
     fn model(&self, m: &str) -> String {
         let c = &self.store.get().company;
@@ -221,7 +229,11 @@ impl Workshop {
         self.order_of().into_iter().find(|m| self.ready(m)).map(String::from)
     }
     fn order_of(&self) -> [&'static str; 2] { if self.store.get().company.gpt_first { [GPT, ""] } else { ["", GPT] } }
-    pub fn made_by(&self) -> String { self.made_by.lock().unwrap().clone() }
+    pub fn made_by(&self) -> String { MADE_BY.with(|m| m.borrow().clone()) }
+    fn sit(&self) -> std::sync::MutexGuard<'_, ()> {
+        let free = |i: usize| match self.desks[i].try_lock() { Ok(g) => Some(g), Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()), Err(_) => None };
+        loop { if let Some(g) = free(0).or_else(|| if roomy() { free(1) } else { None }) { return g } std::thread::sleep(std::time::Duration::from_millis(200)) }
+    }
     fn ready(&self, model: &str) -> bool {
         if is_gpt(model) { return self.bx.has_codex() && self.awake(model) && self.state().gpt_in.unwrap_or_else(|| self.refresh_gpt()) }
         self.bx.installed() && { let (r, now) = (self.rest.lock().unwrap(), self.store.now()); ["", &self.model(model)].iter().all(|m| r.get(*m).is_none_or(|t| *t <= now)) } && self.state().logged_in.unwrap_or_else(|| self.refresh_login())
@@ -292,7 +304,7 @@ impl Workshop {
     fn by_hand<T>(&self, who: &Choice, f: impl Fn(&str) -> Option<T>) -> Option<T> {
         for _ in 0..2 {
             let m = self.hand(who)?;
-            if let Some(v) = f(&m) { *self.made_by.lock().unwrap() = if is_gpt(&m) { "ChatGPT" } else { "Claude" }.into(); return Some(v) }
+            if let Some(v) = f(&m) { MADE_BY.set(if is_gpt(&m) { "ChatGPT" } else { "Claude" }.into()); return Some(v) }
         }
         None
     }
@@ -317,11 +329,13 @@ impl Workshop {
 
     /// Kegagalan Claude (misalnya kuota langganan habis) tidak boleh menghentikan produksi.
     fn attempt<T>(&self, model: &str, what: &str, f: impl FnOnce() -> Res<T>) -> Option<T> {
-        let _one = self.desk.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = self.sit();
         // Yang mengantre sejak sebelum kantornya mati tidak jadi dikerjakan.
         if self.store.get().closed() { return None }
-        self.bx.stop.store(false, Ordering::Relaxed); self.quit.store(false, Ordering::Relaxed); self.busy.store(true, Ordering::Relaxed);
-        let done = f(); self.busy.store(false, Ordering::Relaxed);
+        // Tanda berhenti milik meja sebelah tidak dihapus.
+        struct Out<'a>(&'a AtomicUsize); impl Drop for Out<'_> { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
+        if self.busy.fetch_add(1, Ordering::SeqCst) == 0 { self.bx.stop.store(false, Ordering::Relaxed); self.quit.store(false, Ordering::Relaxed); }
+        let done = { let _out = Out(&self.busy); f() };
         match done {
             Ok(v) => Some(v),
             Err(_) if self.quit.load(Ordering::Relaxed) => None,
@@ -350,7 +364,8 @@ impl Workshop {
 
     /// Codex tanpa alat apa pun selain yang disebut di [more]; instruksi bawaannya diganti [system] supaya jatah langganan tidak boros.
     fn codex(&self, model: &str, system: &str, prompt: &str, effort: &str, more: &[&str], minutes: i64) -> Res<Value> {
-        let _in = self.house.read(); let (file, inside) = self.bx.orders(); std::fs::write(file, system)?;
+        let _in = self.house.read(); let (file, inside) = self.bx.orders(); std::fs::write(&file, system)?;
+        struct Used(PathBuf); impl Drop for Used { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } } let _used = Used(file);
         let env = mate_env(); let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let (orders, name) = (format!("model_instructions_file=\"{inside}\""), self.model(model));
         let ask = |name: &str| -> Res<Result<Value, String>> {
@@ -395,7 +410,7 @@ pub fn no_model(why: &str) -> bool { let w = why.to_lowercase(); w.contains("mod
 
 impl Claude for Workshop {
     fn ready(&self, model: &str) -> bool { Workshop::ready(self, model) }
-    fn idle(&self) -> bool { self.desk.try_lock().is_ok() }
+    fn idle(&self) -> bool { self.desks.iter().all(|d| d.try_lock().is_ok()) }
 
     /// Memakai WebSearch bawaan Claude Code.
     fn research(&self, model: &str, system: &str, prompt: &str) -> Option<String> {

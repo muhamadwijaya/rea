@@ -47,7 +47,7 @@ class Sheet(val key: String, val page: Bitmap, val cover: Bitmap, aspect: Float)
 enum class Show(val label: String) { SURVEI("Aktivitas tim"), INFO("Info terbaru"), FILM("Film") }
 
 /** Menggambar isi papan tulis, TV, dan monitor dari data perusahaan yang sebenarnya dan halaman web yang benar-benar dibuka. */
-class Screens(private val progress: () -> Int) {
+class Screens(private val progress: (Boolean) -> Int) {
     private val p = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val hand = Typeface.create("casual", Typeface.BOLD)
     private val sans = Typeface.SANS_SERIF
@@ -107,7 +107,7 @@ class Screens(private val progress: () -> Int) {
             !here -> "pergi ${e.name} $minute"
             page != null -> "web ${page.url} ${page.at} ${work?.task}"
             desk != null -> "hasil ${desk.at} ${work?.task} $minute"
-            else -> "meja ${e.name} ${work?.task} $minute ${progress()} ${current(e.platform, s).hashCode()} ${s.channels.hashCode()} ${s.jobs.size}"
+            else -> "meja ${e.name} ${work?.task} $minute ${progress(current(e.platform, s)?.kind == JobKind.LONG)} ${current(e.platform, s).hashCode()} ${s.channels.hashCode()} ${s.jobs.size}"
         }
         if (key == old?.key) return old
         val w = 576f; val h = 348f; val color = 0xFF shl 24 or (e.platform?.accent ?: 0x3B4A6B)
@@ -211,7 +211,7 @@ class Screens(private val progress: () -> Int) {
             }
             Role.QC -> { head("Periksa: ${job?.script?.title ?: "belum ada naskah"}"); body((job?.qcNote?.ifEmpty { null }?.let { "Catatan revisi: $it\n" } ?: "") + job?.script?.lines.orEmpty().joinToString("\n") { "✓ $it" }) }
             Role.RENDER -> {
-                val busy = job?.stage == Stage.RENDER; val n = progress()
+                val busy = job?.stage == Stage.RENDER; val n = progress(job?.kind == JobKind.LONG)
                 head(if (busy) job?.script?.title ?: "Render" else "Antrean render")
                 if (busy) { box(c, 18f, y + 30, w - 36, 34f, 0xFFD9DEE7.toInt()); box(c, 18f, y + 30, (w - 36) * n / 100f, 34f, color); line(c, "$n% dirender", 18f, y + 100, 24f, INK, bold, 300f) }
                 else body(s.jobs.filter { it.platform == e.platform && it.stage in setOf(Stage.MODEL, Stage.RENDER, Stage.READY) }.joinToString("\n") { "${it.stage.label}: ${it.script?.title ?: ""}" }.ifEmpty { "Tidak ada antrean" })

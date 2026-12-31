@@ -1,10 +1,16 @@
 'use strict';
 // Perkakas film: satu kanvas, satu garis waktu dari rekaman narasi. Film.js hanya mengisi scene(i, ...).
+// Jam dan dadu maya: gambar pada detik yang sama selalu sama, siapa pun yang menggambarnya dan secepat apa pun ponselnya.
+const real = performance.now.bind(performance), maya = { at: 0, dice: 1 };
+Date.now = () => 1.7e12 + maya.at * 1000; performance.now = () => maya.at * 1000;
+Math.random = () => { let t = maya.dice = maya.dice + 0x6D2B79F5 | 0; t = Math.imul(t ^ t >>> 15, 1 | t); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const [W, H] = DATA.canvas, FPS = 30, TAU = Math.PI * 2;
 const Film = { scenes: [], cuts: [], over: [], sounds: [], errors: [], cost: 0, said: DATA.lines.map(() => new Set()) };
-const canvas = document.getElementById('c'); canvas.width = DATA.width; canvas.height = DATA.height;
+// Berkas ini juga dijalankan para juru gambar (juru.js), yang tidak punya dokumen.
+const blank = (w, h) => self.document ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : new OffscreenCanvas(w, h);
+const canvas = self.document ? document.getElementById('c') : blank(DATA.width, DATA.height); canvas.width = DATA.width; canvas.height = DATA.height;
 // WebView sebelum versi 99 belum punya roundRect.
-if (!CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r = 0) {
+for (const K of [self.CanvasRenderingContext2D, self.OffscreenCanvasRenderingContext2D]) if (K && !K.prototype.roundRect) K.prototype.roundRect = function (x, y, w, h, r = 0) {
   r = Math.max(0, Math.min(Array.isArray(r) ? r[0] : r, Math.abs(w) / 2, Math.abs(h) / 2));
   this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
 };
@@ -15,7 +21,7 @@ const oops = (where, e) => { const m = where + ': ' + (e && e.stack ? e.message 
 addEventListener('error', e => oops('film.js baris ' + e.lineno, e.message));
 
 /** Foto produk pemilik; hanya ada di video afiliasi. */
-const FOTO = new Image(); if (DATA.photo) FOTO.src = 'foto';
+const FOTO = self.document ? new Image() : self.photo; if (self.document && DATA.photo) FOTO.src = 'foto';
 
 // ---- hitungan
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -61,7 +67,7 @@ const kept = new Map(); let size = 0;
 /** Gambar mahal dibuat sekali: draw(c, w, h). Hasilnya dipakai dengan c.drawImage. */
 function cache(key, w, h, draw) {
   let x = kept.get(key); if (x) return x;
-  x = document.createElement('canvas'); const k = DATA.width / W; x.width = Math.ceil(w * k); x.height = Math.ceil(h * k);
+  const k = DATA.width / W; x = blank(Math.ceil(w * k), Math.ceil(h * k));
   const c = x.getContext('2d', { willReadFrequently: true }); c.scale(k, k); draw(c, w, h); kept.set(key, x);
   size += x.width * x.height;
   // Paling banyak sekitar 160 MB; yang paling lama dibuat ulang bila dibutuhkan lagi.
@@ -107,6 +113,7 @@ function drawScene(c, i, g) {
   c.restore();
 }
 function frame(g) {
+  maya.at = g; maya.dice = Math.round(g * 1000) + 7;
   const c = main; let i = DATA.lines.length - 1; while (i > 0 && DATA.lines[i].start > g + 1e-6) i--;
   // Simpanan yang tertinggal dari gambar sebelumnya tidak boleh ikut terbawa.
   if (c.reset) c.reset(); else canvas.width = canvas.width; c.scale(DATA.width / W, DATA.height / H); c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
@@ -115,7 +122,7 @@ function frame(g) {
   for (const o of Film.over) { c.save(); try { o(c, g, i); } catch (e) { oops('over', e); } c.restore(); }
 }
 /** Satu gambar jadi, sebagai JPEG. */
-function shot(g, quality) { const a = performance.now(); frame(g); Film.cost = Math.max(Film.cost, performance.now() - a); return canvas.toDataURL('image/jpeg', quality); }
+function shot(g, quality) { const a = real(); frame(g); Film.cost = Math.max(Film.cost, real() - a); return canvas.toDataURL('image/jpeg', quality); }
 function report() {
   for (let i = 0; i < DATA.lines.length; i++) if (!Film.scenes[i]) oops('scene ' + i, 'belum dibuat');
   return { errors: Film.errors, sounds: Film.sounds.filter(s => isFinite(s.at)), cost: Film.cost, said: Film.said.map(s => [...s]) };
