@@ -7,12 +7,12 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import id.studio3d.app.core.AppJson
-import id.studio3d.app.core.SecretKeys
+import id.studio3d.app.core.Media
 import id.studio3d.app.media.Clipper
 import id.studio3d.app.media.Narrator
 import id.studio3d.app.media.Renderer
-import id.studio3d.app.media.TikTok
-import id.studio3d.app.media.TikTokDesk
+import id.studio3d.app.media.Site
+import id.studio3d.app.media.WebDesk
 import id.studio3d.app.work.CompanyWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonArray
@@ -30,15 +30,15 @@ class Phone(private val app: StudioApp) {
     /** Persen render yang sedang berjalan. */
     val progress = MutableStateFlow(0)
     private val halts = AtomicInteger()
-    private val tiktok by lazy { TikTokDesk(app) }
+    private val desks = java.util.concurrent.ConcurrentHashMap<Site, WebDesk>()
 
     fun on(cmd: String, arg: JsonElement): JsonElement {
         val start = halts.get()
         val stopped = { halts.get() != start }
         when (cmd) {
             "secret" -> return JsonPrimitive(app.secrets[arg.jsonPrimitive.content])
-            "secrets" -> { if (arg.jsonObject[SecretKeys.TT_WEB] == JsonNull) Handler(Looper.getMainLooper()).post { TikTok.forget() }; app.secrets.put(*arg.jsonObject.map { (k, v) -> k to v.jsonPrimitive.contentOrNull }.toTypedArray()) }
-            "tiktok" -> return arg.jsonObject.let { tiktok.run(it.getValue("act").jsonPrimitive.content, it.getValue("post"), stopped) }
+            "secrets" -> { for (s in Site.entries) if (arg.jsonObject[s.secret] == JsonNull) Handler(Looper.getMainLooper()).post { s.forget() }; app.secrets.put(*arg.jsonObject.map { (k, v) -> k to v.jsonPrimitive.contentOrNull }.toTypedArray()) }
+            "window" -> return arg.jsonObject.let { val site = checkNotNull(Site.of(Media.valueOf(it.getValue("site").jsonPrimitive.content))); desks.getOrPut(site) { WebDesk(app, site) }.run(it.getValue("act").jsonPrimitive.content, it.getValue("post"), stopped) }
             "dns" -> return JsonArray(servers().map(::JsonPrimitive))
             "say" -> return JsonArray(Narrator(app).speak(AppJson.decodeFromJsonElement(arg)).map { JsonPrimitive(it) })
             "film" -> return Renderer(app).run(cmd, arg, stopped) { progress.value = it }

@@ -20,7 +20,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -116,9 +115,11 @@ private fun IncomeEntry(app: StudioApp?, state: AppState) {
         Button({ app?.core?.send("income", args("amount" to amount.toLong(), "platform" to platform)); amount = "" }, enabled = (amount.toLongOrNull() ?: 0) > 0) { Text("Catat") }
         TextButton({ open = false }) { Text("Tutup") }
     }
-    for (i in state.incomes.take(5)) Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Body(rupiah(i.amount)); Note("${i.platform?.label ?: "Umum"}, ${i.at.at("d MMM HH.mm")}") }
-        TextButton({ app?.core?.send("removeIncome", args("id" to i.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+    if (state.incomes.isNotEmpty()) Frame(220.dp) {
+        for (i in state.incomes) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Body(rupiah(i.amount)); Note("${i.platform?.label ?: "Umum"}, ${i.at.at("d MMM HH.mm")}") }
+            TextButton({ app?.core?.send("removeIncome", args("id" to i.id)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus") }
+        }
     }
 }
 
@@ -149,7 +150,10 @@ fun WishBox(app: StudioApp?, state: AppState, only: Platform? = null) = Section(
             }
         }, enabled = url.isNotEmpty() && chosen.isNotEmpty()) { Text("Kerjakan sekarang") }
         message?.let { Body(it, color = Danger) }
-        for (w in state.wishes.filter { only == null || only in it.platforms }.take(4)) Column(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(w.url))) } }) {
+    }
+    val mine = state.wishes.filter { only == null || only in it.platforms }
+    if (mine.isNotEmpty()) Frame(300.dp) {
+        for (w in mine) Column(Modifier.fillMaxWidth().clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(w.url))) } }.padding(horizontal = 8.dp)) {
             Text(w.title.ifEmpty { w.url.removePrefix("https://").take(60) }, style = MaterialTheme.typography.titleMedium)
             when (w.stage) {
                 WishStage.READ -> Note(w.error?.let { "Dicoba lagi: $it" } ?: "Sedang dipelajari tim")
@@ -164,4 +168,4 @@ fun WishBox(app: StudioApp?, state: AppState, only: Platform? = null) = Section(
     }
 }
 
-private val Earned = androidx.compose.ui.graphics.Color(0xFF1E8A4C)
+private val Earned = androidx.compose.ui.graphics.Color(0xFF35D07F)

@@ -4,12 +4,16 @@ use crate::mesh::{glass, glow, Mesh, V};
 use crate::office::{dir, Office, CINEMA, GAP_Z, MONITOR};
 
 type P = (f32, f32);
-const HULL: u32 = 0x5C6A80;
-const PLATE: u32 = 0x47546A;
+const HULL: u32 = 0x2B3343;
+const PLATE: u32 = 0x3D485C;
 const WALL: u32 = 0xD3DAE4;
 const RIB: u32 = 0x8C98AB;
 const DARK: u32 = 0x333C4A;
 const TOP: u32 = 0xE9EDF3;
+/// Pagar tepi ruangan dan lampu lambung luar.
+const RAIL: u32 = 0xFFC21F;
+const LAMP: u32 = glow(0xFF2440);
+const JET: u32 = glow(0x3FA9FF);
 const GLASS: u32 = glass(0x9FD8FF);
 /// Tinggi dinding, ambang bawah kaca, dan ambang atasnya.
 const HIGH: f32 = 3.0;
@@ -31,7 +35,7 @@ impl Office {
             2 | 3 => self.side(m, accent, if n == 2 { -1.0 } else { 1.0 }),
             4 | 5 => self.nose(m, accent, if n == 4 { 1.0 } else { -1.0 }),
             6 => self.roof(m, accent),
-            7 => for x in self.engines() { m.at(x, -0.35, -self.half.1 - 6.6).turn(90.0).tilt(90.0).cone(glow(0x3FA9FF), 0.02, 2.8, 0.5, 18).at(x, -0.35, -self.half.1 - 5.6).turn(90.0).tilt(90.0).cone(glow(0xDDF3FF), 0.02, 1.1, 0.28, 14); },
+            7 => for x in self.engines() { m.at(x, -0.35, -self.half.1 - 6.6).turn(90.0).tilt(90.0).cone(JET, 0.02, 2.8, 0.5, 18).at(x, -0.35, -self.half.1 - 5.6).turn(90.0).tilt(90.0).cone(glow(0xDDF3FF), 0.02, 1.1, 0.28, 14); },
             8 | 9 => { let (x, z) = self.fan(); for k in 0..4 { m.at(if n == 8 { x } else { -x }, -0.14, z).turn(k as f32 * 45.0).boxy(0xB9C4D4, 2.3, 0.05, 0.2); } m.at(if n == 8 { x } else { -x }, -0.12, z).cylinder(DARK, 0.26, 0.12); }
             10 => return crate::space::sky(),
             11 => return crate::space::stars(),
@@ -62,10 +66,13 @@ impl Office {
             let wing = |y0: f32, y1: f32, g: f32| vec![[s * (w + 0.2), y0, 0.25 * d + g], [s * (w + 6.4), y1, -0.62 * d + g], [s * (w + 6.4), y1, -d - 3.4 - g], [s * (w + 0.2), y0, -d - 1.2 - g]];
             m.at(0.0, 0.0, 0.0).solid(HULL, &[wing(-0.95, -0.62, 0.0), wing(-0.55, -0.5, 0.12), wing(-0.24, -0.38, 0.0)]);
             let (fx, fz) = self.fan(); let fx = fx * s;
-            m.at(fx, -0.27, fz).ring(DARK, 1.32, 0.13).at(fx, -0.24, fz).cylinder(0x1B212B, 1.25, 0.05).at(fx, -0.2, fz).ring(glow(accent), 1.17, 0.025);
+            m.at(fx, -0.27, fz).ring(DARK, 1.32, 0.13).at(fx, -0.24, fz).cylinder(0x1B212B, 1.25, 0.05).at(fx, -0.2, fz).ring(JET, 1.17, 0.05).at(fx, -0.21, fz).ring(JET, 0.62, 0.03).at(fx, -0.19, fz).cylinder(glow(0xDDF3FF), 0.34, 0.03);
+            // Lampu merah di tepi depan dan ujung sayap.
+            let edge = |y: f32| vec![[s * (w + 1.0), y, 0.25 * d - 0.35], [s * (w + 5.9), y + 0.06, -0.62 * d + 0.1], [s * (w + 5.9), y + 0.06, -0.62 * d - 0.12], [s * (w + 1.0), y, 0.25 * d - 0.57]];
+            m.at(0.0, 0.0, 0.0).solid(LAMP, &[edge(-0.36), edge(-0.2)]);
             m.at(s * (w + 6.35), -0.42, -0.81 * d - 1.7).boxy(PLATE, 0.24, 0.3, 0.38 * d + 3.6).at(s * (w + 6.35), -0.3, -0.62 * d + 0.1).sphere(glow(if s > 0.0 { 0x3DFF8A } else { 0xFF4B3D }), 0.13);
             // Garis lampu di sepanjang lambung.
-            m.at(s * (w * 1.065 + 0.02), -0.45, 0.0).boxy(glow(accent), 0.04, 0.07, d * 1.7);
+            m.at(s * (w * 1.065 + 0.02), -0.45, 0.0).boxy(LAMP, 0.06, 0.12, d * 0.7).at(s * (w * 1.065 + 0.02), -0.45, d * 0.75).boxy(LAMP, 0.06, 0.12, d * 0.3).at(s * (w * 1.065 + 0.02), -0.45, -d * 0.75).boxy(LAMP, 0.06, 0.12, d * 0.3);
         }
         for x in self.engines() {
             m.at(x, -0.35, -d - 4.4).turn(90.0).tilt(90.0).cone(PLATE, 0.62, 1.5, 0.78, 20).at(x, -0.35, -d - 5.1).turn(90.0).tilt(90.0).cone(DARK, 0.6, 0.2, 0.66, 20).at(x, -0.35, -d - 5.21).turn(90.0).tilt(90.0).cylinder(glow(0x9FDBFF), 0.5, 0.02);
@@ -118,6 +125,8 @@ impl Office {
             from = b;
         }
         m.at(inner, 0.08, 0.0).boxy(RIB, 0.04, 0.16, d * 2.0).at(s * (w - 0.05), 2.9, 0.0).boxy(glow(accent), 0.03, 0.035, d * 2.0 - 0.2).at(s * (w - 0.05), 0.22, 0.0).boxy(glow(accent), 0.02, 0.025, d * 2.0 - 0.2);
+        // Pagar kuning di atas dinding, terlihat saat atapnya dibuka.
+        m.at(x, HIGH + 0.04, 0.0).boxy(RAIL, 0.16, 0.08, d * 2.0);
         // Pelat luar yang menonjol di bawah jendela.
         let (a, b) = (s * (w + 0.12), s * (w * 1.05 + 0.05));
         let armour = |z: f32| vec![[a, 0.0, z], [b, 0.0, z], [b, 0.5, z], [a, SILL - 0.05, z]];
@@ -135,7 +144,7 @@ impl Office {
             m.slab(GLASS, a, b, SILL, c, e, HIGH, t * 0.3);
             // Rangka kaca di tiap sudut dan di tengah bidang yang lebar.
             for u in if i == 2 { vec![0.0, 0.5, 0.975] } else { vec![0.0] } { let g = 0.07 / ((b.0 - a.0).hypot(b.1 - a.1)); m.slab(HULL, mix(a, b, u), mix(a, b, u + g), SILL, mix(c, e, u), mix(c, e, u + g), HIGH, t); }
-            m.slab(HULL, c, e, HIGH - 0.12, c, e, HIGH, t);
+            m.slab(HULL, c, e, HIGH - 0.12, c, e, HIGH, t).slab(RAIL, c, e, HIGH, c, e, HIGH + 0.07, t);
         }
     }
 

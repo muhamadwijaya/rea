@@ -1,8 +1,11 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import id.studio3d.app.core.Reach
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,34 +83,49 @@ fun ViewsLine(data: List<Snapshot>, color: Color) {
         val path = Path().apply { data.indices.forEach { i -> at(i).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } } }
         drawLine(Color(0xFF8A93A3), Offset(at(picked).x, 0f), Offset(at(picked).x, size.height), 1.dp.toPx())
         drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(Color.White, 6.dp.toPx(), at(picked)); drawCircle(color, 4.dp.toPx(), at(picked))
+        drawCircle(Paper, 6.dp.toPx(), at(picked)); drawCircle(color, 4.dp.toPx(), at(picked))
     }
     Row { Note(day(data.first()), Modifier.weight(1f)); Note("puncak ${top.compact()}"); Text(day(data.last()), Modifier.weight(1f), color = Muted, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall) }
 }
 
 val dayNames = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
 
-/** Peta jam × hari; warna makin pekat berarti skor makin tinggi. */
+/** Peta jam x hari sepanjang seminggu; makin terang makin besar peluangnya. Ketuk satu kotak untuk membacanya. */
 @Composable
 fun HourMap(scores: List<HourScore>, color: Color) {
-    val hours = scores.map { it.hour }.distinct().sorted()
-    var picked by remember(scores) { mutableStateOf(scores.maxBy { it.score }) }
-    Body("${dayNames[picked.day - 1]} pukul ${"%02d.00".format(picked.hour)}: skor ${picked.score} dari 100")
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (h in hours) Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Note("%02d".format(h), Modifier.width(24.dp))
-            for (d in 1..7) {
-                val s = scores.firstOrNull { it.day == d && it.hour == h }
-                Box(
-                    Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(4.dp))
-                        .background(s?.let { lerp(lerp(Color.White, color, 0.2f), color, it.score / 100f) } ?: Paper)
-                        .clickable(enabled = s != null) { s?.let { picked = it } },
-                )
-            }
+    val best = remember(scores) { scores.sortedByDescending { it.score } }
+    var picked by remember(scores) { mutableStateOf(best.first()) }
+    val grid = remember(scores) { scores.associateBy { it.day to it.hour } }
+    val top = remember(scores) { (1..7).mapNotNull { d -> best.firstOrNull { it.day == d } } }
+    fun name(s: HourScore) = "${dayNames[s.day - 1]} ${"%02d.00".format(s.hour)}"
+    Text("Paling bagus ${name(best.first())}", style = MaterialTheme.typography.titleLarge)
+    Note("Lalu ${best.drop(1).take(3).joinToString { name(it) }}")
+    fun tint(s: HourScore?) = if (s == null) Color(0xFF0A1C3E) else lerp(Color(0xFF12305F), color, (s.score / 100f).let { it * it })
+    Row {
+        Column(Modifier.width(30.dp)) { for (d in dayNames) Box(Modifier.height(24.dp), Alignment.CenterStart) { Note(d) } }
+        Canvas(
+            Modifier.weight(1f).height(168.dp).semantics { contentDescription = "Jam terbaik tiap hari: " + top.joinToString { name(it) } }
+                .pointerInput(scores) { detectTapGestures { o -> grid[(o.y / size.height * 7).toInt().coerceIn(0, 6) + 1 to (o.x / size.width * 24).toInt().coerceIn(0, 23)]?.let { picked = it } } },
+        ) {
+            val w = size.width / 24; val h = size.height / 7; val gap = 1.dp.toPx(); val round = CornerRadius(2.5.dp.toPx())
+            for (d in 1..7) for (hour in 0..23) drawRoundRect(tint(grid[d to hour]), Offset(hour * w + gap / 2, (d - 1) * h + gap), Size(w - gap, h - gap * 2), round)
+            for (s in top) drawCircle(Color.White, 2.2.dp.toPx(), Offset((s.hour + 0.5f) * w, (s.day - 0.5f) * h))
+            drawRoundRect(Color.White, Offset(picked.hour * w, (picked.day - 1) * h), Size(w, h), round, style = Stroke(1.6.dp.toPx()))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Note("", Modifier.width(24.dp))
-            for (d in dayNames) Text(d, Modifier.weight(1f), color = Muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
-        }
+    }
+    Row(Modifier.padding(start = 30.dp)) { for (h in listOf(0, 6, 12, 18)) Note("%02d".format(h), Modifier.weight(1f)) }
+    Body("${name(picked)}: skor ${picked.score} dari 100" + if (picked == best.first()) ", tertinggi minggu ini" else "")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Note("Sepi"); for (i in 0..4) Box(Modifier.width(18.dp).height(10.dp).clip(RoundedCornerShape(3.dp)).background(tint(HourScore(1, 0, i * 25)))); Note("Ramai. Titik putih: jam terbaik hari itu")
+    }
+}
+
+/** Seberapa jauh video disebarkan platformnya, dan apa yang bisa dilakukan bila tertahan. */
+@Composable
+fun Spread(name: String, r: Reach) = Section(if (name.isEmpty()) "Penyebaran video" else "Penyebaran video $name") {
+    Panel {
+        Body(r.verdict, color = if (r.blocked) Danger else Ink)
+        if (r.ways.isNotEmpty()) { Note("Tayangan tengah menurut cara terbit"); for (w in r.ways) Row { Column(Modifier.weight(1f)) { Body(w.name); Note("${w.videos} video") }; Text(w.views.compact(), style = MaterialTheme.typography.titleMedium) } }
+        r.steps.forEachIndexed { i, x -> Body("${i + 1}. $x") }
     }
 }

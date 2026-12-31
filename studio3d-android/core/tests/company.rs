@@ -749,6 +749,16 @@ fn tiktok_yang_sudah_login_terbit_tanpa_ditekan_pemilik() {
 }
 
 #[test]
+fn terbit_lewat_aplikasi_platform_menunggu_pemilik_walau_sudah_login() {
+    let tt = Platform::TIKTOK; let p = Play::new(); p.w.web.store(true, Ordering::SeqCst);
+    p.c.store.update(|s| { let c = &mut s.channel_mut(tt).settings; c.enabled = true; c.posts_per_day = 0; c.by_app = true; });
+    p.c.order_now(tt).unwrap(); for _ in 0..4 { p.at(p.w.now() + HOUR); p.c.tick(); }
+    let id = p.s().jobs[0].id.clone(); assert_eq!((p.s().job(&id).unwrap().stage, p.w.publishes()), (Stage::SHARE, 0), "tidak ada yang diterbitkan lewat web");
+    assert!(p.w.told.lock().unwrap().iter().any(|t| t.contains("Bagikan ke TikTok")));
+    p.c.posted(&id); assert_eq!(p.s().job(&id).unwrap().stage, Stage::LIVE);
+}
+
+#[test]
 fn tiktok_yang_macet_dicoba_lagi_dan_yang_butuh_pemilik_lanjut_sendiri() {
     let tt = Platform::TIKTOK;
     // Halaman macet: tiga kali dicoba tim sebelum pemilik dipanggil, lalu tidak diulang terus-menerus.

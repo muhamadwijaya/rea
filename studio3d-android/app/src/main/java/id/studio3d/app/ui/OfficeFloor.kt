@@ -1,7 +1,26 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import id.studio3d.app.core.Role
-import androidx.compose.material3.OutlinedButton
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.clickable
@@ -219,25 +238,40 @@ internal fun seat(old: List<Employee>, staff: List<Employee>, working: Map<Strin
 }
 
 /** Pandangan ke dalam ruang kerja satu tim: siapa di mejanya, siapa yang berjalan-jalan, dan apa yang dikerjakan. */
-fun LazyListScope.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, platform: Platform? = null, onNote: (String) -> Unit) {
-    if (room != null) item { OfficeView(room, working, state, note) }
+fun LazyListScope.office(room: Room?, name: String, staff: List<Employee>, working: Map<String, Working>, jobs: List<Job>, log: List<LogEntry>, state: AppState, note: String, platform: Platform? = null, onOpen: (String) -> Unit = {}, onNote: (String) -> Unit) {
+    val busy = staff.filter { it.id in working }
+    if (room != null) item(key = "ruang") { OfficeView(room, working, state, note, busy.size, "${staff.size} karyawan di tim $name.\n" + (jobs.filter { it.stage.going }.minByOrNull { it.slotAt }?.let { "Berikutnya tayang ${it.slotAt.at("EEE HH.mm")}." } ?: "Papan produksi kosong.")) }
     item { NoteBox(state, platform?.name.orEmpty(), note, state.employee(platform, if (platform == null) Role.DIRECTOR_GENERAL else Role.CHANNEL_HEAD), onNote) }
+    item { Desks(state, busy.associate { it.id to working.getValue(it.id) }, onOpen) }
     item { Talks(state, staff) }
-    item { Panel(Modifier.padding(horizontal = 16.dp)) { Production(name, staff.count { it.id in working }, jobs) } }
-    item { Section("Aktivitas ruang ini") { if (log.isEmpty()) Panel { Body("Belum ada kegiatan. Setiap langkah tim akan tercatat di sini.", color = Muted) } } }
-    items(log.take(40)) { LogRow(it, state) }
+    item { Activity("Aktivitas ruang ini", log, state) }
 }
+
+/** Panjang catatan yang ditawarkan; catatan lama yang lebih panjang tidak dipotong. */
+private const val LETTERS = 500
 
 /** Papan tulis pemilik: catatannya dikerjakan direktur begitu selesai diketik, dan jawabannya tampil di sini. */
 @Composable
-fun NoteBox(state: AppState, key: String, note: String, boss: Employee?, onNote: (String) -> Unit) = Panel(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-    val context = LocalContext.current; val heed = state.notes[key]
-    Field("Catatan untuk direktur", note, "Tulis yang kamu mau. Direktur mengerjakannya begitu kamu selesai mengetik", lines = 2) { onNote(it); CompanyWorker.noted(context) }
+fun NoteBox(state: AppState, key: String, note: String, boss: Employee?, onNote: (String) -> Unit) = Panel(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val context = LocalContext.current; val heed = state.notes[key]; val focus = remember { FocusRequester() }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.AutoMirrored.Filled.StickyNote2, null, Modifier.size(20.dp), tint = Sun)
+        Text("Catatan untuk Direktur", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+        Icon(Icons.Filled.Edit, "Tulis catatan", Modifier.clip(CircleShape).clickable { focus.requestFocus() }.padding(4.dp).size(18.dp), tint = Color.White)
+    }
+    var text by remember(key) { mutableStateOf(note) }; val most = maxOf(LETTERS, note.length)
+    Box {
+        OutlinedTextField(
+            text, { t -> text = t.take(most); onNote(text); CompanyWorker.noted(context) }, Modifier.fillMaxWidth().focusRequester(focus), minLines = 2, maxLines = 5, shape = RoundedCornerShape(12.dp),
+            placeholder = { Text("Tulis yang kamu mau. Direktur mengerjakannya begitu kamu selesai mengetik", color = Muted, style = MaterialTheme.typography.bodyMedium) },
+        )
+        Note("${text.length}/$most", Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 6.dp), color = Ink)
+    }
     val name = boss?.name ?: "Direktur"
     if (note.isNotBlank() && heed?.text != note.trim().take(1000)) {
         Body("$name belum membaca catatan ini.", color = Muted)
         OutlinedButton({ CompanyWorker.runNow(context) }) { Text("Kerjakan sekarang") }
-    } else if (heed != null && note.isNotBlank()) {
+    } else if (heed != null && note.isNotBlank()) Column(Modifier.heightIn(max = 170.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Body("$name: ${heed.reply}")
         heed.done.forEach { Note("Dikerjakan: $it") }
         Note("Dijawab ${heed.at.at("d MMM HH.mm")}")
@@ -245,21 +279,10 @@ fun NoteBox(state: AppState, key: String, note: String, boss: Employee?, onNote:
 }
 
 @Composable
-private fun Production(name: String, busy: Int, jobs: List<Job>) {
-    val next = jobs.filter { it.stage.going }.minByOrNull { it.slotAt }
-    Text(if (busy == 0) "Ruang $name sedang santai" else "$busy orang bekerja di ruang $name", style = MaterialTheme.typography.titleMedium)
-    if (next == null) Note("Papan produksi kosong")
-    else {
-        Note("${next.script?.title ?: next.idea?.title ?: "Video baru"}: ${next.stage.label}, tayang ${next.slotAt.at("EEE HH.mm")}")
-        StageBar(next)
-    }
-}
-
-@Composable
-fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note: String) = Column(Modifier.padding(16.dp).fillMaxWidth()) {
+fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note: String, busy: Int, about: String) = Column(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
     Box(
-        Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF05070F), Color(0xFF1D1738))))
+        Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF05070F), Color(0xFF0B1A45)))).glow(22.dp)
             .semantics { contentDescription = "Kantor 3D, ${room.seats.count { it.id in working }} dari ${room.seats.size} karyawan sedang bekerja" },
     ) {
         val scene = room.scene
@@ -269,17 +292,28 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
         if (!room.open) Column(Modifier.matchParentSize().background(Color(0xCC05070F)), Arrangement.Center, Alignment.CenterHorizontally) {
             Text("Kantor sedang mati", color = Color.White, style = MaterialTheme.typography.titleLarge)
             Body("Tidak ada yang bekerja dan tidak ada token AI yang terpakai.", color = Color.White)
-        } else if (scene != null && scene.ready && scene.fps > 0) Note("${scene.fps} fps", Modifier.align(Alignment.TopEnd).padding(10.dp), color = Color.White.copy(alpha = 0.7f))
-        if (scene != null && room.open) Row(Modifier.align(Alignment.BottomStart).horizontalScroll(rememberScrollState()).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val far = scene.zoom >= Office3D.OUT
-            @Composable fun look(label: String, on: Boolean, go: () -> Unit) = Text(
-                label, Modifier.clip(RoundedCornerShape(20.dp)).background(if (on) Sun else Color.White.copy(alpha = 0.92f)).clickable(onClick = go).padding(horizontal = 12.dp, vertical = 7.dp),
-                color = Ink, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-            )
-            look("Ruangan", room.picked == null && !far) { room.picked = null; scene.zoom = Office3D.HOME }
-            look("TV besar", room.picked == SCREEN) { room.picked = SCREEN }
-            look("Dari luar", room.picked == null && far) { room.picked = null; scene.zoom = Office3D.AFAR }
-            look("Papan", room.picked == BOARD) { room.picked = BOARD }
+        } else if (room.picked == null) {
+            Box(Modifier.fillMaxWidth().height(130.dp).background(Brush.verticalGradient(listOf(Color(0xD9030A1C), Color.Transparent))))
+            Column(Modifier.padding(start = 18.dp, top = 16.dp, end = 90.dp)) {
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(4.dp).fillMaxHeight().background(Neon, RoundedCornerShape(2.dp)))
+                    Text(if (busy == 0) "Kantor\nSedang Tenang" else "$busy Orang\nSedang Bekerja", Modifier.padding(start = 9.dp), color = Color.White, fontSize = 20.sp, lineHeight = 23.sp, fontWeight = FontWeight.Black)
+                }
+                Text(about, Modifier.padding(top = 7.dp), color = Color.White, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
+        if (room.open && scene != null && scene.ready && scene.fps > 0) Row(Modifier.align(Alignment.TopEnd).padding(14.dp).background(Color(0xB3091630), RoundedCornerShape(16.dp)).border(1.dp, Rim, RoundedCornerShape(16.dp)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).background(Neon, CircleShape)); Text("${scene.fps} fps", Modifier.padding(start = 6.dp), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp)
+        }
+        if (scene != null && room.open) Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val far = scene.zoom >= Office3D.OUT; val pill = RoundedCornerShape(18.dp)
+            @Composable fun look(label: String, icon: ImageVector, on: Boolean, go: () -> Unit) = Row(
+                Modifier.weight(1f).height(34.dp).clip(pill).background(if (on) Sun else Color(0xE6071A3C)).border(1.dp, if (on) Color(0xFFFFE98A) else Rim, pill).clickable(onClick = go), Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+            ) { Icon(icon, null, Modifier.size(15.dp), tint = if (on) Coal else Color.White); Text(label, color = if (on) Coal else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
+            look("Ruangan", Icons.Outlined.ViewInAr, room.picked == null && !far) { room.picked = null; scene.zoom = Office3D.HOME }
+            look("TV Besar", Icons.Outlined.DesktopWindows, room.picked == SCREEN) { room.picked = SCREEN }
+            look("Dari Luar", Icons.Outlined.PhotoCamera, room.picked == null && far) { room.picked = null; scene.zoom = Office3D.AFAR }
+            look("Papan", Icons.Outlined.Layers, room.picked == BOARD) { room.picked = BOARD }
         }
     }
     Things(room.key, state, room.broken)
@@ -301,7 +335,7 @@ fun OfficeView(room: Room, working: Map<String, Working>, state: AppState, note:
             val desk = state.desks[e.id]
             if (desk == null) Body(e.jobDesk, color = Muted) else { Note("Hasil kerja terakhir, ${desk.at.at("d MMM HH.mm")}: ${desk.task}"); Body(desk.text.take(700)) }
         }
-    } ?: if (room.scene != null && room.picked != SCREEN) Note("Geser ke samping untuk memutar 360 derajat, dua jari ke atas atau bawah untuk mengubah tinggi pandangan, cubit untuk mendekat atau keluar ke angkasa. Ketuk karyawan untuk melihat layar kerjanya.", Modifier.padding(top = 8.dp)) else Unit
+    } ?: if (room.scene != null && room.picked != SCREEN) Note("Geser ke samping untuk memutar 360 derajat, dua jari ke atas atau bawah untuk mengubah tinggi pandangan, cubit untuk mendekat atau keluar ke angkasa. Ketuk karyawan untuk melihat layar kerjanya.", Modifier.padding(horizontal = 6.dp), color = Color(0xFFC6D2EA)) else Unit
 }
 
 @Composable
@@ -399,14 +433,14 @@ private fun Scene(room: Room, scene: LiveOffice, working: Map<String, Working>, 
     }
     val measure = rememberTextMeasurer()
     val names = remember(room.seats, working) {
-        val style = TextStyle(color = Ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
+        val style = TextStyle(color = Coal, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)
         room.seats.map { e -> measure.measure(working[e.id]?.let { "${e.name}: ${it.task}" } ?: e.name, style, TextOverflow.Ellipsis, maxLines = 2, constraints = Constraints(maxWidth = 380)) }
     }
     val density = LocalDensity.current
     val said = remember(room) { mutableMapOf<String, TextLayoutResult>() }
     fun bubble(text: String) = said.getOrPut(text) {
         if (said.size > 40) said.clear()
-        measure.measure(text, TextStyle(color = Ink, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 6, constraints = Constraints(maxWidth = with(density) { 196.dp.roundToPx() }))
+        measure.measure(text, TextStyle(color = Coal, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium), TextOverflow.Ellipsis, maxLines = 6, constraints = Constraints(maxWidth = with(density) { 196.dp.roundToPx() }))
     }
     AndroidView(
         modifier = Modifier.fillMaxWidth().height(380.dp)
@@ -508,12 +542,11 @@ private fun DrawScope.labels(scene: LiveOffice, texts: List<TextLayoutResult>, r
 @Composable
 private fun Talks(state: AppState, staff: List<Employee>) {
     val ids = staff.map { it.id }.toSet()
-    val mine = state.talks.filter { it.from in ids && it.to in ids }.take(6)
+    val mine = state.talks.filter { it.from in ids && it.to in ids }.take(30)
     if (mine.isEmpty()) return
     fun name(id: String) = staff.firstOrNull { it.id == id }?.name ?: "Mantan karyawan"
-    Panel(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-        Text("Obrolan tim", style = MaterialTheme.typography.titleMedium)
-        for (t in mine) Column {
+    Section("Obrolan tim", frame = 300.dp) {
+        for (t in mine) Column(Modifier.padding(horizontal = 8.dp)) {
             Note("${t.at.at("HH.mm")}  ${name(t.from)} ${if (t.scold) "menegur" else "kepada"} ${name(t.to)}", color = if (t.scold) Danger else Muted)
             Body(t.text)
             t.lines.drop(1).forEachIndexed { i, x -> Body("${name(if (i % 2 == 0) t.to else t.from)}: $x", color = if (i % 2 == 0) Muted else Ink) }

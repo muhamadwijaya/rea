@@ -70,7 +70,7 @@ impl Company {
             Lane::Write => self.brain.available(),
             Lane::Draw | Lane::Render => true,
             // Video jadi menunggu sampai akunnya terhubung, bukan dianggap gagal.
-            Lane::Ship => self.due(s, j) && (self.drafts(j.platform) || self.social(j.platform).connected()),
+            Lane::Ship => self.due(s, j) && (self.drafts(j.platform) || self.by_app(j.platform) || self.social(j.platform).connected()),
         }
     }
     fn wants_idea(&self, j: &Job) -> bool { j.stage == Stage::IDEA && !self.is_rested(&j.id) && self.may(Some(j.platform)) && self.brain.available() }

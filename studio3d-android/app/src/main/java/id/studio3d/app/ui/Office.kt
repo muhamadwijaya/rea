@@ -1,11 +1,18 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import id.studio3d.app.media.Site
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,15 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +53,9 @@ import id.studio3d.app.core.Stage
 import id.studio3d.app.core.Working
 import kotlinx.coroutines.delay
 
-fun connected(p: Platform, secrets: Map<String, String>) = p.media == Media.TIKTOK && SecretKeys.TT_WEB in secrets || secrets.containsKey(
+/** Pemilik sudah login akun [p] di jendela aplikasi. Hanya untuk channel pertama tiap platform. */
+fun webbed(p: Platform, secrets: Map<String, String>) = p.number == 1 && Site.of(p.media)?.let { it.secret in secrets } == true
+fun connected(p: Platform, secrets: Map<String, String>) = webbed(p, secrets) || secrets.containsKey(
     when (p.media) {
         Media.YOUTUBE -> SecretKeys.YT_REFRESH + if (p.number == 1) "" else ".${p.number}"
         Media.TIKTOK -> SecretKeys.TT_REFRESH
@@ -59,95 +65,141 @@ fun connected(p: Platform, secrets: Map<String, String>) = p.media == Media.TIKT
 )
 
 @Composable
-fun Office(state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit) {
-    val room = rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
-        item {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    val n = working.size
-                    Text(if (state.channels.none { it.settings.enabled }) "Kantor sedang mati" else if (n == 0) "Kantor sedang tenang" else "$n orang sedang bekerja", style = MaterialTheme.typography.headlineLarge)
-                    Note("${state.staff.size} karyawan di ${state.channels.size} tim. ${aiNote(state)}", Modifier.padding(top = 6.dp))
-                }
-                IconButton({ onOpen("pengaturan") }) { Icon(Icons.Filled.Settings, "Pengaturan perusahaan") }
-            }
-        }
-        prayers(state, null)
-        item { OfficeView(room, working, state, state.company.board) }
-        item { NoteBox(state, "", state.company.board, state.employee(null, Role.DIRECTOR_GENERAL), onNote) }
-        item { Desks(state, working) }
-        item { GodTarget(LocalContext.current.applicationContext as? StudioApp, state) }
-        item { Setup(state, secrets, workshopReady, onOpen) }
-        item { WishBox(LocalContext.current.applicationContext as? StudioApp, state) }
-        state.report?.let { r ->
-            item {
-                Section("Resume harian") {
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Ink).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(r.headline, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
-                        Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
-                        Note("${state.employee(null, Role.DIRECTOR_GENERAL)?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}", color = Color(0xFFA9B2C3))
+fun Office(
+    state: AppState, working: Map<String, Working>, secrets: Map<String, String>, workshopReady: Boolean, onNote: (String) -> Unit, onOpen: (String) -> Unit,
+    start: Int = 0, visit: Int = 0, onActive: (Boolean) -> Unit = {}, settings: @Composable () -> Unit = {},
+) {
+    var tab by rememberSaveable(visit) { mutableIntStateOf(start) }
+    val room = if (tab == 0) rememberRoom("kantor", null, state.staff.filter { it.platform == null || it.role == Role.CHANNEL_HEAD }, working, 0x3B4A6B, state) else null
+    val app = LocalContext.current.applicationContext as? StudioApp
+    val boss = state.employee(null, Role.DIRECTOR_GENERAL)
+    Page(officeTabs, tab, { tab = it }, { Masthead(state, "Kantor", "${state.staff.size} karyawan, ${state.channels.size} channel", boss, state.company.godAmount, state.channels.any { it.settings.enabled }, null, onActive, onOpen) }) {
+        when (tab) {
+            0 -> {
+                if (room != null) item(key = "ruang") { OfficeView(room, working, state, state.company.board, working.size, "${state.staff.size} karyawan di ${state.channels.size} tim.\n${aiNote(state)}") }
+                item { NoteBox(state, "", state.company.board, boss, onNote) }
+                item { Desks(state, working, onOpen) }
+                item { Setup(state, secrets, workshopReady, onOpen) }
+                state.report?.let { r ->
+                    item {
+                        Section("Resume harian") {
+                            Panel {
+                                Text(r.headline, style = MaterialTheme.typography.titleLarge)
+                                for (point in r.points) Body(point, color = Color(0xFFD5DBE6))
+                                Body("Fokus berikutnya: ${r.nextFocus}", color = Sun)
+                                Note("${boss?.name ?: "Direktur"}, ${r.at.at("d MMM HH.mm")}")
+                            }
+                        }
                     }
                 }
+                item { Activity("Aktivitas", state.log, state) }
             }
-        }
-        item {
-            val queue = state.jobs.filter { it.stage.going }.sortedBy { it.slotAt }
-            Section("Jadwal tayang") {
-                Panel {
-                    if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", color = Muted)
-                    for (job in queue) Rundown(job, state.called(job.platform)) { onOpen(job.platform.name) }
+            1 -> {
+                item { Prayers(state, null) }
+                item { WishBox(app, state) }
+                item {
+                    val queue = state.jobs.filter { it.stage.going }.sortedBy { it.slotAt }
+                    Section("Jadwal tayang", frame = 340.dp) {
+                        if (queue.isEmpty()) Body("Belum ada video dalam produksi. Nyalakan channel, atau pesan satu video dari halamannya.", Modifier.padding(8.dp), color = Muted)
+                        for (job in queue) Rundown(job, state.called(job.platform)) { onOpen("${job.platform.name}#1") }
+                    }
                 }
+                val jobs = state.jobs.filter { it.shareTo == null }
+                if (app != null && jobs.isNotEmpty()) item { Section("Semua video (${jobs.size})") {}; Roll(jobs.sortedByDescending { it.slotAt }, { it.id }, 460.dp) { JobCard(app, it, secrets) } }
             }
-        }
-        item {
-            Section("Tayangan per channel") {
-                Panel {
-                    if (state.channels.all { it.snapshots.isEmpty() }) Body("Angka muncul setelah akun terhubung dan video pertama tayang.", color = Muted)
-                    else ChannelBars(state.channels.map { it.platform to (it.snapshots.lastOrNull()?.views ?: 0) })
+            2 -> {
+                item { GodTarget(app, state) }
+                item {
+                    Section("Tayangan per channel") {
+                        Panel {
+                            if (state.channels.all { it.snapshots.isEmpty() }) Body("Angka muncul setelah akun terhubung dan video pertama tayang.", color = Muted)
+                            else ChannelBars(state.channels.map { it.platform to (it.snapshots.lastOrNull()?.views ?: 0) })
+                        }
+                    }
                 }
+                for (c in state.channels) state.reach[c.platform]?.takeIf { it.blocked }?.let { r -> item { Spread(state.called(c.platform), r) } }
             }
+            3 -> if (app != null) headTeam(app, state, working)
+            else -> item { settings() }
         }
-        item { Section("Aktivitas") { if (state.log.isEmpty()) Panel { Body("Setiap langkah tim akan tercatat di sini.", color = Muted) } } }
-        items(state.log.take(80)) { LogRow(it, state) }
+    }
+}
+
+/** Karyawan kantor pusat dan spesialis yang membantu semua channel. */
+private fun LazyListScope.headTeam(app: StudioApp, state: AppState, working: Map<String, Working>) {
+    val (guests, core) = state.staff.filter { it.platform == null }.partition { it.role == Role.SPECIALIST }
+    item { Section("Kantor pusat (${core.size})") { Note("Direktur utama memimpin keempat direktur channel.") }; Roll(core, { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) } }
+    item {
+        Section("Spesialis untuk semua channel") { Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.") }
+        Roll(guests, { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
+    }
+    item { Recruit(app, state, null) }
+    item { Lessons(state, null) }
+}
+
+/** Catatan kegiatan dalam bingkai yang digulir sendiri. */
+@Composable
+fun Activity(title: String, log: List<LogEntry>, state: AppState) {
+    Section(title) { if (log.isEmpty()) Panel { Body("Setiap langkah tim akan tercatat di sini.", color = Muted) } }
+    Roll(log.take(120), max = 320.dp) { LogRow(it, state) }
+}
+
+@Composable
+fun Lessons(state: AppState, p: Platform?) {
+    val known = state.lessons.filter { p == null || it.platform == null || it.platform == p }
+    Section("Pelajaran tim", frame = 300.dp) {
+        if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", Modifier.padding(8.dp), color = Muted)
+        for (x in known) Column(Modifier.padding(horizontal = 8.dp)) { Body(x.text); x.role?.let { r -> Note("Untuk ${r.title}") } }
     }
 }
 
 private fun aiNote(s: AppState) = when {
     s.ai.blockedUntil > System.currentTimeMillis() -> "${s.ai.note} (sampai ${s.ai.blockedUntil.at("d MMM HH.mm")})."
-    s.ai.lastModel == "Claude" || s.ai.lastModel == "ChatGPT" -> "Jatah AI gratis habis, ${s.ai.lastModel} mengambil alih lewat akunmu."
+    s.ai.lastModel == "Claude" || s.ai.lastModel == "ChatGPT" -> "Jatah AI gratis habis.\n${s.ai.lastModel} mengambil alih lewat akunmu."
     s.ai.lastModel.isEmpty() -> "Berpikir memakai model AI gratis."
     else -> "Berpikir dengan ${s.ai.lastModel.substringAfter('/')}, gratis."
 }
 
+/** Siapa sedang mengerjakan apa, dengan cuplikan videonya bila sudah ada. */
 @Composable
-private fun Desks(state: AppState, working: Map<String, Working>) {
-    if (working.isEmpty()) return
+fun Desks(state: AppState, working: Map<String, Working>, onOpen: (String) -> Unit) {
+    val busy = state.staff.filter { it.id in working }; if (busy.isEmpty()) return
+    val context = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (e in state.staff.filter { it.id in working }) {
-            val w = working.getValue(e.id)
-            val sec = ((now - w.since) / 1000).coerceAtLeast(0)
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                RobotFace(e.platform?.color ?: Ink, awake = true)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(w.task, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Note("${e.name}, ${e.title}${e.platform?.let { " ${it.label}" } ?: ""}")
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        @Composable fun rows() {
+            for (e in busy) {
+                val w = working.getValue(e.id); val sec = ((now - w.since) / 1000).coerceAtLeast(0)
+                val job = state.jobs.firstOrNull { j -> (j.script?.title ?: j.idea?.title)?.let { it.isNotEmpty() && it in w.task } == true }
+                val film = job?.videoPath
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF071C41)).border(1.dp, Rim, RoundedCornerShape(16.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(96.dp).height(54.dp)) {
+                        Thumb(film, Modifier.fillMaxSize()) { RobotFace(e.platform?.color ?: Sky, awake = true, size = 38.dp) }
+                        Text("%d:%02d".format(sec / 60, sec % 60), Modifier.align(Alignment.BottomEnd).padding(3.dp).background(Color(0xD9020A1E), RoundedCornerShape(7.dp)).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(w.task, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Person, null, Modifier.size(12.dp), tint = Color.White)
+                            Text("${e.name}, ${e.title}${e.platform?.let { " ${it.label}" } ?: ""}", Modifier.padding(start = 5.dp), color = Color(0xFFD5DFF3), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    PlayRing(if (film != null) "Putar" else "Lihat pekerjaannya") { if (film != null) openVideo(context, File(film)) else onOpen("${(e.platform ?: job?.platform)?.name ?: "kantor"}#1") }
                 }
-                Text("%d:%02d".format(sec / 60, sec % 60), color = Muted, style = MaterialTheme.typography.titleMedium)
             }
         }
+        if (busy.size > 4) Frame(320.dp) { rows() } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { rows() }
     }
 }
 
 @Composable
 private fun Setup(state: AppState, secrets: Map<String, String>, workshopReady: Boolean, onOpen: (String) -> Unit) {
     val steps = buildList {
-        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "pengaturan"))
-        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "pengaturan"))
+        if (!secrets.containsKey(SecretKeys.OPENROUTER)) add(Triple("Masuk ke OpenRouter", "Otak karyawan, memakai model gratis", "kantor#4"))
+        if (!secrets.containsKey(SecretKeys.GEMINI)) add(Triple("Isi kunci Google AI Studio", "Suara narator, transkrip, dan mata untuk mencocokkan gambar dengan naskah", "kantor#4"))
         if (!workshopReady) add(Triple("Siapkan Bengkel 3D", "Claude dan ChatGPT dengan akun langgananmu, ditambah DeepSeek dan Google gratis", "bengkel"))
-        for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", p.name))
+        for (p in state.platforms) if (!connected(p, secrets)) add(Triple("Hubungkan ${state.called(p)}", "Supaya video bisa tayang dan angkanya terbaca", "${p.name}#4"))
         if (state.channels.none { it.settings.enabled }) add(Triple("Nyalakan satu channel", "Tim mulai bekerja otomatis setelah dinyalakan", Platform.YOUTUBE.name))
     }
     if (steps.isEmpty()) return
@@ -172,7 +224,7 @@ fun StageBar(job: Job) {
 }
 
 @Composable
-private fun Rundown(job: Job, called: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp)) {
+private fun Rundown(job: Job, called: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp)) {
     Column(Modifier.width(62.dp)) {
         Text(job.slotAt.at("HH.mm"), style = MaterialTheme.typography.titleLarge)
         Note(job.slotAt.at("d MMM"))
@@ -185,9 +237,9 @@ private fun Rundown(job: Job, called: String, onClick: () -> Unit) = Row(Modifie
 }
 
 @Composable
-fun LogRow(e: LogEntry, state: AppState) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp)) {
+fun LogRow(e: LogEntry, state: AppState) = Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
     Note(e.at.at("HH.mm"), Modifier.width(44.dp).padding(top = 1.dp))
-    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(e.platform?.color ?: Ink))
+    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(e.platform?.color ?: Sky))
     Column(Modifier.padding(start = 10.dp)) {
         Body(if (e.isError) "Kendala: ${e.text}" else e.text, color = if (e.isError) Danger else Ink)
         val who = state.staff.firstOrNull { it.id == e.employeeId }

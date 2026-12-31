@@ -18,7 +18,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,7 +41,7 @@ import id.studio3d.app.core.AppJson
 import id.studio3d.app.core.Channel
 import id.studio3d.app.core.Rival
 import id.studio3d.app.core.args
-import id.studio3d.app.media.TikTok
+import id.studio3d.app.media.Web
 import id.studio3d.app.work.CompanyWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -74,12 +73,12 @@ fun IdeaDesk(app: StudioApp?, ch: Channel) = Section("Ide di meja riset") {
             }
         }, enabled = url.isNotEmpty() && ch.settings.enabled) { Text(if (ch.settings.enabled) "Pelajari akun ini" else "Kantor mati") }
         message?.let { Body(it, color = Danger) }
-        for (r in ch.rivals) RivalRow(r, { open = r }, { app?.core?.send("retryRival", args("platform" to ch.platform, "id" to r.id)); CompanyWorker.runNow(context) }) { app?.core?.send("removeRival", args("platform" to ch.platform, "id" to r.id)) }
     }
+    if (ch.rivals.isNotEmpty()) Frame(300.dp) { for (r in ch.rivals) RivalRow(r, { open = r }, { app?.core?.send("retryRival", args("platform" to ch.platform, "id" to r.id)); CompanyWorker.runNow(context) }) { app?.core?.send("removeRival", args("platform" to ch.platform, "id" to r.id)) } }
     if (ch.ideas.isEmpty()) Panel { Body("Belum ada ide. Tim menulisnya sendiri begitu ada tren baru.", color = Muted) }
-    else Panel {
-        if (ch.researchedAt > 0) Note("Diriset ${ch.researchedAt.at("d MMM HH.mm")}. Diganti sendiri begitu trennya berubah.")
-        for (i in ch.ideas) Column {
+    else Frame(360.dp) {
+        if (ch.researchedAt > 0) Note("Diriset ${ch.researchedAt.at("d MMM HH.mm")}. Diganti sendiri begitu trennya berubah.", Modifier.padding(horizontal = 8.dp))
+        for (i in ch.ideas) Column(Modifier.padding(horizontal = 8.dp)) {
             Text(i.title, style = MaterialTheme.typography.titleMedium); Body(i.whyNow); Note("Potensi menurut tim ${i.potential}. Sumber: ${i.source}")
             TextButton({ app?.core?.send("dropIdea", args("platform" to ch.platform, "title" to i.title)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus ide") }
         }
@@ -91,7 +90,7 @@ fun IdeaDesk(app: StudioApp?, ch: Channel) = Section("Ide di meja riset") {
 @Composable
 private fun RivalRow(r: Rival, onOpen: () -> Unit, onRetry: () -> Unit, onDrop: () -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         Text(r.name, style = MaterialTheme.typography.titleMedium)
         when {
             r.window -> Note("Halamannya perlu dibuka sebentar supaya jumlah tayangannya terbaca.")
@@ -126,7 +125,7 @@ private fun RivalWindow(app: StudioApp, ch: Channel, r: Rival, onClose: () -> Un
         while (true) {
             delay(1_800)
             // Setelah login pemilik sering mendarat di beranda, bukan di akun yang dituju.
-            val got = runCatching { AppJson.parseToJsonElement(AppJson.decodeFromString<String>(TikTok.ask(v, script))) as JsonArray }.getOrNull() ?: continue
+            val got = runCatching { AppJson.parseToJsonElement(AppJson.decodeFromString<String>(Web.ask(v, script))) as JsonArray }.getOrNull() ?: continue
             still = if (got.size > rows.size) 0 else still + 1; if (got.size >= rows.size) rows = got
             if (rows.isNotEmpty()) note = "${rows.size} video terbaca. Masih menggulir halamannya."
             if (rows.size >= 60 || rows.size >= 3 && still >= 5) { use(); return@LaunchedEffect }
@@ -140,7 +139,7 @@ private fun RivalWindow(app: StudioApp, ch: Channel, r: Rival, onClose: () -> Un
                 TextButton(onClose) { Text("Tutup") }
             }
             AndroidView({ c ->
-                TikTok.view(c, null, { note = "Halamannya tertutup sendiri. Tutup jendela ini lalu buka lagi." }) { _, _ -> }.also { it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT); web = it }
+                Web.view(c, null, null, { note = "Halamannya tertutup sendiri. Tutup jendela ini lalu buka lagi." }) { _, _ -> }.also { it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT); web = it }
             }, Modifier.weight(1f).fillMaxWidth().background(Color.White), onRelease = { it.stopLoading(); it.destroy() })
         }
     }

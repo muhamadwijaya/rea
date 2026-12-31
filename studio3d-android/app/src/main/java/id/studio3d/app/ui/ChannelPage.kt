@@ -1,35 +1,25 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.layout.size
+import id.studio3d.app.media.Site
 import androidx.compose.foundation.clickable
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -75,69 +64,52 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<String, Working>, secrets: Map<String, String>, onOpen: (Platform) -> Unit = {}) {
-    var tab by rememberSaveable(p) { mutableIntStateOf(0) }
+fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<String, Working>, secrets: Map<String, String>, start: Int = 0, visit: Int = 0, onOpen: (String) -> Unit = {}) {
+    var tab by rememberSaveable(p, visit) { mutableIntStateOf(start) }
     val ch = state.channel(p)
     fun edit(f: (ChannelSettings) -> ChannelSettings) = app.core.channel(p, f)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(p.color).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(p.media.label, color = Color.White, style = MaterialTheme.typography.headlineLarge)
-                Text(
-                    ch.accountName.ifEmpty { listOf(ch.title, if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung").filter { it.isNotEmpty() }.joinToString(", ") } + if (ch.settings.enabled) ", tim aktif" else ", kantor mati",
-                    color = Color.White, style = MaterialTheme.typography.titleMedium,
-                )
-                state.employee(p, Role.CHANNEL_HEAD)?.let { d ->
-                    val goal = state.strategy?.orders?.firstOrNull { it.platform == p }?.goal
-                    Text("Direktur: ${d.name}" + if (goal != null && state.company.godAmount > 0) ", mengejar ${rupiah(goal)} per ${state.company.godPeriod.label}" else "", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Switch(
-                ch.settings.enabled, { on -> edit { it.copy(enabled = on) }; if (on) CompanyWorker.runNow(app) },
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = Ink, checkedThumbColor = Color.White, uncheckedTrackColor = Color.White, uncheckedThumbColor = Muted, uncheckedBorderColor = Color.White,
-                ),
-            )
-        }
-        if (p.media == Media.YOUTUBE) ChannelSwitch(app, state, p, onOpen)
-        PrimaryTabRow(tab, containerColor = Color.White, indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = p.color) }) {
-            listOf("Kantor", "Konten", "Analitik", "Tim", "Atur").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, selectedContentColor = Ink, unselectedContentColor = Muted) { Text(t, Modifier.padding(vertical = 14.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) } }
-        }
-        val room = if (tab == 0) rememberRoom(p.name, p, state.staffOf(p), working, p.accent, state) else null
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
-            when (tab) {
-                0 -> office(room, p.label, state.staffOf(p), working, state.jobs.filter { it.platform == p && it.shareTo == null }, state.log.filter { it.platform == p }, state, ch.settings.board, p) { t -> edit { it.copy(board = t) } }
-                1 -> {
-                    prayers(state, p)
-                    item { WishBox(app, state, p) }
-                    item {
-                        Section("Produksi", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }, enabled = ch.settings.enabled) { Text(if (ch.settings.enabled) "Buat video sekarang" else "Kantor mati") } }) {
-                            if (state.jobs.none { it.platform == p && it.shareTo == null }) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
-                        }
+    val jobs = state.jobs.filter { it.platform == p && it.shareTo == null }; val staff = state.staffOf(p)
+    val room = if (tab == 0) rememberRoom(p.name, p, staff, working, p.accent, state) else null
+    val team = if (ch.accountName.isNotEmpty()) "${ch.accountName} Creative Team" else run { listOf(ch.title, if (connected(p, secrets)) "Akun terhubung" else "Akun belum terhubung").filter { it.isNotEmpty() }.joinToString(", ") }
+    val goal = state.strategy?.orders?.firstOrNull { it.platform == p }?.goal ?: 0
+    Page(officeTabs, tab, { tab = it }, {
+        Masthead(state, p.media.label, team, state.employee(p, Role.CHANNEL_HEAD), if (state.company.godAmount > 0) goal else 0, ch.settings.enabled, p, { on -> edit { it.copy(enabled = on) }; if (on) CompanyWorker.runNow(app) }, onOpen)
+        if (p.media == Media.YOUTUBE) ChannelSwitch(app, state, p) { onOpen(it.name) }
+    }) {
+        when (tab) {
+            0 -> office(room, p.label, staff, working, jobs, state.log.filter { it.platform == p }, state, ch.settings.board, p, onOpen) { t -> edit { it.copy(board = t) } }
+            1 -> {
+                item { Prayers(state, p) }
+                item { WishBox(app, state, p) }
+                item {
+                    Section(if (jobs.isEmpty()) "Produksi" else "Produksi (${jobs.size})", action = { TextButton({ app.core.send("order", args("platform" to p)); CompanyWorker.runNow(app) }, enabled = ch.settings.enabled) { Text(if (ch.settings.enabled) "Buat video sekarang" else "Kantor mati") } }) {
+                        if (jobs.isEmpty()) Panel { Body("Belum ada video. Nyalakan channel ini dan tim langsung mengerjakan target 24 jam ke depan.", color = Muted) }
                     }
-                    items(state.jobs.filter { it.platform == p && it.shareTo == null }.sortedWith(compareByDescending<Job> { it.stuck }.thenByDescending { it.slotAt }), key = { it.id }) { JobCard(app, it, secrets) }
-                    item { Rising(app, ch) }
-                    item { IdeaDesk(app, ch) }
+                    Roll(jobs.sortedWith(compareByDescending<Job> { it.stuck }.thenByDescending { it.slotAt }), { it.id }, 460.dp) { JobCard(app, it, secrets) }
                 }
-                2 -> analytics(state, ch)
-                3 -> {
-                    prayers(state, p)
-                    item { Section("Tim ${p.label}") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") } }
-                    item { Recruit(app, state, p) }
-                    items(state.staffOf(p), key = { it.id }) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
-                    item { Section("Pelajaran tim") { Panel { val known = state.lessons.filter { it.platform == null || it.platform == p }.take(12); if (known.isEmpty()) Body("Setiap teguran, hasil, dan keputusanmu disimpan, lalu diringkas jadi pelajaran yang dibaca tim sebelum bekerja.", color = Muted) else known.forEach { Body(it.text); it.role?.let { r -> Note("Untuk ${r.title}") } } } } }
-                    item { Section("Riwayat perkembangan") { Panel { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", color = Muted) else ch.playbook.history.forEach { Body(it) } } } }
-                }
-                else -> { item { Account(app, p, secrets) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { StyleGallery(app, ch, ::edit) }; item { VideoSize(ch, state.company.fullHd, ::edit) }; item { Settings(p, ch.settings, SecretKeys.TT_WEB !in secrets, ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE) } }; item {
-                    Section("Karakter di dalam video") { Panel {
-                        val own = state.mascots[p.name].orEmpty()
-                        Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
-                        ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p), false, p.accent) { s -> guides(s, p) }
-                    } }
-                    Section("Pemain tambahan") { Panel { Actors(app, state, p); Crowd(ch.settings.crowd) { v -> edit { it.copy(crowd = v) } } } }
-                    Section("Logo di video") { Panel { Badge(app, ch, ::edit) } }
-                } }
+                item { Rising(app, ch) }
+                item { IdeaDesk(app, ch) }
             }
+            2 -> analytics(state, ch)
+            3 -> {
+                item { Prayers(state, p) }
+                item {
+                    Section("Tim ${p.label} (${staff.size})") { Note("Ketuk Ubah untuk mengganti nama, job desk, atau karakter 3D-nya, dan untuk memecat. Analis Data merekrut dan melepas spesialis mengikuti tren, dan kamu bisa merekrut sendiri.") }
+                    Roll(staff, { it.id }, 520.dp) { EmployeeCard(app, it, working[it.id], state.figures[it.character]) }
+                }
+                item { Recruit(app, state, p) }
+                item { Lessons(state, p) }
+                item { Section("Riwayat perkembangan", frame = 260.dp) { if (ch.playbook.history.isEmpty()) Body("Playbook pertama ditulis setelah tiga video punya angka performa.", Modifier.padding(8.dp), color = Muted) else ch.playbook.history.forEach { Body(it, Modifier.padding(horizontal = 8.dp)) } } }
+            }
+            else -> { item { Account(app, p, ch.settings, secrets, ::edit) }; item { VoiceSettings(app, p, ch.settings, ::edit) }; item { ChannelKind(app, ch, ::edit) }; item { StyleGallery(app, ch, ::edit) }; item { VideoSize(ch, state.company.fullHd, ::edit) }; item { Settings(p, ch.settings, !webbed(p, secrets), ::edit) }; if (p.number > 1) item { DropChannel(app, state, p) { onOpen(Platform.YOUTUBE.name) } }; item {
+                Section("Karakter di dalam video") { Panel {
+                    val own = state.mascots[p.name].orEmpty()
+                    Body("Pemandu di video ${p.label}. Bila kosong, dipakai karakter dari Pengaturan perusahaan.")
+                    ModelPicker(app, "pemandu", p.name, own, state.figures[own], "mascot", args("platform" to p), false, p.accent) { s -> guides(s, p) }
+                } }
+                Section("Pemain tambahan") { Panel { Actors(app, state, p); Crowd(ch.settings.crowd) { v -> edit { it.copy(crowd = v) } } } }
+                Section("Logo di video") { Panel { Badge(app, ch, ::edit) } }
+            } }
         }
     }
 }
@@ -146,16 +118,14 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
 @Composable
 private fun Rising(app: StudioApp, ch: Channel) {
     val context = LocalContext.current
-    Section("Sedang naik sekarang", action = { TextButton({ app.core.send("scout", args("platform" to ch.platform)); CompanyWorker.runNow(context) }, enabled = ch.settings.enabled) { Text("Riset sekarang") } }) {
-        Panel {
-            if (ch.trendsAt > 0) Note("Dipantau ${ch.trendsAt.at("d MMM HH.mm")}, tanpa token AI")
-            if (ch.trends.isEmpty()) Body("Belum ada data tren. Tim memantaunya sendiri beberapa kali sehari selama kantor menyala.", color = Muted)
-            val shorts = ch.trends.filter { it.url.isNotEmpty() }.take(5)
-            for (h in shorts + ch.trends.filter { it.url.isEmpty() }.take(if (shorts.isEmpty()) 8 else 4)) Column(if (h.url.isEmpty()) Modifier else Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(h.url))) }) {
-                Body(h.title); Note(if (h.url.isEmpty()) "Google, dicari ${h.views.compact()}+ kali" + (if (h.news.isEmpty()) "" else ". ${h.news}") else "${h.origin}, ${h.rate.compact()} tayangan per jam")
-            }
-            if (ch.trouble.isNotEmpty()) Note(ch.trouble, color = Danger)
+    Section("Sedang naik sekarang", action = { TextButton({ app.core.send("scout", args("platform" to ch.platform)); CompanyWorker.runNow(context) }, enabled = ch.settings.enabled) { Text("Riset sekarang") } }, frame = 300.dp) {
+        if (ch.trendsAt > 0) Note("Dipantau ${ch.trendsAt.at("d MMM HH.mm")}, tanpa token AI", Modifier.padding(horizontal = 8.dp))
+        if (ch.trends.isEmpty()) Body("Belum ada data tren. Tim memantaunya sendiri beberapa kali sehari selama kantor menyala.", Modifier.padding(8.dp), color = Muted)
+        val (google, shorts) = ch.trends.partition { it.url.isEmpty() }
+        for (h in shorts + google) Column(Modifier.fillMaxWidth().then(if (h.url.isEmpty()) Modifier else Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(h.url))) }).padding(horizontal = 8.dp)) {
+            Body(h.title); Note(if (h.url.isEmpty()) "Google, dicari ${h.views.compact()}+ kali" + (if (h.news.isEmpty()) "" else ". ${h.news}") else "${h.origin}, ${h.rate.compact()} tayangan per jam")
         }
+        if (ch.trouble.isNotEmpty()) Note(ch.trouble, Modifier.padding(horizontal = 8.dp), color = Danger)
     }
 }
 
@@ -175,34 +145,31 @@ private fun androidx.compose.foundation.lazy.LazyListScope.analytics(state: AppS
             }
         }
     }
+    state.reach[ch.platform]?.let { r -> item { Spread("", r) } }
     item { Section("Tayangan kumulatif") { Panel { if (ch.snapshots.isEmpty()) Body("Belum ada data.", color = Muted) else ViewsLine(ch.snapshots, ch.platform.color) } } }
     item {
         Section("Jam FYP") {
             Panel {
                 val hours = state.fyp[ch.platform] ?: ch.hours
                 if (hours.isEmpty()) Body("Analis jam belum selesai meriset. Sementara ini dipakai pukul 19.00, 12.00, 17.00.", color = Muted)
-                else { HourMap(hours, ch.platform.color); Body(state.fypNotes[ch.platform] ?: ch.hoursNote); if (ch.trendsAt > 0) Note("Datanya diperbarui ${ch.trendsAt.at("d MMM HH.mm")}") }
+                else { HourMap(hours, ch.platform.color); Note(state.fypNotes[ch.platform] ?: ch.hoursNote); if (ch.trendsAt > 0) Note("Datanya diperbarui ${ch.trendsAt.at("d MMM HH.mm")}") }
             }
         }
     }
     item {
-        Section("Video terbaik") {
-            Panel {
-                if (live.isEmpty()) Body("Belum ada video tayang.", color = Muted)
-                for (j in live.sortedByDescending { it.metrics.views }.take(10)) Row {
-                    Column(Modifier.weight(1f)) { Body(j.script?.title.orEmpty()); Note("${j.metrics.likes.compact()} suka, ${j.metrics.comments.compact()} komentar, tayang ${j.publishedAt.at("d MMM HH.mm")}") }
-                    Text(j.metrics.views.compact(), style = MaterialTheme.typography.titleMedium)
-                }
+        Section("Video terbaik", frame = 320.dp) {
+            if (live.isEmpty()) Body("Belum ada video tayang.", Modifier.padding(8.dp), color = Muted)
+            for (j in live.sortedByDescending { it.metrics.views }.take(30)) Row(Modifier.padding(horizontal = 8.dp)) {
+                Column(Modifier.weight(1f)) { Body(j.script?.title.orEmpty()); Note("${j.metrics.likes.compact()} suka, ${j.metrics.comments.compact()} komentar, tayang ${j.publishedAt.at("d MMM HH.mm")}") }
+                Text(j.metrics.views.compact(), style = MaterialTheme.typography.titleMedium)
             }
         }
     }
     item {
-        Section("Playbook") {
-            Panel {
-                if (ch.playbook.version == 0) Body("Aturan yang terbukti berhasil akan ditulis di sini.", color = Muted)
-                ch.playbook.rules.forEach { Body("Lakukan: $it") }
-                ch.playbook.avoid.forEach { Body("Hindari: $it", color = Danger) }
-            }
+        Section("Playbook", frame = 320.dp) {
+            if (ch.playbook.version == 0) Body("Aturan yang terbukti berhasil akan ditulis di sini.", Modifier.padding(8.dp), color = Muted)
+            ch.playbook.rules.forEach { Body("Lakukan: $it", Modifier.padding(horizontal = 8.dp)) }
+            ch.playbook.avoid.forEach { Body("Hindari: $it", Modifier.padding(horizontal = 8.dp), color = Danger) }
         }
     }
 }
@@ -215,12 +182,17 @@ private val Job.stuck get() = stage == Stage.FAILED || again && stage != Stage.L
 fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets.values.collectAsStateWithLifecycle().value) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val inside = job.shareTo == null && job.platform == Platform.TIKTOK && SecretKeys.TT_WEB in secrets
+    val channels by app.core.state.collectAsStateWithLifecycle()
+    val byApp = channels.channel(job.platform).settings.byApp
+    val site = Site.of(job.platform.media); val inside = job.shareTo == null && site != null && webbed(job.platform, secrets) && !byApp
     var window by remember(job.id) { mutableStateOf(false) }
-    if (window) TikTokWindow(app, job) { window = false }
+    if (window && site != null) WebWindow(app, site, job) { window = false }
     fun share() = scope.launch { shareVideo(context, job, runCatching { app.core.call("caption", args("id" to job.id)).jsonPrimitive.contentOrNull }.getOrNull().orEmpty()) }
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
-        Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
+    Panel(Modifier.card()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (job.videoPath != null) Thumb(job.videoPath, Modifier.padding(end = 10.dp).size(76.dp, 48.dp)) { RobotFace(job.platform.color, false, 30.dp) }
+            Text(job.script?.title ?: job.idea?.title ?: "Video baru", style = MaterialTheme.typography.titleMedium)
+        }
         if (job.stage.going) StageBar(job)
         if (job.standsIn.isNotEmpty()) Note("Pengganti \"${job.standsIn}\" yang kamu hapus")
         Note(if (job.stage == Stage.REMOVED) "Sudah dihapus dari ${job.platform.label}, terakhir ${job.metrics.views.compact()} tayangan" else if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
@@ -230,15 +202,15 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
         job.error?.let { Body(it, color = Danger) }
         if (job.stage == Stage.SHARE && job.shareTo == null) Body(
             if (job.remoteId != null) "Drafnya sudah dikirim ke kotak masuk ${job.platform.label}. Buka ${job.platform.label}, ketuk pemberitahuannya, tempel caption, lalu terbitkan."
-            else if (inside && job.error != null) "Kalau videonya sudah ada di TikTok, tekan Sudah kuterbitkan. Kalau belum, tekan Coba lagi."
+            else if (inside && job.error != null) "Kalau videonya sudah ada di ${job.platform.label}, tekan Sudah kuterbitkan. Kalau belum, tekan Coba lagi."
             else if (inside && job.halt.isEmpty()) "Diterbitkan sendiri oleh tim pada putaran berikutnya."
-            else if (inside) "${job.halt}. Buka TikTok dan selesaikan; sesudah itu videonya terbit sendiri."
+            else if (inside) "${job.halt}. Buka ${job.platform.label} dan selesaikan; sesudah itu videonya terbit sendiri."
+            else if (byApp) "Videonya siap. Tekan tombol di bawah: ${job.platform.label} terbuka dengan videonya, tempel caption lalu terbitkan di sana."
             else "Tekan Bagikan ke ${job.platform.label}. Caption ikut tersalin, tinggal tempel lalu terbitkan.", color = Muted)
         if (job.again && job.stuck) {
-            val state by app.core.state.collectAsStateWithLifecycle()
             when {
                 job.stage == Stage.UPLOADING -> Note("Sedang diunggah lagi")
-                !state.channel(job.platform).settings.enabled -> Body("Kantor ${job.platform.label} sedang mati. Nyalakan sakelarnya supaya videonya diunggah.", color = Danger)
+                !channels.channel(job.platform).settings.enabled -> Body("Kantor ${job.platform.label} sedang mati. Nyalakan sakelarnya supaya videonya diunggah.", color = Danger)
                 !connected(job.platform, secrets) -> Body("Akun ${job.platform.label} belum terhubung. Hubungkan dulu di tab Atur.", color = Danger)
                 else -> Note("Percobaan ulang sedang berjalan. Tombolnya hilang sendiri setelah videonya tayang.")
             }
@@ -249,7 +221,7 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
             if (job.stuck) Button({ app.core.send("retry", args("id" to job.id)); CompanyWorker.runNow(context) }, enabled = job.stage != Stage.UPLOADING) { Text(if (job.stage == Stage.UPLOADING) "Mengunggah" else "Coba lagi") }
             if (job.videoPath != null) {
                 OutlinedButton({ openVideo(context, File(job.videoPath)) }) { Text("Putar") }
-                if (job.stage == Stage.SHARE && inside && job.error == null && job.halt.isNotEmpty()) Button({ window = true }) { Text("Buka TikTok") }
+                if (job.stage == Stage.SHARE && inside && job.error == null && job.halt.isNotEmpty()) Button({ window = true }) { Text("Buka ${job.platform.label}") }
                 if (job.stage == Stage.SHARE && !inside) Button({ share() }) { Text("Bagikan ke ${job.shareTo ?: job.platform.label}") }
                 else OutlinedButton({ share() }) { Text("Bagikan") }
             }
@@ -266,13 +238,17 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
     }
 }
 
-/** Untuk tempat tanpa API unggah: caption disalin ke papan klip, videonya diserahkan ke aplikasi yang dipilih. */
+/** Aplikasi tiap platform; TikTok di Indonesia memakai nama paket yang berbeda. */
+private val Media.packages get() = when (this) { Media.TIKTOK -> listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.musically"); Media.INSTAGRAM -> listOf("com.instagram.android"); Media.FACEBOOK -> listOf("com.facebook.katana", "com.facebook.lite"); Media.YOUTUBE -> listOf("com.google.android.youtube") }
+
+/** Caption disalin ke papan klip, lalu videonya langsung dibuka di aplikasi platformnya. Bila tidak terpasang, pemilik memilih aplikasinya. */
 private fun shareVideo(context: Context, job: Job, caption: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", File(job.videoPath!!))
     context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Caption", caption))
     android.widget.Toast.makeText(context, "Caption disalin, tinggal tempel", android.widget.Toast.LENGTH_LONG).show()
     val intent = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TEXT, caption).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     intent.clipData = ClipData.newRawUri("", uri)
+    if (job.shareTo == null && job.stage == Stage.SHARE) for (name in job.platform.media.packages) try { context.startActivity(Intent(intent).setPackage(name)); return } catch (_: android.content.ActivityNotFoundException) { }
     context.startActivity(Intent.createChooser(intent, "Bagikan video"))
 }
 
@@ -286,9 +262,9 @@ fun openVideo(context: Context, file: File) {
 @Composable
 fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
     var editing by remember(e.id) { mutableStateOf(false) }
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+    Panel(Modifier.card()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RobotFace(e.platform?.color ?: Ink, work != null)
+            RobotFace(e.platform?.color ?: Sky, work != null)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(e.name, style = MaterialTheme.typography.titleMedium)
                 Note(e.title)
@@ -321,7 +297,7 @@ fun EmployeeCard(app: StudioApp, e: Employee, work: Working?, figure: Figure?) {
 }
 
 @Composable
-private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
+private fun Account(app: StudioApp, p: Platform, s: ChannelSettings, secrets: Map<String, String>, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember(p) { mutableStateOf(false) }
@@ -346,14 +322,8 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     Button({ work { try { val c = app.core.call("youtubeStart", args("platform" to p)); code = AppJson.decodeFromJsonElement(c); connect("youtubeWait", args("platform" to p, "code" to c)) } finally { code = null } } }, enabled = !busy) { Text(if (busy) "Menunggu persetujuan" else "Hubungkan YouTube") }
                 }
                 Media.TIKTOK -> {
-                    var login by remember { mutableStateOf(false) }; var api by remember { mutableStateOf(false) }
-                    if (SecretKeys.TT_WEB in secrets) Body("Sudah masuk. Video diunggah, diisi, dan diterbitkan sendiri oleh tim lewat akun ini, tanpa API.")
-                    else {
-                        Body("Masuk ke TikTok di dalam aplikasi, lalu videonya diterbitkan dari akun itu tanpa API dan tanpa audit.")
-                        Button({ login = true }) { Text("Login TikTok") }
-                    }
-                    Note("Ini bukan jalur resmi TikTok. TikTok melarang akses otomatis tanpa izin dan bisa membatasi akun, jadi pakai akun yang siap kamu tanggung risikonya. Bila TikTok meminta verifikasi, videonya menunggu dan kamu yang menyelesaikan.")
-                    if (login) TikTokWindow(app, null) { ok -> login = false; if (ok) message = "Login TikTok tersimpan. Mulai sekarang video terbit sendiri" }
+                    var api by remember { mutableStateOf(false) }
+                    ByLogin(app, Site.TIKTOK, s, webbed(p, secrets), { message = it }, edit)
                     TextButton({ api = !api }) { Text(if (api) "Tutup jalur API" else "Pakai API resmi") }
                     if (api) {
                     Body(
@@ -366,6 +336,10 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     }
                 }
                 else -> {
+                    var api by remember(p) { mutableStateOf(false) }
+                    Site.of(p.media)?.let { ByLogin(app, it, s, webbed(p, secrets), { x -> message = x }, edit) }
+                    TextButton({ api = !api }) { Text(if (api) "Tutup jalur API" else "Pakai API resmi") }
+                    if (api) {
                     var token by remember { mutableStateOf("") }
                     var pages by remember { mutableStateOf<List<MetaPage>>(emptyList()) }
                     Body(
@@ -378,12 +352,28 @@ private fun Account(app: StudioApp, p: Platform, secrets: Map<String, String>) {
                     Button({ work { pages = AppJson.decodeFromJsonElement(app.core.call("metaPages", args("token" to token))) } }, enabled = !busy && token.isNotEmpty()) { Text("Cari Halaman") }
                     for (page in pages) OutlinedButton({ pages = emptyList(); work { connect("metaUse", args("page" to AppJson.encodeToJsonElement(page), "platform" to p)) } }) { Text(page.name + (page.igName?.let { " dan @$it" } ?: " (tanpa Instagram)")) }
                     secrets[SecretKeys.META_PAGE_NAME]?.let { Note("Halaman dipakai: $it" + (secrets[SecretKeys.META_IG_NAME]?.let { ig -> ", Instagram @$ig" } ?: "")) }
+                    }
                 }
             }
             message?.let { Body(it) }
             if (connected(p, secrets)) TextButton({ app.core.send("disconnect", args("platform" to p)) }, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Putuskan akun") }
         }
     }
+}
+
+/** Akun yang dimasuki pemilik di dalam aplikasi, atau yang diterbitkan pemilik sendiri lewat aplikasi platformnya. */
+@Composable
+private fun ByLogin(app: StudioApp, site: Site, s: ChannelSettings, signed: Boolean, say: (String) -> Unit, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
+    var login by remember(site) { mutableStateOf(false) }; val l = site.label
+    if (signed) Body(if (s.byApp) "Sudah masuk, tapi videonya kamu terbitkan sendiri lewat aplikasi $l." else "Sudah masuk. Video diunggah, diisi, dan diterbitkan sendiri oleh tim lewat akun ini, tanpa API.")
+    else {
+        Body("Masuk ke $l di dalam aplikasi, lalu videonya diterbitkan dari akun itu tanpa API.")
+        Button({ login = true }) { Text("Login $l") }
+    }
+    if (signed) OutlinedButton({ login = true }) { Text(if (site == Site.FACEBOOK) "Ganti profil atau Halaman" else "Masuk ulang") }
+    Note("Ini bukan jalur resmi $l. $l melarang akses otomatis tanpa izin dan bisa membatasi akun, jadi pakai akun yang siap kamu tanggung risikonya. Bila diminta verifikasi, videonya menunggu dan kamu yang menyelesaikan.")
+    if (login) WebWindow(app, site, null) { ok -> login = false; if (ok) say("Login $l tersimpan. Mulai sekarang video terbit sendiri") }
+    Toggle("Terbitkan lewat aplikasi $l", if (s.byApp) "Tim menyiapkan video dan caption, kamu menekan terbit di aplikasi $l" else "Nyalakan bila video otomatismu mendapat 0 penonton tapi yang manual ramai", s.byApp) { v -> edit { it.copy(byApp = v) } }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -414,7 +404,7 @@ private fun Settings(p: Platform, s: ChannelSettings, drafts: Boolean, edit: ((C
             if (p == Platform.TIKTOK) Note(when (s.privacy) {
                 "draft" -> "Tidak perlu audit. Saat jadwalnya tiba kamu diberi tahu, lalu tinggal menerbitkan dari TikTok. Supaya drafnya masuk sendiri ke kotak masuk TikTok, tambahkan izin video.upload di developers.tiktok.com lalu hubungkan akunnya lagi."
                 "private" -> "Lewat API, akun TikTok-nya harus privat selama aplikasimu belum lolos audit."
-                else -> "Lewat login di dalam aplikasi, video terbit publik tanpa audit. Lewat API, hanya untuk aplikasi yang sudah lolos audit TikTok."
+                else -> "Lewat login di dalam aplikasi, video terbit untuk semua orang tanpa audit. Lewat API, hanya untuk aplikasi yang sudah lolos audit TikTok."
             })
         }
     }

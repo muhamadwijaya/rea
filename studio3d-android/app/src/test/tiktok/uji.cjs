@@ -1,6 +1,6 @@
 // Menguji assets/tiktok.js pada tiruan halaman unggah TikTok Studio. Jalankan: node app/src/test/tiktok/uji.cjs
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const assert = require('assert');
-const script = fs.readFileSync(path.join(__dirname, '../../main/assets/tiktok.js'), 'utf8');
+const script = ['web', 'tiktok'].map(n => fs.readFileSync(path.join(__dirname, `../../main/assets/${n}.js`), 'utf8')).join('\n');
 const page = o => `<!doctype html><body><h1>Upload</h1>${o.captcha ? '<div class="captcha_verify_container" style="width:300px;height:200px">Verify</div>' : ''}
 <input type=file accept="video/*" style="display:none"><div id=form></div><script>
 const o=${JSON.stringify(o)}; window.posts=0; window.log=[];

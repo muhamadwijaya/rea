@@ -41,18 +41,18 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
     /** Menerbitkan ke halaman tiruan lewat jendela maya yang sama dengan yang dipakai di ponsel. */
     private suspend fun tiktok() {
         val page = File(dir, "tiktok.html").readBytes(); val video = File(dir, "video.mp4").apply { writeBytes(ByteArray(300_000)) }
-        id.studio3d.app.media.TikTok.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
+        id.studio3d.app.media.Web.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
         kotlinx.coroutines.withContext(Dispatchers.Main) { android.webkit.CookieManager.getInstance().run { setCookie("https://www.tiktok.com", "sessionid=0123456789abcdef; path=/; secure"); flush() } }
-        val desk = id.studio3d.app.media.TikTokDesk(app); val post = AppJson.encodeToJsonElement(id.studio3d.app.media.WebPost(video.path, "Kenapa laut asin?\n\n#laut", "private", true, false))
+        val desk = id.studio3d.app.media.WebDesk(app, id.studio3d.app.media.Site.TIKTOK); val post = AppJson.encodeToJsonElement(id.studio3d.app.media.WebPost(video.path, "Kenapa laut asin?\n\n#laut", "private", true, false))
         Log.i("UJI", "isi ${desk.run("fill", post) { false }}"); Log.i("UJI", "tekan ${desk.run("press", kotlinx.serialization.json.JsonNull) { false }}")
     }
 
     /** Jendela TikTok yang terlihat: verifikasi di halaman tiruan hilang sendiri, lalu videonya harus terbit tanpa disentuh. */
     private suspend fun tiktokWindow() {
         val page = File(dir, "tiktok.html").readBytes()
-        id.studio3d.app.media.TikTok.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
+        id.studio3d.app.media.Web.stand = { u -> if (u.startsWith("https://www.tiktok.com/tiktokstudio")) android.webkit.WebResourceResponse("text/html", "utf-8", page.inputStream()) else null }
         val job = app.core.state.value.jobs.first { it.stage == id.studio3d.app.core.Stage.SHARE }
-        kotlinx.coroutines.withContext(Dispatchers.Main) { setContent { id.studio3d.app.ui.TikTokWindow(app, job) { Log.i("UJI", "jendela selesai $it") } } }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { setContent { id.studio3d.app.ui.WebWindow(app, id.studio3d.app.media.Site.TIKTOK, job) { Log.i("UJI", "jendela selesai $it") } } }
         repeat(60) { delay(2_000); app.core.state.value.jobs.first { it.id == job.id }.let { Log.i("UJI", "pekerjaan ${it.stage} ${it.error}"); if (it.stage == id.studio3d.app.core.Stage.LIVE) return } }
     }
 
@@ -249,7 +249,7 @@ class RenderTestActivity : androidx.activity.ComponentActivity() {
         fun thing(i: Int, prop: Prop, x: Float, z: Float, size: Float, how: id.studio3d.app.core.Drift, color: String = "", glow: Boolean = false) = File(cacheDir, "benda-$prop.glb").let { f -> f.writeBytes(id.studio3d.app.core.Native.mesh(prop.name, 0, 0)); id.studio3d.app.core.Thing("b$i", room = "uji", file = f.path, name = prop.name, motion = how, usable = i > 0, size = size, x = x, z = z, color = color, glow = glow) }
         val things = listOf(thing(0, Prop.KUCING, -1.3f, 0.9f, 0.45f, drift[1]), thing(1, Prop.ROKET, 1.3f, 0.9f, 1.2f, drift[2]), thing(2, Prop.MOBIL, 2.9f, 0.9f, 0.7f, drift[3], "#FFC83D"), thing(3, Prop.APEL, 0f, 1.5f, 0.5f, drift[0], "#3DFF8A", true))
         val state = s.copy(things = things, talks = listOf(id.studio3d.app.core.Talk(now, team[0].id, team[5].id, "Catatanmu soal Venus kemarin bagus, tapi kok mejamu sepi?", "Saya menunggu naskah barunya. Boleh saya bantu cek faktanya dulu?", true, listOf("Boleh, mulai dari angka suhunya.", "Oke, saya cocokkan dengan sumbernya."))))
-        setContent { id.studio3d.app.ui.StudioTheme { val room = id.studio3d.app.ui.rememberRoom("uji", yt, team, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, yt.accent, state); id.studio3d.app.ui.OfficeView(room, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, state, "Catatan uji") } }
+        setContent { id.studio3d.app.ui.StudioTheme { val room = id.studio3d.app.ui.rememberRoom("uji", yt, team, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, yt.accent, state); id.studio3d.app.ui.OfficeView(room, if (intent.getStringExtra("kantor") == "0") emptyMap() else jobs, state, "Catatan uji", 3, "Uji") } }
         delay(100_000)
     }
 

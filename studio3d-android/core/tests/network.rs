@@ -755,6 +755,26 @@ fn rapikan_berkas() { studio::mp4::web_ready(std::env::var("MP4_IN").unwrap().as
 // ---------------------------------------------------------------- TikTok tanpa API, gudang, dan saran skill
 
 /// Jendela TikTok yang tidak boleh terbuka.
+fn meta_web(ready: Value) -> (Arc<Meta>, Arc<Mutex<Vec<String>>>) {
+    let acts = Arc::new(Mutex::new(vec![])); let a = acts.clone();
+    let m = Meta::new(keys(&[("ig.web", "1"), ("fb.web", "1"), ("meta.ig_id", "ig"), ("meta.page_id", "pg")]).0, "http://127.0.0.1:9", 1).windowed(move |m, act, v| { a.lock().unwrap().push(format!("{m:?} {act} {}", v["caption"].as_str().unwrap_or("").contains("#dibuatdenganAI"))); Ok(if act == "fill" { ready.clone() } else { json!({"state": "posted"}) }) });
+    (Arc::new(m), acts)
+}
+
+#[test]
+fn instagram_dan_facebook_yang_login_di_aplikasi_terbit_tanpa_api() {
+    let d = Dir::new(); let (m, acts) = meta_web(json!({"state": "ready"}));
+    for (api, name) in [(&Instagram(m.clone()) as &dyn Social, "INSTAGRAM"), (&Facebook(m.clone()), "FACEBOOK")] {
+        acts.lock().unwrap().clear(); assert!(api.connected() && api.unattended() && api.counted());
+        let x = api.publish(&post(&d, "public", false), &|| ()).unwrap(); assert!(x.id.starts_with("web-"));
+        assert_eq!(*acts.lock().unwrap(), [format!("{name} fill true"), format!("{name} press false")]);
+        // Tidak punya nomor asli, jadi angkanya tidak ditanyakan ke Graph API.
+        let j = studio::model::Job { remote_id: Some(x.id), ..Default::default() }; assert!(api.metrics(&[&j]).unwrap().is_empty());
+    }
+    let (m, acts) = meta_web(json!({"state": "check", "note": "minta verifikasi"})); let e = Instagram(m).publish(&post(&d, "public", false), &|| panic!("belum ada yang ditekan")).err().unwrap();
+    assert!(matches!(e.kind, Kind::Refused(c) if c == BY_HAND) && acts.lock().unwrap().len() == 1);
+}
+
 fn shut() -> Window { Box::new(|_, _| panic!("jalur API tidak membuka jendela TikTok")) }
 
 #[test]

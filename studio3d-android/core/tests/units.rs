@@ -23,6 +23,18 @@ fn slot_mengikuti_jam_terbaik_dan_melewati_yang_dipakai() {
 }
 
 #[test]
+fn video_yang_tidak_disebarkan_dikenali_dan_dibandingkan_per_cara_terbit() {
+    use studio::{model::Platform, reach::reach}; let tt = Platform::TIKTOK;
+    let v = |day: i64, views, id: &str| Job { id: format!("j{day}"), platform: tt, stage: Stage::LIVE, published_at: ms(day, 0), remote_id: Some(id.into()), metrics: Metrics { views, at: ms(day + 2, 0), ..Default::default() }, ..Default::default() };
+    let mut all: Vec<Job> = (0..6).map(|d| v(d, 300, "7123")).collect(); all.extend((6..16).map(|d| v(d, d % 2, "web-1")));
+    let r = reach(tt, &all, false); assert!(r.blocked && r.unseen == 10 && r.before == 300 && r.verdict.contains("bukan salah jam"), "{r:?}"); assert_eq!(r.steps.len(), 3);
+    assert_eq!(r.ways.iter().map(|w| (w.videos, w.views)).collect::<Vec<_>>(), [(10, 0), (6, 300)]);
+    // Yang dibagikan sendiri memakai nomor pekerjaannya; hasilnya dipisah supaya bisa dibandingkan.
+    all.push(v(20, 500, "j20")); assert!(reach(tt, &all, true).ways.iter().any(|w| w.name.starts_with("Dibagikan") && w.views == 500));
+    let good: Vec<Job> = (0..5).map(|d| v(d, 200, "7")).collect(); let r = reach(tt, &good, false); assert!(!r.blocked && r.steps.is_empty()); assert!(!reach(tt, &good[..2], false).blocked);
+}
+
+#[test]
 fn data_nyata_menggeser_skor_jam() {
     let live = |hour, views| Job { stage: Stage::LIVE, published_at: ms(25, hour), metrics: Metrics { views, at: ms(28, hour), ..Default::default() }, ..Default::default() };
     let research = [h(5, 12, 80), h(5, 20, 60)];
@@ -33,7 +45,12 @@ fn data_nyata_menggeser_skor_jam() {
     assert_eq!(schedule::blend(&research, &[], &[]), research);
     // Shorts yang sedang naik banyak diunggah pukul 9; jam itu muncul walau analis tidak menyebutnya, dan dasarnya ditulis jujur.
     let nine = Local::of(1_798_185_600_000).at(0, 9); let beats: Vec<Beat> = (0..80).map(|i| Beat { id: i.to_string(), at: if i % 4 == 0 { nine + 6 * HOUR } else { nine }, rate: 100 }).collect();
-    let out = schedule::blend(&research, &[], &beats); assert!(score(&out, 2, 9) > score(&out, 2, 15)); assert_eq!(schedule::hours_for(2, &out, 1), [9]); assert!(out.len() <= 42);
+    let out = schedule::blend(&research, &[], &beats); assert!(score(&out, 2, 9) > score(&out, 2, 15)); assert_eq!(schedule::hours_for(2, &out, 1), [9]);
+    // Skornya relatif, jadi peta jamnya selalu punya jam terbaik dan terlemah yang jelas bedanya.
+    assert_eq!((out.iter().map(|x| x.score).max(), out.iter().map(|x| x.score).min()), (Some(100), Some(0)));
+    // Akhir pekan yang polanya lain tidak ikut disamakan dengan hari kerja.
+    let monday = Local::of(ms(21, 0)); let split: Vec<Beat> = (0..70).map(|i| { let d = i % 7; Beat { id: i.to_string(), at: monday.at(d as i32, if d >= 5 { 10 } else { 19 }), rate: 100 } }).collect();
+    let out = schedule::blend(&[], &[], &split); assert_eq!((schedule::hours_for(2, &out, 1), schedule::hours_for(6, &out, 1)), (vec![19], vec![10]));
     let c = Channel { beats, ..Default::default() }; assert!(schedule::basis(&c, &[]).starts_with("Dihitung dari 80 Shorts")); assert!(schedule::basis(&Channel::default(), &[]).contains("perkiraan tim"));
 }
 

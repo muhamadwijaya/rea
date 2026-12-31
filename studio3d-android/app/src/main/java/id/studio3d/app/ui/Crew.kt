@@ -1,5 +1,6 @@
 package id.studio3d.app.ui
 
+import androidx.compose.runtime.key
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,15 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
@@ -39,16 +35,15 @@ import id.studio3d.app.core.args
 import id.studio3d.app.work.CompanyWorker
 
 /** Permohonan anggota baru dari direktur. [only] null berarti semua channel. */
-fun LazyListScope.prayers(state: AppState, only: Platform?) {
+@Composable
+fun Prayers(state: AppState, only: Platform?) {
     val mine = state.prayers.filter { only == null || it.platform == only }
-    val waiting = mine.filter { it.stage == PrayerStage.ASKED }; val past = mine.filter { it.stage != PrayerStage.ASKED }.take(4)
+    val waiting = mine.filter { it.stage == PrayerStage.ASKED }; val past = mine.filter { it.stage != PrayerStage.ASKED }.take(20)
     if (waiting.isEmpty() && (only == null || past.isEmpty())) return
-    item(key = "doa") { Section("Pray for Director") { if (waiting.isEmpty()) Note("Tidak ada permohonan yang menunggu.") } }
-    items(waiting, key = { "doa-" + it.id }) { PrayerCard(it, state) }
-    if (only != null && past.isNotEmpty()) item(key = "doa-lalu") {
-        Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
-            for (x in past) Note(if (x.stage == PrayerStage.GRANTED) "${x.title} dikabulkan: ${x.name} sudah di tim" else "${x.title} belum dikabulkan" + if (x.answer.isEmpty()) "" else ". Pesanmu: ${x.answer}")
-        }
+    Section(if (waiting.isEmpty()) "Pray for Director" else "Pray for Director (${waiting.size})", frame = 420.dp) {
+        if (waiting.isEmpty()) Note("Tidak ada permohonan yang menunggu.", Modifier.padding(horizontal = 8.dp))
+        for (x in waiting) key(x.id) { PrayerCard(x, state) }
+        if (only != null) for (x in past) Note(if (x.stage == PrayerStage.GRANTED) "${x.title} dikabulkan: ${x.name} sudah di tim" else "${x.title} belum dikabulkan" + if (x.answer.isEmpty()) "" else ". Pesanmu: ${x.answer}", Modifier.padding(horizontal = 8.dp))
     }
 }
 
@@ -60,9 +55,9 @@ private fun PrayerCard(x: Prayer, state: AppState) {
         app?.core?.send("answer", args("id" to x.id, "yes" to yes, "note" to note)) { s -> s.copy(prayers = s.prayers.map { if (it.id == x.id) it.copy(stage = if (yes) PrayerStage.GRANTED else PrayerStage.REFUSED) else it }) }
         if (yes) app?.let { CompanyWorker.runNow(it) }
     }
-    Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+    Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RobotFace(x.platform?.color ?: Ink, true)
+            RobotFace(x.platform?.color ?: Sky, true)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text("Butuh ${x.title}", style = MaterialTheme.typography.titleMedium)
                 val boss = state.staff.firstOrNull { it.id == x.by } ?: state.employee(x.platform, Role.CHANNEL_HEAD)
@@ -95,7 +90,7 @@ fun Members(job: Job) {
         Column(Modifier.padding(start = 10.dp)) {
             Text("${d.step.label.replaceFirstChar { it.uppercase() }}: ${d.name}", style = MaterialTheme.typography.titleMedium)
             Note("${d.title}. ${if (d.lead) d.task else "Memberi masukan. ${d.task}"}" + if (d.done > 0) ". Selesai ${d.done.at("d MMM HH.mm")}" else "")
-            if (d.note.isNotEmpty()) Body("\"${d.note}\"", Modifier.padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(Paper).padding(10.dp), color = Color(0xFF3A4356))
+            if (d.note.isNotEmpty()) Body("\"${d.note}\"", Modifier.padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(Paper).padding(10.dp), color = Ink)
         }
     }
     TextButton({ open = false }) { Text("Tutup") }

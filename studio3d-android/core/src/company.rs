@@ -688,6 +688,8 @@ impl Company {
     pub fn approve(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::APPROVAL) { j.stage = Stage::READY }) }
     /// Channel yang videonya diterbitkan pemilik sendiri dari aplikasi platformnya.
     pub fn drafts(&self, p: Platform) -> bool { p == Platform::TIKTOK && self.s().channel(p).settings.privacy == DRAFT }
+    /// Pemilik memilih menerbitkan lewat aplikasi platformnya sendiri.
+    pub fn by_app(&self, p: Platform) -> bool { self.s().channel(p).settings.by_app }
     /// Pemilik sudah menerbitkan sendiri videonya, jadi angkanya mulai diikuti.
     pub fn posted(&self, id: &str) {
         let now = self.now();
@@ -696,15 +698,15 @@ impl Company {
 
     /// Mencatat bahwa Post akan ditekan, sebelum ditekan. Bila aplikasinya mati sesudah ini, videonya mungkin sudah terbit dan tidak diulang sendiri.
     pub fn pressing(&self, id: &str) -> Res<()> {
-        if self.store.update(|s| s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.error.is_none()).map(|j| j.error = Some(UNKNOWN_UPLOAD.into())).is_some()) { Ok(()) } else { Err(refused("Video ini mungkin sudah terbit. Cek akun TikTok-mu dulu")) }
+        if self.store.update(|s| s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.error.is_none()).map(|j| j.error = Some(UNKNOWN_UPLOAD.into())).is_some()) { Ok(()) } else { Err(refused("Video ini mungkin sudah terbit. Cek akunmu dulu")) }
     }
     pub fn unpressed(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE) { j.error = None }) }
-    /// Video yang sedang dibuka pemilik di jendela TikTok tidak ikut diambil tim.
-    pub fn claim(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.halt.is_empty()) { j.halt = "Jendela TikTok ditutup sebelum videonya terbit".into() }) }
+    /// Video yang sedang dibuka pemilik di jendela aplikasi tidak ikut diambil tim.
+    pub fn claim(&self, id: &str) { self.store.update(|s| if let Some(j) = s.job_mut(id).filter(|j| j.stage == Stage::SHARE && j.halt.is_empty()) { j.halt = format!("Jendela {} ditutup sebelum videonya terbit", j.platform.label()) }) }
 
     /// Pemilik baru saja login atau menyelesaikan verifikasi: video yang tadi terhenti langsung diterbitkan tim, bergiliran tiap jam.
     pub fn resume(&self, p: Platform) {
-        if !self.social(p).unattended() { return }
+        if !self.social(p).unattended() || self.by_app(p) { return }
         let mut at = self.now();
         self.store.update(|s| for j in s.jobs.iter_mut().filter(|j| waiting(j, p) && !j.halt.is_empty()) { j.stage = Stage::READY; j.halt.clear(); j.attempts = 0; j.slot_at = at; at += HOUR; });
     }
@@ -712,7 +714,7 @@ impl Company {
     /// Sejak akunnya login di dalam aplikasi, tidak ada lagi video yang menunggu ditekan pemilik: draf menjadi terbit biasa,
     /// dan video yang sudah menunggu diambil alih. Diberi jeda supaya pemilik sempat menghapus yang sudah diterbitkannya sendiri.
     fn take_over(&self, p: Platform) {
-        if !self.social(p).unattended() { return }
+        if !self.social(p).unattended() || self.by_app(p) { return }
         if self.drafts(p) {
             self.store.update(|s| s.channel_mut(p).settings.privacy = "public".into());
             self.store.log(format!("Akun {} sudah login di aplikasi, jadi video tidak lagi disimpan sebagai draf dan langsung diterbitkan tim", p.label()), None, Some(p), false);
@@ -1111,7 +1113,7 @@ impl Company {
                 let mine = (0..=6).zip([Role::TREND, Role::WRITER, Role::DIRECTOR, Role::QC, Role::MODELER, Role::RENDER, Role::PUBLISHER]).find(|x| x.1 == e.role).map(|x| x.0);
                 if step == 6 && owner == e.role {
                     (format!("Bagaimana {what}? Jadwalnya {}.", self.when(j.slot_at)), if j.stage == Stage::APPROVAL { "Videonya sudah jadi dan menunggu izin pemilik di tab Konten.".into() }
-                        else if !self.drafts(p) && !self.social(p).connected() { format!("Videonya sudah jadi, tapi akun {} belum dihubungkan pemilik.", p.label()) } else { format!("Videonya sudah jadi. Saya unggah {}.", self.when(j.slot_at)) }, false)
+                        else if self.by_app(p) { format!("Videonya sudah jadi. Tinggal kamu bagikan lewat aplikasi {}.", p.label()) } else if !self.drafts(p) && !self.social(p).connected() { format!("Videonya sudah jadi, tapi akun {} belum dihubungkan pemilik.", p.label()) } else { format!("Videonya sudah jadi. Saya unggah {}.", self.when(j.slot_at)) }, false)
                 } else if owner == e.role {
                     (format!("{what} berhenti di tahap {}. Jadwalnya {}, kerjakan sekarang.", j.stage.step(), self.when(j.slot_at)), stop.clone().filter(|_| j.stage.thinking()).unwrap_or("Siap, saya kerjakan sekarang.".into()), stop.is_none() || !j.stage.thinking())
                 } else {
@@ -1798,6 +1800,7 @@ impl Company {
         self.store.busy(&e, format!("Mengunggah \"{}\"", title(job)), || {
             let post = self.post_of(job)?;
             let commit = || self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.stage = Stage::UPLOADING });
+            if self.by_app(job.platform) { return self.hand_over(job, &post, &e, Ok(None)) }
             if self.drafts(job.platform) && !api.unattended() { return self.hand_over(job, &post, &e, if api.connected() { api.publish(&post, &commit).map(Some) } else { Ok(None) }) }
             let there = if job.doubt { api.sent(&post, job.created_at)?.filter(|x| !self.s().jobs.iter().any(|j| j.remote_id.as_ref() == Some(&x.id))) } else { None };
             if job.doubt { self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.doubt = false }) }
@@ -1836,7 +1839,7 @@ impl Company {
             Err(x) if matches!(x.kind, Kind::Refused(_)) => { if !x.text.is_empty() { self.store.log(x.text, Some(e), None, true) } None }
             Err(x) => return Err(x),
         };
-        let text = if id.is_some() { format!("Buka kotak masuk {}, ketuk pemberitahuannya, lalu terbitkan.", job.platform.label()) } else { format!("Buka kartunya di tab {}, lalu tekan tombol terbitkan.", job.platform.label()) };
+        let text = if id.is_some() { format!("Buka kotak masuk {}, ketuk pemberitahuannya, lalu terbitkan.", job.platform.label()) } else { format!("Buka kartunya di tab {}, lalu tekan Bagikan ke {}.", job.platform.label(), job.platform.label()) };
         self.save(&job.id, |j| { j.stage = Stage::SHARE; j.remote_id = id; j.error = None });
         self.store.log(format!("Menunggu kamu terbitkan: {}", post.script.title), Some(e), None, false);
         self.crew.notify(&format!("\"{}\" siap terbit", post.script.title), &text);

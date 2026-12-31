@@ -341,6 +341,8 @@ data! {
         tone: String = "Santai, cepat, lucu, bahasa sehari-hari".into(), posts_per_day: i64 = 1, seconds: i64 = 30, auto_publish: bool = true,
         /// Tayang begitu selesai dirender, paling banyak sejumlah target sehari; bila mati, menunggu jam ramainya.
         instant: bool = true,
+        /// Pemilik yang menekan tombol terbitnya di aplikasi platformnya sendiri; tim hanya menyiapkan video dan keterangannya.
+        by_app: bool = false,
         privacy: String = "public".into(), voice: String = "Puck".into(),
         #[serde(deserialize_with = "lenient")] voice_engine: VoiceEngine = VoiceEngine::default(), #[serde(deserialize_with = "lenient")] voice_spare: VoiceSpare = VoiceSpare::default(),
         /// Catatan pemilik di papan tulis; ikut dibaca tim saat bekerja.

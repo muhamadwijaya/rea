@@ -363,6 +363,10 @@ data class Job(
 /** [day] 1 = Senin … 7 = Minggu, jam menurut zona waktu ponsel. */
 @Serializable data class HourScore(val day: Int, val hour: Int, val score: Int)
 
+/** Hasil satu cara menerbitkan dan penilaian penyebarannya, dari core/src/reach.rs. */
+@Serializable data class Way(val name: String, val videos: Int, val views: Long)
+@Serializable data class Reach(val latest: Long = 0, val before: Long = 0, val unseen: Int = 0, val of: Int = 0, val blocked: Boolean = false, val ways: List<Way> = emptyList(), val verdict: String = "", val steps: List<String> = emptyList())
+
 @Serializable data class Snapshot(val day: String, val views: Long, val likes: Long, val followers: Long)
 
 @Serializable
@@ -392,6 +396,8 @@ data class ChannelSettings(
     /** Tayang begitu selesai dirender, bukan menunggu jam ramainya. */
     val instant: Boolean = true,
     val privacy: String = "public",
+    /** Pemilik menerbitkan sendiri lewat aplikasi platformnya; tim hanya menyiapkan video dan caption. */
+    val byApp: Boolean = false,
     /** Nama suara Gemini. */
     val voice: String = "Puck",
     val voiceEngine: VoiceEngine = VoiceEngine.STUDIO,
@@ -489,7 +495,7 @@ data class CompanySettings(
     val sheetPlatforms: List<Platform> = emptyList(),
 )
 
-@Serializable enum class Period(val label: String) { MINGGU("minggu"), BULAN("bulan"), TAHUN("tahun") }
+@Serializable enum class Period(val label: String, val adjective: String) { MINGGU("minggu", "Mingguan"), BULAN("bulan", "Bulanan"), TAHUN("tahun", "Tahunan") }
 
 /** Hasil kerja nyata terakhir seorang karyawan. */
 @Serializable data class Desk(val at: Long = 0, val task: String = "", val text: String = "", val url: String = "", val by: String = "", val note: String = "")
@@ -559,6 +565,8 @@ data class AppState(
     val fyp: Map<Platform, List<HourScore>> = emptyMap(),
     /** Dasar jam FYP dalam kalimat: berapa yang diukur dan berapa yang diperkirakan. */
     val fypNotes: Map<Platform, String> = emptyMap(),
+    /** Seberapa jauh video tiap channel disebarkan platformnya. */
+    val reach: Map<Platform, Reach> = emptyMap(),
     /** Catatan pemilik yang sudah ditangani, menurut nama platform; kunci kosong untuk papan kantor pusat. */
     val notes: Map<String, Heed> = emptyMap(),
     val desks: Map<String, Desk> = emptyMap(),

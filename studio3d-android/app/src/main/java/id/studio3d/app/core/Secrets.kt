@@ -73,6 +73,8 @@ object SecretKeys {
     const val TT_REFRESH = "tt.refresh"
     /** Sudah login di jendela TikTok dalam aplikasi. */
     const val TT_WEB = "tt.web"
+    const val IG_WEB = "ig.web"
+    const val FB_WEB = "fb.web"
     const val META_APP = "meta.app_id"; const val META_SECRET = "meta.app_secret"
     const val META_PAGE = "meta.page_id"; const val META_PAGE_TOKEN = "meta.page_token"
     const val META_PAGE_NAME = "meta.page_name"

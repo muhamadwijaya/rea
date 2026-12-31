@@ -18,10 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import id.studio3d.app.core.args
 import id.studio3d.app.core.*
@@ -66,7 +69,8 @@ class ScreensTest {
     }
 
     /** Halaman yang digulir ke bawah; galeri di dalamnya digulir ke samping. */
-    private val sheet = hasScrollToNodeAction() and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+    /** Halamannya sendiri; bingkai di dalamnya juga bisa digulir. */
+    private val sheet = androidx.compose.ui.test.hasTestTag("halaman")
     private fun show(content: @Composable () -> Unit) = rule.setContent { StudioTheme { Surface(color = Paper) { content() } } }
 
     private fun sample(): AppState {
@@ -103,17 +107,18 @@ class ScreensTest {
         val s = sample()
         val live = mapOf("YOUTUBE-RENDER" to Working("Merender \"Kenapa sehari di Venus lebih lama dari setahun?\"", now - 75_000), "TIKTOK-WRITER" to Working("Menulis naskah", now - 12_000))
         show { Office(s, live, mapOf(SecretKeys.OPENROUTER to "x", SecretKeys.GEMINI to "x"), true, {}, {}) }
-        rule.onNodeWithText("2 orang sedang bekerja").assertIsDisplayed()
-        rule.onNode(sheet).performScrollToNode(hasText("Rp10.000.000"))
-        shot("kantor")
+        rule.onNodeWithText("2 Orang\nSedang Bekerja").assertIsDisplayed(); shot("kantor")
+        rule.onNode(sheet).performScrollToNode(hasText("Resume harian")); shot("kantor-bawah")
+        for (t in listOf("Konten", "Analitik", "Tim")) { rule.onNodeWithText(t).performClick(); shot("kantor-" + t.lowercase()) }
+        rule.onNodeWithText("Analitik").performClick(); rule.onNode(sheet).performScrollToNode(hasText("Target GOD")); rule.onAllNodesWithText("Rp10.000.000")[0].assertExists()
     }
 
     @Test fun `kantor kosong menuntun pemasangan`() {
         var opened = ""
-        show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}) { opened = it } }
+        show { Office(AppState(staff = staff), emptyMap(), emptyMap(), false, {}, { opened = it }) }
         rule.onNode(sheet).performScrollToNode(hasText("Masuk ke OpenRouter"))
         rule.onNodeWithText("Masuk ke OpenRouter").performClick()
-        assertEquals("pengaturan", opened)
+        assertEquals("kantor#4", opened)
         shot("kantor-kosong")
     }
 
@@ -225,7 +230,7 @@ class ScreensTest {
         val state = sample().copy(ai = id.studio3d.app.core.FreeAi(crew = mapOf(
             "OpenRouter" to id.studio3d.app.core.Mate(14, "contoh:free"), "OpenCode" to id.studio3d.app.core.Mate(6, "opencode/contoh-free", now + 3_000_000, "Jatah gratis habis"),
         )))
-        show { if (page.value == 0) WorkshopPage(app, state, {}, {}) else CompanySettingsPage(app, state, emptyMap(), {}, {}) }
+        show { if (page.value == 0) WorkshopPage(app, state, {}, {}) else Column(Modifier.verticalScroll(rememberScrollState())) { CompanySettingsPage(app, state, emptyMap()) {} } }
         shot("bengkel")
         rule.onNodeWithText("Pasang DeepSeek", substring = true).performScrollTo()
         shot("bengkel-regu"); page.value = 1; shot("pengaturan")
@@ -239,7 +244,7 @@ class ScreensTest {
         val state = s.copy(prayers = listOf(pray), jobs = s.jobs.map { if (it.id == "1") it.copy(crew = crew, plan = "Perlihatkan putaran Venus dari dekat.") else it })
         val page = androidx.compose.runtime.mutableStateOf(0)
         show { if (page.value == 0) Office(state, emptyMap(), emptyMap(), true, {}, {}) else JobCard(app, state.jobs[0]) }
-        rule.onNodeWithText("Butuh Animator Air").assertIsDisplayed(); rule.onNodeWithText("Kabulkan").assertExists(); shot("doa")
+        rule.onNodeWithText("Direktur butuh Animator Air").assertDoesNotExist(); rule.onNodeWithText("Konten").performClick(); rule.onNodeWithText("Butuh Animator Air").assertIsDisplayed(); rule.onNodeWithText("Kabulkan").assertExists(); shot("doa")
         page.value = 1; rule.onNodeWithText("Tim proyek: Sari, Bayu, Dewi").assertExists(); rule.onNodeWithText("Lihat pembagian tugas").performClick()
         rule.onNodeWithText("Pakai cahaya senja", substring = true).assertExists(); shot("proyek")
     }
@@ -248,7 +253,7 @@ class ScreensTest {
         val second = Platform.parse(kotlinx.coroutines.runBlocking { app.core.call("addChannel", args("title" to "Dongeng Kancil", "niche" to "dongeng hewan", "viewers" to listOf("ANAK", "KELUARGA"), "genre" to "CERITA")) }.jsonPrimitive.content)!!
         assertEquals("YOUTUBE_2", second.name)
         val open = androidx.compose.runtime.mutableStateOf(Platform.YOUTUBE)
-        show { val s by app.core.state.collectAsState(); if (s.has(open.value)) ChannelPage(app, open.value, s, emptyMap(), emptyMap()) { open.value = it } }
+        show { val s by app.core.state.collectAsState(); if (s.has(open.value)) ChannelPage(app, open.value, s, emptyMap(), emptyMap()) { open.value = Platform.parse(it)!! } }
         rule.waitUntil(10_000) { app.core.state.value.has(second) }
         rule.onNodeWithText("Dongeng Kancil", substring = true).performClick(); rule.waitForIdle(); assertEquals(second, open.value)
         rule.onNodeWithText("Atur").performClick(); shot("channel-kedua")
@@ -280,7 +285,7 @@ class ScreensTest {
         kotlinx.coroutines.runBlocking { app.core.call("addAsset", args("file" to f.path, "name" to "OrangeCat.glb", "note" to "untuk video hewan")) }
         rule.waitUntil(10_000) { app.core.state.value.assets.any { it.title == "orange cat" && it.models == 1 } }
         rule.onNode(sheet).performScrollToNode(hasText("Catatanmu: untuk video hewan")); shot("aset")
-        rule.onNode(sheet).performScrollToNode(hasText("Hapus")); rule.onNodeWithText("Hapus").performClick(); rule.waitUntil(10_000) { app.core.state.value.assets.isEmpty() }
+        rule.onNodeWithText("Hapus").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); rule.waitUntil(10_000) { app.core.state.value.assets.isEmpty() }
     }
 
     @Test fun `benda kantor dipindah dan dihapus pemilik`() {
@@ -289,14 +294,35 @@ class ScreensTest {
         val said = kotlinx.coroutines.runBlocking { runCatching { app.core.call("addThing", args("room" to "YOUTUBE", "file" to f.path, "title" to "kucing_oren.glb", "hint" to "")) }.exceptionOrNull()?.message.orEmpty() }
         assertTrue(said, "Kenali lagi" in said); rule.waitUntil(10_000) { app.core.state.value.things.any { it.name == "kucing oren" && !it.known } }
         show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { Things("YOUTUBE", s, emptyList()) } }
-        rule.onNodeWithText("Atur 1 benda di ruangan ini").performClick(); rule.onNodeWithText("Pindahkan").performClick(); shot("benda")
+        rule.onNodeWithText("Atur Benda di Ruangan Ini").performClick(); rule.onNodeWithText("Pindahkan").performClick(); shot("benda")
         rule.onNodeWithText("TikTok").performScrollTo().performClick(); rule.waitUntil(10_000) { app.core.state.value.things.single().room == "TIKTOK" }
         app.core.send("placeThing", args("id" to app.core.state.value.things.single().id, "room" to "YOUTUBE", "x" to 0, "z" to 0, "turn" to 0, "size" to 0.5)); rule.waitUntil(10_000) { app.core.state.value.things.single().room == "YOUTUBE" }
         rule.onNodeWithText("Hapus").performScrollTo().performClick(); rule.onNodeWithText("Ya, hapus").performScrollTo().performClick()
         rule.waitUntil(10_000) { app.core.state.value.things.isEmpty() && File(app.filesDir, "kantor").list().orEmpty().isEmpty() }
     }
 
-    @Test fun `bilah bawah memuat semua tab`() { rule.setContent { StudioUi(app) }; rule.onNodeWithText("Clipper").assertIsDisplayed(); shot("utama") }
+    @Test fun `bilah bawah memuat semua tab`() { rule.setContent { StudioUi(app) }; rule.onNodeWithText("Clipper").assertIsDisplayed(); shot("utama")
+        rule.onNodeWithContentDescription("Buat baru").performClick(); rule.onNodeWithText("Konten dari tautan").performClick(); rule.onNodeWithText("Minta konten dari tautan").assertExists(); shot("utama-konten")
+        rule.onAllNodesWithText("TikTok").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick(); rule.onAllNodesWithText("Kantor")[0].assertExists(); shot("utama-tiktok") }
+
+    @Test fun `bingkai menahan panjang halaman dan isinya tetap bisa digulir`() {
+        val s = sample().run { val j = jobs.first { it.stage == Stage.LIVE }; copy(jobs = (1..60).map { j.copy(id = "v$it", slotAt = now - it, script = Script("Video nomor $it", "", emptyList(), emptyList())) }) }
+        show { ChannelPage(app, Platform.YOUTUBE, s, emptyMap(), emptyMap(), 1) }
+        rule.onNode(sheet).performScrollToNode(hasText("Produksi (60)")); rule.onNodeWithText("Video nomor 1").assertExists(); rule.onNodeWithText("Video nomor 60").assertDoesNotExist()
+        rule.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Video nomor", substring = true)) and !sheet).performScrollToNode(hasText("Video nomor 60")); rule.onNodeWithText("Video nomor 60").assertExists(); shot("bingkai")
+        rule.onNode(sheet).performScrollToNode(hasText("Sedang naik sekarang"))
+    }
+
+    @Test fun `penyebaran yang tertahan dijelaskan dan instagram bisa login tanpa api`() {
+        val hours = (1..7).flatMap { d -> (0..23).map { h -> HourScore(d, h, if (h == 19 && d == 6) 100 else (100 - kotlin.math.abs(h - 19) * 9).coerceAtLeast(0) * 9 / 10) } }
+        val r = Reach(0, 300, 9, 10, true, listOf(Way("Lewat login di aplikasi ini", 10, 0), Way("Dibagikan sendiri dari ponsel", 4, 320)), "9 dari 10 video terakhir mendapat kurang dari 10 tayangan.", listOf("Buka TikTok Studio", "Terbitkan lewat aplikasi TikTok"))
+        val s = sample().copy(fyp = mapOf(Platform.TIKTOK to hours), reach = mapOf(Platform.TIKTOK to r)); val p = androidx.compose.runtime.mutableStateOf(Platform.TIKTOK); val tab = androidx.compose.runtime.mutableStateOf(2)
+        show { ChannelPage(app, p.value, s, emptyMap(), mapOf(SecretKeys.IG_WEB to "1"), tab.value, tab.value) }
+        rule.onNode(sheet).performScrollToNode(hasText("Penyebaran video")); shot("penyebaran")
+        rule.onNode(sheet).performScrollToNode(hasText("Jam FYP")); rule.onNodeWithText("Paling bagus Sab 19.00").assertExists(); shot("jam-fyp")
+        tab.value = 4; p.value = Platform.INSTAGRAM; rule.onNode(sheet).performScrollToNode(hasText("Terbitkan lewat aplikasi Instagram")); rule.onNodeWithText("tanpa API", substring = true).assertExists(); shot("instagram-login")
+        p.value = Platform.FACEBOOK; rule.onNodeWithText("Login Facebook").assertExists(); rule.onNodeWithText("App ID").assertDoesNotExist()
+    }
 
     @Test fun `merekrut dari katalog The Agency`() {
         show { Column(Modifier.verticalScroll(rememberScrollState())) { val s by app.core.state.collectAsState(); Recruit(app, s, Platform.TIKTOK) } }

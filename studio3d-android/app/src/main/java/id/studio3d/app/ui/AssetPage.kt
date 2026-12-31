@@ -8,20 +8,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -33,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
@@ -49,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-val AssetColor = Color(0xFF0E7C86)
 
 private const val LIMIT = 150L * 1024 * 1024
 /** Sumber gratis. Yang [page]-nya benar dibuka di peramban, karena isinya dipilih pemilik satu per satu. */
@@ -63,7 +55,7 @@ private val sources = listOf(
 
 /** Gudang aset milik tim 3D: tautan, repositori, dan berkas dari pemilik. */
 @Composable
-fun AssetPage(app: StudioApp, state: AppState) {
+fun AssetPage(app: StudioApp, state: AppState, onOpen: (String) -> Unit = {}) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     var url by rememberSaveable { mutableStateOf("") }; var note by rememberSaveable { mutableStateOf("") }; var fresh by rememberSaveable { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }; var message by remember { mutableStateOf<String?>(null) }
@@ -79,14 +71,9 @@ fun AssetPage(app: StudioApp, state: AppState) {
         }
     }
     fun browse(link: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
-        item {
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-                Text("Aset 3D", style = MaterialTheme.typography.headlineLarge)
-                val done = state.assets.filter { it.stage == AssetStage.DONE }
-                Note(if (done.isEmpty()) "Tim gudang sedang mendaftar pustaka model gratis. Kamu juga bisa menambah sendiri." else "${done.sumOf { it.models }} model, ${done.sumOf { it.materials }} material, ${done.sumOf { it.particles }} partikel siap dipakai tim", Modifier.padding(top = 6.dp))
-            }
-        }
+    val done = state.assets.filter { it.stage == AssetStage.DONE }
+    val stock = if (done.isEmpty()) "Tim gudang sedang mendaftar pustaka model gratis" else "${done.sumOf { it.models }} model, ${done.sumOf { it.materials }} material, ${done.sumOf { it.particles }} partikel"
+    Page(emptyList(), 0, {}, { Masthead(state, "Aset 3D", stock, state.employee(null, Role.DIRECTOR_GENERAL), state.company.godAmount, null, onOpen = onOpen) }) {
         item {
             Section("Tambah aset") {
                 Panel {
@@ -96,7 +83,7 @@ fun AssetPage(app: StudioApp, state: AppState) {
                         Button({ add { app.core.call("addAsset", args("url" to url, "note" to note)) } }, enabled = url.isNotEmpty() && !busy) { Text("Tambahkan tautan") }
                         OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Tambah berkas") }
                     }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = AssetColor, trackColor = Line)
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Neon, trackColor = Line)
                     message?.let { Body(it, color = if (it.startsWith("Sudah masuk")) Ink else Danger) }
                 }
             }
@@ -112,8 +99,10 @@ fun AssetPage(app: StudioApp, state: AppState) {
                 }
             }
         }
-        item { Section("Isi gudang") { if (state.assets.isEmpty()) Panel { Body("Belum ada. Tim gudang mengisinya pada putaran kerja berikutnya.", color = Muted) } } }
-        items(state.assets, key = { it.id }) { AssetCard(app, it) { link -> browse(link) } }
+        item {
+            Section("Isi gudang (${state.assets.size})") { if (state.assets.isEmpty()) Panel { Body("Belum ada. Tim gudang mengisinya pada putaran kerja berikutnya.", color = Muted) } }
+            Roll(state.assets, { it.id }, 420.dp) { AssetCard(app, it) { link -> browse(link) } }
+        }
         item {
             Section("Sumber gratis") {
                 Panel {
@@ -137,7 +126,7 @@ fun AssetPage(app: StudioApp, state: AppState) {
 }
 
 @Composable
-private fun AssetCard(app: StudioApp, a: Asset, open: (String) -> Unit) = Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+private fun AssetCard(app: StudioApp, a: Asset, open: (String) -> Unit) = Panel(Modifier.card()) {
     Text(a.title.ifEmpty { a.url.removePrefix("https://") }, style = MaterialTheme.typography.titleMedium)
     when (a.stage) {
         AssetStage.READ -> Note("Sedang dibaca")

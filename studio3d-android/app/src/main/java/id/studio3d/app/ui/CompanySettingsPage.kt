@@ -13,17 +13,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +33,6 @@ import id.studio3d.app.core.AppState
 import id.studio3d.app.core.args
 import kotlinx.serialization.json.jsonPrimitive
 import id.studio3d.app.core.CompanySettings
-import id.studio3d.app.core.Role
 import id.studio3d.app.core.SecretKeys
 import kotlinx.coroutines.launch
 import java.io.File
@@ -48,16 +40,12 @@ import java.io.File
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onBack: () -> Unit, onWorkshop: () -> Unit) {
+fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, String>, onWorkshop: () -> Unit) {
     val c = state.company
     fun edit(f: (CompanySettings) -> CompanySettings) = app.core.company(f)
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
-            Text("Pengaturan perusahaan", style = MaterialTheme.typography.titleLarge)
-        }
+    Column {
         Section("Otak karyawan") {
             Panel {
                 val linked = secrets[SecretKeys.OPENROUTER].orEmpty().isNotEmpty()
@@ -174,13 +162,6 @@ fun CompanySettingsPage(app: StudioApp, state: AppState, secrets: Map<String, St
                 training?.let { Note(it) }
             }
         }
-        Section("Kantor pusat") { Note("Direktur utama memimpin keempat direktur channel.") }
-        for (e in state.staff) if (e.platform == null && e.role != Role.SPECIALIST) EmployeeCard(app, e, null, state.figures[e.character])
-        Section("Spesialis untuk semua channel") {
-            Note("Spesialis yang direkrut di sini memberi masukan bergiliran untuk video di keempat platform, paling banyak tiga orang per video.")
-        }
-        for (e in state.staff) if (e.platform == null && e.role == Role.SPECIALIST) EmployeeCard(app, e, null, state.figures[e.character])
-        Recruit(app, state, null)
         Section("Kerja di latar belakang") {
             Panel {
                 val exempt = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)

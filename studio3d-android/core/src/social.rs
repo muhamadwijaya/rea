@@ -224,7 +224,7 @@ impl Social for YouTube {
 
 // ---------------------------------------------------------------- TikTok
 
-/// Jendela TikTok di dalam aplikasi: "fill" memasukkan video dan keterangannya, "press" menekan Post.
+/// Jendela satu platform di dalam aplikasi: "fill" memasukkan video dan keterangannya, "press" menekan tombol terbitnya.
 pub type Window = Box<dyn Fn(&str, Value) -> Res<Value> + Send + Sync>;
 pub struct TikTok { net: Net, keys: Keys, api: String, poll: i64, token: Token, window: Window }
 /// Penanda bahwa pemilik sudah login di jendela TikTok. Cookie-nya sendiri tetap di WebView dan tidak pernah dibaca inti ini.
@@ -233,8 +233,33 @@ pub const TT_WEB: &str = "tt.web";
 pub const BY_HAND: &str = "by_hand";
 /// Halamannya belum mau diisi dan belum ada yang ditekan, jadi aman dicoba lagi sendiri.
 pub const STUCK: &str = "stuck";
-/// Yang diisikan ke halaman unggah TikTok Studio, dipakai tim maupun jendela yang dibuka pemilik.
-pub fn web_post(post: &Post) -> Value { json!({"video": post.video, "caption": full_caption(&post.script, 2200), "privacy": post.privacy, "ai": post.ai, "ad": post.ad}) }
+/// Yang diisikan ke halaman unggahnya, dipakai tim maupun jendela yang dibuka pemilik.
+pub fn web_post(post: &Post, m: Media) -> Value {
+    let mut caption = full_caption(&post.script, if m == Media::FACEBOOK { 4900 } else { 2150 });
+    // Halaman web Instagram dan Facebook tidak punya sakelar label AI, jadi keterangannya yang mengatakannya.
+    if post.ai && m != Media::TIKTOK { caption.push_str(" #dibuatdenganAI") }
+    json!({"video": post.video, "caption": caption, "privacy": post.privacy, "ai": post.ai, "ad": post.ad})
+}
+/// Penanda login di jendela aplikasi untuk tiap platform. YouTube tidak punya: jalur resminya sudah bisa menerbitkan sendiri.
+pub fn web_key(m: Media) -> Option<&'static str> { match m { Media::TIKTOK => Some(TT_WEB), Media::INSTAGRAM => Some("ig.web"), Media::FACEBOOK => Some("fb.web"), _ => None } }
+/// ID video yang terbit lewat jendela aplikasi. Platformnya tidak memberi ID aslinya, jadi angkanya tidak bisa ditanyakan.
+pub const WEB_ID: &str = "web-";
+
+/// Lewat akun yang login di dalam aplikasi, tanpa API. Apa pun yang tidak dikenali di halamannya berhenti sebelum tombol terbitnya ditekan.
+fn post_web(window: &dyn Fn(&str, Value) -> Res<Value>, m: Media, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+    // Login dan verifikasi hanya bisa diselesaikan pemilik; sisanya dicoba lagi oleh tim.
+    let by_hand = |r: &Value| Fail { kind: Kind::Refused(if matches!(r["state"].text().as_deref(), Some("login" | "check" | "issue")) { BY_HAND } else { STUCK }.into()), text: r["note"].text().unwrap_or(format!("Halaman {} tidak bisa diisi otomatis", m.label())) };
+    let r = window("fill", web_post(post, m))?;
+    if r["state"] != "ready" { return Err(by_hand(&r)) }
+    commit();
+    let r = window("press", Value::Null).map_err(|e| unknown(e.text))?;
+    match r["state"].text().as_deref() {
+        Some("posted") => Ok(Published { id: format!("{WEB_ID}{}", now()), url: String::new(), note: None }),
+        // Tombolnya belum sempat ditekan, jadi pasti belum terbit.
+        Some("untouched") => Err(by_hand(&r)),
+        _ => Err(unknown(format!("{} tidak memberi kepastian videonya sudah terbit", m.label()))),
+    }
+}
 pub const TIKTOK_REDIRECT: &str = "http://127.0.0.1:3455/callback/";
 const TIKTOK_SCOPES: &str = "user.info.basic,user.info.stats,video.list,video.publish";
 /// Privasi channel yang mengirim video ke kotak masuk TikTok, lalu pemilik menerbitkannya sendiri. Aturan audit Direct Post tidak berlaku di sini.
@@ -246,21 +271,6 @@ impl TikTok {
     pub fn new(keys: Keys, api: &str, poll: i64, window: Window) -> TikTok { TikTok { net: Net::new(3), keys, api: api.into(), poll, token: Token::default(), window } }
     pub fn web(&self) -> bool { (self.keys.get)(TT_WEB).is_some() }
 
-    /// Lewat akun yang login di dalam aplikasi, tanpa API. Apa pun yang tidak dikenali di halamannya berhenti sebelum Post ditekan.
-    fn post_web(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
-        // Login dan verifikasi hanya bisa diselesaikan pemilik; sisanya dicoba lagi oleh tim.
-        let by_hand = |r: &Value| Fail { kind: Kind::Refused(if matches!(r["state"].text().as_deref(), Some("login" | "check")) { BY_HAND } else { STUCK }.into()), text: r["note"].text().unwrap_or("Halaman TikTok tidak bisa diisi otomatis".into()) };
-        let r = (self.window)("fill", web_post(post))?;
-        if r["state"] != "ready" { return Err(by_hand(&r)) }
-        commit();
-        let r = (self.window)("press", Value::Null).map_err(|e| unknown(e.text))?;
-        match r["state"].text().as_deref() {
-            Some("posted") => Ok(Published { id: format!("web-{}", now()), url: String::new(), note: None }),
-            // Tombolnya belum sempat ditekan, jadi pasti belum terbit.
-            Some("untouched") => Err(by_hand(&r)),
-            _ => Err(unknown("TikTok tidak memberi kepastian videonya sudah terbit")),
-        }
-    }
     fn need(&self, k: &str) -> Res<String> { (self.keys.get)(k).ok_or_else(|| refused("Client key dan secret TikTok belum diisi")) }
 
     /// Login Kit untuk desktop: browser kembali ke server kecil di 127.0.0.1 ponsel ini.
@@ -372,7 +382,7 @@ impl Social for TikTok {
     fn counted(&self) -> bool { (self.keys.get)("tt.refresh").is_some() }
 
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
-        if self.web() { return self.post_web(post, commit) }
+        if self.web() { return post_web(&self.window, Media::TIKTOK, post, commit) }
         if post.privacy == DRAFT { return self.draft(post, commit) }
         let creator = self.post("/v2/post/publish/creator_info/query/", json!({}))?;
         let level = if post.privacy == "public" { "PUBLIC_TO_EVERYONE" } else { "SELF_ONLY" };
@@ -429,10 +439,15 @@ pub struct MetaPage { pub id: String, pub name: String, pub token: String, pub i
 
 pub const META_VERSION: &str = "v27.0";
 /// Koneksi Graph API yang dipakai bersama oleh Instagram dan Facebook.
-pub struct Meta { net: Net, keys: Keys, graph: String, poll: i64 }
+pub struct Meta { net: Net, keys: Keys, graph: String, poll: i64, window: Box<dyn Fn(Media, &str, Value) -> Res<Value> + Send + Sync> }
 
 impl Meta {
-    pub fn new(keys: Keys, graph: &str, poll: i64) -> Meta { Meta { net: Net::new(3), keys, graph: graph.into(), poll } }
+    pub fn new(keys: Keys, graph: &str, poll: i64) -> Meta { Meta { net: Net::new(3), keys, graph: graph.into(), poll, window: Box::new(|_, _, _| Err(refused("Jendela aplikasinya tidak tersedia"))) } }
+    /// Dengan jendela di dalam aplikasi untuk akun yang login tanpa API.
+    pub fn windowed(self, window: impl Fn(Media, &str, Value) -> Res<Value> + Send + Sync + 'static) -> Meta { Meta { window: Box::new(window), ..self } }
+    /// Pemilik sudah login [m] di jendela aplikasi, seperti TikTok.
+    fn web(&self, m: Media) -> bool { web_key(m).is_some_and(|k| (self.keys.get)(k).is_some()) }
+    fn post_web(&self, m: Media, post: &Post, commit: &dyn Fn()) -> Res<Published> { post_web(&|act, v| (self.window)(m, act, v), m, post, commit) }
     fn page_token(&self) -> Res<String> { (self.keys.get)("meta.page_token").ok_or_else(|| refused("Akun Meta belum terhubung")) }
 
     /// Menukar token pengguna jadi token jangka panjang (bila App ID diisi) lalu membaca daftar Halaman.
@@ -491,7 +506,7 @@ impl Meta {
 /// Angka tiap video. Yang sudah dihapus dilewati; dulu satu video terhapus menggagalkan angka semua video lainnya.
 fn each(jobs: &[&Job], read: impl Fn(&str) -> Res<Metrics>) -> Res<HashMap<String, Metrics>> {
     let mut out = HashMap::new();
-    for id in jobs.iter().filter_map(|j| j.remote_id.clone()) {
+    for id in jobs.iter().filter_map(|j| j.remote_id.clone()).filter(|i| !i.starts_with(WEB_ID)) {
         match read(&id) {
             Ok(m) => { out.insert(id, m); }
             Err(e) if matches!(&e.kind, Kind::Refused(c) if c == "100") && e.text.contains("does not exist") => {}
@@ -509,8 +524,11 @@ impl Instagram {
 }
 impl Social for Instagram {
     fn exact(&self) -> bool { true }
-    fn connected(&self) -> bool { (self.0.keys.get)("meta.ig_id").is_some() }
+    fn connected(&self) -> bool { self.unattended() || self.counted() }
+    fn unattended(&self) -> bool { self.0.web(Media::INSTAGRAM) }
+    fn counted(&self) -> bool { (self.0.keys.get)("meta.ig_id").is_some() }
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        if self.unattended() { return self.0.post_web(Media::INSTAGRAM, post, commit) }
         let ig = self.id()?;
         let c = self.0.post(&format!("{ig}/media"), &[("media_type", "REELS"), ("upload_type", "resumable"), ("caption", &full_caption(&post.script, 2200))])?;
         let id = c["id"].text().ok_or_else(|| refused("Instagram tidak memberi ID kontainer"))?;
@@ -546,8 +564,11 @@ pub struct Facebook(pub Arc<Meta>);
 impl Facebook { fn page(&self) -> Res<String> { (self.0.keys.get)("meta.page_id").ok_or_else(|| refused("Halaman Facebook belum dipilih")) } }
 impl Social for Facebook {
     fn exact(&self) -> bool { true }
-    fn connected(&self) -> bool { (self.0.keys.get)("meta.page_id").is_some() }
+    fn connected(&self) -> bool { self.unattended() || self.counted() }
+    fn unattended(&self) -> bool { self.0.web(Media::FACEBOOK) }
+    fn counted(&self) -> bool { (self.0.keys.get)("meta.page_id").is_some() }
     fn publish(&self, post: &Post, commit: &dyn Fn()) -> Res<Published> {
+        if self.unattended() { return self.0.post_web(Media::FACEBOOK, post, commit) }
         let path = format!("{}/video_reels", self.page()?);
         let start = self.0.post(&path, &[("upload_phase", "start")])?;
         let id = start["video_id"].text().ok_or_else(|| refused("Facebook tidak memberi video_id"))?;

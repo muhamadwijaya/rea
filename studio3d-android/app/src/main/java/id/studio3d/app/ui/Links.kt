@@ -1,19 +1,17 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,21 +74,26 @@ fun SheetBox(app: StudioApp, state: AppState) {
 }
 
 /** Tautan dari sheet menurut keadaannya; yang butuh perhatian lebih dulu. */
-fun LazyListScope.links(app: StudioApp, state: AppState) {
-    val all = state.products.filter { it.sheet }; if (all.isEmpty()) return
-    val groups = listOf(LinkState.TAK_DIKENAL, LinkState.LEMAH, LinkState.DIREKONSTRUKSI, LinkState.DIBACA, LinkState.BARU, LinkState.DIJADWALKAN, LinkState.TAYANG, LinkState.ISTIRAHAT)
-    for (g in groups) {
-        val some = all.filter { it.state == g }; if (some.isEmpty()) continue
-        item(key = "kelompok-$g") { Section("${g.label} (${some.size})") {} }
-        items(some, key = { it.id }) { LinkCard(app, state, it) }
+@Composable
+fun Links(app: StudioApp, state: AppState) {
+    val order = listOf(LinkState.TAK_DIKENAL, LinkState.LEMAH, LinkState.DIREKONSTRUKSI, LinkState.DIBACA, LinkState.BARU, LinkState.DIJADWALKAN, LinkState.TAYANG, LinkState.ISTIRAHAT)
+    val all = state.products.filter { it.sheet }.sortedBy { order.indexOf(it.state) }; if (all.isEmpty()) return
+    var only by rememberSaveable { mutableStateOf<LinkState?>(null) }
+    Section("Tautan dari sheet (${all.size})") {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(only == null, { only = null }, { Text("Semua") })
+            for (g in order) { val n = all.count { it.state == g }; if (n > 0) FilterChip(only == g, { only = g }, { Text("${g.label} ($n)") }) }
+        }
     }
+    Roll(all.filter { only == null || it.state == only }, { it.id }, 420.dp) { LinkCard(app, state, it) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LinkCard(app: StudioApp, state: AppState, p: Product) = Panel(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+private fun LinkCard(app: StudioApp, state: AppState, p: Product) = Panel(Modifier.card()) {
     val mine = state.jobs.filter { it.productId == p.id }
     Text(p.name.ifEmpty { p.link }, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+    Note(p.state.label, color = Sun)
     Note(listOfNotNull(p.store.label, p.price.ifEmpty { null }, "${mine.size} video", "${mine.sumOf { it.metrics.views }.compact()} tayangan", if (p.sold >= 0) "${p.sold.compact()} terjual" else null).joinToString(", "))
     if (p.why.isNotEmpty()) Body(p.why)
     if (p.target.isNotEmpty()) Note("Sasaran baru: ${p.target}. Percobaan ke-${p.rounds}.")

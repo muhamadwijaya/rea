@@ -19,9 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,7 +89,7 @@ internal fun SizeDialog(office: Boolean, accent: Int, subject: Peer, others: Lis
     var size by remember(subject) { mutableFloatStateOf(subject.size) }
     val cm = (unit(office) * size * 100).roundToInt()
     Dialog(onCancel, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Column(Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0xFF071635)).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (office) "Ukuran di kantor" else "Ukuran di video", style = MaterialTheme.typography.titleLarge)
             Preview(office, accent, subject, others, size)
             Text(if (office) "Tinggi $cm cm" else "Tinggi ${(share(size) * 100).roundToInt()}% layar video", style = MaterialTheme.typography.titleMedium)
@@ -137,7 +135,7 @@ private fun Preview(office: Boolean, accent: Int, subject: Peer, others: List<Pe
             }
             val measure = rememberTextMeasurer()
             val names = remember(s, size) { shown.mapIndexed { i, p -> val k = if (i == 0) size else p.size
-                measure.measure("${p.name}\n${if (office) "${(unit(true) * k * 100).roundToInt()} cm" else "${(share(k) * 100).roundToInt()}%"}", TextStyle(color = Ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)) } }
+                measure.measure("${p.name}\n${if (office) "${(unit(true) * k * 100).roundToInt()} cm" else "${(share(k) * 100).roundToInt()}%"}", TextStyle(color = Coal, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold)) } }
             AndroidView(
                 { c -> TextureView(c).apply {
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {

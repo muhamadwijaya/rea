@@ -18,15 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -98,7 +99,9 @@ fun StylePicker(list: Looks, picked: List<String>, picture: suspend (String) -> 
     val groups = remember(list) { listOf("") + (if (fresh.isEmpty()) emptyList() else listOf("Baru")) + list.all.map { it.group }.distinct() }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { for (g in groups) FilterChip(g == group, { group = g }, { Text(g.ifEmpty { "Semua" }) }) }
     val shown = when (group) { "" -> list.all; "Baru" -> fresh; else -> list.all.filter { it.group == group } }
-    LazyHorizontalGrid(GridCells.Fixed(2), Modifier.fillMaxWidth().height(292.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Kelompok baru dibaca dari awal, tidak dari tempat gulir kelompok sebelumnya.
+    val at = key(group) { rememberLazyGridState() }
+    LazyHorizontalGrid(GridCells.Fixed(2), Modifier.fillMaxWidth().height(292.dp), at, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (group.isEmpty()) item(key = "") { StyleCard("Otomatis", "Dipilih tim", picked.isEmpty(), false, null) { change(emptyList()) } }
         items(shown, key = { it.slug }) { x -> StyleCard(x.name, x.group, x.slug in picked, x in fresh, { picture(x.slug) }) { change(if (x.slug in picked) picked - x.slug else picked + x.slug) } }
     }

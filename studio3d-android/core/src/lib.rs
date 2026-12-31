@@ -29,6 +29,7 @@ pub mod ship;
 pub mod space;
 pub mod looks;
 pub mod reel;
+pub mod reach;
 pub mod rival;
 pub mod roster;
 pub mod sandbox;

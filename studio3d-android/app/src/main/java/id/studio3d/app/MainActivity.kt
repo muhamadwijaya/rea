@@ -1,5 +1,6 @@
 package id.studio3d.app
 
+import androidx.activity.SystemBarStyle
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +16,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Tampilannya selalu gelap, jadi jam dan baterai di bilah status selalu putih.
+        val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT); enableEdgeToEdge(clear, clear)
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         // Layar 120 Hz dipakai sepenuhnya; banyak ponsel menjalankan aplikasi di 60 Hz bila tidak diminta.
         @Suppress("DEPRECATION") val screen = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay

@@ -46,7 +46,7 @@ class Browser(context: Context) {
     suspend fun visit(urls: List<String>) {
         val now = System.currentTimeMillis()
         // Setelah pemilik login, layar kantor tidak menjelajahi TikTok memakai akunnya.
-        val own = TikTok.signedIn()
+        val own = Site.TIKTOK.signedIn()
         val url = urls.firstOrNull { u -> !(own && "tiktok.com" in u) && pages[u].let { it == null || now - it.at > FRESH } && now - (failed[u] ?: 0) > RETRY } ?: return
         if (dead || view.width == 0) return
         // Hampir tembus pandang, bukan nol: tampilan yang tidak digambar membuat skrip halaman ikut berhenti.

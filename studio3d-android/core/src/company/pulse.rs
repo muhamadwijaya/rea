@@ -103,7 +103,7 @@ impl Company {
         if found.is_empty() && live.len() > 3 { return self.guarded(Some(p), || Err(fail("Tidak satu pun video lama ditemukan di akun ini. Pastikan akun yang terhubung masih akun yang sama"))) }
         for j in live {
             // Yang diterbitkan pemilik sendiri tidak punya nomor video, jadi tidak bisa dicek.
-            let Some(id) = j.remote_id.as_ref().filter(|id| **id != j.id) else { continue };
+            let Some(id) = j.remote_id.as_ref().filter(|id| **id != j.id && !id.starts_with(crate::social::WEB_ID)) else { continue };
             let lost = !found.contains_key(id) && now - j.published_at > HOUR;
             if lost && j.missing_at > 0 && now - j.missing_at >= SURE { gone.push(j.id.clone()) }
             else if lost != (j.missing_at > 0) { self.store.update(|s| if let Some(x) = s.job_mut(&j.id) { x.missing_at = if lost { now } else { 0 } }) }

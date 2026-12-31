@@ -65,8 +65,8 @@ impl App {
         let door = Box::new(move |p: Platform| Arc::new(YouTube::new(k.clone(), &api, &auth, p)));
         let tubes: HashMap<Platform, Arc<YouTube>> = store.get().channels.iter().map(|c| c.platform).filter(|p| p.media == Media::YOUTUBE).map(|p| (p, door(p))).collect();
         let youtube = tubes[&Platform::YOUTUBE].clone();
-        let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll, { let h = host.clone(); Box::new(move |act, post| h.on("tiktok", json!({"act": act, "post": post}))) }));
-        let meta = Arc::new(Meta::new(keys, &l.graph, l.poll));
+        let tiktok = Arc::new(TikTok::new(keys.clone(), &l.tiktok, l.poll, { let h = host.clone(); Box::new(move |act, post| h.on("window", json!({"site": Media::TIKTOK, "act": act, "post": post}))) }));
+        let meta = Arc::new(Meta::new(keys, &l.graph, l.poll).windowed({ let h = host.clone(); move |m, act, post| h.on("window", json!({"site": m, "act": act, "post": post})) }));
         let h = host.clone();
         let dns = Box::new(move || h.on("dns", Value::Null).map(|v| v.items().iter().filter_map(|x| x.text()).collect()).unwrap_or_default());
         let workshop = Arc::new(Workshop::new(Sandbox::new(&setup.files, setup.natives.clone(), setup.arm, dns), store.clone(), changed(&host)));
@@ -133,11 +133,12 @@ impl App {
                 v["state"]["earned"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(s.earned(now(), Some(c.platform))))).collect::<serde_json::Map<_, _>>().into();
                 v["state"]["earnedAll"] = json!(s.earned(now(), None));
                 v["state"]["fyp"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::blend(&c.hours, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>(), &c.beats)))).collect::<serde_json::Map<_, _>>().into();
+                v["state"]["reach"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(crate::reach::reach(c.platform, &s.jobs, c.settings.by_app)))).collect::<serde_json::Map<_, _>>().into();
                 v["state"]["fypNotes"] = s.channels.iter().map(|c| (c.platform.name().to_string(), json!(schedule::basis(c, &s.jobs.iter().filter(|j| j.platform == c.platform).collect::<Vec<_>>())))).collect::<serde_json::Map<_, _>>().into();
                 return Ok(v);
             }
             "caption" => return Ok(json!(self.store.get().job(&id()).and_then(Job::post).map(|x| full_caption(&x, 2200)))),
-            "webPost" => { c.claim(&id()); let s = self.store.get(); return Ok(web_post(&c.post_of(s.job(&id()).ok_or_else(|| fail("Pekerjaan sudah dihapus"))?)?)) }
+            "webPost" => { c.claim(&id()); let s = self.store.get(); let j = s.job(&id()).ok_or_else(|| fail("Pekerjaan sudah dihapus"))?; return Ok(web_post(&c.post_of(j)?, j.platform.media)) }
             "tick" => return Ok(json!(c.tick())),
             // Aplikasinya sempat mati mendadak; proses yang baru melaporkan sebabnya.
             "fell" => { let why: String = get(a, "why")?; self.store.log(format!("Aplikasi sempat tertutup: {}. Sudah dibuka lagi dan pekerjaan tim dilanjutkan.", take(&why, 200)), None, None, true) }
@@ -289,10 +290,12 @@ impl App {
             "metaUse" => { self.meta.choose(&get(a, "page")?); return self.verify(get(a, "platform")?) }
             "disconnect" => {
                 let p: Platform = get(a, "platform")?;
-                let own = YouTube::key(p);
-                let gone: &[&str] = match p.media { Media::YOUTUBE => &[&own], Media::TIKTOK => &["tt.refresh", TT_WEB], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
+                let own = YouTube::key(p); let web = web_key(p.media).filter(|k| self.host.on("secret", json!(k)).ok().and_then(|v| v.text()).is_some());
+                let shared = web.is_none() && matches!(p.media, Media::INSTAGRAM | Media::FACEBOOK);
+                // Login di jendela aplikasi milik satu platform; koneksi API Meta dipakai bersama, jadi hanya dilepas bila itu yang dipakai.
+                let gone: &[&str] = match (p.media, web) { (Media::YOUTUBE, _) => &[&own], (Media::TIKTOK, _) => &["tt.refresh", TT_WEB], (_, Some(k)) => &[k], _ => &["meta.page_id", "meta.page_token", "meta.page_name", "meta.ig_id", "meta.ig_name"] };
                 self.host.on("secrets", json!(gone.iter().map(|k| (*k, Value::Null)).collect::<BTreeMap<_, _>>()))?;
-                self.store.update(|s| for x in &mut s.channels { if x.platform == p || matches!((p.media, x.platform.media), (Media::INSTAGRAM | Media::FACEBOOK, Media::INSTAGRAM | Media::FACEBOOK)) { x.account_name.clear(); let _ = std::fs::remove_file(std::mem::take(&mut x.avatar)); x.face.clear() } });
+                self.store.update(|s| for x in &mut s.channels { if x.platform == p || shared && matches!(x.platform.media, Media::INSTAGRAM | Media::FACEBOOK) { x.account_name.clear(); let _ = std::fs::remove_file(std::mem::take(&mut x.avatar)); x.face.clear() } });
             }
 
             "setUp" => self.workshop.set_up(get::<Need>(a, "need")?),

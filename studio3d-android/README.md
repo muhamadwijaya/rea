@@ -264,8 +264,11 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
   Business Discovery, sisanya dari halaman yang dibuka pemilik di dalam aplikasi (`assets/akun.js`). Hanya judul dan tayangannya yang dipelajari;
   videonya tidak diunduh atau disalin. AI dipakai sekali, lalu lagi hanya bila daftar teratasnya berubah.
 - Ide yang dihapus pemilik, dan yang mirip, tidak diusulkan lagi.
-- Jam FYP dihitung dari jam unggah Shorts yang sedang naik dan hasil video channel sendiri per jam umurnya; perkiraan AI hanya melengkapi selama
-  datanya kurang. Tidak ada yang bisa menjamin masuk FYP, dan dasarnya ditulis di halaman Analitik.
+- Jam FYP dihitung per hari dan jam dari jam unggah Shorts yang sedang naik dan hasil video channel sendiri; perkiraan AI hanya melengkapi selama
+  datanya kurang. Skornya relatif terhadap seminggu itu, dan video yang nyaris tidak ditonton (di bawah 10 tayangan) tidak dihitung. Di luar YouTube, jam
+  Shorts hanya pembanding. Tidak ada yang bisa menjamin masuk FYP, dan dasarnya ditulis di halaman Analitik.
+- Analitik membandingkan tayangan menurut cara terbit (`core/src/reach.rs`). Bila video otomatis nyaris tidak ditonton, nyalakan **Terbitkan lewat
+  aplikasi** di tab Atur: tim menyiapkan video dan caption, pemilik menekan terbit di aplikasi platformnya.
 - Video YouTube, Instagram, dan Facebook yang dihapus pemilik dikenali dari API: dua kali tidak ditemukan berarti dihapus, lalu dibuatkan satu pengganti
   dengan topik lain (paling banyak tiga sehari). TikTok tidak memberi tahu, jadi di sana tekan **Sudah kuhapus** di kartu videonya.
 - Catatan di papan tulis dikerjakan direktur begitu pemilik berhenti mengetik: jawabannya dan yang dilakukan tampil di bawah catatan.
@@ -284,9 +287,10 @@ Gaya yang dipilih pemilik wajib dipakai dan tidak pernah diganti gaya lain; bila
 |---|---|---|
 | YouTube | OAuth Client "TVs and Limited Input devices", YouTube Data API v3 aktif | Proyek API yang belum diaudit bisa membuat video terkunci privat; aplikasi mencatatnya bila terjadi |
 | TikTok | Login Kit (Desktop) + Content Posting API, redirect `http://127.0.0.1:3455/callback/`, scope `user.info.basic,user.info.stats,video.list,video.publish` | Pakai Sandbox dengan akunmu sebagai Target user. Alamat 127.0.0.1 diisi di Redirect URI milik Login Kit; Web/Desktop URL harus situs https. Sebelum lolos audit hanya bisa memposting privat, dari akun yang privat. Privasi "Draf" tidak memakai Direct Post: video dikirim ke kotak masuk TikTok (scope tambahan `video.upload`) atau dibagikan dari ponsel, lalu pemilik menerbitkannya sendiri |
-| TikTok tanpa API | Login di jendela TikTok dalam aplikasi | Bukan jalur resmi. Halaman TikTok Studio diisi oleh `assets/tiktok.js` lewat layar maya. Post ditekan sendiri; draf tidak dipakai selama akunnya login. Halaman yang macet dicoba tiga kali. Login ulang dan verifikasi diselesaikan pemilik di jendelanya, lalu videonya terbit sendiri. Hasil yang tidak pasti setelah Post ditekan tidak pernah diulang otomatis. Tidak ada angka performa. TikTok bisa membatasi akun yang diotomatiskan |
+| TikTok tanpa API | Login di jendela TikTok dalam aplikasi | Bukan jalur resmi. Halaman TikTok Studio diisi oleh `assets/tiktok.js` lewat layar maya. Post ditekan sendiri; draf tidak dipakai selama akunnya login. Halaman yang macet dicoba tiga kali. Login ulang dan verifikasi diselesaikan pemilik di jendelanya, lalu videonya terbit sendiri. Pemeriksaan konten TikTok ditunggu paling lama tiga menit sebelum Post. Hasil yang tidak pasti setelah Post ditekan tidak pernah diulang otomatis. Tidak ada angka performa. TikTok bisa membatasi akun yang diotomatiskan |
 | Instagram | Akun profesional yang tertaut ke Halaman Facebook, user access token Meta | Selalu publik; tidak ada opsi privat |
 | Facebook | Halaman (bukan profil), user access token Meta; tambahkan izin `business_management` bila Halamannya milik portofolio bisnis | Maksimal 30 Reels per 24 jam |
+| Instagram dan Facebook tanpa API | Login di jendela dalam aplikasi | Bukan jalur resmi, sama seperti TikTok tanpa API: halamannya diisi `assets/instagram.js` atau `assets/facebook.js`. Baru diuji terhadap halaman tiruan. Label AI tidak bisa dipasang dari versi komputer Instagram. Meta bisa membatasi akun yang diotomatiskan |
 
 ## Mengembangkan
 
@@ -309,7 +313,8 @@ dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yan
 - `core/data/agency.json` dibuat dari repositori The Agency oleh `core/tools/agency.py`.
 - Build debug punya `RenderTestActivity`:
   `adb shell am start -n id.studio3d.app/.RenderTestActivity`
-- `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan.
+- `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan, dan `node app/src/test/tiktok/meta.cjs` untuk Instagram dan
+  Facebook.
 - `cargo run --example reel -- <folder>` menyiapkan halaman film contoh untuk dibuka di peramban.
 - `cargo run --example lembar` dan `--example film` menggambar contoh film 2D di komputer.
 - `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.

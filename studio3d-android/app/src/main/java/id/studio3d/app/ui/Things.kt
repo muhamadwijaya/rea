@@ -1,5 +1,22 @@
 package id.studio3d.app.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -13,10 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -54,7 +68,13 @@ fun Things(room: String, state: AppState, broken: List<String>) {
     val app = LocalContext.current.applicationContext as? StudioApp ?: return
     val all = state.things.filter { it.room == room }
     var open by rememberSaveable(room) { mutableStateOf(false) }
-    if (!open) { TextButton({ open = true }) { Text(if (all.isEmpty()) "Tambah benda ke kantor" else "Atur ${all.size} benda di ruangan ini") }; return }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open }.padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.OpenWith, null, Modifier.size(22.dp), tint = Sun)
+        Text("Atur Benda di Ruangan Ini", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+        Note(if (all.isEmpty()) "" else "${all.size}", Modifier.weight(1f).padding(start = 8.dp), color = Sun)
+        Orbit()
+    }
+    if (!open) return
     val scope = rememberCoroutineScope()
     var hint by rememberSaveable(room) { mutableStateOf("") }; var fresh by rememberSaveable(room) { mutableIntStateOf(0) }
     var busy by remember(room) { mutableStateOf(false) }; var message by remember(room) { mutableStateOf<String?>(null) }
@@ -65,19 +85,30 @@ fun Things(room: String, state: AppState, broken: List<String>) {
             app.core.call("addThing", args("room" to room, "file" to file.path, "title" to name, "hint" to hint)).jsonPrimitive.content.also { hint = ""; fresh++ }
         }
     }
-    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Frame(460.dp) {
         Panel {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Benda di kantor", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); TextButton({ open = false }) { Text("Tutup") } }
             Body("Masukkan model 3D (GLB, USDZ) atau gambar material (PNG, JPG). AI mengenali bendanya dan menentukan apakah tim bisa memakainya.", color = Muted)
             key(fresh) { Field("Ini benda apa?", hint, "Boleh dikosongkan, AI menebaknya sendiri") { hint = it.take(160) } }
             Button({ pick.launch(arrayOf("*/*")) }, enabled = !busy && all.size < MOST) { Text("Pilih berkas") }
             if (all.size >= MOST) Note("Paling banyak $MOST benda per ruangan.")
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ink, trackColor = Line)
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Neon, trackColor = Line)
             message?.let { Body(it) }
             if (broken.isNotEmpty()) Body("Tidak bisa digambar di ponsel ini: ${broken.joinToString()}", color = Danger)
         }
         for (t in all) key(t.id) { ThingCard(app, state, t, busy, ::ask) }
     }
+}
+
+/** Tanda bahwa ruangannya bisa diputar penuh. */
+@Composable
+private fun Orbit() = Box(Modifier.size(46.dp, 26.dp), Alignment.TopCenter) {
+    Canvas(Modifier.fillMaxSize()) {
+        drawArc(Sun, 150f, -120f, false, Offset(2f, size.height * 0.2f), Size(size.width - 4f, size.height * 0.72f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)); drawArc(Sun, 175f, 20f, false, Offset(2f, size.height * 0.2f), Size(size.width - 4f, size.height * 0.72f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+        drawArc(Sun, 5f, -20f, false, Offset(2f, size.height * 0.2f), Size(size.width - 4f, size.height * 0.72f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+        val x = size.width * 0.56f; val y = size.height * 0.92f; drawPath(Path().apply { moveTo(x + 7f, y); lineTo(x - 5f, y - 8f); lineTo(x - 5f, y + 8f); close() }, Sun)
+    }
+    Text("360\u00b0", color = Sun, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
