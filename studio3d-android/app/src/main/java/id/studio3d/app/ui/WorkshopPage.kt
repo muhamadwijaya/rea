@@ -97,6 +97,7 @@ fun WorkshopPage(app: StudioApp, state: AppState, onBack: () -> Unit, onOpenMode
                         }
                         else -> {
                             Body("Halaman masuk resmi Anthropic terbuka di peramban. Aplikasi ini tidak melihat atau menyimpan kata sandi maupun token akunmu; Claude Code menyimpannya sendiri.")
+                            Note("Perlu langganan Claude Pro atau Max. Akun Claude gratis tidak mendapat Claude Code dan Opus; tanpa langganan, tim bekerja dengan regu AI gratis di langkah 4.")
                             Button({ ask(Need.LOGIN) }, enabled = shop.installed && shop.doing == null) { Text("Masuk ke Claude") }
                         }
                     }

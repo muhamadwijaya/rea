@@ -11,6 +11,9 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpokenWord { pub text: String, pub start: f64, pub end: f64 }
 
+/// Terlalu singkat untuk naskahnya: pasti ada yang belum terucap.
+fn hurried(line: &str, clip: &[f32]) -> bool { (clip.len() as f32 / audio::RATE as f32) < line.chars().count() as f32 / 26.0 }
+
 /// Google AI Studio: suara narator dan transkrip. Keduanya punya tingkat gratis.
 pub struct Gemini { pub net: Net, pub secret: Secret, pub base: String }
 
@@ -24,8 +27,21 @@ impl Gemini {
         match engine {
             VoiceEngine::LIVE => crate::live::read(&self.base, &self.key()?, lines, voice, style),
             // Satu permintaan untuk seluruh naskah: hemat jatah gratis dan nadanya menyambung antarbaris.
-            _ => Ok(audio::split(&audio::read_wav(&self.tts(&lines.join(" <long pause> "), voice, style, engine)?)?, lines)),
+            _ => {
+                let (clips, whole) = self.say(lines, voice, style, engine)?; if whole { return Ok(clips) }
+                // Rekaman yang berhenti sebelum naskahnya selesai, atau batas barisnya meleset, dibuat ulang dalam dua bagian yang lebih pendek.
+                let mut out = vec![]; for part in lines.chunks(lines.len().div_ceil(2).max(1)) { let (x, ok) = self.say(part, voice, style, engine)?; if !ok && part.iter().zip(&x).any(|(l, c)| hurried(l, c)) { return Err(fail(format!("{} berhenti sebelum naskahnya selesai", engine.label()))) } out.extend(x) }
+                Ok(out)
+            }
         }
+    }
+    /// Satu rekaman dan apakah semua barisnya terdengar utuh.
+    fn say(&self, lines: &[String], voice: &str, style: &str, engine: VoiceEngine) -> Res<(Vec<Vec<f32>>, bool)> {
+        let x = audio::read_wav(&self.tts(&lines.join(" <long pause> "), voice, style, engine)?)?; let clips = audio::split(&x, lines);
+        let mut pace: Vec<f32> = lines.iter().zip(&clips).map(|(l, c)| c.len() as f32 / l.chars().count().max(1) as f32).collect(); let mine = pace.clone(); pace.sort_by(f32::total_cmp); let mid = pace[pace.len() / 2];
+        // Baris pendek wajar lebih cepat atau lambat, jadi hanya baris panjang yang dibandingkan.
+        let even = lines.iter().zip(&mine).all(|(l, p)| l.chars().count() < 40 || (mid * 0.5..mid * 2.0).contains(p));
+        let whole = even && !audio::abrupt(&x) && lines.iter().zip(&clips).all(|(l, c)| !hurried(l, c)); Ok((clips, whole))
     }
 
     fn tts(&self, text: &str, voice: &str, style: &str, engine: VoiceEngine) -> Res<Vec<u8>> {

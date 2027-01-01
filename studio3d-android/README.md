@@ -270,6 +270,13 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
   tidak pernah meminjam suara pencerita. Penulisnya menyebut nama pembicara tiap baris, bukan nomor suara; nama yang belum dikenal menjadi tokoh baru dengan
   suara baru. Ada 16 suara pria dan 14 wanita; bila tokohnya lebih banyak dari itu, suara yang paling jarang dipakai diulang. Jenis kelamin dan suaranya bisa
   dipilih di tab Atur, atau diganti di meja editor tanpa menggambar ulang.
+- **Umur tokoh** ikut menentukan suaranya: anak, remaja, dewasa, atau lansia, dari penulisnya atau pilihan pemilik. Tidak ada suara Gemini yang benar-benar
+  anak atau lansia, jadi ponsel membentuknya dari rekaman yang sudah ada (`reshape` di `core/src/audio.rs`): anak lebih tinggi, lansia lebih berat dan pelan.
+  Anak laki-laki meminjam suara wanita muda, seperti di film animasi. Mengganti umur tidak memakan jatah selama rekamannya masih tersimpan.
+- **Cara bercerita** (`Manner` di `core/src/tone.rs`) dan tempo 80-125% mengatur pencerita sekaligus naskahnya. Temponya naik turun sendiri menurut isi
+  kalimat, dan jedanya lebih panjang setelah pertanyaan dan sebelum kejutan.
+- Tiap baris diperiksa sampai kata terakhirnya (`faithful` di `core/src/live.rs`). Yang berhenti di tengah diulang, lalu dibacakan per kalimat; yang tetap
+  tidak selesai tidak dipakai. Akhir kata yang meluruh pelan tidak dipangkas, dan akhir bab diberi hening 0,7 detik.
 - Nada rekamannya diukur. Yang jelas tertukar jenis kelaminnya dibuang dan mesin Gemini berikutnya dicoba. Nada pria dan wanita bertumpuk di tengah, jadi
   pemeriksaan ini hanya menangkap yang jauh melenceng. Bila suara ponsel diizinkan, satu bab penuh memakainya dengan nada berbeda untuk tiap tokoh.
 - Dikerjakan per bab sekitar dua menit, dan tiap bagian langsung tersimpan. Aplikasi yang tertutup atau jatah yang habis dilanjutkan dari bab terakhir.

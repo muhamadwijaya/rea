@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
+import id.studio3d.app.core.Age
 import id.studio3d.app.core.ChannelSettings
 import id.studio3d.app.core.Platform
 import id.studio3d.app.core.Sex
@@ -42,27 +43,29 @@ internal class Listener {
     fun stop() { player?.release(); player = null }
 }
 
-/** Contoh satu suara Gemini Live: keterangannya, dan cara memutarnya. */
+/** Contoh satu suara Gemini Live: keterangannya, dan cara memutarnya. Perannya dikirim sebagai "hero" atau "teller", supaya umur dan temponya ikut terdengar. */
 @Composable
-internal fun rememberHear(app: StudioApp, p: Platform): Pair<String?, (String) -> Unit> {
+internal fun rememberHear(app: StudioApp, p: Platform): Pair<String?, (String, Pair<String, Any?>) -> Unit> {
     val scope = rememberCoroutineScope(); val listener = remember { Listener() }; var status by remember { mutableStateOf<String?>(null) }; var work by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) { onDispose { listener.stop() } }
-    return status to { voice ->
+    return status to { voice, role ->
         listener.stop(); work?.cancel(); status = "Menyiapkan contoh $voice"
-        work = scope.launch { status = try { listener.play(app.core.call("tryVoice", args("platform" to p, "voice" to voice, "engine" to VoiceEngine.LIVE)).jsonPrimitive.content) { status = null }; "Memutar: $voice" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message } }
+        work = scope.launch { status = try { listener.play(app.core.call("tryVoice", args("platform" to p, "voice" to voice, "engine" to VoiceEngine.LIVE, role)).jsonPrimitive.content) { status = null }; "Memutar: $voice" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message } }
     }
 }
 
-/** Tombol pemilih suara. [sex] selain Otomatis hanya memperlihatkan suara yang cocok; [auto]: sebutan untuk pilihan kosong, null bila suaranya wajib. */
+/** Tombol pemilih suara. [sex] selain Otomatis hanya memperlihatkan suara yang cocok; anak laki-laki juga boleh memakai suara tinggi, karena suaranya belum berubah; [auto]: sebutan untuk pilihan kosong, null bila suaranya wajib. */
 @Composable
-internal fun VoicePick(now: String, sex: Sex = Sex.OTOMATIS, auto: String? = null, pick: (String) -> Unit) {
+internal fun VoicePick(now: String, sex: Sex = Sex.OTOMATIS, age: Age = Age.OTOMATIS, auto: String? = null, pick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }) { Text(now.ifEmpty { auto.orEmpty() }) }
     DropdownMenu(open, { open = false }) {
         if (auto != null) DropdownMenuItem({ Text(auto) }, { open = false; pick("") })
-        for ((group, all) in VOICES) if (sex == Sex.OTOMATIS || sexOf(all.keys.first()) == sex) for ((voice, kind) in all) DropdownMenuItem({ Text("$voice, $kind ($group)") }, { open = false; pick(voice) })
+        for ((group, all) in VOICES) if (suits(all.keys.first(), sex, age)) for ((voice, kind) in all) DropdownMenuItem({ Text("$voice, $kind ($group)") }, { open = false; pick(voice) })
     }
 }
+/** Sama dengan suits di core/src/voices.rs. */
+internal fun suits(voice: String, sex: Sex, age: Age) = sexOf(voice).let { it != Sex.OTOMATIS && (sex == Sex.OTOMATIS || it == sex || age == Age.ANAK && it == Sex.WANITA) }
 internal fun sexOf(voice: String) = when { voice in VOICES[0].second -> Sex.PRIA; voice in VOICES[1].second -> Sex.WANITA; else -> Sex.OTOMATIS }
 
 /** Mencoba suara narator dulu, baru memakainya. Menyentuh satu nama hanya memutar contohnya. */

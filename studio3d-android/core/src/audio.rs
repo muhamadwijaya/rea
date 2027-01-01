@@ -69,29 +69,42 @@ pub fn resample(x: Vec<f32>, rate: usize) -> Vec<f32> {
     }).collect()
 }
 
+/// Keras rata-rata tiap seperseratus detik.
+fn levels(x: &[f32]) -> Vec<f32> { let hop = RATE / 100; x.chunks_exact(hop).map(|c| c.iter().map(|s| s.abs()).sum::<f32>() / hop as f32).collect() }
+/// Rekaman berhenti saat orangnya masih bersuara, jadi kalimatnya belum selesai. Suara yang selesai selalu mereda dulu.
+pub fn abrupt(x: &[f32]) -> bool {
+    let l = levels(x); let top = l.iter().cloned().fold(0.0, f32::max); let n = l.len().min(4); top > 1e-3 && l[l.len() - n..].iter().all(|v| *v > top * 0.2)
+}
+
 /// Memotong satu rekaman menjadi baris-barisnya. Batas dicari pada jeda hening yang paling panjang dan paling dekat
-/// dengan posisi yang diperkirakan dari panjang teks; bila jedanya kurang, dipotong menurut perkiraan itu.
+/// dengan posisi yang diperkirakan dari panjang teks; bila jedanya kurang, dipilih saat paling pelan di sekitar perkiraan itu.
+/// Yang dibuang hanya heningnya: ujung kata yang meluruh pelan selalu ikut.
 pub fn split(x: &[f32], lines: &[String]) -> Vec<Vec<f32>> {
-    let hop = RATE / 100;
-    let level: Vec<f32> = x.chunks_exact(hop).map(|c| c.iter().map(|s| s.abs()).sum::<f32>() / hop as f32).collect();
-    let floor = level.iter().cloned().fold(0.0, f32::max) * 0.035;
+    let hop = RATE / 100; let level = levels(x);
+    let top = level.iter().cloned().fold(0.0, f32::max); let (floor, soft) = (top * 0.035, top * 0.006);
     let loud = |i: &usize| level[*i] > floor;
     let (Some(first), Some(last)) = ((0..level.len()).find(loud), (0..level.len()).rev().find(loud)) else { return lines.iter().map(|_| vec![0.0; RATE]).collect() };
-    let mut pauses: Vec<Range<usize>> = vec![];
+    let mut quiet: Vec<Range<usize>> = vec![];
     let mut i = first;
     while i <= last {
         if loud(&i) { i += 1; continue }
         let from = i;
         while !loud(&i) { i += 1 }
-        if i - from >= 12 { pauses.push(from..i) }
+        quiet.push(from..i)
     }
+    let need = lines.len().saturating_sub(1);
+    let mut pauses: Vec<Range<usize>> = quiet.iter().filter(|p| p.len() >= 12).cloned().collect();
+    if pauses.len() < need { pauses = quiet.into_iter().filter(|p| p.len() >= 5).collect() }
     let weights: Vec<f32> = lines.iter().map(|l| l.chars().count() as f32 + 6.0).collect();
     let total: f32 = weights.iter().sum();
     let span = ((last - first) as f32).max(1.0);
     let mut sum = 0.0;
-    let expected: Vec<f32> = weights[..weights.len().saturating_sub(1)].iter().map(|w| { sum += w; first as f32 + (last - first) as f32 * sum / total }).collect();
+    let expected: Vec<f32> = weights[..need].iter().map(|w| { sum += w; first as f32 + (last - first) as f32 * sum / total }).collect();
     let cost = |p: &Range<usize>, at: f32| ((p.start + p.end - 1) as f32 / 2.0 - at).abs() / span * 6.0 - p.len().min(120) as f32 / 100.0;
-    let cuts: Vec<Range<usize>> = if pauses.len() < expected.len() { expected.iter().map(|e| *e as usize..*e as usize + 1).collect() } else if expected.is_empty() { vec![] } else {
+    let cuts: Vec<Range<usize>> = if expected.is_empty() { vec![] } else if pauses.len() < need {
+        let mut past = first;
+        expected.iter().map(|e| { let e = (*e as usize).max(past); let k = (e.saturating_sub(40).max(past)..(e + 40).min(last) + 1).min_by(|a, b| level[*a].total_cmp(&level[*b])).unwrap_or(e.min(last)); past = k; k..k }).collect()
+    } else {
         // Pemrograman dinamis: pilih jeda berurutan dengan total biaya terkecil.
         let (n, m) = (expected.len(), pauses.len());
         let mut best = vec![vec![f32::MAX; m]; n]; let mut from = vec![vec![0usize; m]; n];
@@ -108,12 +121,48 @@ pub fn split(x: &[f32], lines: &[String]) -> Vec<Vec<f32>> {
         out.reverse();
         out
     };
-    let pad = 4;
+    // Tiap baris diperpanjang selama masih terdengar, paling jauh sampai tengah jedanya.
     (0..lines.len()).map(|n| {
-        let a = if n == 0 { first } else { cuts[n - 1].end };
-        let b = if n == cuts.len() { last + 1 } else { cuts[n].start };
-        x[a.saturating_sub(pad) * hop..((b + pad).min(level.len()) * hop).max((a + 1).min(level.len()) * hop)].to_vec()
+        let (mut a, low) = if n == 0 { (first, 0) } else { let c = &cuts[n - 1]; (c.end, (c.start + c.end) / 2) };
+        let (mut b, high) = if n == cuts.len() { (last + 1, level.len()) } else { let c = &cuts[n]; (c.start, (c.start + c.end).div_ceil(2)) };
+        let (head, tail) = (a.saturating_sub(15).max(low), (b + 40).min(high));
+        while a > head && level[a - 1] > soft { a -= 1 } while b < tail && level[b] > soft { b += 1 }
+        a = a.saturating_sub(4).max(low); b = (b + 6).min(high.max(b));
+        x[a * hop..(b * hop).max((a + 1).min(level.len()) * hop)].to_vec()
     }).collect()
+}
+
+/// Mengubah perawakan suara tanpa mengubah kata-katanya. [tone] di atas satu: lebih tinggi dan rongga suaranya lebih kecil, seperti anak; di bawah satu: lebih berat.
+/// [tempo] di atas satu: lebih cepat. Panjangnya menjadi panjang semula dibagi tempo.
+pub fn reshape(x: &[f32], tone: f32, tempo: f32) -> Vec<f32> {
+    if x.is_empty() || (tone - 1.0).abs() < 0.01 && (tempo - 1.0).abs() < 0.01 { return x.to_vec() }
+    let at = |i: isize| x[i.clamp(0, x.len() as isize - 1) as usize];
+    let y: Vec<f32> = if (tone - 1.0).abs() < 0.01 { x.to_vec() } else {
+        (0..(x.len() as f64 / tone as f64) as usize).map(|i| {
+            let p = i as f64 * tone as f64; let k = p as isize; let t = (p - k as f64) as f32; let (a, b, c, d) = (at(k - 1), at(k), at(k + 1), at(k + 2));
+            b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+        }).collect()
+    };
+    stretch(&y, tone as f64 / tempo as f64)
+}
+/// Memanjangkan atau memendekkan tanpa mengubah nada: potongan 40 ms disambung di tempat yang gelombangnya paling serupa.
+fn stretch(y: &[f32], ratio: f64) -> Vec<f32> {
+    const WIN: usize = 1920; const HOP: usize = WIN / 2; const SEEK: isize = 600;
+    let want = (y.len() as f64 * ratio) as usize; if (ratio - 1.0).abs() < 0.005 || y.len() < WIN * 2 { return y.to_vec() }
+    let at = |i: isize| if i < 0 { 0.0 } else { y.get(i as usize).copied().unwrap_or(0.0) };
+    let fade: Vec<f32> = (0..HOP).map(|i| 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / HOP as f32).cos()).collect();
+    let mut out = vec![0f32; want + WIN]; for i in 0..HOP { out[i] = at(i as isize) }
+    // Yang wajar terdengar sesudah potongan terakhir; potongan berikutnya dicari yang paling mirip dengannya.
+    let (mut next, mut k) = (HOP as isize, 1usize);
+    while k * HOP < want {
+        let mid = ((k * HOP) as f64 / ratio) as isize;
+        let like = |p: isize, step: usize| { let (mut ab, mut bb) = (0f32, 1e-6f32); for i in (0..HOP as isize).step_by(step) { let b = at(p + i); ab += at(next + i) * b; bb += b * b } ab / bb.sqrt() };
+        let near = |from: isize, to: isize, by: usize, step: usize| (from..=to).step_by(by).map(|p| (like(p, step), -(p - mid).abs(), p)).max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map_or(mid, |x| x.2);
+        let p = near(mid - SEEK, mid + SEEK, 12, 8); let p = near(p - 11, p + 11, 1, 4);
+        let to = k * HOP; for i in 0..HOP { out[to + i] = at(next + i as isize) * (1.0 - fade[i]) + at(p + i as isize) * fade[i] }
+        next = p + HOP as isize; k += 1;
+    }
+    out.truncate(want); out
 }
 
 /// Durasi perkiraan untuk baris tanpa suara.

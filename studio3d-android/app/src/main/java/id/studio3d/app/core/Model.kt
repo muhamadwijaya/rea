@@ -431,12 +431,19 @@ data class ChannelSettings(
 )
 
 @Serializable enum class Sex(val label: String) { OTOMATIS("Otomatis"), PRIA("Laki-laki"), WANITA("Perempuan") }
+@Serializable enum class Age(val label: String) { OTOMATIS("Umur otomatis"), ANAK("Anak"), REMAJA("Remaja"), DEWASA("Dewasa"), TUA("Lansia") }
+/** Cara pencerita membawakan cerita; arahannya ada di core/src/tone.rs. */
+@Serializable enum class Manner(val label: String, val about: String) {
+    OTOMATIS("Ikuti tema", "Gaya bicaranya mengikuti tema, atau yang kamu tulis sendiri."), MEMIKAT("Memikat", "Seperti membocorkan rahasia besar sedikit demi sedikit."), AKRAB("Akrab", "Santai, seperti bercerita ke sahabat."), TEGANG("Menegangkan", "Pelan dan menahan napas, lalu menekan saat genting."),
+    SEMANGAT("Semangat", "Penuh tenaga, makin lama makin seru."), DOKUMENTER("Dokumenter", "Berwibawa dan jernih."), DONGENG("Dongeng", "Hangat dan penuh takjub."), JENAKA("Jenaka", "Ekspresif, seperti menahan tawa."),
+}
 /** Tokoh cerita dan cara bercerita; lihat LongPlan di core/src/model.rs. */
-@Serializable data class Hero(val name: String = "", val look: String = "", val sex: Sex = Sex.OTOMATIS, /** Kosong berarti dipilihkan tim menurut jenis kelaminnya. */ val voice: String = "")
+@Serializable data class Hero(val name: String = "", val look: String = "", val sex: Sex = Sex.OTOMATIS, val age: Age = Age.OTOMATIS, /** Kosong berarti dipilihkan tim menurut jenis kelaminnya. */ val voice: String = "")
 @Serializable data class Narrator(val name: String = "", val voice: String = "", val style: String = "")
 @Serializable data class LongPlan(
     val enabled: Boolean = false, val minutes: Int = 10, val perWeek: Int = 1, val mode: TaleMode = TaleMode.CERITA, val theme: String = "", val wish: String = "", val truth: Boolean = false,
     val people: List<Hero> = emptyList(), /** Kosong berarti suaranya mengikuti tema. */ val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
+    val manner: Manner = Manner.OTOMATIS, /** Kecepatan bicara pencerita dalam persen. */ val tempo: Int = 100,
     val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true, val tune: Tune = Tune(),
 )
 @Serializable data class Speech(val who: Int = 0, val text: String = "", /** Tokoh yang bicara; kosong berarti pencerita. */ val name: String = "", val shows: String = "", val cuts: List<Double> = emptyList(), val grey: Boolean = false, val comic: Boolean = false)

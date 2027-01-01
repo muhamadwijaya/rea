@@ -402,7 +402,7 @@ fn gemini_live_membacakan_tiap_baris_persis() {
             }
             let ask = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().to_string();
             let said = if ask == "Kok bisa begitu?" { "Pertanyaan bagus, jadi begini penjelasannya" } else { ask.trim_start_matches("Ucapkan persis kalimat ini saja: ") };
-            let pcm: Vec<u8> = (0..24_000).flat_map(|i| (((i as f32 * 0.04).sin() * 9000.0) as i16).to_le_bytes()).collect();
+            let pcm: Vec<u8> = (0..26_000).flat_map(|i| (if i < 24_000 { ((i as f32 * 0.04).sin() * 9000.0) as i16 } else { 0 }).to_le_bytes()).collect();
             for half in pcm.chunks(24_000) { ws.send(Message::text(json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": base64::engine::general_purpose::STANDARD.encode(half)}}]}}}).to_string())).unwrap(); }
             ws.send(Message::text(json!({"serverContent": {"outputTranscription": {"text": said}}}).to_string())).unwrap();
             ws.send(Message::text(json!({"serverContent": {"turnComplete": true}}).to_string())).unwrap();
@@ -410,7 +410,7 @@ fn gemini_live_membacakan_tiap_baris_persis() {
     });
     let g = Gemini::new(keys(&[("gemini.key", "k/y")]).0.get, &url); let lines = ["Venus berputar lambat.".to_string(), "Kok bisa begitu?".to_string()];
     let x = g.read(&lines, "Sadaltager", "ceria", VoiceEngine::LIVE).unwrap();
-    assert_eq!(x.len(), 2); for c in &x { assert!((c.len() as f32 / 48_000.0 - 1.0).abs() < 0.05, "{}", c.len()) }
+    assert_eq!(x.len(), 2); for c in &x { assert!((c.len() as f32 / 48_000.0 - 1.0).abs() < 0.1, "{}", c.len()) }
     let all = log.lock().unwrap(); assert_eq!(all.len(), 5, "dua setup, lalu tiga ucapan dalam satu sesi");
     assert_eq!(all[1]["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Sadaltager"); assert_eq!(all[1]["setup"]["generationConfig"]["responseModalities"][0], "AUDIO");
 }
@@ -422,7 +422,8 @@ impl studio::film::Host for Robot {
         Ok(match cmd { "secret" if arg == "gemini.key" => json!("g"), "say" => { let dir = std::path::PathBuf::from(arg["dir"].as_str().unwrap()); json!(arg["tones"].as_array().unwrap().iter().enumerate().map(|(i, t)| { let f = dir.join(format!("{i}.wav")); std::fs::write(&f, tone(200.0 * t.as_f64().unwrap() as f32)).unwrap(); f.display().to_string() }).collect::<Vec<_>>()) } _ => Value::Null })
     }
 }
-fn tone(hz: f32) -> Vec<u8> { studio::audio::write_wav(&(0..96_000).map(|i| (i as f32 / 48_000.0 * hz * std::f32::consts::TAU).sin() * 0.3).collect::<Vec<_>>()) }
+/// Dua detik bersuara, lalu hening seperti rekaman yang selesai.
+fn tone(hz: f32) -> Vec<u8> { studio::audio::write_wav(&(0..104_000).map(|i| if i < 96_000 { (i as f32 / 48_000.0 * hz * std::f32::consts::TAU).sin() * 0.3 } else { 0.0 }).collect::<Vec<_>>()) }
 
 /// TTS pertama membacakan tokoh pria dengan suara wanita; rekaman itu dibuang dan mesin berikutnya yang dipakai. Tanpa jatah, suara ponsel tetap membedakan tokohnya.
 #[test]
@@ -453,8 +454,13 @@ fn gemini_live_terenkripsi_tidak_membocorkan_kunci() {
 fn ucapan_dicocokkan_dengan_naskah() {
     use studio::live::faithful;
     let l = "Sekali putaran butuh dua ratus empat puluh tiga hari bumi.";
-    assert!(faithful(l, " Sekali putaran butuh 243 hari Bumi.", 4.0)); assert!(faithful(l, "", 4.0));
-    assert!(!faithful(l, "Baik, saya siap membantu membacakan naskahnya untuk Anda.", 4.0)); assert!(!faithful(l, "", 0.4)); assert!(!faithful(l, &format!("{l} Nah, menarik sekali bukan? Venus memang planet yang unik dan penuh kejutan, yuk bahas lagi."), 9.0));
+    assert!(faithful(l, " Sekali putaran butuh 243 hari Bumi.", 4.0, None)); assert!(faithful(l, "", 4.0, None));
+    assert!(!faithful(l, "Baik, saya siap membantu membacakan naskahnya untuk Anda.", 4.0, None)); assert!(!faithful(l, "", 0.4, None)); assert!(!faithful(l, &format!("{l} Nah, menarik sekali bukan? Venus memang planet yang unik dan penuh kejutan, yuk bahas lagi."), 9.0, None));
+    // Berhenti sebelum kata terakhir: ketahuan dari kata penutupnya, atau dari lamanya bila transkripnya sendiri yang tertinggal.
+    let l = "Raka membuka pintu tua itu pelan-pelan, lalu melihat ibunya berdiri di halaman sambil tersenyum."; let cut = "Raka membuka pintu tua itu pelan-pelan, lalu melihat ibunya"; let pace = Some(0.065);
+    assert!(faithful(l, l, 6.2, pace)); assert!(!faithful(l, cut, 3.9, pace), "kalimat terpotong diterima"); assert!(!faithful(l, cut, 3.9, None)); assert!(!faithful(l, "", 3.9, pace)); assert!(faithful(l, cut, 6.4, pace), "suaranya utuh, transkripnya yang kurang");
+    assert!(faithful(l, "Raka membuka pintu tua itu pelan pelan lalu melihat ibunya berdiri di halaman sambil tersenyumm", 6.2, pace));
+    use studio::live::{closed, sentences}; assert!(closed(l, l) && closed(l, "") && !closed(l, l.trim_end_matches(" tersenyum.")) && closed("Beratnya dua ratus kilo.", "Beratnya 200 kilo"));  assert_eq!(sentences("Ia diam. Lalu, tanpa menoleh ke belakang, ia pergi jauh."), ["Ia diam. Lalu,", "tanpa menoleh ke belakang,", "ia pergi jauh."]); assert_eq!(sentences("Hanya satu kalimat saja, kan?"), ["Hanya satu kalimat saja, kan?"]);
 }
 
 #[test]
@@ -508,7 +514,7 @@ impl studio::film::Host for Phone {
 #[test]
 fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
     use base64::Engine;
-    let d = Dir::new(); let tone: Vec<f32> = (0..96_000).map(|i| (i as f32 * 0.0157).sin() * 0.3).collect();
+    let d = Dir::new(); let tone: Vec<f32> = (0..48_000 * 40).map(|i| if i < 48_000 * 39 { (i as f32 * 0.0157).sin() * 0.3 } else { 0.0 }).collect();
     let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
     let full = Arc::new(std::sync::atomic::AtomicBool::new(false)); let empty = full.clone();
     let s = Server::new(move |_, q| if empty.load(Ordering::SeqCst) && !q.body.contains("lite") { ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) } else { ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": sound}]}]}).to_string()) });
@@ -536,7 +542,7 @@ fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
 
 fn story() -> (Script, Vec<studio::reel::Line>) {
     let lines: Vec<String> = ["Lebah minum nektar.", "Madu jadi kental."].map(String::from).into(); let clips: Vec<Vec<f32>> = lines.iter().map(|l| studio::audio::silence(l)).collect();
-    let times = studio::film::Studio::timeline(&lines, &clips).1; (serde_json::from_value(json!({"title": "Madu", "caption": "", "hashtags": [], "lines": lines})).unwrap(), times)
+    let times = studio::film::Studio::timeline(&lines, &clips, false).1; (serde_json::from_value(json!({"title": "Madu", "caption": "", "hashtags": [], "lines": lines})).unwrap(), times)
 }
 fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) { paint_by(d, answers, tries, None) }
 fn paint_by(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>, judged: Option<Vec<String>>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
@@ -1054,7 +1060,7 @@ impl studio::film::Host for Cinema {
 #[test]
 fn film_bebas_dicari_diunduh_ditonton_lalu_dirangkai() {
     use base64::Engine; use studio::company::Crew; use studio::model::*;
-    let tone: Vec<f32> = (0..48_000 * 12).map(|i| (i as f32 * 0.05).sin() * 0.3).collect(); let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
+    let tone: Vec<f32> = (0..48_000 * 13).map(|i| if i < 48_000 * 12 { (i as f32 * 0.05).sin() * 0.3 } else { 0.0 }).collect(); let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
     let film = |id: &str, title: &str, l: &str, topic: &str| json!({"identifier": id, "title": title, "licenseurl": l, "subject": topic, "year": "1940", "downloads": 9});
     let (pd, nc) = ("http://creativecommons.org/publicdomain/mark/1.0/", "http://creativecommons.org/licenses/by-nc/4.0/");
     let s = Server::new(move |_, q| match q.path.as_str() {
@@ -1105,4 +1111,28 @@ fn lagu_gratis_diperbarui_dipilih_menurut_suasana_dan_dihemat_unduhannya() {
     // Hanya bagian yang dibutuhkan yang diunduh, dan yang sudah ada dipakai lagi.
     let f = studio.try_music("Gelap Satu", MusicMood::SANTAI, false).unwrap(); let size = std::fs::metadata(&f).unwrap().len(); assert!(size < 4000 * 417 + 1 && size >= 1_600_000, "{size}"); let n = s.all().len(); studio.try_music("Gelap Satu", MusicMood::SANTAI, false).unwrap(); assert_eq!(s.all().len(), n);
     assert!(studio.try_music("Tidak Ada", MusicMood::SANTAI, false).is_err()); assert!(s.all().iter().all(|q| q.path.starts_with("/pieces") || q.path.starts_with("/mp3-royaltyfree/")));
+}
+
+/// Gemini Live yang berhenti di tengah kalimat panjang: barisnya dibacakan per kalimat sampai kata terakhir, dan yang hanya separuh tidak pernah dipakai.
+#[test]
+fn kalimat_yang_terputus_dibacakan_sampai_selesai() {
+    use base64::Engine; use tungstenite::{accept, Message};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let url = format!("http://{}", l.local_addr().unwrap()); let log: Arc<std::sync::Mutex<Vec<String>>> = Default::default(); let seen = log.clone();
+    std::thread::spawn(move || for s in l.incoming().flatten() {
+        let Ok(mut ws) = accept(s) else { continue };
+        while let Ok(Message::Text(t)) = ws.read() {
+            let v: Value = serde_json::from_str(&t).unwrap(); if v["setup"].is_object() { ws.send(Message::text(json!({"setupComplete": {}}).to_string())).unwrap(); continue }
+            let ask = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().trim_start_matches("Ucapkan persis kalimat ini saja: ").to_string(); seen.lock().unwrap().push(ask.clone());
+            let words: Vec<&str> = ask.split(' ').collect(); let said = words[..words.len().min(7)].join(" "); let n = said.chars().count() * 1700; // sekitar 14 huruf per detik
+            let pcm: Vec<u8> = (0..n + 3000).flat_map(|i| (if i < n { ((i as f32 * 0.04).sin() * 9000.0) as i16 } else { 0 }).to_le_bytes()).collect();
+            ws.send(Message::text(json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"data": base64::engine::general_purpose::STANDARD.encode(&pcm)}}]}, "outputTranscription": {"text": said}}}).to_string())).unwrap();
+            // Model yang berpikir dulu menutup giliran lebih awal daripada pekerjaannya.
+            ws.send(Message::text(json!({"serverContent": {"turnComplete": true, "interactionStatus": "IN_PROGRESS"}}).to_string())).unwrap(); ws.send(Message::text(json!({"serverContent": {"turnComplete": true, "interactionStatus": "IDLE"}}).to_string())).unwrap();
+        }
+    });
+    let g = Gemini::new(keys(&[("gemini.key", "k")]).0.get, &url); let long = "Raka membuka pintu tua itu pelan-pelan, lalu melihat ibunya berdiri di halaman."; let secs = |t: &str| t.chars().count() as f32 / 14.1;
+    let x = g.read(&["Malam itu sunyi sekali.".into(), long.into()], "Sadaltager", "tenang", VoiceEngine::LIVE).unwrap(); let got = x[1].len() as f32 / 48_000.0; assert!(got > secs(long) * 0.95, "{got} dari {} detik", secs(long));
+    assert_eq!(*log.lock().unwrap(), ["Malam itu sunyi sekali.", long, long, "Raka membuka pintu tua itu pelan-pelan,", "lalu melihat ibunya berdiri di halaman."]);
+    // Kalimat yang tidak bisa dipecah dan selalu terputus dianggap gagal, bukan dipakai separuh.
+    assert!(g.read(&["Raka akhirnya melihat ibunya berdiri sendirian di halaman rumah yang kosong".into()], "Sadaltager", "tenang", VoiceEngine::LIVE).is_err());
 }

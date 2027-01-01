@@ -5,7 +5,7 @@ use studio::{audio, film::Studio, reel};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect(); let dir = std::path::Path::new(&a[0]);
     let lines: Vec<String> = studio::app::sample().shots.iter().map(|s| s.narration.clone()).collect();
-    let clips: Vec<Vec<f32>> = lines.iter().map(|l| audio::silence(l)).collect(); let (_, times, _) = Studio::timeline(&lines, &clips);
+    let clips: Vec<Vec<f32>> = lines.iter().map(|l| audio::silence(l)).collect(); let (_, times, _) = Studio::timeline(&lines, &clips, false);
     let end = times.last().map_or(0.0, |l| l.start + l.seconds); let talk: Vec<f32> = (0..(end * 30.0) as usize).map(|f| (f as f32 * 0.9).sin().abs()).collect();
     let size = |k: usize, d: u32| a.get(k).and_then(|x| x.parse().ok()).unwrap_or(d);
     let (wide, high) = (size(2, 720), size(3, 1280)); let shape = *studio::model::Frame::ALL.iter().find(|f| f.pixels(wide.min(high)) == (wide, high)).expect("bentuknya tidak ada di pilihan");

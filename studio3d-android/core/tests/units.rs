@@ -439,7 +439,7 @@ fn berapa_pun_tokohnya_suaranya_sendiri_dan_sesuai_jenis_kelaminnya() {
     let h = |name: &str, look: &str, sex: Sex| Hero { name: name.into(), look: look.into(), sex, ..Default::default() };
     for (n, l, s) in [("Raka", "pemuda berkumis", P), ("Kirana", "jaket biru", W), ("Pak Tono", "topi", P), ("Bu Sari", "", W), ("Alex", "perempuan 20 tahun, mirip ayahnya", W), ("Zed", "robot perak", O)] { assert_eq!(guess(n, l), s, "{n}") }
     for theme in studio::tone::Theme::ALL.iter().map(|t| t.label()).chain([""]) {
-        let cast = studio::tone::cast(theme); let mut all: Vec<Hero> = (0..22).map(|i| h(&format!("Tokoh {i}"), ["anak 9 tahun", "", "kakek tua"][i % 3], if i % 2 == 0 { P } else { W })).collect(); assign(&mut all, &cast);
+        let cast = studio::tone::cast(theme); let mut all: Vec<Hero> = (0..22).map(|i| h(&format!("Tokoh {i}"), ["remaja 15 tahun", "", "kakek tua"][i % 3], if i % 2 == 0 { P } else { W })).collect(); assign(&mut all, &cast);
         let mut v: Vec<_> = all.iter().map(|x| x.voice.clone()).collect(); assert!(all.iter().all(|x| sex_of(&x.voice) == x.sex), "{theme}"); assert!(!v.contains(&cast[0].voice) && !v.contains(&cast[1].voice), "{theme}: tokoh meminjam suara pencerita"); v.sort(); v.dedup(); assert_eq!(v.len(), 22, "{theme}: ada suara kembar");
         assert_eq!(sex_of(&cast[0].voice), sex_of(&cast[1].voice), "{theme}: penceritanya berganti jenis kelamin"); assert_eq!((sex_of(&cast[2].voice), sex_of(&cast[3].voice)), (W, P), "{theme}");
         // Tokoh yang datang belakangan tidak menggeser suara yang sudah dibagikan.
@@ -477,4 +477,52 @@ fn keterangan_video_menyebut_pembuat_lagunya() {
     let script = Script { title: "A".into(), caption: "Isi.".into(), hashtags: vec![], lines: vec![], shows: vec![], objects: vec![] };
     let j = Job { script: Some(script.clone()), songs: [(1, "Volatile Reaction".to_string()), (2, "Aftermath".into())].into(), ..Default::default() }; let c = j.post().unwrap().caption; assert!(c.contains("Musik: \"Aftermath\", \"Volatile Reaction\" oleh Kevin MacLeod"), "{c}");
     assert_eq!(Job { script: Some(script), ..Default::default() }.post().unwrap().caption, "Isi.", "musik buatan ponsel tidak butuh keterangan");
+}
+
+#[test]
+fn ujung_kata_yang_pelan_tidak_terpangkas() {
+    // Bunyi yang meluruh pelan sampai hening, seperti "...tersenyum".
+    let word = |s: f32, fade: f32| { let x = hum(150.0, s + fade); let n = x.len() as f32; let f = fade * RATE as f32; x.into_iter().enumerate().map(|(i, v)| { let left = n - i as f32; v * if left < f { (left / f).powi(3) } else { 1.0 } }).collect::<Vec<f32>>() }; let hush = |s: f32| vec![0f32; (s * RATE as f32) as usize];
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>(); let loud = |x: &[f32]| x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+    let x = [hush(0.2), word(1.5, 0.5), hush(0.6), word(1.5, 0.5), hush(0.3)].concat(); let out = audio::split(&x, &s(&["dua puluh huruf kira2", "dua puluh huruf kira2"]));
+    for c in &out { assert!(c.len() as f32 / RATE as f32 > 1.9, "ekornya {} detik", c.len() as f32 / RATE as f32) } assert!(out.iter().map(|c| loud(c)).sum::<f64>() > loud(&x) * 0.9999);
+    // Tanpa jeda sama sekali pun tidak ada suara yang hilang; paling jauh batasnya bergeser.
+    let run = [hush(0.1), hum(150.0, 4.0), hush(0.1)].concat(); let out = audio::split(&run, &s(&["a b c", "d e f", "g h i"])); assert!(out.iter().map(|c| loud(c)).sum::<f64>() > loud(&run) * 0.999); assert!(out.iter().all(|c| c.len() > RATE / 2));
+    assert!(audio::abrupt(&hum(150.0, 1.0))); assert!(!audio::abrupt(&x)); assert!(!audio::abrupt(&hush(1.0)));
+}
+
+#[test]
+fn umur_dan_tempo_membentuk_suara_tanpa_memotongnya() {
+    use audio::{pitch, reshape}; let secs = |x: &[f32]| x.len() as f32 / RATE as f32;
+    for (hz, tone, tempo) in [(177.0, 1.28, 1.02), (120.0, 1.1, 1.03), (140.0, 0.92, 0.9), (110.0, 1.0, 1.2), (93.0, 0.97, 0.8), (230.0, 1.0, 0.85)] {
+        let x = hum(hz, 3.0); let y = reshape(&x, tone, tempo); let p = pitch(&y).unwrap();
+        assert!((p / (hz * tone) - 1.0).abs() < 0.03, "{hz} x {tone}: terbaca {p}"); assert!((secs(&y) - 3.0 / tempo).abs() < 0.02, "{} detik", secs(&y));
+        // Kerasnya merata: sambungan yang meleset akan saling menghapus.
+        let part: Vec<f32> = y.chunks_exact(RATE / 20).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).collect(); let (low, top) = part[1..part.len() - 1].iter().fold((9f32, 0f32), |a, v| (a.0.min(*v), a.1.max(*v))); assert!(low > top * 0.75, "{hz} x {tone} / {tempo}: {low} sampai {top}");
+    }
+    let x = hum(150.0, 1.0); assert_eq!(reshape(&x, 1.0, 1.0), x); assert!(reshape(&[], 1.2, 1.0).is_empty()); assert_eq!(reshape(&vec![0.0; RATE], 1.2, 0.9).iter().filter(|v| **v != 0.0).count(), 0);
+}
+
+#[test]
+fn suara_tokoh_mengikuti_umurnya() {
+    use studio::voices::{age, merge, sex_of, shape, suits}; let h = |name: &str, look: &str, sex: Sex, age: Age| Hero { name: name.into(), look: look.into(), sex, age, ..Default::default() };
+    for (look, want) in [("anak laki-laki, kaus merah", Age::ANAK), ("umur 9 tahun", Age::ANAK), ("gadis kecil berkepang", Age::ANAK), ("siswi SMA", Age::REMAJA), ("17 tahun", Age::REMAJA), ("nelayan 40 tahun", Age::DEWASA), ("anak buah kapal, 35 tahun", Age::DEWASA), ("kakek beruban", Age::TUA), ("", Age::DEWASA)] { assert_eq!(age(&h("X", look, Sex::PRIA, Age::OTOMATIS)), want, "{look}") }
+    let mut t = Tale { people: vec![h("Budi", "", Sex::PRIA, Age::ANAK), h("Lala", "", Sex::WANITA, Age::ANAK), h("Raka", "", Sex::PRIA, Age::REMAJA), h("Pak Tono", "", Sex::PRIA, Age::DEWASA), h("Mbah Karso", "", Sex::PRIA, Age::OTOMATIS), h("Nenek Ijah", "", Sex::WANITA, Age::TUA)], ..Default::default() }; t.settle();
+    let hz = |i: usize| studio::voices::of(&t.people[i].voice).unwrap().pitch * shape(&t.people[i]).0; let all: Vec<f32> = (0..6).map(hz).collect();
+    assert!(all[0] > 200.0 && all[1] > 200.0, "anak: {all:?}"); assert!((120.0..190.0).contains(&all[2]), "remaja: {all:?}"); assert!(all[4] < 160.0); assert_eq!(shape(&t.people[3]), (1.0, 1.0)); assert!(shape(&t.people[4]).1 < 0.95 && shape(&t.people[5]).1 < 0.95, "lansia lebih lambat"); assert_eq!(t.people[4].age, Age::TUA);
+    let mut v: Vec<&str> = t.people.iter().map(|p| p.voice.as_str()).collect(); v.sort(); v.dedup(); assert_eq!(v.len(), 6);
+    // Yang tumbuh dewasa berganti ke suara pria; suara wanita hanya boleh untuk anak laki-laki.
+    assert_eq!(sex_of(&t.people[0].voice), Sex::WANITA); t.people[0].age = Age::DEWASA; t.settle(); assert_eq!(sex_of(&t.people[0].voice), Sex::PRIA); assert!(!suits(Sex::WANITA, Age::ANAK, "Puck") && suits(Sex::PRIA, Age::ANAK, "Leda") && !suits(Sex::PRIA, Age::REMAJA, "Leda"));
+    assert_eq!(merge(&[h("Budi", "", Sex::OTOMATIS, Age::TUA)], vec![h("Budi", "", Sex::PRIA, Age::ANAK)])[0].age, Age::TUA); let old: Hero = serde_json::from_value(serde_json::json!({"name": "Raka", "age": "ngawur"})).unwrap(); assert_eq!(old.age, Age::OTOMATIS);
+}
+
+#[test]
+fn pencerita_bisa_diatur_dan_tidak_datar() {
+    use studio::{film::Studio, tone::Manner}; let say = |x: &str| Speech { who: 1, text: x.into(), ..Default::default() };
+    let t = Tale { theme: "Petualangan".into(), ..Default::default() }; let (calm, hot) = (t.shape(&say("Pagi itu tenang dan damai.")).1, t.shape(&say("Lari! Ledakan itu mengejar mereka!")).1); assert!(calm < 1.0 && hot > 1.0 && hot < 1.1, "{calm} {hot}");
+    let dark = Tale { theme: "Horor".into(), ..Default::default() }; assert!(dark.shape(&say("Lari! Ledakan itu mengejar mereka!")).1 < 1.0, "cerita gelap melambat saat genting"); assert!((Tale { tempo: 120, ..t.clone() }.shape(&say("Ia duduk.")).1 - 1.2).abs() < 0.01);
+    for m in Manner::ALL { let x = Tale { manner: *m, ..t.clone() }; let c = x.cast(); assert_eq!(c[0].style == t.cast()[0].style, *m == Manner::OTOMATIS, "{m:?}"); assert_eq!(c[2], t.cast()[2], "tokohnya tidak ikut berubah"); assert!(c[0].style.split_whitespace().count() <= 12) }
+    // Napas lebih panjang setelah pertanyaan dan sebelum kejutan, dan akhir bab selalu hening.
+    let lines = ["Ia duduk.", "Siapa di sana?", "Ia diam.", "Tiba-tiba pintunya terbuka."].map(String::from); let clips = vec![vec![0.1f32; RATE]; 4]; let gap = |tale: bool| Studio::timeline(&lines, &clips, tale).1.iter().map(|l| ((l.seconds - 1.0) * 100.0).round() as i64).collect::<Vec<_>>();
+    assert_eq!(gap(false), [18; 4]); assert_eq!(gap(true), [34, 54, 60, 70]);
 }

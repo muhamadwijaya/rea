@@ -47,6 +47,12 @@ pub struct App {
 }
 
 /// Mengambil satu isian argumen sesuai jenisnya.
+/// Peran untuk contoh suara: tokoh dengan umurnya, atau pencerita dengan cara bercerita dan temponya. Tanpa keduanya, suara channel biasa.
+fn part(a: &Value) -> Res<Option<crate::film::Part>> {
+    if a["hero"].is_object() { let h: Hero = get(a, "hero")?; return Ok(Some(crate::film::Part { style: "percakapan alami, sesuai perasaannya".into(), shape: crate::voices::shape(&h), hero: true })) }
+    if a["teller"].is_object() { let t: Tale = get(a, "teller")?; return Ok(Some(crate::film::Part { style: t.cast().swap_remove(0).style, shape: (1.0, t.tempo.clamp(80, 125) as f32 / 100.0), hero: false })) }
+    Ok(None)
+}
 fn get<T: DeserializeOwned>(a: &Value, k: &str) -> Res<T> { serde_json::from_value(a[k].clone()).map_err(|e| fail(format!("Argumen {k}: {e}"))) }
 fn done() -> Res<Value> { Ok(Value::Null) }
 
@@ -212,7 +218,7 @@ impl App {
             "importHtml" => c.import_html(get(a, "platform")?, a["html"].as_str().unwrap_or(""), a["title"].as_str().unwrap_or(""), a["seconds"].as_f64().unwrap_or(0.0), a["long"] == true)?,
             "orderLong" => c.order_long(get(a, "platform")?)?,
             "editLine" => c.edit_line(&id(), get(a, "chapter")?, get(a, "line")?, a["text"].as_str().unwrap_or(""), a["speaker"].as_str())?,
-            "recast" => c.recast(&id(), a["name"].as_str().unwrap_or(""), get(a, "sex")?, a["voice"].as_str().unwrap_or(""))?,
+            "recast" => c.recast(&id(), a["name"].as_str().unwrap_or(""), get(a, "sex")?, get(a, "age")?, a["voice"].as_str().unwrap_or(""))?,
             "redoChapter" => c.redo_chapter(&id(), get(a, "chapter")?)?,
             "askEdit" => return Ok(json!(c.ask_edit(&id(), a["want"].as_str().unwrap_or(""))?)),
             "addRival" => { let r = c.add_rival(get(a, "platform")?, &get::<String>(a, "url")?)?; return Ok(json!(r)) }
@@ -230,7 +236,7 @@ impl App {
             "resume" => c.resume(get(a, "platform")?),
             "redraw" => c.redraw(&id()),
             "revoice" => c.revoice(&id()),
-            "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?)?.display().to_string())),
+            "tryVoice" => return Ok(json!(self.studio.try_voice(get(a, "platform")?, &get::<String>(a, "voice")?, get(a, "engine")?, part(a)?)?.display().to_string())),
             "discard" => c.discard(&id()),
             "addSource" => c.add_source(serde_json::from_value(a.clone())?),
             "retrySource" => c.retry_source(&id()),

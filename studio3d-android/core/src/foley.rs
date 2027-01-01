@@ -133,6 +133,14 @@ const COOL: [&str; 16] = ["tenang", "damai", "tersenyum", "pagi", "hangat", "pel
 /// Kata yang membalik keadaan; kejutannya jatuh tepat di sini.
 const TURN: [&str; 5] = ["tiba", "ternyata", "mendadak", "sayangnya", "seketika"];
 
+/// Naik turunnya emosi satu kalimat menurut katanya: sekitar -0,3 untuk yang tenang sampai 0,75 untuk yang genting.
+pub fn stir(text: &str) -> f32 {
+    let words: Vec<String> = text.split_whitespace().map(stem).collect(); let count = |list: &[&str]| words.iter().filter(|w| list.contains(&w.as_str())).count() as f32;
+    (count(&HOT) * 0.22).min(0.55) - (count(&COOL) * 0.14).min(0.3) + if text.contains('!') { 0.14 } else { 0.0 } + if text.contains('?') { 0.06 } else { 0.0 }
+}
+/// Kalimat ini membuka kejutan, misalnya "Tiba-tiba" atau "Ternyata".
+pub fn twist(text: &str) -> bool { text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(2).any(|w| TURN.contains(&stem(w).as_str())) }
+
 /// Kerasnya emosi tiap baris dan detik-detik puncaknya.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drama { pub heat: Vec<(f32, f32)>, pub peaks: Vec<f32> }
@@ -141,9 +149,7 @@ pub fn drama(lines: &[Line]) -> Drama {
     let n = lines.len().max(1) as f32;
     let raw: Vec<f32> = lines.iter().enumerate().map(|(i, l)| {
         // Ceritanya sendiri menanjak sampai hampir akhir, lalu mereda.
-        let p = i as f32 / n; let arc = if p < 0.82 { 0.3 + 0.35 * p / 0.82 } else { 0.5 }; let words: Vec<String> = l.text.split_whitespace().map(stem).collect();
-        let count = |list: &[&str]| words.iter().filter(|w| list.contains(&w.as_str())).count() as f32;
-        arc + (count(&HOT) * 0.22).min(0.55) - (count(&COOL) * 0.14).min(0.3) + if l.text.contains('!') { 0.14 } else { 0.0 } + if l.text.contains('?') { 0.06 } else { 0.0 }
+        let p = i as f32 / n; let arc = if p < 0.82 { 0.3 + 0.35 * p / 0.82 } else { 0.5 }; arc + stir(&l.text)
     }).collect();
     let smooth: Vec<f32> = (0..raw.len()).map(|i| { let a = raw[i.saturating_sub(1)]; let c = raw[(i + 1).min(raw.len() - 1)]; (raw[i] * 0.68 + a * 0.2 + c * 0.12).clamp(0.05, 1.0) }).collect();
     let mut peaks: Vec<f32> = vec![];

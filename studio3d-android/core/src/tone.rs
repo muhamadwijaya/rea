@@ -10,6 +10,28 @@ names! {
     }
 }
 
+names! {
+    /// Cara pencerita membawakan ceritanya. OTOMATIS mengikuti tema.
+    Manner { OTOMATIS = "Ikuti tema", MEMIKAT = "Memikat", AKRAB = "Akrab", TEGANG = "Menegangkan", SEMANGAT = "Semangat", DOKUMENTER = "Dokumenter", DONGENG = "Dongeng", JENAKA = "Jenaka" }
+}
+impl Default for Manner { fn default() -> Self { Manner::OTOMATIS } }
+impl Manner {
+    /// Arahan untuk mesin suaranya; None berarti gaya milik suaranya sendiri.
+    pub fn style(self) -> Option<&'static str> {
+        Some(match self {
+            Manner::OTOMATIS => return None, Manner::MEMIKAT => "memikat dan penuh rasa ingin tahu, seperti membocorkan rahasia besar", Manner::AKRAB => "akrab dan spontan, seperti bercerita ke sahabat", Manner::TEGANG => "pelan dan menahan napas, lalu menekan saat genting",
+            Manner::SEMANGAT => "bersemangat dan penuh tenaga, makin lama makin seru", Manner::DOKUMENTER => "berwibawa dan jernih, seperti narator dokumenter bioskop", Manner::DONGENG => "hangat dan penuh takjub, seperti pendongeng", Manner::JENAKA => "jenaka dan ekspresif, seperti menahan tawa",
+        })
+    }
+    /// Arahan untuk penulis naskahnya.
+    pub fn script(self) -> &'static str {
+        match self {
+            Manner::OTOMATIS => "", Manner::MEMIKAT => "Penceritanya membuka satu rahasia kecil setiap kali, dan menahan yang terbesar. ", Manner::AKRAB => "Penceritanya bicara ke satu orang, santai, dengan celetukan dan reaksi pribadi. ", Manner::TEGANG => "Penceritanya menahan informasi, memberi tahu bahaya sebelum tokohnya tahu. ",
+            Manner::SEMANGAT => "Penceritanya antusias, kalimatnya aktif, tiap kejadian terasa lebih besar dari sebelumnya. ", Manner::DOKUMENTER => "Penceritanya tenang dan tepat, memakai rincian nyata yang mengejutkan. ", Manner::DONGENG => "Penceritanya memakai gambaran yang indah dan pengulangan kecil khas dongeng. ", Manner::JENAKA => "Penceritanya mengomentari kejadian dengan perbandingan konyol, tanpa merendahkan siapa pun. ",
+        }
+    }
+}
+
 impl Theme {
     /// Tema dari tulisan pemilik atau jawaban AI; None bila bebas atau tidak dikenal.
     pub fn of(text: &str) -> Option<Theme> { let t = text.trim().to_lowercase().replace('_', " "); Theme::ALL.iter().copied().find(|x| x.label().to_lowercase() == t || x.name().to_lowercase().replace('_', " ") == t) }

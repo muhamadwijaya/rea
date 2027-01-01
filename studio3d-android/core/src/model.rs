@@ -1,4 +1,5 @@
 //! Data perusahaan. Nama isian di JSON sama dengan versi 2, jadi data lama terbaca apa adanya.
+use crate::tone::Manner;
 use crate::{names, shape};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -96,6 +97,8 @@ names! {
     TaleMode { CERITA = "cerita buatan sendiri", FILM = "cerita film" }
     /// Jenis kelamin tokoh, penentu suaranya. OTOMATIS: dibaca dari ceritanya.
     Sex { OTOMATIS = "otomatis", PRIA = "laki-laki", WANITA = "perempuan" }
+    /// Umur tokoh; suaranya dibentuk menurut ini. OTOMATIS: dibaca dari ceritanya.
+    Age { OTOMATIS = "otomatis", ANAK = "anak", REMAJA = "remaja", DEWASA = "dewasa", TUA = "lansia" }
     SourceStage { DOWNLOAD, LISTEN, PICK, DONE, FAILED }
     AffiliateStore {
         SHOPEE = "Shopee", TIKTOK_SHOP = "TikTok Shop", TOKOPEDIA = "Tokopedia", LAZADA = "Lazada", YOUTUBE = "YouTube Shopping", LAIN = "Lainnya"
@@ -202,6 +205,7 @@ impl Platform {
 }
 impl Default for JobKind { fn default() -> Self { JobKind::SHORT } }
 impl Default for Sex { fn default() -> Self { Sex::OTOMATIS } }
+impl Default for Age { fn default() -> Self { Age::OTOMATIS } }
 impl Default for TaleMode { fn default() -> Self { TaleMode::CERITA } }
 impl Default for MusicWay { fn default() -> Self { MusicWay::OTOMATIS } }
 impl Default for MusicMood { fn default() -> Self { MusicMood::SANTAI } }
@@ -392,6 +396,8 @@ data! {
         theme: String = String::new(), wish: String = String::new(),
         /// Diminta berdasarkan kisah nyata: tim mencari beritanya lebih dulu.
         truth: bool = false, people: Vec<Hero> = vec![], /** Kosong berarti suaranya mengikuti tema. */ #[serde(deserialize_with = "own_cast")] narrators: Vec<Narrator> = vec![],
+        /// Cara penceritanya membawakan cerita, dan kecepatan bicaranya dalam persen.
+        #[serde(deserialize_with = "lenient")] manner: Manner = Manner::default(), tempo: i64 = 100,
         /// Musik dan bunyi video panjang.
         tune: Tune = Tune::default(),
         /// Gaya Lemo-Opuscar: gambar cerita buatan sendiri (kosong mengikuti channel), atau teks dan halaman panel cerita film.
@@ -402,13 +408,13 @@ data! {
         comic: bool = true,
     }
     /// Tokoh cerita: nama, ciri dan penampilannya, serta suaranya sendiri dari awal sampai akhir video.
-    Hero { name: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] sex: Sex = Sex::default(), voice: String = String::new() }
+    Hero { name: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] sex: Sex = Sex::default(), #[serde(deserialize_with = "lenient")] age: Age = Age::default(), voice: String = String::new() }
     /// Satu cara bercerita: sebutannya, suara Gemini, dan gaya bicaranya.
     Narrator { name: String = String::new(), voice: String = String::new(), style: String = String::new() }
     /// Isi satu video panjang. voices, theme, dan comic disalin dari pengaturan saat dipesan supaya videonya seragam.
     Tale {
         #[serde(deserialize_with = "lenient")] mode: TaleMode = TaleMode::CERITA, minutes: i64 = 10, theme: String = String::new(), truth: bool = false, comic: bool = true,
-        people: Vec<Hero> = vec![], narrators: Vec<Narrator> = vec![], chapters: Vec<Chapter> = vec![], movie: Option<Movie> = None,
+        people: Vec<Hero> = vec![], narrators: Vec<Narrator> = vec![], #[serde(deserialize_with = "lenient")] manner: Manner = Manner::default(), tempo: i64 = 100, chapters: Vec<Chapter> = vec![], movie: Option<Movie> = None,
         /// Halaman film pilihan tim yang ternyata tidak bisa dipakai.
         skipped: Vec<String> = vec![],
         /// Berita atau laman yang dipakai sebagai bahan: judul dan alamatnya.
@@ -604,6 +610,13 @@ impl Tale {
         }
         let i = usize::try_from(l.who - 1).ok().filter(|i| *i < all.len()).unwrap_or(0); all.swap_remove(i)
     }
+    /// Perawakan dan kecepatan suara satu baris, untuk audio::reshape: umur tokohnya, atau tempo pencerita yang ikut berubah menurut isi kalimatnya.
+    pub fn shape(&self, l: &Speech) -> (f32, f32) {
+        if let Some(h) = self.people.iter().find(|h| !l.name.is_empty() && h.name == l.name && !h.voice.is_empty()) { return crate::voices::shape(h) }
+        // Cerita gelap melambat di saat genting, yang lain justru memburu.
+        let (stir, slow) = (crate::foley::stir(&l.text), self.manner == Manner::TEGANG || self.manner == Manner::OTOMATIS && crate::tone::Theme::of(&self.theme).is_some_and(|t| t.dark()));
+        (1.0, self.tempo.clamp(80, 125) as f32 / 100.0 * (1.0 + if slow { -stir * 0.1 } else { stir * 0.12 }.clamp(-0.05, 0.06)))
+    }
     /// Memberi suara kepada tokoh yang belum punya.
     pub fn settle(&mut self) { let cast = self.cast(); crate::voices::assign(&mut self.people, &cast) }
     /// Nomor pencerita dan nama tokoh untuk pembicara yang ditulis AI atau dipilih pemilik. Nama yang belum dikenal menjadi tokoh baru dengan suara sendiri, bukan meminjam suara orang lain.
@@ -617,7 +630,7 @@ impl Tale {
     /// Sebutan pembicara satu baris, sama dengan yang dikenali [Tale::speaker].
     pub fn called(&self, l: &Speech) -> String { if l.name.is_empty() { self.voice(l).name } else { l.name.clone() } }
     /// Suara yang dipakai: pilihan pemilik, atau menurut temanya. Cerita film selalu satu suara.
-    pub fn cast(&self) -> Vec<Narrator> { let mut all = if self.narrators.is_empty() { crate::tone::cast(&self.theme) } else { self.narrators.clone() }; if self.film() { all.truncate(1) } all }
+    pub fn cast(&self) -> Vec<Narrator> { let mut all = if self.narrators.is_empty() { crate::tone::cast(&self.theme) } else { self.narrators.clone() }; if let Some(s) = self.manner.style() { for n in all.iter_mut().take(2) { n.style = s.into() } } if self.film() { all.truncate(1) } all }
     pub fn film(&self) -> bool { self.mode == TaleMode::FILM }
     /// Banyaknya pekerjaan yang sudah tersimpan; bertambah berarti videonya maju.
     pub fn progress(&self) -> usize { usize::from(self.movie.as_ref().is_some_and(|m| m.seconds > 0.0)) + self.chapters.iter().map(|c| 1 + usize::from(!c.lines.is_empty()) + usize::from(!c.reel.is_empty()) + usize::from(!c.video.is_empty())).sum::<usize>() }
