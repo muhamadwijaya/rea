@@ -1,6 +1,5 @@
 //! Film yang seluruh gambarnya ditulis Claude sebagai kode: satu adegan untuk tiap kalimat narasi, waktunya dari rekaman suaranya.
 //! Panduan gayanya milik pustaka Lemo-Opuscar; diunduh dari sumbernya saat dipakai dan tidak dibawa di dalam aplikasi.
-use crate::audio;
 use crate::base::*;
 use crate::model::*;
 use crate::transcript::WordTime;
@@ -38,11 +37,9 @@ pub struct Line { pub text: String, pub start: f32, pub seconds: f32, pub words:
 /// Garis waktu yang dibaca halaman filmnya.
 #[derive(Debug, Clone, Serialize)]
 pub struct Data<'a> { /** Ukuran kanvas yang dipakai film.js; width dan height ukuran gambar jadinya. */ pub canvas: (u32, u32), pub width: u32, pub height: u32, pub lines: &'a [Line], pub talk: &'a [f32], pub photo: bool }
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Sound { pub at: f32, pub kind: String, pub gain: f32 }
 /// Hasil mencoba halamannya di ponsel. cost: milidetik untuk gambar yang paling berat.
 #[derive(Debug, Clone, Default, Deserialize)]
-pub struct Tried { #[serde(default)] pub errors: Vec<String>, #[serde(default)] pub sounds: Vec<Sound>, #[serde(default)] pub cost: f32, #[serde(default)] pub stills: Vec<String>, /** Kata tiap baris yang dipakai film untuk memunculkan sesuatu. */ #[serde(default)] pub said: Vec<Vec<String>> }
+pub struct Tried { #[serde(default)] pub errors: Vec<String>, #[serde(default)] pub sounds: Vec<crate::foley::Sound>, #[serde(default)] pub cost: f32, #[serde(default)] pub stills: Vec<String>, /** Kata tiap baris yang dipakai film untuk memunculkan sesuatu. */ #[serde(default)] pub said: Vec<Vec<String>> }
 impl Tried {
     /// Kata yang meleset hanya menggeser waktunya dan benda yang kurang membuatnya tidak nyambung; selain itu adegannya bisa rusak.
     pub fn broken(&self) -> bool { self.errors.iter().any(|e| !["at(", "sound", MISS].iter().any(|s| e.starts_with(s))) }
@@ -253,40 +250,6 @@ pub fn compose(mind: Mind, b: &Brief, lines: &[Line], guide: &str, dir: &Path, i
     // Yang masih rusak dilanjutkan dari kode ini pada percobaan berikutnya, bukan ditulis dari awal.
     if now.broken() { tell(&format!("Film buatan AI masih rusak setelah diperbaiki: {}", now.errors.first().map(|e| take(e, 160)).unwrap_or_default())); return None }
     let _ = std::fs::remove_file(&mark); Some((now, spent))
-}
-
-/// Bunyi yang diminta filmnya, disintesis di ponsel.
-pub fn effects(all: &[Sound], samples: usize) -> Vec<f32> {
-    use std::f64::consts::TAU;
-    let mut out = vec![0f32; samples]; let mut dice = audio::Dice(77);
-    for s in all.iter().filter(|s| s.at.is_finite() && s.at >= 0.0).take(120) {
-        let from = (s.at as f64 * audio::RATE as f64) as usize; let mut low = 0.0; let mut slow = 0.0; let mut phase = 0.0;
-        let seconds = match s.kind.as_str() { "wind" => 1.6, "rise" => 0.9, "ding" | "sparkle" => 1.1, "crash" => 0.8, "whoosh" | "splash" => 0.5, _ => 0.25 };
-        for i in 0..(seconds * audio::RATE as f64) as usize {
-            let Some(o) = out.get_mut(from + i) else { break };
-            let t = i as f64 / audio::RATE as f64; let p = t / seconds; let n = dice.unit() * 2.0 - 1.0; let bell = (std::f64::consts::PI * p).sin();
-            // Desis yang disaring; makin besar k makin terang.
-            let mut hiss = |k: f64| { low += (n - low) * k; slow += (low - slow) * k * 0.25; low - slow };
-            let mut glide = |hz: f64| { phase += hz / audio::RATE as f64 * TAU; phase.sin() };
-            let v = match s.kind.as_str() {
-                "pop" => glide(420.0 + 900.0 * (p * 2.0).min(1.0)) * (-t * 26.0).exp() * 0.5,
-                "whoosh" => hiss(0.05 + 0.28 * bell) * bell * bell * 1.3,
-                "ding" => ((TAU * 1318.5 * t).sin() + 0.5 * (TAU * 2637.0 * t).sin()) * (-t * 5.0).exp() * 0.22,
-                "sparkle" => { let k = (t / 0.09).floor(); let u = t - k * 0.09; if k < 7.0 { (TAU * 1568.0 * 1.1225f64.powf(k * 1.7) * t).sin() * (-u * 22.0).exp() * 0.14 } else { 0.0 } }
-                "thump" => glide(130.0 * (-t * 14.0).exp() + 42.0) * (-t * 13.0).exp() * 0.8,
-                "step" => (glide(95.0) * 0.4 + hiss(0.2) * 0.6) * (-t * 38.0).exp() * 0.6,
-                "click" => n * (-t * 420.0).exp() * 0.4 + (TAU * 2100.0 * t).sin() * (-t * 160.0).exp() * 0.2,
-                "paper" => hiss(0.5) * (-t * 13.0).exp() * (0.55 + 0.45 * (t * 170.0).sin()) * 0.7,
-                "splash" => hiss(0.3) * (-t * 8.0).exp() * 0.8 + glide(520.0 + 700.0 * (t * 21.0).sin().abs()) * (-t * 11.0).exp() * 0.12,
-                "crash" => hiss(0.35) * (-t * 6.0).exp() * 0.8 + glide(70.0) * (-t * 9.0).exp() * 0.5,
-                "rise" => glide(260.0 + 900.0 * p * p) * bell * 0.16 + hiss(0.05 + 0.3 * p) * p * 0.25,
-                "wind" => hiss(0.03 + 0.02 * (t * 5.0).sin()) * bell * 1.4,
-                _ => 0.0,
-            };
-            *o += (v * s.gain.clamp(0.0, 2.0) as f64) as f32 * 0.55;
-        }
-    }
-    out
 }
 
 /// Jawaban "page" dari ponsel.

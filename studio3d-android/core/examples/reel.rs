@@ -13,7 +13,7 @@ fn main() {
     std::fs::write(dir.join("film.js"), a.get(1).map_or(reel::SAMPLE.into(), |f| std::fs::read_to_string(f).unwrap())).unwrap();
     if let Some(all) = std::fs::read_to_string(dir.join("bunyi.json")).ok().and_then(|t| serde_json::from_str::<reel::Tried>(&t).ok()) {
         let n = (end * audio::RATE as f32) as usize; let quiet = vec![0.0; n];
-        std::fs::write(dir.join("suara.wav"), audio::write_wav(&audio::mix(&quiet, &audio::music(studio::model::MusicMood::CERIA, n, 5), &reel::effects(&all.sounds, n)))).unwrap();
+        std::fs::write(dir.join("suara.wav"), audio::write_wav(&audio::mix(&quiet, &audio::music(studio::model::MusicMood::CERIA, n, 5, false), &studio::foley::effects(&all.sounds, n)))).unwrap();
     }
     println!("{}", serde_json::to_string(&reel::moments(&times)).unwrap());
 }

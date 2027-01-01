@@ -5,7 +5,7 @@ cut(i, detik, (c, before, after, k) => {...})  peralihan dari baris i-1 ke i, k 
 over((c, g, i) => {...})  lapisan di atas semua adegan; g: detik sejak awal film.
 at(i, 'kata') → detik saat kata itu diucapkan, dihitung sejak baris i mulai; until(i, 'kata') → saat kata itu selesai. Kata harus persis ada di baris itu. Pakai ini untuk semua kemunculan; jangan menulis detik tetap, sebab rekamannya bisa berubah.
 loud(L.start + t) → kerasnya suara 0..1, untuk mulut.
-sound(i, 'kata' atau detik, jenis, keras=1)  bunyi: pop, whoosh, ding, thump, click, paper, splash, rise, crash, sparkle, wind, step. Panggil di luar scene.
+sound(i, 'kata' atau detik, jenis, keras=1)  bunyi: pop, whoosh, ding, thump, click, paper, splash, rise, crash, sparkle, wind, step, boom, thunder, heart, door, knock, clock, bell, glass, sword, coin, gun, sting (kejutan). Panggil di luar scene. Hujan, laut, malam, langkah, dan peralihan dibunyikan otomatis dari naskah.
 clamp lerp seg(t,a,b)→0..1  env(t,a,b,masuk,keluar)→0..1..0  ease.io .in .out .back .bounce (0..1) ease.spring(detik)  noise(x)→-1..1  rnd(benih)→fungsi acak tetap  twos(t,12)→t patah-patah  TAU
 cache(kunci, w, h, (c,w,h)=>{...}) → gambar yang dibuat sekali; put(c, gambar, x, y, w, h). Wajib untuk latar, tekstur, dan butiran.
 cam(c, {x, y, z, r}, c => {...})  kamera; titik (x,y) dunia di tengah layar.  place(c, x, y, skala, putar, c => {...})  skala boleh [sx, sy].

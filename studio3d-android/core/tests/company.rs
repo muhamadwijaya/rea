@@ -43,7 +43,7 @@ fn saga(w: &World, schema: &Value, prompt: &str) -> Option<Value> {
     if has("chapters") {
         let n: usize = prompt.split("tepat ").nth(1)?.split(' ').next()?.parse().ok()?; let film = prompt.contains("<film>"); let last = prompt.lines().filter(|l| l.contains("] adegan ")).count();
         let part = |i: usize| json!({"title": format!("Bagian {}", i + 1), "plot": "Penjaga itu berjalan masuk ke rumah lalu mendengar langkah kaki dari lantai atas yang seharusnya kosong.", "music": "TEGANG", "from": if film { i * last / n + 1 } else { 0 }, "to": if film { (i + 1) * last / n } else { 0 }});
-        return Some(json!({"title": "Rahasia Rumah Itu", "caption": "Kisah satu malam.", "hashtags": ["cerita"], "people": if film { json!([]) } else { json!([{"name": "Raka", "look": "jaket biru"}]) }, "sources": ["https://berita.contoh/bsd", "https://karangan.contoh/x"], "chapters": (0..n).map(part).collect::<Vec<_>>()}))
+        return Some(json!({"title": "Rahasia Rumah Itu", "caption": "Kisah satu malam.", "theme": "komedi", "hashtags": ["cerita"], "people": if film { json!([]) } else { json!([{"name": "Raka", "look": "jaket biru"}]) }, "sources": ["https://berita.contoh/bsd", "https://karangan.contoh/x"], "chapters": (0..n).map(part).collect::<Vec<_>>()}))
     }
     if has("number") && has("why") { return Some(json!({"number": 1, "why": "paling dicari"})) }
     if !line["who"].is_null() { return Some(json!({"lines": (0..12).map(|i| json!({"who": i % 5 + 1, "text": talk(i), "shows": "Raka di rumah"})).collect::<Vec<_>>(), "objects": [{"name": "rumah", "find": "house", "look": "tua"}]})) }
@@ -1208,7 +1208,7 @@ fn kisah_nyata_hanya_menyebut_sumber_yang_ditemukan() {
 fn cerita_film_memakai_adegan_film_dan_menyebut_lisensinya() {
     let p = panjang(|l| { l.mode = TaleMode::FILM; l.looks = vec!["manga-panels".into(), "blueprint".into()] }); p.w.painter.store(false, Ordering::SeqCst);
     let film = |t: &str| Movie { title: t.into(), uri: t.to_lowercase(), page: format!("https://archive.org/details/{}", t.to_lowercase()), license: "Domain publik".into(), ..Default::default() }; *p.w.films.lock().unwrap() = vec![film("Rusak"), film("Lama"), film("Baru")];
-    p.c.order_long(YT).unwrap(); p.c.tick(); let j = p.job(); assert_eq!(j.stage, Stage::LIVE, "{:?}", j.error); let t = j.tale.unwrap(); assert_eq!(t.narrators.len(), 1);
+    p.c.order_long(YT).unwrap(); p.c.tick(); let j = p.job(); assert_eq!(j.stage, Stage::LIVE, "{:?}", j.error); let t = j.tale.unwrap(); assert_eq!(t.cast().len(), 1, "satu pencerita untuk cerita film");
     let lines: Vec<&Speech> = t.chapters.iter().flat_map(|c| &c.lines).collect(); assert!(lines.iter().all(|l| l.who == 1 && !l.cuts.is_empty())); assert!(lines.iter().all(|l| !l.cuts.contains(&200.0)), "adegan telanjang tidak pernah dipakai");
     assert!(lines.iter().filter(|l| l.cuts.contains(&100.0)).all(|l| l.grey), "adegan berdarah jadi abu-abu"); for c in &t.chapters { let n = c.lines.iter().filter(|l| l.comic).count(); assert!(n <= 2, "halaman komik hanya sesekali: {n}") }
     assert!(lines.windows(2).all(|w| w[0].cuts[0] <= w[1].cuts[0]), "urut dari awal sampai akhir"); let c = j.script.unwrap().caption; assert!(c.contains("Lisensi: Domain publik") && c.contains("archive.org/details/lama"), "{c}");
@@ -1251,4 +1251,15 @@ fn suntingan_hanya_mengerjakan_ulang_bab_yang_berubah() {
     *p.w.edits.lock().unwrap() = json!({"reply": "Sudah kubuat lebih tegang", "changes": [c(3, 1, "TAMBAH"), c(3, 2, "HAPUS"), c(3, 1, "GANTI")]}); let old = chapters(&p)[2].lines.clone();
     assert_eq!(p.c.ask_edit(&id, "bab 3 lebih tegang").unwrap(), "Sudah kubuat lebih tegang"); let new = chapters(&p)[2].lines.clone(); assert_eq!(new.len(), old.len()); assert_eq!((new[0].text.as_str(), new[1].text.as_str(), &new[2].text), ("Tiba-tiba lampunya padam", "Tiba-tiba lampunya padam", &old[2].text)); p.c.tick(); assert_eq!(done(), ["b3"]);
     *p.w.edits.lock().unwrap() = json!({"reply": "Musiknya tidak bisa kuubah", "changes": []}); p.c.ask_edit(&id, "ganti musik").unwrap(); assert_eq!(p.job().stage, Stage::APPROVAL, "tanpa perubahan videonya tetap siap"); assert!(p.c.edit_line(&id, 9, 0, "x").is_err());
+}
+
+#[test]
+fn tema_bebas_ditentukan_ceritanya_dan_suaranya_ikut() {
+    // Tanpa pilihan pemilik, temanya dari ceritanya sendiri, jadi suaranya tidak selalu tegang.
+    let p = panjang(|_| ()); p.c.order_long(YT).unwrap(); p.c.tick(); let t = p.job().tale.unwrap(); assert_eq!(t.theme, "Komedi"); assert_eq!(t.cast(), studio::tone::cast("Komedi"));
+    assert!(p.w.asked(&["theme: satu yang paling cocok", "Edukasi"]) && p.w.asked(&["Tulis bab", "jenaka", "Jangan dibuat seram"]));
+    // Pilihan pemilik menang atas jawaban AI, dan suara yang ia atur sendiri dipakai.
+    let own = Narrator { name: "Kakek".into(), voice: "Gacrux".into(), style: "bijak".into() };
+    let p = panjang(|l| { l.theme = "Sejarah".into(); l.narrators = vec![own.clone()] }); p.c.order_long(YT).unwrap(); p.c.tick(); let t = p.job().tale.unwrap(); assert_eq!((t.theme.as_str(), t.cast()), ("Sejarah", vec![own])); assert!(p.w.asked(&["Tulis bab", "dokumenter"]));
+    let p = panjang(|l| l.theme = "Horor".into()); p.c.order_long(YT).unwrap(); p.c.tick(); assert!(p.w.asked(&["Tulis bab", "mencekam"]) && !p.w.asked(&["Jangan dibuat seram"]));
 }

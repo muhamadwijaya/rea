@@ -621,9 +621,9 @@ fn ukuran_video_mengikuti_pilihan() {
 
 #[test]
 fn bunyi_film_terdengar_dan_tidak_melewati_batas() {
-    let all: Vec<studio::reel::Sound> = ["pop", "whoosh", "ding", "thump", "click", "paper", "splash", "rise", "crash", "sparkle", "wind", "step"].iter().map(|k| serde_json::from_value(json!({"at": 0.1, "kind": k, "gain": 1.0})).unwrap()).collect();
-    for x in &all { let v = studio::reel::effects(std::slice::from_ref(x), 96_000); let peak = v.iter().fold(0f32, |m, s| m.max(s.abs())); assert!((0.02..1.0).contains(&peak), "{} {peak}", x.kind) }
-    assert!(studio::reel::effects(&all, 100).iter().all(|v| *v == 0.0), "bunyi setelah film selesai dilewati");
+    let all: Vec<studio::foley::Sound> = ["pop", "whoosh", "ding", "thump", "click", "paper", "splash", "rise", "crash", "sparkle", "wind", "step"].iter().map(|k| serde_json::from_value(json!({"at": 0.1, "kind": k, "gain": 1.0})).unwrap()).collect();
+    for x in &all { let v = studio::foley::effects(std::slice::from_ref(x), 96_000); let peak = v.iter().fold(0f32, |m, s| m.max(s.abs())); assert!((0.02..1.0).contains(&peak), "{} {peak}", x.kind) }
+    assert!(studio::foley::effects(&all, 100).iter().all(|v| *v == 0.0), "bunyi setelah film selesai dilewati");
 }
 
 // ---------------------------------------------------------------- Gudang aset pemilik
@@ -1042,7 +1042,7 @@ fn film_bebas_dicari_diunduh_ditonton_lalu_dirangkai() {
         _ => ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": sound}]}]}).to_string()),
     });
     let d = Dir::new(); let host = Arc::new(Cinema(Default::default()));
-    let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"gemini": s.url, "archive": s.url}})).unwrap(), host.clone()); let studio = &app.studio;
+    let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"gemini": s.url, "archive": s.url, "songs": s.url}})).unwrap(), host.clone()); let studio = &app.studio;
     let all = studio.movies("").unwrap(); assert_eq!(all.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["Gadis Berita (1940)", "Essex Road (1940)"], "hanya yang boleh dipakai komersial dan pantas"); assert_eq!(all[0].license, "Domain publik");
     studio.movies("gadis berita").unwrap(); assert!(s.all().last().unwrap().path.contains("title"));
     let mut job = Job { id: "f1".into(), kind: JobKind::LONG, frame: Frame::LEBAR, ..Default::default() }; let m = studio.obtain(&job, &Movie { page: format!("{}/details/gadis", "https://archive.org"), uri: "gadis".into(), ..Default::default() }).unwrap();
@@ -1053,7 +1053,7 @@ fn film_bebas_dicari_diunduh_ditonton_lalu_dirangkai() {
     let line = |text: &str, cuts: Vec<f64>, comic: bool| Speech { who: 1, text: text.into(), cuts, grey: !comic, comic, ..Default::default() };
     let part = Chapter { title: "Awal".into(), music: MusicMood::TEGANG, from: 0.0, to: 200.0, lines: vec![line("Seorang wartawan perempuan masuk ke kantor lamanya dan semua orang langsung menoleh kepadanya.", vec![10.0, 26.0], true), line("Ia tidak tahu mantan suaminya sudah menyiapkan rencana besar.", vec![1599.0], false)], ..Default::default() };
     let script = Script { title: "Gadis".into(), caption: String::new(), hashtags: vec![], lines: part.lines.iter().map(|l| l.text.clone()).collect(), shows: vec![], objects: vec![] };
-    job.id = "f1-b1".into(); job.script = Some(script); job.tale = Some(Tale { mode: TaleMode::FILM, narrators: narrators().into_iter().take(1).collect(), movie: Some(m), chapters: vec![part], comic: true, ..Default::default() });
+    job.id = "f1-b1".into(); job.script = Some(script); job.tale = Some(Tale { mode: TaleMode::FILM, narrators: vec![], movie: Some(m), chapters: vec![part], comic: true, ..Default::default() });
     let ch = Channel { settings: ChannelSettings { pixels: 1080, ..Default::default() }, ..Default::default() }; let (file, voice) = studio.film(&job, &ch).unwrap(); assert!(file.exists() && voice.contains("Charon"), "{voice}");
     let asked = host.0.lock().unwrap(); let w = &asked.iter().find(|a| a.0 == "weave").unwrap().1; let items = w["items"].as_array().unwrap(); let pages = items.iter().filter(|i| !i["image"].is_null()).count(); assert_eq!(pages, 5, "panelnya muncul satu per satu");
     let long: i64 = items.iter().map(|i| i["ms"].as_i64().unwrap()).sum(); assert!((long - 12_000).abs() < 2_000, "gambarnya sepanjang suaranya: {long}");
@@ -1061,4 +1061,22 @@ fn film_bebas_dicari_diunduh_ditonton_lalu_dirangkai() {
     assert!(w["texts"].as_array().unwrap().iter().all(|t| t["text"].as_str().unwrap().split(' ').count() <= 7)); assert_eq!((w["width"].as_i64(), w["height"].as_i64()), (Some(1920), Some(1080)));
     // Baris panjang dibacakan suaranya masing-masing, dan rekaman sementaranya dibersihkan.
     assert!(!std::fs::read_dir(d.0.join("video")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".suara")));
+}
+
+#[test]
+fn lagu_gratis_diperbarui_dipilih_menurut_suasana_dan_dihemat_unduhannya() {
+    use studio::company::Crew; use studio::model::*; use std::sync::atomic::{AtomicUsize, Ordering::SeqCst}; static ROUND: AtomicUsize = AtomicUsize::new(0);
+    let by = "http://creativecommons.org/licenses/by/4.0/"; let one = move |t: &str, feel: &str, l: &str| json!({"title": t, "filename": format!("{t}.mp3"), "length": "00:03:20", "feel": feel, "instruments": "Piano", "license": l, "url": "https://tempat.lain/x.mp3"});
+    let s = Server::new(move |_, q| match q.path.as_str() {
+        "/pieces.json" => { let mut all = vec![one("Gelap Satu", "Dark, Eerie", by), one("Gelap Dua", "Eerie, Unnerving", by), one("Riang", "Bright, Bouncy", by), one("Terlarang", "Eerie", "http://creativecommons.org/licenses/by-nc/4.0/"), json!({"title": "../jahat", "filename": "../jahat.mp3", "length": "00:03:20", "license": by})]; if ROUND.fetch_add(1, SeqCst) > 0 { all.push(one("Lagu Baru", "Bright", by)) } ok(Value::from(all).to_string()) }
+        // Rangka MP3 hening; cukup untuk memeriksa unduhan dan pembacaannya.
+        p if p.starts_with("/mp3-royaltyfree/") => { let mut f = vec![0xFFu8, 0xFB, 0x90, 0xC4]; f.resize(417, 0); Reply { code: 200, body: f.repeat(if p.contains("Dua") { 40 } else { 4000 }), headers: vec![] } }
+        _ => ok("{}"),
+    });
+    let d = Dir::new(); let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"songs": s.url}})).unwrap(), Arc::new(Cinema(Default::default()))); let studio = &app.studio;
+    let all = studio.songs(false).all; assert_eq!(all.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), ["Gelap Satu", "Gelap Dua", "Riang"], "yang lisensinya melarang penghasilan dan nama berkas berbahaya dibuang"); assert_eq!(all[0].seconds, 200);
+    studio.songs(false); assert_eq!(s.all().len(), 1, "sekali sehari saja"); assert!(studio.songs(true).all.iter().any(|x| x.title == "Lagu Baru" && x.seen > 0)); assert!(app.store.get().log.iter().any(|l| l.text.contains("Lagu gratis baru: Lagu Baru")));
+    // Hanya bagian yang dibutuhkan yang diunduh, dan yang sudah ada dipakai lagi.
+    let f = studio.try_music("Gelap Satu", MusicMood::SANTAI, false).unwrap(); let size = std::fs::metadata(&f).unwrap().len(); assert!(size < 4000 * 417 + 1 && size >= 1_600_000, "{size}"); let n = s.all().len(); studio.try_music("Gelap Satu", MusicMood::SANTAI, false).unwrap(); assert_eq!(s.all().len(), n);
+    assert!(studio.try_music("Tidak Ada", MusicMood::SANTAI, false).is_err()); assert!(s.all().iter().all(|q| q.path.starts_with("/pieces") || q.path.starts_with("/mp3-royaltyfree/")));
 }

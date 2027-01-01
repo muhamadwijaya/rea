@@ -101,6 +101,7 @@ fun ChannelPage(app: StudioApp, p: Platform, state: AppState, working: Map<Strin
             card("akun", "Akun") { Account(app, p, ch.settings, secrets, ::edit) }
             if (tall) card("film", "Video panjang YouTube") { LongVideo(app, ch, edit = ::edit) }
             card("suara", "Suara narator") { VoiceSettings(app, p, ch.settings, ::edit) }
+            card("musik", "Musik dan bunyi") { Section(if (tall) "Musik dan bunyi Shorts" else "Musik dan bunyi") { Panel { MusicSettings(app, ch.settings.tune, false) { f -> edit { it.copy(tune = f(it.tune)) } } } } }
             card("jenis", "Jenis channel") { ChannelKind(app, ch, ::edit) }
             card("gaya", "Gaya gambar video") { StyleGallery(app, ch, ::edit) }
             card("ukuran", "Ukuran video") { VideoSize(ch, state.company.fullHd, ::edit) }

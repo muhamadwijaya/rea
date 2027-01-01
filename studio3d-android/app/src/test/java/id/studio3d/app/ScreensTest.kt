@@ -512,6 +512,7 @@ class ScreensTest {
     }
 
     private val looks = Looks(1L, listOf(Look("manga", "Manga hitam", "Komik"), Look("cat-air", "Cat air", "Lukisan")))
+    private val songs = Songs(1L, listOf(Song("Dewdrop Fantasy", 185, 0, listOf(MusicMood.EDUKASI, MusicMood.HARU)), Song("Unseen Horrors", 241, 0, listOf(MusicMood.HOROR)), Song("Carefree", 205, System.currentTimeMillis(), listOf(MusicMood.CERIA))))
     private fun plan() = app.core.state.value.channel(Platform.YOUTUBE).settings.long
 
     @Test fun `setelan yang diubah beruntun tidak saling menghapus`() {
@@ -523,15 +524,25 @@ class ScreensTest {
         }
     }
 
+    @Test fun `musik dipilih sendiri, disaring menurut suasana, dan diatur kerasnya`() {
+        var tune by mutableStateOf(Tune()); show { Column(Modifier.verticalScroll(rememberScrollState())) { id.studio3d.app.ui.Panel { id.studio3d.app.ui.MusicSettings(app, tune, false, songs) { f -> tune = f(tune) } } } }; shot("musik-otomatis")
+        rule.onNodeWithText("Cari judul lagu").assertDoesNotExist(); rule.onNodeWithText("Pilih sendiri").performClick(); rule.onNodeWithText("Dewdrop Fantasy").assertExists(); rule.onNodeWithText("Baru: Carefree").assertExists()
+        rule.onNodeWithText("Horor").performScrollTo().performClick(); rule.onNodeWithText("Dewdrop Fantasy").assertDoesNotExist(); rule.onNodeWithText("Unseen Horrors").performClick(); assertEquals(listOf("Unseen Horrors"), tune.picked)
+        rule.onNodeWithText("Semua lagu").performScrollTo().performClick(); rule.onNodeWithText("Cari judul lagu").performTextInput("dew"); rule.onNodeWithText("Unseen Horrors").assertDoesNotExist(); rule.onNodeWithText("Dewdrop Fantasy").performClick(); rule.onNodeWithText("2 lagu dipakai bergantian.").assertExists(); shot("musik-pilih")
+        rule.onNode(isToggleable() and !hasText("lagu", true) and !hasText("Dewdrop", true)).performScrollTo().performClick(); assertTrue(!tune.effects); rule.onNodeWithText("Tanpa musik").performScrollTo().performClick(); rule.onNodeWithText("Keras musik", substring = true).assertDoesNotExist(); rule.onNodeWithText("CC BY 4.0", substring = true).assertDoesNotExist()
+    }
+
     @Test fun `video panjang punya kartu sendiri di tab atur`() {
         val yt = Platform.YOUTUBE; app.core.channel(yt) { it.copy(enabled = true) }
-        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { LongVideo(app, s.channel(yt), looks) { f -> app.core.channel(yt, f) } } }
+        show { val s by app.core.state.collectAsState(); Column(Modifier.verticalScroll(rememberScrollState())) { LongVideo(app, s.channel(yt), looks, songs) { f -> app.core.channel(yt, f) } } }
         rule.onNodeWithText("Durasi", substring = true).assertDoesNotExist(); rule.onNode(isToggleable()).performClick(); rule.waitUntil(5_000) { plan().enabled }
         rule.onNodeWithText("Durasi sekitar 10 menit").assertExists()
         fun slide(to: Float) = rule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo(plan().minutes.toFloat(), 5f..20f, 14)))[0].performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
         slide(99f); rule.waitUntil(5_000) { plan().minutes == 20 }; slide(0f); rule.waitUntil(5_000) { plan().minutes == 5 }; shot("panjang-durasi")
-        rule.onNodeWithText("Tambah tokoh").performScrollTo().performClick(); rule.onNodeWithText("Nama tokoh 1").performScrollTo().performTextInput("Raka"); rule.waitUntil(5_000) { plan().people.single().name == "Raka" }; assertEquals(4, plan().narrators.size); shot("panjang-tokoh")
-        rule.onNodeWithText("Charon").performScrollTo().performClick(); rule.onNodeWithText("Sadaltager, berwibawa (Pria)").performClick(); rule.waitUntil(5_000) { plan().narrators[0].voice == "Sadaltager" }
+        rule.onNodeWithText("Tambah tokoh").performScrollTo().performClick(); rule.onNodeWithText("Nama tokoh 1").performScrollTo().performTextInput("Raka"); rule.waitUntil(5_000) { plan().people.single().name == "Raka" }; assertTrue("suara bawaan mengikuti tema", plan().narrators.isEmpty()); shot("panjang-tokoh")
+        rule.onNodeWithText("Ikut ceritanya").assertExists(); rule.onAllNodesWithText("Komedi")[0].performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("jenaka dan ceria", substring = true).fetchSemanticsNodes().isNotEmpty() }; shot("panjang-tema")
+        rule.onNodeWithText("Musik dan bunyi film").performScrollTo(); shot("panjang-musik"); rule.onAllNodesWithText("Sejarah")[0].performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("narator dokumenter", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Charon").performScrollTo().performClick(); rule.onNodeWithText("Sadaltager, berwibawa (Pria)").performClick(); rule.waitUntil(5_000) { plan().narrators.firstOrNull()?.voice == "Sadaltager" }; assertEquals(4, plan().narrators.size); rule.onNodeWithText("Ikuti tema lagi").assertExists()
         rule.onNodeWithText("Manga hitam").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { plan().looks == listOf("manga") }; shot("panjang-gaya")
         rule.onNodeWithText("Cerita film").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().mode == TaleMode.FILM }; rule.onNodeWithText("Tambah tokoh").assertDoesNotExist(); rule.onNodeWithText("Pilih film dari ponsel").assertExists()
         rule.onNodeWithText("Editing cerita film").assertExists(); rule.onNodeWithText("Gaya Opuscar untuk teks dan halaman panel").performScrollTo(); rule.onNodeWithText("Cat air").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { "cat-air" in plan().looks }; shot("panjang-film-gaya")

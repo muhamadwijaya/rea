@@ -47,7 +47,7 @@ pub fn write_wav(x: &[f32]) -> Vec<u8> {
 }
 
 /// Mengubah laju sampel dengan sinc berjendela, supaya suara 24 kHz tidak mendapat desis bayangan di nada tinggi.
-fn resample(x: Vec<f32>, rate: usize) -> Vec<f32> {
+pub fn resample(x: Vec<f32>, rate: usize) -> Vec<f32> {
     if rate == RATE || x.is_empty() { return x }
     const HALF: usize = 16;
     let gcd = { let (mut a, mut b) = (RATE, rate); while b > 0 { (a, b) = (b, a % b) } a };
@@ -140,30 +140,44 @@ fn tone(out: &mut [f32], at: usize, len: usize, hz: f64, amp: f64, decay: f64, a
 }
 fn stamp(out: &mut [f32], at: usize, hit: &[f32]) { for (o, h) in out[at..].iter_mut().zip(hit) { *o += h } }
 
-/// Musik latar disintesis di ponsel, jadi bebas klaim hak cipta.
-pub fn music(mood: MusicMood, samples: usize, seed: u64) -> Vec<f32> {
-    let (bpm, root, prog): (usize, i32, [[i32; 3]; 4]) = match mood {
-        MusicMood::CERIA => (116, 60, [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]]),
-        MusicMood::TEGANG => (96, 57, [[0, 3, 7], [-4, 0, 3], [5, 8, 12], [7, 11, 14]]),
-        MusicMood::SANTAI => (82, 60, [[0, 4, 11], [9, 12, 19], [2, 5, 12], [7, 11, 17]]),
-        MusicMood::EPIK => (104, 55, [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]]),
+/// Musik latar disintesis di ponsel, jadi bebas klaim hak cipta. [film]: garapan film, tanpa ketukan drum video pendek.
+pub fn music(mood: MusicMood, samples: usize, seed: u64, film: bool) -> Vec<f32> {
+    use MusicMood as M;
+    // Tempo, nada dasar, akor, drum (0 tanpa, 1 pelan, 2 penuh), kerasnya latar, dan seringnya petikan.
+    let (bpm, root, prog, beat, pad, pluck): (usize, i32, [[i32; 3]; 4], u8, f64, f64) = match mood {
+        M::CERIA => (116, 60, [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]], 2, 0.05, 1.0), M::TEGANG => (96, 57, [[0, 3, 7], [-4, 0, 3], [5, 8, 12], [7, 11, 14]], 2, 0.05, 1.0),
+        M::SANTAI => (82, 60, [[0, 4, 11], [9, 12, 19], [2, 5, 12], [7, 11, 17]], 2, 0.05, 1.0), M::EPIK => (104, 55, [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]], 2, 0.05, 1.0),
+        M::HOROR => (48, 45, [[0, 1, 7], [0, 6, 13], [-1, 3, 6], [0, 8, 11]], 0, 0.1, 0.07), M::MISTERI => (64, 50, [[0, 3, 7], [1, 5, 8], [0, 3, 10], [-2, 3, 7]], 0, 0.08, 0.3),
+        M::SEDIH => (58, 57, [[0, 3, 7], [-4, 0, 3], [-7, -4, 0], [-5, -1, 2]], 0, 0.075, 0.4), M::SEJARAH => (70, 50, [[0, 7, 12], [3, 7, 10], [-2, 5, 10], [0, 3, 7]], 1, 0.085, 0.3),
+        M::EDUKASI => (100, 62, [[0, 4, 7], [2, 6, 9], [-3, 0, 4], [5, 9, 12]], 1, 0.045, 0.8), M::AKSI => (138, 52, [[0, 3, 7], [0, 3, 8], [-2, 3, 5], [-4, 0, 3]], 2, 0.05, 1.0),
+        M::HARU => (68, 57, [[0, 4, 14], [5, 9, 16], [-3, 4, 12], [7, 11, 14]], 0, 0.075, 0.5), M::LUCU => (124, 60, [[0, 4, 7], [0, 5, 9], [2, 7, 11], [0, 4, 10]], 1, 0.02, 0.9),
     };
+    let beat = if film { beat.min(1) } else { beat }; let (pad, pluck) = if film { (pad * 1.3, pluck * 0.6) } else { (pad, pluck) };
     let mut out = vec![0f32; samples];
     let mut dice = Dice(seed);
     let step = RATE * 60 / bpm / 4;
     let hz = |note: i32| 440.0 * 2f64.powf((note - 69) as f64 / 12.0);
     let mut hit = |len: usize, f: &mut dyn FnMut(f64, f64) -> f64| -> Vec<f32> { (0..len).map(|i| f(i as f64 / RATE as f64, dice.unit() * 2.0 - 1.0) as f32).collect() };
     let kick = hit(RATE / 5, &mut |t, _| 0.42 * (-t * 16.0).exp() * (2.0 * PI * (48.0 * t + 5.0 * (1.0 - (-t * 32.0).exp()))).sin());
+    // Gendang besar yang bergaung, pengganti drum di garapan film.
+    let drum = hit(RATE, &mut |t, n| 0.3 * (-t * 5.0).exp() * (2.0 * PI * (52.0 * t + 1.6 * (1.0 - (-t * 18.0).exp()))).sin() + 0.03 * (-t * 30.0).exp() * n);
     let snare = hit(RATE / 7, &mut |t, n| 0.13 * (-t * 24.0).exp() * n);
     let hat = hit(RATE / 28, &mut |t, n| 0.045 * (-t * 110.0).exp() * n);
     for s in 0..samples.div_ceil(step) {
         let at = s * step; let chord = prog[(s / 16) % 4];
-        if s % 16 == 0 { for n in chord { let f = hz(root + n); tone(&mut out, at, step * 16, f, 0.05, 0.5, 0.25); tone(&mut out, at, step * 16, f * 2.0, 0.015, 0.5, 0.25) } }
-        if s % 2 == 0 { let n = chord[dice.pick(3)]; tone(&mut out, at, step * 3, hz(root + 12 + n), 0.09, 9.0, 0.0) }
-        if s % 4 == 0 || (mood != MusicMood::SANTAI && s % 16 == 10) { tone(&mut out, at, step * 3, hz(root - 24 + chord[0]), 0.16, 5.0, 0.0) }
-        if s % 8 == 0 { stamp(&mut out, at, &kick) }
-        if s % 8 == 4 { stamp(&mut out, at, &snare) }
-        if s % 2 == 0 { stamp(&mut out, at, &hat) }
+        // Latar tanpa drum dibuat bergelombang: dua nada hampir sama yang saling menjauh.
+        if s % 16 == 0 { for n in chord { let f = hz(root + n); let (slow, rise) = if beat == 2 { (0.5, 0.25) } else { (0.35, 1.1) }; tone(&mut out, at, step * 18, f, pad, slow, rise); tone(&mut out, at, step * 18, f * if beat == 2 { 2.0 } else { 1.004 }, pad * if beat == 2 { 0.3 } else { 0.8 }, slow, rise) } }
+        if s % 2 == 0 && dice.unit() < pluck { let n = chord[dice.pick(3)]; let (long, decay) = if beat == 2 { (3, 9.0) } else { (12, 2.6) }; tone(&mut out, at, step * long, hz(root + 12 + n), 0.09, decay, 0.0) }
+        match beat {
+            2 => {
+                if s % 4 == 0 || (mood != M::SANTAI && s % 16 == 10) { tone(&mut out, at, step * 3, hz(root - 24 + chord[0]), 0.16, 5.0, 0.0) }
+                if s % 8 == 0 { stamp(&mut out, at, &kick) }
+                if s % 8 == 4 { stamp(&mut out, at, &snare) }
+                if s % 2 == 0 { stamp(&mut out, at, &hat) }
+            }
+            1 => { if s % 16 == 0 { tone(&mut out, at, step * 14, hz(root - 12 + chord[0]), 0.12, 1.2, 0.05) } if s % 16 == 0 || s % 32 == 22 { stamp(&mut out, at, &drum) } }
+            _ => if s % 32 == 0 { tone(&mut out, at, step * 30, hz(root - 12 + chord[0]), 0.13, 0.5, 0.6) },
+        }
     }
     out
 }

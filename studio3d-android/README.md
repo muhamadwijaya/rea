@@ -261,7 +261,11 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
 | Bahan | Judul atau tautan berita dari pemilik; bila kosong, dipilih dari riset tren | Berkas atau tautan film milik pemilik, judul di Internet Archive, atau pilihan tim dari riset |
 | Gambar | Digambar AI dengan gaya Lemo-Opuscar pilihan pemilik; tokoh bab pertama dipakai lagi di semua bab | Selalu adegan asli filmnya, urut dari awal sampai akhir |
 | Suara | Sampai empat pencerita, berganti menurut tokoh dan suasana | Satu pencerita |
+| Musik | Menurut suasana tiap bab | Menurut suasana tiap bab |
 
+- **Tema** menentukan nada naskah, suara pencerita dan pemerannya, musik, dan bunyinya sekaligus (`core/src/tone.rs`): Edukasi, Sejarah, Petualangan,
+  Drama, Komedi, Keluarga, Motivasi, Fantasi, Fiksi ilmiah, Aksi, Romansa, Kriminal, Misteri, dan Horor. Bila tidak dipilih, temanya ditentukan dari
+  ceritanya sendiri saat alurnya disusun, tanpa panggilan AI tambahan. Suara yang diatur pemilik tidak pernah diganti tema.
 - Dikerjakan per bab sekitar dua menit, dan tiap bagian langsung tersimpan. Aplikasi yang tertutup atau jatah yang habis dilanjutkan dari bab terakhir.
 - Suaranya mendahulukan Gemini Live. Keterangan videonya memuat daftar bab, sumber cerita, dan lisensi film.
 - **Kisah nyata** hanya disebut bila sumbernya benar-benar ditemukan; alamat yang tidak ada di catatan riset dibuang. Tanpa sumber, videonya menyebut diri rekaan.
@@ -276,6 +280,19 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
   dikerjakan ulang.
 - Perkiraan, belum diukur: sampai 60 ribu token langganan per bab cerita buatan sendiri; cerita film jauh lebih sedikit. Video 20 menit sekitar 450-675 MB.
   YouTube hanya menerima video di atas 15 menit dari channel yang sudah diverifikasi nomor telepon.
+
+## Musik dan bunyi
+
+Diatur terpisah untuk video pendek (kartu **Musik dan bunyi**) dan film (di kartu **Video panjang YouTube**).
+
+- **Lagu** diambil dari katalog Incompetech karya Kevin MacLeod, sekitar 1.400 lagu, dan daftarnya dibaca ulang tiap hari (`core/src/music.rs`). Lisensinya
+  CC BY 4.0: gratis dan boleh untuk video berpenghasilan, tetapi pembuatnya wajib disebut. Aplikasi menulisnya di keterangan video. Yang diunduh hanya bagian
+  yang dipakai, dan 24 lagu terakhir disimpan. Tanpa internet, dipakai musik buatan ponsel (`core/src/audio.rs`), yang tidak butuh keterangan.
+- **Otomatis** memilih lagu menurut suasana isinya dan tidak mengulang lagu selama masih ada yang lain. **Pilih sendiri** memakai lagu yang dicentang bergantian.
+- **Musik mengikuti cerita** (`core/src/foley.rs`): pelan dan redup saat tenang, naik saat genting, dan menahan napas sebelum kejutan. Dihitung dari naskahnya, tanpa AI.
+- **Bunyi** slide, halaman panel, gerak benda, hujan, pintu, langkah, dentuman, dan lainnya disintesis di ponsel lalu ditaruh tepat saat terlihat atau diucapkan.
+  Dicocokkan dari kata di naskah, jadi kata kiasan sesekali ikut berbunyi. Channel anak tidak diberi bunyi yang menakutkan.
+- `cargo run --example dengar -- <folder> HOROR EDUKASI` membuat contohnya sebagai berkas WAV di komputer.
 
 ## Banyak tokoh, video 2D, dan logo
 
@@ -392,6 +409,8 @@ dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yan
 | Panduan gaya Lemo-Opuscar | github.com/lemomo-ai/lemo-opuscar | CC BY-NC 4.0 dengan izin tambahan untuk membuat film sendiri, termasuk komersial; diunduh saat dipakai, tidak dibagikan ulang |
 | Gambar contoh gaya | Lemo-Opuscar oleh Lemomo (LemoLab), github.com/lemomo-ai/lemo-opuscar | CC BY 4.0; diunduh saat galerinya dibuka |
 | Twemoji, Emoji One, Streamline Emojis | api.iconify.design | CC BY 4.0; diunduh saat dipakai, disebut di caption |
+| Lagu oleh Kevin MacLeod | incompetech.com | CC BY 4.0; diunduh saat dipakai, disebut di caption |
+| nanomp3, pembaca MP3 | crates.io/crates/nanomp3 | MIT / Apache-2.0 |
 | resvg, tiny-skia | github.com/linebender/resvg | Apache-2.0 / MIT, BSD-3-Clause |
 | Asia 3D Assets | github.com/PandhuWibowo/asia-3d-assets | CC-BY 4.0; diunduh saat dipakai, pembuatnya disebut di caption |
 | Daftar nama CC0-Public-Domain-Models | github.com/Papyszoo/CC0-Public-Domain-Models | CC0 1.0; modelnya diunduh saat dipakai |

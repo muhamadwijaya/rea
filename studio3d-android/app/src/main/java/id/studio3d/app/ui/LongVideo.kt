@@ -23,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +44,7 @@ import id.studio3d.app.core.Job
 import id.studio3d.app.core.LongPlan
 import id.studio3d.app.core.Looks
 import id.studio3d.app.core.Narrator
+import id.studio3d.app.core.Songs
 import id.studio3d.app.core.Stage
 import id.studio3d.app.core.Tale
 import id.studio3d.app.core.TaleMode
@@ -56,12 +59,13 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 
-private val THEMES = listOf("Horor", "Misteri", "Petualangan", "Drama", "Komedi", "Fantasi", "Sejarah", "Aksi")
+/** Sama dengan Theme di core/src/tone.rs. */
+private val THEMES = listOf("Edukasi", "Sejarah", "Petualangan", "Drama", "Komedi", "Keluarga", "Motivasi", "Fantasi", "Fiksi ilmiah", "Aksi", "Romansa", "Kriminal", "Misteri", "Horor")
 private val Bezel = RoundedCornerShape(22.dp)
 
 /** Semua pengaturan video panjang YouTube, terpisah dari video pendek dan berbingkai sendiri. */
 @Composable
-fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
+fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, songs: Songs? = null, edit: ((ChannelSettings) -> ChannelSettings) -> Any) {
     val plan = ch.settings.long; val context = LocalContext.current; val scope = rememberCoroutineScope()
     fun set(f: (LongPlan) -> LongPlan) { edit { it.copy(long = f(it.long)) } }
     var said by remember(ch.platform) { mutableStateOf<String?>(null) }
@@ -80,11 +84,16 @@ fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, edit: ((Channel
                 Text("Jenis konten: cerita", style = MaterialTheme.typography.titleMedium)
                 Choices(TaleMode.entries, plan.mode, { it.label }) { m -> set { it.copy(mode = m) } }
                 Note(if (plan.mode == TaleMode.FILM) "Produksi cerita buatan sendiri berhenti selama ini dipilih." else "Produksi cerita film berhenti selama ini dipilih.")
-                Body("Tema"); Choices(listOf("") + THEMES, plan.theme, { it.ifEmpty { "Bebas" } }) { t -> set { it.copy(theme = t) } }
+                Body("Tema"); Choices(listOf("") + THEMES, plan.theme, { it.ifEmpty { "Ikut ceritanya" } }) { t -> set { it.copy(theme = t) } }
+                Note(if (plan.theme.isEmpty()) "Tim menentukan temanya dari cerita atau filmnya sendiri. Nada naskah, suara, musik, dan bunyinya lalu mengikuti tema itu." else "Nada naskah, suara, musik, dan bunyinya dibuat ${plan.theme.lowercase()}.")
                 if (plan.mode == TaleMode.FILM) FilmSource(plan, ::set) else StoryWish(plan, ::set)
             }
             if (plan.mode == TaleMode.CERITA) Panel { Heroes(plan, ::set) }
             Panel { Narrators(app, ch, plan, ::set) }
+            Panel {
+                Text("Musik dan bunyi film", style = MaterialTheme.typography.titleMedium)
+                MusicSettings(app, plan.tune, true, songs) { f -> set { it.copy(tune = f(it.tune)) } }
+            }
             if (plan.mode == TaleMode.FILM) Panel {
                 Text("Editing cerita film", style = MaterialTheme.typography.titleMedium)
                 Note("Tim memotong adegan asli filmnya apa adanya, tanpa zoom, lalu memasangnya di kalimat naskah yang sedang menjelaskan adegan itu, urut dari awal sampai akhir. Teksnya kecil bergaya manga di kiri tengah. Adegan berdarah dijadikan abu-abu, dan adegan telanjang tidak dipakai.")
@@ -173,8 +182,13 @@ private fun Narrators(app: StudioApp, ch: Channel, plan: LongPlan, set: ((LongPl
         status = "Menyiapkan contoh $voice"
         status = try { listener.play(app.core.call("tryVoice", args("platform" to ch.platform, "voice" to voice, "engine" to VoiceEngine.LIVE)).jsonPrimitive.content) { status = null }; "Memutar: $voice" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
     }
-    fun change(i: Int, f: (Narrator) -> Narrator) = set { it.copy(narrators = it.narrators.mapIndexed { k, n -> if (k == i) f(n) else n }) }
-    plan.narrators.take(if (film) 1 else 4).forEachIndexed { i, n ->
+    // Suara bawaannya mengikuti tema; begitu satu diubah, keempatnya menjadi pilihan pemilik.
+    val preset by produceState(emptyList<Narrator>(), plan.theme) { value = try { AppJson.decodeFromJsonElement(app.core.call("voicesFor", args("theme" to plan.theme))) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } }
+    val shown = plan.narrators.ifEmpty { preset }; var round by remember { mutableIntStateOf(0) }
+    Body(if (plan.narrators.isNotEmpty()) "Memakai suara yang kamu atur sendiri." else if (plan.theme.isEmpty()) "Otomatis: suaranya diganti menurut tema ceritanya. Di bawah ini suara netralnya." else "Suara untuk tema ${plan.theme.lowercase()}.")
+    if (plan.narrators.isNotEmpty()) TextButton({ round++; set { it.copy(narrators = emptyList()) } }) { Text("Ikuti tema lagi") }
+    fun change(i: Int, f: (Narrator) -> Narrator) = set { it.copy(narrators = it.narrators.ifEmpty { preset }.mapIndexed { k, n -> if (k == i) f(n) else n }) }
+    shown.take(if (film) 1 else 4).forEachIndexed { i, n -> key(i, round, preset) {
         var open by remember { mutableStateOf(false) }; var styled by rememberSaveable(i) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Body(n.name); Note(n.style) }
@@ -189,9 +203,9 @@ private fun Narrators(app: StudioApp, ch: Channel, plan: LongPlan, set: ((LongPl
         }
         if (styled || film) {
             if (!film) Field("Peran suara ${i + 1}", n.name) { v -> change(i) { it.copy(name = v) } }
-            Field("Gaya suara ${i + 1}", n.style, "Contoh: berbisik dan tegang") { v -> change(i) { it.copy(style = v) } }
+            Field("Gaya suara ${i + 1}", n.style, "Contoh: ceria seperti guru favorit") { v -> change(i) { it.copy(style = v) } }
         }
-    }
+    } }
     status?.let { Note(it) }
 }
 

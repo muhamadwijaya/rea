@@ -131,7 +131,7 @@ fn suara_24_khz_dinaikkan_tanpa_desis_bayangan() {
 #[test]
 fn musik_dan_campuran_tidak_pecah() {
     for m in MusicMood::ALL {
-        let x = audio::music(*m, RATE * 5, 1);
+        let x = audio::music(*m, RATE * 5, 1, false);
         let top = x.iter().fold(0f32, |a, v| a.max(v.abs())); assert!((0.1..1.2).contains(&top), "{m:?} {top}");
         assert!(audio::mix(&vec![0.0; x.len()], &x, &[]).iter().all(|v| v.abs() <= 1.0));
     }
@@ -369,4 +369,61 @@ fn potongan_film_dan_teks_manga_mengikuti_narasi() {
     assert!(movies::points(7_200.0).len() <= 420 && movies::points(300.0).len() > 30);
     let code = "const w = 3;\n// TOKOH MULAI\nfunction tokohRaka(c, x, y) { c.fillRect(x, y, 3, 3) }\n// TOKOH SELESAI\nscene(0, a);"; let kin = reel::cast_in(code).unwrap(); assert!(kin.contains("tokohRaka") && !kin.contains("const w") && reel::cast_in(&kin).is_some()); assert!(reel::cast_in("scene(0, a)").is_none());
     assert_eq!((studio::company::saga::whole_id("abc-b12"), studio::company::saga::clock(3_725.0)), ("abc", "1:02:05".to_string()));
+}
+
+#[test]
+fn suasana_lagu_dipilih_dari_keterangan_pembuatnya() {
+    use studio::music::{credit, fit, lay, Song}; let song = |feel: &str| Song { feel: feel.into(), ..Default::default() };
+    for (m, yes, no) in [(MusicMood::HOROR, "Dark, Eerie, Unnerving", "Bouncy, Bright, Humorous"), (MusicMood::EDUKASI, "Bright, Calming", "Dark, Eerie"), (MusicMood::SEJARAH, "Epic, Somber", "Grooving, Humorous"), (MusicMood::LUCU, "Bouncy, Humorous", "Somber, Dark"), (MusicMood::HARU, "Calming, Uplifting", "Aggressive, Intense")] {
+        assert!(fit(m, &song(yes)) >= 3, "{m:?}"); assert!(fit(m, &song(no)) <= 0, "{m:?} {}", fit(m, &song(no)));
+    }
+    assert_eq!(fit(MusicMood::SANTAI, &song("")), 0); assert_eq!(credit([].iter()), None);
+    let c = credit(["B".to_string(), "A".into(), "B".into()].iter()).unwrap(); assert!(c.starts_with("\"A\", \"B\" oleh Kevin MacLeod (incompetech.com)") && c.contains("creativecommons.org/licenses/by/4.0"), "{c}");
+    // Lagu pelan yang diawali hening dan lebih pendek dari videonya: mulai langsung, cukup keras, dan sambungannya tidak meletup.
+    let x: Vec<f32> = vec![0.0; 44_100].into_iter().chain((0..44_100 * 10).map(|i| (i as f32 * 0.03).sin() * 0.02)).collect(); let y = lay(x, 44_100, RATE * 25).unwrap(); assert_eq!(y.len(), RATE * 25);
+    let loud = |a: &[f32]| (a.iter().map(|v| v * v).sum::<f32>() / a.len() as f32).sqrt(); for s in 0..25 { let l = loud(&y[s * RATE..(s + 1) * RATE]); assert!((0.04..0.16).contains(&l), "detik {s}: {l}") }
+    assert!(y.windows(2).all(|w| (w[1] - w[0]).abs() < 0.03)); assert!(lay(vec![0.1; 100], 44_100, RATE).is_err());
+}
+
+fn said(all: &[&str]) -> Vec<studio::reel::Line> { all.iter().enumerate().map(|(i, t)| studio::reel::Line { text: t.to_string(), start: i as f32 * 8.0, seconds: 8.0, words: studio::transcript::time_words(t, 7.0) }).collect() }
+
+#[test]
+fn bunyi_mengikuti_yang_diceritakan() {
+    use studio::foley::{drama, effects, plan, Kind, Sight, Sound};
+    let lines = said(&["Hujan turun di desa itu sejak pagi.", "Ia mengetuk pintunya pelan lalu menunggu.", "Semuanya terasa tenang dan biasa saja.", "Tiba-tiba musuh menyerang, ia berteriak ketakutan!", "Ia kabur dikejar sampai ke sungai."]); let d = drama(&lines);
+    assert_eq!(d.peaks.len(), 1); assert!((d.peaks[0] - 24.0).abs() < 0.5, "{:?}", d.peaks); assert!(d.heat[3].1 > d.heat[2].1 + 0.2, "{:?}", d.heat);
+    let cut = Sight { at: 8.0, kind: Some(Kind::SLIDE), gain: 0.6, ..Default::default() }; let all = plan(&lines, &[cut], &[], &d, MusicMood::HOROR, true, false); let has = |k: &str| all.iter().any(|s| s.kind == k);
+    for k in ["rain", "birds", "slide", "knock", "rise", "sting", "drone", "water"] { assert!(has(k), "{k} tidak ada: {:?}", all.iter().map(|s| &s.kind).collect::<Vec<_>>()) } assert!(all.iter().filter(|s| s.kind == "rain").all(|s| s.long > 5.0), "hujannya latar, bukan sesaat");
+    // Tema lain memakai kejutan yang lain, dan channel anak tidak diberi bunyi menakutkan.
+    let fun = plan(&lines, &[], &[], &d, MusicMood::LUCU, true, false); assert!(fun.iter().all(|s| s.kind != "sting" && s.kind != "drone") && fun.iter().any(|s| s.kind == "pop"));
+    let kids = plan(&said(&["Hantu itu berbisik lalu menembak dengan pistol.", "Jantungnya berdebar ketakutan."]), &[], &[], &Default::default(), MusicMood::HOROR, true, true); assert!(kids.is_empty(), "{kids:?}");
+    assert!(plan(&said(&["Semuanya berjalan seperti rencana."]), &[], &[], &Default::default(), MusicMood::SANTAI, false, false).is_empty());
+    for k in Kind::ALL { for long in [0.0, 5.0] { let x = effects(&[Sound { at: 0.2, kind: k.name().to_lowercase(), gain: 1.0, long }], RATE * 6); let top = x.iter().fold(0f32, |a, v| a.max(v.abs())); let avg = x.iter().sum::<f32>() / x.len() as f32; assert!((0.02..1.0).contains(&top) && x.iter().all(|v| v.is_finite()) && avg.abs() < 0.02, "{k:?} puncak {top} rata {avg}"); assert!(x[..RATE / 6].iter().all(|v| *v == 0.0)); } }
+}
+
+#[test]
+fn musik_naik_turun_mengikuti_cerita() {
+    let lines = said(&["Pagi itu tenang dan damai.", "Ia tersenyum lalu tidur lagi.", "Semuanya terasa biasa dan hangat.", "Tiba-tiba ledakan! Musuh menyerang dan rumahnya runtuh!", "Ia kabur, terjebak, dan berteriak panik!"]);
+    let d = studio::foley::drama(&lines); let mut x: Vec<f32> = (0..RATE * 40).map(|i| (i as f32 * 0.03).sin() * 0.1).collect(); d.shape(&mut x, 1.0);
+    let loud = |from: f32, to: f32| { let a = &x[(from * RATE as f32) as usize..(to * RATE as f32) as usize]; (a.iter().map(|v| v * v).sum::<f32>() / a.len() as f32).sqrt() }; let p = d.peaks[0];
+    assert!(loud(p + 0.3, p + 3.0) > loud(10.0, 20.0) * 1.6, "puncaknya harus terasa: {} {}", loud(p + 0.3, p + 3.0), loud(10.0, 20.0)); assert!(loud(p - 0.45, p - 0.05) < loud(10.0, 20.0) * 0.5, "hening sesaat sebelum kejutan");
+}
+
+#[test]
+fn tiap_tema_punya_suara_sendiri_dan_hanya_horor_yang_berbisik() {
+    use studio::tone::{cast, guess, Theme}; assert_eq!(*Theme::ALL.last().unwrap(), Theme::HOROR);
+    for t in Theme::ALL { let c = cast(t.label()); assert_eq!(c.len(), 4); assert_eq!(Theme::of(&t.name().to_lowercase()), Some(*t)); assert_eq!(c.iter().any(|n| n.style.contains("berbisik")), *t == Theme::HOROR, "{t:?}"); let mut v: Vec<_> = c.iter().map(|n| &n.voice).collect(); v.sort(); v.dedup(); assert_eq!(v.len(), 4, "{t:?} memakai suara kembar");
+        for m in MusicMood::ALL { assert!(t.dark() || t.mood(*m) != MusicMood::HOROR, "{t:?}") } }
+    assert!(cast("").iter().all(|n| !n.style.contains("tegang") && !n.style.contains("berbisik"))); assert_eq!(Theme::of("apa saja"), None);
+    for (t, m) in [("Rumah angker penuh hantu dan arwah", MusicMood::HOROR), ("Raja Majapahit memimpin perang", MusicMood::SEJARAH), ("Kenapa otak butuh tidur menurut ilmuwan", MusicMood::EDUKASI), ("Kucing lucu dan kocak", MusicMood::LUCU), ("Halo semua", MusicMood::SANTAI)] { assert_eq!(guess(t, false), m, "{t}") } assert_eq!(guess("Hantu seram", true), MusicMood::CERIA);
+    // Suara bawaan lama yang tersimpan di ponsel dianggap belum dipilih; yang diubah pemilik tetap.
+    let old = |name: &str| serde_json::from_value::<LongPlan>(serde_json::json!({"theme": "Komedi", "narrators": [{"name": "Pencerita", "voice": "Charon", "style": "tenang dan hangat, seperti pendongeng yang dekat dengan pendengarnya"}, {"name": name, "voice": "Enceladus", "style": "pelan, berbisik, dan menegangkan"},
+        {"name": "Tokoh pertama", "voice": "Kore", "style": "sebagai tokoh cerita, percakapan alami penuh perasaan"}, {"name": "Tokoh kedua", "voice": "Puck", "style": "sebagai tokoh cerita lain, percakapan alami dan bersemangat"}]})).unwrap().narrators.len(); assert_eq!((old("Suara tegang"), old("Suaraku")), (0, 4));
+}
+
+#[test]
+fn keterangan_video_menyebut_pembuat_lagunya() {
+    let script = Script { title: "A".into(), caption: "Isi.".into(), hashtags: vec![], lines: vec![], shows: vec![], objects: vec![] };
+    let j = Job { script: Some(script.clone()), songs: [(1, "Volatile Reaction".to_string()), (2, "Aftermath".into())].into(), ..Default::default() }; let c = j.post().unwrap().caption; assert!(c.contains("Musik: \"Aftermath\", \"Volatile Reaction\" oleh Kevin MacLeod"), "{c}");
+    assert_eq!(Job { script: Some(script), ..Default::default() }.post().unwrap().caption, "Isi.", "musik buatan ponsel tidak butuh keterangan");
 }

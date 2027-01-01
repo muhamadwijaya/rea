@@ -142,6 +142,8 @@ pub trait Crew: Send + Sync {
     fn remember_drawing(&self, _name: &str, _svg: &str) {}
     /// Gaya gambar yang tersedia; dibaca ulang dari sumbernya tiap hari, atau sekarang bila [fresh].
     fn styles(&self, _fresh: bool) -> crate::looks::Catalog { crate::looks::Catalog::default() }
+    /// Lagu latar gratis; dibaca ulang dari sumbernya tiap hari, atau sekarang bila [fresh].
+    fn songs(&self, _fresh: bool) -> crate::music::Songs { crate::music::Songs::default() }
     /// Claude di Bengkel sudah masuk, walau jatahnya mungkin sedang habis.
     fn paints(&self, _by: &Employee) -> bool { false }
     /// AI langganan yang membuat film atau benda 3D terakhir.
@@ -203,7 +205,7 @@ const UNKNOWN_UPLOAD: &str = "Unggahan terputus dan statusnya tidak diketahui. T
 const HIRING: [&str; 6] = ["Marketing", "Design", "Paid Media", "Product", "Academic", "Support"];
 
 fn bullets(v: &[String]) -> String { v.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n") }
-fn joined<T>(v: impl IntoIterator<Item = T>, sep: &str, f: impl Fn(T) -> String) -> String { v.into_iter().map(f).collect::<Vec<_>>().join(sep) }
+pub(crate) fn joined<T>(v: impl IntoIterator<Item = T>, sep: &str, f: impl Fn(T) -> String) -> String { v.into_iter().map(f).collect::<Vec<_>>().join(sep) }
 /// Ditambahkan ke tugas AI supaya percakapan di kantor adalah ucapan agennya sendiri.
 fn hand_over(to: &Employee) -> String { format!(" message: satu kalimat lisan yang santai, maksimal 18 kata, dari kamu kepada {} ({}) saat menyerahkan hasil ini; sebutkan hal spesifik dari isinya.", to.name, to.title) }
 /// Isi jawaban AI sebagai teks biasa untuk layar karyawan dan arsip.
@@ -322,7 +324,7 @@ impl Company {
     /// Pekerjaan kantor selain produksi: catatan pemilik, riset, dan rencana. Produksinya berjalan bersamaan di jalurnya sendiri.
     fn round(&self) {
         if self.thinks() { self.heed() }
-        self.meet(); self.read_sheet(); self.crew.styles(false);
+        self.meet(); self.read_sheet(); self.crew.styles(false); self.crew.songs(false);
         for w in self.s().wishes.iter().filter(|w| w.stage == WishStage::READ && w.platforms.iter().any(|p| self.s().on(*p))) { if self.thinks() { self.guarded(None, || self.grant(&w.id)) } }
         self.stock_up(); self.suggest(); self.study();
         if self.thinks() { self.guarded(None, || self.plan_strategy()) }

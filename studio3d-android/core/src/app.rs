@@ -27,13 +27,13 @@ use std::sync::{Arc, RwLock};
 
 #[derive(Deserialize)]
 #[serde(default)]
-pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Film bebas. */ pub archive: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, /** Gambar benda 2D. */ pub icons: String, pub poll: i64 }
+pub struct Links { pub openrouter: String, pub gemini: String, pub youtube: String, pub google: String, pub tiktok: String, pub graph: String, pub trends: String, /** {} diganti kode bahasa. */ pub wiki: String, pub sheets: String, /** Film bebas. */ pub archive: String, /** Lagu latar gratis. */ pub songs: String, /** Dua gudang model 3D gratis. */ pub gate: String, pub assets: String, /** Keahlian dari GitHub: pencariannya dan isi berkasnya. */ pub github: String, pub raw: String, pub pack: String, pub skills: String, /** Material dan model bebas pakai. */ pub haven: String, pub cg: String, /** Gambar benda 2D. */ pub icons: String, pub poll: i64 }
 impl Default for Links {
     fn default() -> Links {
         Links {
             openrouter: "https://openrouter.ai/api/v1".into(), gemini: "https://generativelanguage.googleapis.com".into(), youtube: "https://www.googleapis.com".into(),
             google: "https://oauth2.googleapis.com".into(), tiktok: "https://open.tiktokapis.com".into(), graph: format!("https://graph.facebook.com/{META_VERSION}"),
-            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), archive: crate::movies::ARCHIVE.into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), icons: "https://api.iconify.design".into(), poll: 5000,
+            trends: "https://trends.google.com/trending/rss".into(), wiki: "https://{}.wikipedia.org".into(), sheets: "https://docs.google.com".into(), archive: crate::movies::ARCHIVE.into(), songs: crate::music::HOME.into(), gate: "https://assets.codepawl.com".into(), assets: "https://3dassets.dev".into(), github: "https://api.github.com".into(), raw: "https://raw.githubusercontent.com".into(), pack: "https://codeload.github.com".into(), skills: "https://skills.sh".into(), haven: "https://api.polyhaven.com".into(), cg: "https://ambientcg.com".into(), icons: "https://api.iconify.design".into(), poll: 5000,
         }
     }
 }
@@ -80,7 +80,7 @@ impl App {
         depot.tidy();
         // Pembacaan yang terputus karena aplikasinya mati tidak akan selesai sendiri.
         if store.get().assets.iter().any(|x| x.stage == AssetStage::READ) { store.update(|s| for x in &mut s.assets { if x.stage == AssetStage::READ { x.stage = AssetStage::FAILED; x.error = "Aplikasi tertutup sebelum selesai dibaca".into() } }) }
-        let studio = Arc::new(Studio { eyes: brain.clone(), instagram: Instagram(meta.clone()), tube: "https://www.youtube.com".into(), depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), archive: l.archive.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
+        let studio = Arc::new(Studio { eyes: brain.clone(), instagram: Instagram(meta.clone()), tube: "https://www.youtube.com".into(), depot, host: host.clone(), store: store.clone(), gemini, workshop: workshop.clone(), youtube: youtube.clone(), files: setup.files, net: Net::new(2), trends_url: l.trends.clone(), wiki: l.wiki.clone(), sheets: l.sheets.clone(), archive: l.archive.clone(), songs: l.songs.clone(), shelf, icons: Icons { net: Net::new(1), home: l.icons.clone(), dir: files.join("gambar") }, library: Library { net: Net::new(1), api: l.github.clone(), raw: l.raw.clone(), pack: l.pack.clone(), index: l.skills.clone() } });
         let mut socials: Socials = [
             (Platform::TIKTOK, tiktok.clone() as Arc<dyn Social>),
             (Platform::INSTAGRAM, Arc::new(Instagram(meta.clone()))), (Platform::FACEBOOK, Arc::new(Facebook(meta.clone()))),
@@ -246,10 +246,10 @@ impl App {
                 // Film gambar Claude punya contoh bawaan, jadi bisa dilihat sebelum Claude masuk di Bengkel.
                 let page = if s.channel(Platform::YOUTUBE).drawn() && s.channel(Platform::YOUTUBE).frame() == Frame::TEGAK { let d = Path::new(&out).with_file_name("contoh-film"); std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), crate::reel::SAMPLE)?; Some(d) } else { None };
                 if page.is_none() && s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
-                self.studio.shoot(&sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, None, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
+                self.studio.shoot("contoh", &sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, None, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
             }
             // Hanya dipakai layar uji debug.
-            "shoot" => { self.studio.shoot(&get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), None, &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
+            "shoot" => { self.studio.shoot("contoh", &get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), None, &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }
 
             "models" => { let more = self.brain.meet(); return match self.brain.refresh() { Ok(all) => Ok(json!(all.len() + more)), Err(_) if more > 0 => Ok(json!(more)), Err(e) => Err(e) } }
             "openrouterLogin" => {
@@ -281,6 +281,9 @@ impl App {
                 self.host.on("secrets", json!({YouTube::key(p): Value::Null}))?;
             }
             "styles" => return Ok(serde_json::to_value(crate::company::Crew::styles(&*self.studio, a["fresh"] == true))?),
+            "songs" => return Ok(serde_json::to_value(crate::company::Crew::songs(&*self.studio, a["fresh"] == true))?),
+            "tryMusic" => return Ok(json!(self.studio.try_music(&a["title"].text().unwrap_or_default(), if a["mood"].is_null() { MusicMood::SANTAI } else { get(a, "mood")? }, a["film"] == true)?.display().to_string())),
+            "voicesFor" => return Ok(serde_json::to_value(crate::tone::cast(&a["theme"].text().unwrap_or_default()))?),
             "stylePicture" => return Ok(json!(crate::looks::picture(&self.studio.net, &self.studio.library.raw, &self.studio.files, &a["slug"].text().unwrap_or_default())?)),
             "learnKind" => { let p: Platform = get(a, "platform")?; self.store.update(|s| s.channel_mut(p).nature.at = 0) }
             "bindSheet" => return Ok(json!(c.bind_sheet(&get::<String>(a, "link")?)?)),

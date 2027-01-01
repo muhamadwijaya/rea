@@ -5,6 +5,7 @@ use crate::audio::{self, RATE};
 use crate::brain::Choice;
 use crate::base::*;
 use crate::company::Crew;
+use crate::foley::{self, Kind as Noise, Sight, Sound};
 use crate::gemini::{Gemini, SpokenWord};
 use crate::model::*;
 use crate::net::{query, Net, Req};
@@ -39,6 +40,8 @@ pub struct Studio {
     pub eyes: Arc<crate::brain::FreeBrain>,
     /// Alamat Internet Archive; lain hanya saat pengujian.
     pub archive: String,
+    /// Alamat katalog musik; lain hanya saat pengujian.
+    pub songs: String,
 }
 
 pub fn accent(p: Platform) -> u32 { match p.media { Media::YOUTUBE => 0xEC4647, Media::TIKTOK => 0x00B894, Media::INSTAGRAM => 0x8A2F9E, Media::FACEBOOK => 0x257DE0 } }
@@ -56,7 +59,7 @@ fn hex(c: [u8; 3]) -> i64 { (c[0] as i64) << 16 | (c[1] as i64) << 8 | c[2] as i
 fn or_calm(style: &str) -> &str { if style.trim().is_empty() { "tenang dan hangat" } else { style.trim() } }
 /// Video panjang selalu mendahulukan Gemini Live, yang jatah gratisnya paling longgar.
 fn long_voice(ch: &Channel, job: &Job) -> ChannelSettings { if job.tale.is_some() { ChannelSettings { voice_engine: VoiceEngine::LIVE, ..ch.settings.clone() } } else { ch.settings.clone() } }
-fn cast_names(t: &Tale) -> String { let mut v: Vec<String> = t.narrators.iter().map(|n| n.voice.clone()).filter(|v| !v.is_empty()).collect(); v.dedup(); v.join(", ") }
+fn cast_names(t: &Tale) -> String { let mut v: Vec<String> = t.cast().iter().map(|n| n.voice.clone()).filter(|v| !v.is_empty()).collect(); v.dedup(); v.join(", ") }
 /// Rekaman suara satu video, termasuk yang dipisah menurut pencerita.
 fn drop_voices(kept: &Path) {
     let _ = std::fs::remove_file(kept); let (Some(dir), Some(stem)) = (kept.parent(), kept.file_stem().and_then(|s| s.to_str())) else { return };
@@ -70,21 +73,27 @@ impl Studio {
         let lines: Vec<String> = part.lines.iter().map(|l| l.text.clone()).collect(); let kept = out.with_extension("suara"); let c = long_voice(ch, job);
         let (clips, engine) = self.cast_voices(&lines, &c, Some(t), &kept)?; let (voice, times, _) = Self::timeline(&lines, &clips); let (w, h, bitrate) = self.size(Frame::LEBAR, c.pixels);
         let scenes = self.scenes(job, m).unwrap_or_default(); let pages = self.dir("klip")?.join(format!("{}-komik", job.id)); std::fs::create_dir_all(&pages)?; let dress = self.dress(&job.look);
+        let mut sights: Vec<Sight> = vec![]; let see = |at: f64| scenes.iter().rev().find(|s| s.at <= at + 1.0).map(|s| s.about.clone()).unwrap_or_default();
         let mut items: Vec<Value> = vec![]; let mut texts: Vec<Value> = vec![]; let ms = |s: f32| (s as f64 * 1000.0).round() as i64; let end = ms(voice.len() as f32 / RATE as f32);
         for (i, l) in part.lines.iter().enumerate() {
             let from = ms(times[i].start); let until = times.get(i + 1).map_or(end, |n| ms(n.start)); let mut left = until - from;
+            let first = sights.len(); if l.grey { sights.push(Sight { at: times[i].start, kind: Some(Noise::BOOM), gain: 0.6, ..Default::default() }) }
             if l.comic { match self.comic(m, &scenes, part, l, &pages, i, (w, h), &dress) {
-                Ok(all) if !all.is_empty() => { let page = (left * 45 / 100).min(4500); let each = (page / (all.len() as i64 + 1)).max(300); for (k, f) in all.iter().enumerate() { let long = if k + 1 == all.len() { page - each * (all.len() as i64 - 1) } else { each }; items.push(json!({"image": f, "ms": long})) } left -= page }
+                Ok(all) if !all.is_empty() => { let page = (left * 45 / 100).min(4500); let each = (page / (all.len() as i64 + 1)).max(300); for (k, f) in all.iter().enumerate() {
+                    sights.push(Sight { at: times[i].start + (each * k as i64) as f32 / 1000.0, kind: Some(if k + 1 == all.len() { Noise::THUMP } else { Noise::PAPER }), gain: 0.9, ..Default::default() }); let long = if k + 1 == all.len() { page - each * (all.len() as i64 - 1) } else { each }; items.push(json!({"image": f, "ms": long})) } left -= page }
                 Ok(_) => (), Err(e) => self.store.log(format!("Halaman komik dilewati: {e}"), None, Some(job.platform), true),
             } }
-            items.extend(cuts(&l.cuts, left, m.seconds, l.grey));
+            let few = cuts(&l.cuts, left, m.seconds, l.grey); let mut at = (until - left) as f32 / 1000.0;
+            // Tiap pergantian adegan berbunyi; pergantian kalimat sedikit lebih terasa.
+            for (k, c) in few.iter().enumerate() { let long = c["ms"].as_i64().unwrap_or(0) as f32 / 1000.0; let from = c["from"].as_i64().unwrap_or(0) as f64 / 1000.0; sights.push(Sight { at, kind: (sights.len() > first || i > 0 || k > 0).then_some(Noise::SLIDE), gain: if k == 0 { 0.65 } else { 0.4 }, about: see(from), long }); at += long }
+            items.extend(few);
             for few in chunks(&times[i].words) { texts.push(json!({"text": few.0, "start": times[i].start + few.1, "end": times[i].start + few.2})) }
         }
-        let sound = out.with_extension("wav"); let seed = fingerprint(&[&lines.concat()]); std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(part.music, voice.len(), seed), &[])))?;
+        let sound = out.with_extension("wav"); let mix = self.score(&job.id, job.platform, &c.long.tune, mood_of(t, part.music), ch.kids(), true, voice, &times, &sights, &[]); std::fs::write(&sound, audio::write_wav(&mix))?;
         let began = std::time::Instant::now();
         let done = self.host.on("weave", json!({"uri": m.uri, "items": items, "texts": texts, "paper": hex(dress.paper), "ink": hex(dress.ink), "accent": hex(dress.accent), "sound": sound, "width": w, "height": h, "bitrate": lighter(bitrate), "logo": ch.badge(), "out": out}));
         let _ = std::fs::remove_file(sound); let _ = std::fs::remove_dir_all(pages); done?; drop_voices(&kept);
-        self.store.log(format!("Bab {} detik dirangkai dari {} potongan dalam {}", voice.len() / RATE, items.len(), took(began.elapsed().as_secs())), None, Some(job.platform), false);
+        self.store.log(format!("Bab {} detik dirangkai dari {} potongan dalam {}", end / 1000, items.len(), took(began.elapsed().as_secs())), None, Some(job.platform), false);
         Ok((out.into(), if engine == VoiceEngine::PONSEL { engine.label().into() } else { format!("{}, {}", cast_names(t), engine.label()) }))
     }
     /// Warna dan sentuhan gaya pilihan pemilik. Tanpa internet, warna dasar kelompoknya yang dipakai.
@@ -106,11 +115,52 @@ impl Studio {
         let dir = Path::new(&job.reel); let long = job.kind == JobKind::LONG; let (w, h, bitrate) = self.size(job.frame, ch.settings.pixels);
         let seconds = if job.seconds > 0.0 { job.seconds } else { let v = self.host.on("page", json!({"dir": dir, "width": w, "height": h, "html": true, "long": long}))?["seconds"].as_f64().unwrap_or(0.0); if v > 0.0 { v.clamp(2.0, if long { 1200.0 } else { 180.0 }) } else { 15.0 } };
         let n = (seconds * RATE as f64) as usize; let sound = out.with_extension("wav"); let mood = if ch.kids() { MusicMood::CERIA } else { MusicMood::SANTAI };
-        std::fs::write(&sound, audio::write_wav(&audio::mix(&vec![0.0; n], &audio::music(mood, n, fingerprint(&[&job.id])), &[])))?;
+        std::fs::write(&sound, audio::write_wav(&self.score(&job.id, job.platform, if long { &ch.settings.long.tune } else { &ch.settings.tune }, mood, ch.kids(), long, vec![0.0; n], &[], &[], &[])))?;
         let one = narrated(&Script { lines: vec![String::new()], title: String::new(), caption: String::new(), hashtags: vec![], shows: vec![], objects: vec![] }, mood).shots.remove(0); let began = std::time::Instant::now();
         let done = self.host.on("film", json!({"page": dir, "html": true, "shots": [{"shot": one, "start": 0, "seconds": seconds, "words": [], "model": null}], "talk": vec![0.0; (seconds * FPS as f64) as usize], "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": if long { lighter(bitrate) } else { bitrate }, "accent": accent(job.platform), "logo": ch.badge(), "roam": ch.settings.logo_roams && !long, "brand": ch.name(), "out": out, "long": long}));
         let _ = std::fs::remove_file(sound); done?; self.store.log(format!("Animasi HTML {} detik dirender dalam {}", seconds.round(), took(began.elapsed().as_secs())), None, Some(job.platform), false);
         Ok((out.into(), "tanpa narator, hanya musik".into()))
+    }
+    /// Mencampur narasi, musik, dan bunyinya. Musiknya menurut pengaturan [tune] dan naik turun mengikuti ceritanya.
+    fn score(&self, id: &str, p: Platform, tune: &Tune, mood: MusicMood, kids: bool, film: bool, voice: Vec<f32>, lines: &[reel::Line], sights: &[Sight], given: &[Sound]) -> Vec<f32> {
+        let n = voice.len(); let drama = foley::drama(lines); let mut music = self.tune(id, p, tune, mood, n, film);
+        if !lines.is_empty() { drama.shape(&mut music, if film { 1.0 } else { 0.55 }) } let loud = tune.loud.clamp(20, 200) as f32 / 100.0; if loud != 1.0 { for v in &mut music { *v *= loud } }
+        let sounds = if tune.effects { foley::plan(lines, sights, given, &drama, mood, film, kids) } else { vec![] };
+        audio::mix(&voice, &music, &foley::effects(&sounds, if sounds.is_empty() { 0 } else { n }))
+    }
+    /// Musik latar sepanjang [n] sampel. Lagu yang dipakai dicatat di pekerjaannya supaya pembuatnya disebut di keterangan video.
+    fn tune(&self, id: &str, p: Platform, tune: &Tune, mood: MusicMood, n: usize, film: bool) -> Vec<f32> {
+        let whole = crate::company::saga::whole_id(id).to_string(); let chapter = id.rsplit_once("-b").filter(|_| whole != id).and_then(|x| x.1.parse().ok()).unwrap_or(0i64);
+        let note = |title: Option<String>| self.store.update(|s| if let Some(j) = s.job_mut(&whole) { match title { Some(t) => { j.songs.insert(chapter, t); } None => { j.songs.remove(&chapter); } } });
+        let own = || audio::music(mood, n, fingerprint(&[id, mood.name()]), film);
+        match tune.way { MusicWay::TANPA => { note(None); return vec![0.0; n] } MusicWay::PONSEL => { note(None); return own() } _ => () }
+        for s in self.choose(&whole, chapter, p, tune, mood, n / RATE) {
+            match crate::music::fetch(&self.net, &self.songs, &self.files, &s, n as f64 / RATE as f64 + 4.0).and_then(|f| crate::music::track(&std::fs::read(f)?, n)) {
+                Ok(x) => { self.store.log(format!("Musik latar: \"{}\", suasana {}", s.title, mood.label()), None, Some(p), false); note(Some(s.title)); return x }
+                Err(e) => self.store.log(e.to_string(), None, Some(p), true),
+            }
+        }
+        self.store.log("Musik dari internet belum bisa diambil, jadi dipakai musik buatan ponsel", None, Some(p), true); note(None); own()
+    }
+    /// Paling banyak tiga calon lagu, yang terbaik lebih dulu. Lagu yang baru dipakai channel ini tidak diulang selama masih ada yang lain.
+    fn choose(&self, whole: &str, chapter: i64, p: Platform, tune: &Tune, mood: MusicMood, seconds: usize) -> Vec<crate::music::Song> {
+        let all = crate::company::Crew::songs(self, false).all; let s = self.store.get(); let was = s.job(whole).and_then(|j| j.songs.get(&chapter).cloned());
+        let used: Vec<&String> = s.jobs.iter().rev().filter(|j| j.platform == p).take(40).flat_map(|j| j.songs.iter().filter(|(k, _)| j.id != whole || **k != chapter).map(|x| x.1)).collect();
+        let mut from: Vec<crate::music::Song> = if tune.way == MusicWay::PILIHAN { all.iter().filter(|x| tune.picked.contains(&x.title)).cloned().collect() } else { vec![] };
+        if from.is_empty() {
+            from = all.into_iter().filter(|x| x.moods.contains(&mood) && x.seconds >= 40).collect(); from.sort_by_key(|x| (-crate::music::fit(mood, x), x.seconds < seconds as i64)); from.truncate(40);
+        }
+        // Diacak tetap menurut pekerjaannya, lalu yang paling jarang dipakai didahulukan; render ulang memakai lagu yang sama.
+        from.sort_by_cached_key(|x| (was.as_ref() != Some(&x.title), used.iter().filter(|u| **u == &x.title).count(), fingerprint(&[whole, &chapter.to_string(), &x.title]))); from.truncate(3); from
+    }
+    /// Contoh musik: awal lagu [title], atau bila kosong, cuplikan suasana lengkap dengan bunyinya.
+    pub fn try_music(&self, title: &str, mood: MusicMood, film: bool) -> Res<PathBuf> {
+        if !title.is_empty() { let all = crate::company::Crew::songs(self, false).all; let s = all.iter().find(|x| x.title == title).ok_or_else(|| fail("Lagu itu tidak ada lagi di katalognya"))?; return crate::music::fetch(&self.net, &self.songs, &self.files, s, 45.0) }
+        let out = self.dir("contoh-suara")?.join(format!("suasana-{}-{film}.wav", mood.name())); let text = crate::tone::sample(mood); let n = RATE * 16;
+        let lines: Vec<reel::Line> = text.iter().enumerate().map(|(i, t)| reel::Line { text: t.to_string(), start: i as f32 * 5.0, seconds: 5.0, words: time_words(t, 4.5) }).collect();
+        let sights: Vec<Sight> = lines.iter().skip(1).map(|l| Sight { at: l.start, kind: Some(Noise::SLIDE), gain: 0.65, ..Default::default() }).collect();
+        // Tanpa pekerjaan: lagunya dipilih seperti biasa, tetapi tidak dicatat.
+        let x = self.score("contoh", Platform::YOUTUBE, &Tune::default(), mood, false, film, vec![0.0; n], &lines, &sights, &[]); std::fs::write(&out, audio::write_wav(&x))?; Ok(out)
     }
     fn dir(&self, name: &str) -> Res<PathBuf> { let d = self.files.join(name); std::fs::create_dir_all(&d)?; Ok(d) }
     /// Lebar, tinggi, dan laju bit. Gambar yang lebih besar tidak perlu laju bit sebanding luasnya.
@@ -134,7 +184,7 @@ impl Studio {
         for v in &who { if !all.contains(v) { all.push(v.clone()) } }
         for (k, v) in all.iter().enumerate() {
             let mine: Vec<usize> = (0..lines.len()).filter(|i| who[*i] == *v).collect(); let few: Vec<String> = mine.iter().map(|i| lines[*i].clone()).collect();
-            let style = format!("{}, {}, untuk cerita panjang{}: hidup, jelas, jeda alami, tempo sedang", self.store.get().company.language, or_calm(&v.style), if t.theme.is_empty() { String::new() } else { format!(" bertema {}", t.theme) });
+            let style = format!("{}, {}, untuk cerita panjang{}: hidup, jelas, jeda alami, tempo sedang{}", self.store.get().company.language, or_calm(&v.style), if t.theme.is_empty() { String::new() } else { format!(" bertema {}", t.theme.to_lowercase()) }, t.chapters.first().map_or(String::new(), |c| format!("; suasana bab ini {}", mood_of(t, c.music).label())));
             let own = ChannelSettings { voice: if v.voice.is_empty() { c.voice.clone() } else { v.voice.clone() }, ..c.clone() };
             let (clips, engine) = self.voice(&few, &own, &style, &kept.with_file_name(format!("{}-s{k}.suara", kept.file_stem().and_then(|n| n.to_str()).unwrap_or("bab"))))?; used = engine;
             for (i, x) in mine.into_iter().zip(clips) { out[i] = x }
@@ -226,7 +276,7 @@ impl Studio {
     }
 
     /// [page]: folder film buatan Claude; bila ada, gambarnya dari sana.
-    pub fn shoot(&self, board: &Storyboard, p: Platform, c: &ChannelSettings, tale: Option<&Tale>, models: &BTreeMap<i64, String>, photo: Option<&str>, page: Option<(&Path, Frame)>, out: &Path) -> Res<VoiceEngine> {
+    pub fn shoot(&self, id: &str, board: &Storyboard, p: Platform, c: &ChannelSettings, tale: Option<&Tale>, models: &BTreeMap<i64, String>, photo: Option<&str>, page: Option<(&Path, Frame)>, out: &Path) -> Res<VoiceEngine> {
         let lines: Vec<String> = board.shots.iter().map(|s| s.narration.clone()).collect();
         let kept = out.with_extension("suara");
         let (clips, engine) = self.cast_voices(&lines, c, tale, &kept)?;
@@ -243,20 +293,40 @@ impl Studio {
         let frame = page.map_or_else(|| if p.media == Media::FACEBOOK { Frame::TEGAK } else { c.frame }, |x| x.1); let page = page.map(|x| x.0); let (w, h, bitrate) = self.size(frame, c.pixels); let bitrate = if tale.is_some() { lighter(bitrate) } else { bitrate };
         // Waktunya ditulis ulang dari rekaman yang dipakai sekarang, jadi mengganti suara tidak perlu menggambar ulang filmnya.
         let sounds = match page { Some(d) => { reel::write(d, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo.map(Path::new))?; reel::tried(self.host.on("page", reel::trial(d, w, h, &[], tale.is_some()))?)?.sounds } None => vec![] };
-        let seed = fingerprint(&[&lines.concat()]);
-        let sound = out.with_extension("wav");
-        std::fs::write(&sound, audio::write_wav(&audio::mix(&voice, &audio::music(board.music, voice.len(), seed), &reel::effects(&sounds, if sounds.is_empty() { 0 } else { voice.len() }))))?;
+        let seed = fingerprint(&[&lines.concat()]); let (said, sound) = (voice.len() / RATE, out.with_extension("wav")); let kids = self.store.get().channel(p).kids();
+        let mut sights: Vec<Sight> = times.iter().skip(1).map(|l| Sight { at: l.start, kind: Some(Noise::SLIDE), gain: 0.55, ..Default::default() }).collect();
+        // Film buatan AI sudah menentukan bunyi kejadiannya sendiri; yang lain diturunkan dari arahan adegannya.
+        if page.is_none() { for (x, l) in shots.iter().zip(&times) { let shot: Shot = serde_json::from_value(x["shot"].clone())?; sights.extend(stirred(&shot, l)); for c in x["cues"].items() { if let Some(at) = c.as_f64() { sights.push(Sight { at: l.start + at as f32, kind: Some(Noise::POP), gain: 0.6, ..Default::default() }) } } } }
+        let (tune, mood) = match tale { Some(t) => (&c.long.tune, mood_of(t, board.music)), None => (&c.tune, board.music) };
+        std::fs::write(&sound, audio::write_wav(&self.score(id, p, tune, mood, kids, tale.is_some(), voice, &times, &sights, &sounds)))?;
         let began = std::time::Instant::now();
         let reel = film.then(|| Reel { width: w, height: h, fps: FPS as u32, talk: talk.clone(), scenes, accent: accent(p), seed });
         let s = self.store.get(); let guide = s.mascot(p);
         let done = self.host.on("film", json!({"anime": reel, "page": page, "shots": shots, "talk": talk, "sound": sound, "fps": FPS, "width": w, "height": h, "bitrate": bitrate, "accent": accent(p), "neon": s.channel(p).neon(), "flat": s.channel(p).flat(), "troupe": troupe, "logo": s.channel(p).badge(), "roam": s.channel(p).settings.logo_roams && tale.is_none(), "brand": s.channel(p).name(), "mascot": guide, "size": s.size(guide), "photo": photo, "sprites": self.sprites(board), "out": out, "long": tale.is_some()}));
         let _ = std::fs::remove_file(sound);
         let done = done?;
-        let hands = done["hands"].long(); self.store.log(format!("Video {} detik dirender dalam {}{}", voice.len() / RATE, took(began.elapsed().as_secs()), if hands > 1 { format!(" oleh {hands} juru gambar sekaligus") } else { String::new() }), None, Some(p), false);
+        let hands = done["hands"].long(); self.store.log(format!("Video {said} detik dirender dalam {}{}", took(began.elapsed().as_secs()), if hands > 1 { format!(" oleh {hands} juru gambar sekaligus") } else { String::new() }), None, Some(p), false);
         for s in done["skipped"].items() { self.store.log(format!("Model 3D untuk adegan {} tidak bisa dibuka, dipakai properti bawaan", s.long() + 1), None, Some(p), true) }
         drop_voices(&kept);
         Ok(engine)
     }
+}
+
+/// Suasana satu bab, disesuaikan dengan temanya.
+fn mood_of(t: &Tale, m: MusicMood) -> MusicMood { crate::tone::Theme::of(&t.theme).map_or(m, |x| x.mood(m)) }
+/// Bunyi yang terlihat di satu adegan 2D atau 3D: partikelnya, lalu gerak bendanya.
+fn stirred(s: &Shot, l: &reel::Line) -> Vec<Sight> {
+    use Noise as K; let mut out = vec![]; let mut add = |after: f32, kind: K, gain: f32| out.push(Sight { at: l.start + after, kind: Some(kind), gain, long: l.seconds - after, ..Default::default() });
+    match s.effect {
+        Effect::HUJAN => add(0.0, K::RAIN, 0.5), Effect::API => add(0.0, K::FIRE, 0.55), Effect::SALJU | Effect::KABUT | Effect::DEBU => add(0.0, K::WIND, 0.35), Effect::GELEMBUNG | Effect::CIPRATAN => add(0.0, K::WATER, 0.45), Effect::KUNANG_KUNANG => add(0.0, K::NIGHT, 0.35),
+        Effect::LEDAKAN => add(0.5, K::BOOM, 0.9), Effect::LISTRIK => add(0.5, K::THUNDER, 0.6), Effect::PERCIKAN => add(0.5, K::SWORD, 0.4), Effect::KILAU | Effect::AURA => add(0.5, K::SPARKLE, 0.6), Effect::CONFETTI => add(0.4, K::CHEER, 0.5), Effect::KOIN => add(0.5, K::COIN, 0.7),
+        Effect::HATI => add(0.5, K::DING, 0.5), Effect::UAP | Effect::ASAP => add(0.5, K::WHOOSH, 0.3), Effect::DAUN => add(0.0, K::BIRDS, 0.35), Effect::TIDAK_ADA => (),
+    }
+    match s.action {
+        Action::JATUH | Action::TUMPUK => add(0.9, K::THUMP, 0.7), Action::MELUNCUR | Action::MELINTAS | Action::TERBANG | Action::SPIRAL => add(0.6, K::WHOOSH, 0.6), Action::MEMBESAR => add(0.3, K::RISE, 0.5), Action::MELOMPAT => add(0.6, K::POP, 0.6), Action::GELINDING => add(0.6, K::STEP, 0.6),
+        Action::RAKIT | Action::URAI => add(0.7, K::CLICK, 0.8), Action::MELELEH => add(0.6, K::SPLASH, 0.4), Action::BERDENYUT => add(0.5, K::HEART, 0.45), Action::MUNCUL => add(0.35, K::POP, 0.5), _ => (),
+    }
+    out
 }
 
 /// Potongan film yang mengisi [left] milidetik. Tiap potongan sedikitnya dua setengah detik, jadi baris pendek memakai lebih sedikit adegan.
@@ -327,7 +397,7 @@ fn unpack(b: &[u8], mark: u64) -> Option<(VoiceEngine, Vec<Vec<f32>>)> {
 pub(crate) fn slug(t: &str) -> String { t.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-").chars().take(60).collect() }
 
 /// Penanda isi yang tetap antarversi aplikasi.
-fn fingerprint(parts: &[&str]) -> u64 { parts.join("\n").bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)) }
+pub(crate) fn fingerprint(parts: &[&str]) -> u64 { parts.join("\n").bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)) }
 
 pub fn unescape(t: &str) -> String { t.replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") }
 /// Isi satu tag meta, misalnya og:image.
@@ -521,6 +591,15 @@ impl Crew for Studio {
         }
         crate::looks::catalog(&self.files)
     }
+    fn songs(&self, fresh: bool) -> crate::music::Songs {
+        let now = self.store.now(); let old = crate::music::catalog(&self.files); if !fresh && now - old.at < crate::looks::DAY { return old }
+        match crate::music::refresh(&self.net, &self.songs, &self.files, now) {
+            Ok(new) if !new.is_empty() => { let text = take(&new.join(", "), 200); self.store.log(format!("Lagu gratis baru: {text}"), None, None, false); self.notify("Ada lagu gratis baru", &text) }
+            Ok(_) => (),
+            Err(e) => { self.store.log(format!("Daftar musik belum bisa diperbarui: {e}"), None, None, true); crate::music::postpone(&self.files, now) }
+        }
+        crate::music::catalog(&self.files)
+    }
     fn keep_html(&self, job: &Job, html: &str) -> Res<String> {
         let dir = self.workshop.models_of(&job.id).join("html"); std::fs::create_dir_all(&dir)?; std::fs::write(dir.join("animasi.html"), reel::clocked(html))?; std::fs::write(dir.join("jam.js"), reel::CLOCK)?; Ok(dir.display().to_string())
     }
@@ -563,8 +642,8 @@ impl Crew for Studio {
         if let Some(t) = job.tale.as_ref().filter(|t| t.film()) { return self.weave(job, ch, t, &out) }
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
         // Film gambar AI langsung dari naskahnya, tanpa storyboard.
-        let board = match (&job.storyboard, &job.script) { (Some(b), _) => b.clone(), (None, Some(x)) if job.page().is_some() => narrated(x, if let Some(c) = job.tale.as_ref().and_then(|t| t.chapters.first()) { c.music } else if ch.kids() { MusicMood::CERIA } else { [MusicMood::SANTAI, MusicMood::CERIA, MusicMood::EPIK][fingerprint(&[&job.id]) as usize % 3] }), _ => return Err(fail("Storyboard belum ada")) };
-        let engine = self.shoot(&board, job.platform, &long_voice(ch, job), job.tale.as_ref(), &job.models, photo, job.page().map(|d| (d, job.frame)), &out)?;
+        let board = match (&job.storyboard, &job.script) { (Some(b), _) => b.clone(), (None, Some(x)) if job.page().is_some() => narrated(x, if let Some(c) = job.tale.as_ref().and_then(|t| t.chapters.first()) { c.music } else { crate::tone::guess(&format!("{} {}", x.title, x.lines.join(" ")), ch.kids()) }), _ => return Err(fail("Storyboard belum ada")) };
+        let engine = self.shoot(&job.id, &board, job.platform, &long_voice(ch, job), job.tale.as_ref(), &job.models, photo, job.page().map(|d| (d, job.frame)), &out)?;
         Ok((out, if engine == VoiceEngine::PONSEL { engine.label().into() } else { format!("{}, {}", job.tale.as_ref().map_or_else(|| ch.settings.voice.clone(), cast_names), engine.label()) }))
     }
 

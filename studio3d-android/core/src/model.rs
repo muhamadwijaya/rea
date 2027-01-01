@@ -82,7 +82,12 @@ names! {
     VoiceSpare { TUNGGU, AI, PONSEL }
     Period { MINGGU = "minggu", BULAN = "bulan", TAHUN = "tahun" }
     WishStage { READ, DONE, FAILED }
-    MusicMood { CERIA, TEGANG, SANTAI, EPIK }
+    /// Suasana musik satu video atau satu bab.
+    MusicMood {
+        CERIA = "ceria", TEGANG = "tegang", SANTAI = "santai", EPIK = "epik", HOROR = "horor", MISTERI = "misteri", SEDIH = "sedih", SEJARAH = "sejarah", EDUKASI = "edukasi", AKSI = "aksi", HARU = "haru", LUCU = "lucu"
+    }
+    /// Asal musik latar. OTOMATIS: lagu gratis dari internet menurut suasana isinya, PILIHAN: lagu yang dipilih pemilik bergantian.
+    MusicWay { OTOMATIS = "Otomatis", PILIHAN = "Pilih sendiri", PONSEL = "Buatan ponsel", TANPA = "Tanpa musik" }
     /// REMOVED: pernah tayang, lalu dihapus pemilik dari platformnya.
     Stage { IDEA, SCRIPT, STORYBOARD, QC, MODEL, RENDER, APPROVAL, READY, UPLOADING, LIVE, SHARE, FAILED, REMOVED }
     /// LONG: video panjang untuk YouTube, dibuat per bab; lihat company/saga.rs.
@@ -195,6 +200,7 @@ impl Platform {
 }
 impl Default for JobKind { fn default() -> Self { JobKind::SHORT } }
 impl Default for TaleMode { fn default() -> Self { TaleMode::CERITA } }
+impl Default for MusicWay { fn default() -> Self { MusicWay::OTOMATIS } }
 impl Default for MusicMood { fn default() -> Self { MusicMood::SANTAI } }
 impl Default for Platform { fn default() -> Self { Platform::YOUTUBE } }
 impl Serialize for Platform { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(&self.name()) } }
@@ -308,6 +314,8 @@ data! {
         credits: BTreeMap<i64, String> = BTreeMap::new(),
         /// Nomor benda ke asal modelnya: nama, pustaka, dan lisensi, atau siapa yang membuatnya.
         sources: BTreeMap<i64, String> = BTreeMap::new(),
+        /// Nomor bab (0 untuk video pendek) ke judul lagu latarnya, yang pembuatnya wajib disebut di keterangan.
+        songs: BTreeMap<i64, String> = BTreeMap::new(),
         /// Folder film buatan Claude; "-" bila video ini memakai gambar biasa. look: gaya gambarnya, lihat looks.rs. frame: bentuk yang dipakai saat digambar.
         reel: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(),
         /// Nama gaya gambarnya untuk pemilik. kept: hanya suaranya yang diganti, jadi filmnya tidak digambar ulang.
@@ -367,16 +375,22 @@ data! {
         logo: bool = true,
         /// Di video pendek logonya berpindah tempat supaya sulit dipotong atau ditutup pembajak.
         logo_roams: bool = true,
+        /// Musik dan bunyi video pendek.
+        tune: Tune = Tune::default(),
         /// Video panjang channel ini.
         long: LongPlan = LongPlan::default(),
     }
+    /// Musik dan bunyi. picked: judul lagu dari katalog, loud: kerasnya musik dalam persen, effects: bunyi gerakan dan kejadian.
+    Tune { #[serde(deserialize_with = "lenient")] way: MusicWay = MusicWay::default(), picked: Vec<String> = vec![], loud: i64 = 100, effects: bool = true }
     /// Pengaturan video panjang. minutes: 5 sampai 20. per_week: 0 berarti hanya bila dipesan. wish, film_uri, dan film_title dipakai untuk satu video lalu dikosongkan.
     LongPlan {
         enabled: bool = false, minutes: i64 = 10, per_week: i64 = 1, #[serde(deserialize_with = "lenient")] mode: TaleMode = TaleMode::CERITA,
-        /// Jenis ceritanya, misalnya "horor"; kosong berarti menurut riset.
+        /// Temanya menurut tone::Theme, misalnya "Komedi"; kosong berarti mengikuti isi ceritanya.
         theme: String = String::new(), wish: String = String::new(),
         /// Diminta berdasarkan kisah nyata: tim mencari beritanya lebih dulu.
-        truth: bool = false, people: Vec<Hero> = vec![], narrators: Vec<Narrator> = narrators(),
+        truth: bool = false, people: Vec<Hero> = vec![], /** Kosong berarti suaranya mengikuti tema. */ #[serde(deserialize_with = "own_cast")] narrators: Vec<Narrator> = vec![],
+        /// Musik dan bunyi video panjang.
+        tune: Tune = Tune::default(),
         /// Gaya Lemo-Opuscar: gambar cerita buatan sendiri (kosong mengikuti channel), atau teks dan halaman panel cerita film.
         looks: Vec<String> = vec![],
         /// Film milik pemilik: berkas di ponsel atau tautan langsung. film_mine: ia menyatakan punya haknya.
@@ -570,15 +584,19 @@ impl Job {
     /// Folder film buatan Claude untuk video ini.
     pub fn page(&self) -> Option<&std::path::Path> { Some(std::path::Path::new(&self.reel)).filter(|d| self.reel.len() > 1 && d.join("film.js").exists()) }
 }
-/// Empat cara bercerita bawaan.
-pub fn narrators() -> Vec<Narrator> {
+/// Empat suara bawaan sampai versi 5.2. Suara keduanya selalu tegang, apa pun temanya.
+fn first_cast() -> Vec<Narrator> {
     [("Pencerita", "Charon", "tenang dan hangat, seperti pendongeng yang dekat dengan pendengarnya"), ("Suara tegang", "Enceladus", "pelan, berbisik, dan menegangkan"),
      ("Tokoh pertama", "Kore", "sebagai tokoh cerita, percakapan alami penuh perasaan"), ("Tokoh kedua", "Puck", "sebagai tokoh cerita lain, percakapan alami dan bersemangat")]
         .map(|(n, v, s)| Narrator { name: n.into(), voice: v.into(), style: s.into() }).into()
 }
+/// Yang masih bawaan lama dianggap belum dipilih pemilik.
+fn own_cast<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Narrator>, D::Error> { let v: Vec<Narrator> = lenient(d)?; Ok(if v == first_cast() { vec![] } else { v }) }
 impl Tale {
     /// Suara satu baris; nomor yang tidak ada dibacakan pencerita utama.
-    pub fn voice(&self, who: i64) -> Narrator { usize::try_from(who - 1).ok().and_then(|i| self.narrators.get(i)).or(self.narrators.first()).cloned().unwrap_or_else(|| narrators().remove(0)) }
+    pub fn voice(&self, who: i64) -> Narrator { let mut all = self.cast(); let i = usize::try_from(who - 1).ok().filter(|i| *i < all.len()).unwrap_or(0); all.swap_remove(i) }
+    /// Suara yang dipakai: pilihan pemilik, atau menurut temanya. Cerita film selalu satu suara.
+    pub fn cast(&self) -> Vec<Narrator> { let mut all = if self.narrators.is_empty() { crate::tone::cast(&self.theme) } else { self.narrators.clone() }; if self.film() { all.truncate(1) } all }
     pub fn film(&self) -> bool { self.mode == TaleMode::FILM }
     /// Banyaknya pekerjaan yang sudah tersimpan; bertambah berarti videonya maju.
     pub fn progress(&self) -> usize { usize::from(self.movie.as_ref().is_some_and(|m| m.seconds > 0.0)) + self.chapters.iter().map(|c| 1 + usize::from(!c.lines.is_empty()) + usize::from(!c.reel.is_empty()) + usize::from(!c.video.is_empty())).sum::<usize>() }
@@ -669,11 +687,12 @@ impl Job {
         let mut s = self.script.clone()?;
         let names: std::collections::BTreeSet<&String> = self.credits.values().collect();
         if !names.is_empty() { s.caption = format!("{}{}{}", s.caption.trim(), CREDITS[usize::from(self.models.values().any(|f| f.ends_with(".svg")))], names.into_iter().cloned().collect::<Vec<_>>().join("; ")) }
+        if let Some(x) = crate::music::credit(self.songs.values()) { s.caption = format!("{}{}{x}", s.caption.trim(), CREDITS[2]) }
         Some(s)
     }
 }
-/// Pembuka daftar pembuat benda di caption: model 3D, lalu gambar 2D.
-pub const CREDITS: [&str; 2] = ["\n\nModel 3D: ", "\n\nGambar benda: "];
+/// Pembuka daftar pembuat di caption: model 3D, gambar 2D, lalu musik.
+pub const CREDITS: [&str; 3] = ["\n\nModel 3D: ", "\n\nGambar benda: ", "\n\nMusik: "];
 impl Platform { pub fn video_name(self) -> &'static str { match self.media { Media::YOUTUBE => "Shorts", Media::TIKTOK => "Video", Media::INSTAGRAM | Media::FACEBOOK => "Reels" } } }
 
 impl AppState {

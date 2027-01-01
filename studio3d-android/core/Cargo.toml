@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "5.1.0"
+version = "5.3.0"
 edition = "2021"
 publish = false
 description = "Inti Studio 3D: alur perusahaan, AI, media sosial, audio, mesh, bengkel, dan simulasi kantor."
@@ -16,6 +16,7 @@ half = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jni = "0.21"
 libc = "0.2"
+nanomp3 = { version = "0.2", default-features = false, features = ["std"] }
 openusd = "0.9"
 resvg = { version = "0.51.0", default-features = false }
 serde = { version = "1", features = ["derive"] }

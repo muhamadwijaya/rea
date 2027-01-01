@@ -152,7 +152,14 @@ enum class Prop {
 /** Yang dilakukan para karakter bersama-sama di satu adegan; lihat core/src/troupe.rs. */
 @Serializable enum class Play { TIDAK_ADA, MENGOBROL, MEMEGANG, MENYERAHKAN, MENGGOTONG, BERTARUNG, MENGEJAR, BERSORAK, MENARI, BERBARIS, TERKEJUT, MEMERIKSA }
 
-@Serializable enum class MusicMood { CERIA, TEGANG, SANTAI, EPIK }
+@Serializable enum class MusicMood(val label: String) {
+    CERIA("Ceria"), TEGANG("Tegang"), SANTAI("Santai"), EPIK("Epik"), HOROR("Horor"), MISTERI("Misteri"), SEDIH("Sedih"), SEJARAH("Sejarah"), EDUKASI("Edukasi"), AKSI("Aksi"), HARU("Haru"), LUCU("Lucu")
+}
+@Serializable enum class MusicWay(val label: String) { OTOMATIS("Otomatis"), PILIHAN("Pilih sendiri"), PONSEL("Buatan ponsel"), TANPA("Tanpa musik") }
+/** Musik dan bunyi; lihat core/src/music.rs. [picked]: judul lagu dari katalog. [loud]: kerasnya musik dalam persen. */
+@Serializable data class Tune(val way: MusicWay = MusicWay.OTOMATIS, val picked: List<String> = emptyList(), val loud: Int = 100, val effects: Boolean = true)
+@Serializable data class Song(val title: String, val seconds: Int = 0, val seen: Long = 0, val moods: List<MusicMood> = emptyList())
+@Serializable data class Songs(val at: Long = 0, val all: List<Song> = emptyList())
 
 @Serializable
 data class Shot(
@@ -419,6 +426,7 @@ data class ChannelSettings(
     /** Di video pendek ikonnya berpindah tempat supaya sulit dipotong atau ditutup pembajak. */
     val logoRoams: Boolean = true,
     /** Video panjang channel ini. */
+    val tune: Tune = Tune(),
     val long: LongPlan = LongPlan(),
 )
 
@@ -427,8 +435,8 @@ data class ChannelSettings(
 @Serializable data class Narrator(val name: String = "", val voice: String = "", val style: String = "")
 @Serializable data class LongPlan(
     val enabled: Boolean = false, val minutes: Int = 10, val perWeek: Int = 1, val mode: TaleMode = TaleMode.CERITA, val theme: String = "", val wish: String = "", val truth: Boolean = false,
-    val people: List<Hero> = emptyList(), val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
-    val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true,
+    val people: List<Hero> = emptyList(), /** Kosong berarti suaranya mengikuti tema. */ val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
+    val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true, val tune: Tune = Tune(),
 )
 @Serializable data class Speech(val who: Int = 0, val text: String = "", val shows: String = "", val cuts: List<Double> = emptyList(), val grey: Boolean = false, val comic: Boolean = false)
 @Serializable data class Chapter(val title: String = "", val plot: String = "", val lines: List<Speech> = emptyList(), val reel: String = "", val video: String = "", val seconds: Double = 0.0)
