@@ -94,6 +94,8 @@ names! {
     JobKind { SHORT, CLIP, AFFILIATE, LONG }
     /// Sumber cerita video panjang. Hanya satu yang berjalan pada satu waktu.
     TaleMode { CERITA = "cerita buatan sendiri", FILM = "cerita film" }
+    /// Jenis kelamin tokoh, penentu suaranya. OTOMATIS: dibaca dari ceritanya.
+    Sex { OTOMATIS = "otomatis", PRIA = "laki-laki", WANITA = "perempuan" }
     SourceStage { DOWNLOAD, LISTEN, PICK, DONE, FAILED }
     AffiliateStore {
         SHOPEE = "Shopee", TIKTOK_SHOP = "TikTok Shop", TOKOPEDIA = "Tokopedia", LAZADA = "Lazada", YOUTUBE = "YouTube Shopping", LAIN = "Lainnya"
@@ -199,6 +201,7 @@ impl Platform {
     pub fn label(self) -> &'static str { self.media.label() }
 }
 impl Default for JobKind { fn default() -> Self { JobKind::SHORT } }
+impl Default for Sex { fn default() -> Self { Sex::OTOMATIS } }
 impl Default for TaleMode { fn default() -> Self { TaleMode::CERITA } }
 impl Default for MusicWay { fn default() -> Self { MusicWay::OTOMATIS } }
 impl Default for MusicMood { fn default() -> Self { MusicMood::SANTAI } }
@@ -398,8 +401,8 @@ data! {
         /// Potongan wajah ditata seperti halaman komik di bagian yang seru.
         comic: bool = true,
     }
-    /// Tokoh cerita: nama, ciri dan penampilannya.
-    Hero { name: String = String::new(), look: String = String::new() }
+    /// Tokoh cerita: nama, ciri dan penampilannya, serta suaranya sendiri dari awal sampai akhir video.
+    Hero { name: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] sex: Sex = Sex::default(), voice: String = String::new() }
     /// Satu cara bercerita: sebutannya, suara Gemini, dan gaya bicaranya.
     Narrator { name: String = String::new(), voice: String = String::new(), style: String = String::new() }
     /// Isi satu video panjang. voices, theme, dan comic disalin dari pengaturan saat dipesan supaya videonya seragam.
@@ -419,8 +422,8 @@ data! {
         title: String = String::new(), plot: String = String::new(), #[serde(deserialize_with = "lenient")] music: MusicMood = MusicMood::SANTAI, lines: Vec<Speech> = vec![], objects: Vec<Object> = vec![],
         reel: String = String::new(), video: String = String::new(), seconds: f64 = 0.0, from: f64 = 0.0, to: f64 = 0.0,
     }
-    /// Satu baris narasi. who: nomor pencerita. cuts: detik di film tempat cuplikannya dimulai. grey: adegan berdarah, warnanya dihilangkan. comic: diawali halaman komik.
-    Speech { who: i64 = 0, text: String = String::new(), shows: String = String::new(), cuts: Vec<f64> = vec![], grey: bool = false, comic: bool = false }
+    /// Satu baris narasi. name: tokoh yang mengucapkannya; kosong berarti pencerita nomor who. cuts: detik di film tempat cuplikannya dimulai. grey: adegan berdarah, warnanya dihilangkan. comic: diawali halaman komik.
+    Speech { who: i64 = 0, name: String = String::new(), text: String = String::new(), shows: String = String::new(), cuts: Vec<f64> = vec![], grey: bool = false, comic: bool = false }
     /// Film yang diceritakan. mine: milik pemilik sendiri, selain itu berlisensi bebas. page: laman asalnya.
     Movie { title: String = String::new(), about: String = String::new(), uri: String = String::new(), page: String = String::new(), license: String = String::new(), credit: String = String::new(), mine: bool = false, seconds: f64 = 0.0, views: i64 = 0 }
     /// Yang dikenali tim dari akunnya. kids: YouTube sendiri menandai channel ini dibuat untuk anak.
@@ -593,8 +596,26 @@ fn first_cast() -> Vec<Narrator> {
 /// Yang masih bawaan lama dianggap belum dipilih pemilik.
 fn own_cast<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Narrator>, D::Error> { let v: Vec<Narrator> = lenient(d)?; Ok(if v == first_cast() { vec![] } else { v }) }
 impl Tale {
-    /// Suara satu baris; nomor yang tidak ada dibacakan pencerita utama.
-    pub fn voice(&self, who: i64) -> Narrator { let mut all = self.cast(); let i = usize::try_from(who - 1).ok().filter(|i| *i < all.len()).unwrap_or(0); all.swap_remove(i) }
+    /// Suara satu baris: milik tokohnya, atau pencerita. Nomor yang tidak ada dibacakan pencerita utama.
+    pub fn voice(&self, l: &Speech) -> Narrator {
+        let mut all = self.cast();
+        if let Some(h) = self.people.iter().find(|h| !l.name.is_empty() && h.name == l.name && !h.voice.is_empty()) {
+            return Narrator { name: h.name.clone(), voice: h.voice.clone(), style: all.iter().skip(2).find(|n| n.voice == h.voice).map_or("percakapan alami, sesuai perasaannya".into(), |n| n.style.clone()) }
+        }
+        let i = usize::try_from(l.who - 1).ok().filter(|i| *i < all.len()).unwrap_or(0); all.swap_remove(i)
+    }
+    /// Memberi suara kepada tokoh yang belum punya.
+    pub fn settle(&mut self) { let cast = self.cast(); crate::voices::assign(&mut self.people, &cast) }
+    /// Nomor pencerita dan nama tokoh untuk pembicara yang ditulis AI atau dipilih pemilik. Nama yang belum dikenal menjadi tokoh baru dengan suara sendiri, bukan meminjam suara orang lain.
+    pub fn speaker(&mut self, said: &str) -> (i64, String) {
+        let said = said.trim(); let low = said.to_lowercase(); let cast = self.cast(); let second = cast.get(1).is_some_and(|n| n.name.to_lowercase() == low) || low == "2" && cast.len() > 1;
+        if self.film() || said.is_empty() || cast.first().is_some_and(|n| n.name.to_lowercase() == low) { return (1, String::new()) } if second { return (2, String::new()) } if low.parse::<i64>().is_ok() { return (1, String::new()) }
+        if let Some(i) = crate::voices::find(&self.people, said) { self.settle(); return (1, self.people[i].name.clone()) }
+        if ["pencerita", "narator", "narrator"].iter().any(|w| low.contains(w)) || self.people.len() >= 40 { return (1, String::new()) }
+        let name: String = said.chars().take(40).collect(); self.people.push(Hero { name: name.clone(), ..Default::default() }); self.settle(); (1, name)
+    }
+    /// Sebutan pembicara satu baris, sama dengan yang dikenali [Tale::speaker].
+    pub fn called(&self, l: &Speech) -> String { if l.name.is_empty() { self.voice(l).name } else { l.name.clone() } }
     /// Suara yang dipakai: pilihan pemilik, atau menurut temanya. Cerita film selalu satu suara.
     pub fn cast(&self) -> Vec<Narrator> { let mut all = if self.narrators.is_empty() { crate::tone::cast(&self.theme) } else { self.narrators.clone() }; if self.film() { all.truncate(1) } all }
     pub fn film(&self) -> bool { self.mode == TaleMode::FILM }

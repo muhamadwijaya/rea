@@ -430,15 +430,16 @@ data class ChannelSettings(
     val long: LongPlan = LongPlan(),
 )
 
+@Serializable enum class Sex(val label: String) { OTOMATIS("Otomatis"), PRIA("Laki-laki"), WANITA("Perempuan") }
 /** Tokoh cerita dan cara bercerita; lihat LongPlan di core/src/model.rs. */
-@Serializable data class Hero(val name: String = "", val look: String = "")
+@Serializable data class Hero(val name: String = "", val look: String = "", val sex: Sex = Sex.OTOMATIS, /** Kosong berarti dipilihkan tim menurut jenis kelaminnya. */ val voice: String = "")
 @Serializable data class Narrator(val name: String = "", val voice: String = "", val style: String = "")
 @Serializable data class LongPlan(
     val enabled: Boolean = false, val minutes: Int = 10, val perWeek: Int = 1, val mode: TaleMode = TaleMode.CERITA, val theme: String = "", val wish: String = "", val truth: Boolean = false,
     val people: List<Hero> = emptyList(), /** Kosong berarti suaranya mengikuti tema. */ val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
     val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true, val tune: Tune = Tune(),
 )
-@Serializable data class Speech(val who: Int = 0, val text: String = "", val shows: String = "", val cuts: List<Double> = emptyList(), val grey: Boolean = false, val comic: Boolean = false)
+@Serializable data class Speech(val who: Int = 0, val text: String = "", /** Tokoh yang bicara; kosong berarti pencerita. */ val name: String = "", val shows: String = "", val cuts: List<Double> = emptyList(), val grey: Boolean = false, val comic: Boolean = false)
 @Serializable data class Chapter(val title: String = "", val plot: String = "", val lines: List<Speech> = emptyList(), val reel: String = "", val video: String = "", val seconds: Double = 0.0)
 @Serializable data class Movie(val title: String = "", val page: String = "", val license: String = "", val mine: Boolean = false, val seconds: Double = 0.0)
 @Serializable data class Link(val title: String = "", val url: String = "")

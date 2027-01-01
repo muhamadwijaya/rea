@@ -161,8 +161,8 @@ android {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "5.3.0"
+        versionCode = 33
+        versionName = "5.3.1"
     }
     // Kunci rilis ada di folder kunci/, yang tidak pernah masuk Git. Pembaruan hanya bisa dipasang menimpa bila kuncinya sama.
     val own = rootProject.file("kunci/kunci.properties").takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use(::load) } }

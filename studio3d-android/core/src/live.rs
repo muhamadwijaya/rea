@@ -10,18 +10,20 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error, Message, WebSocket};
 
 /// Yang tidak dibatasi per hari lebih dulu; yang terakhir hanya 20 sesi gratis per hari.
-const MODELS: [&str; 3] = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-4-live", "gemini-live-1"];
+const MODELS: [&str; 4] = ["gemini-2.5-flash-native-audio-preview-12-2025", "gemini-3.8-live", "gemini-4-live", "gemini-live-1"];
 const PATH: &str = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 type Line = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// Membacakan tiap baris dalam satu sesi, supaya suaranya sama dan batas barisnya pasti.
 pub fn read(base: &str, key: &str, lines: &[String], voice: &str, style: &str) -> Res<Vec<Vec<f32>>> {
-    let mut last = later("Gemini Live tidak tersedia");
+    let mut last = later("Gemini Live tidak tersedia"); let mut odd = None;
     for model in MODELS {
-        match session(base, key, model, lines, voice, style) { Ok(x) => return Ok(x), Err(e) => last = e }
+        // Model yang tidak mengenal nama suaranya bisa diam-diam memakai suara lain, jadi rekamannya diperiksa.
+        match session(base, key, model, lines, voice, style) { Ok(x) if crate::voices::fits(voice, &x) => return Ok(x), Ok(x) => { odd.get_or_insert(x); } Err(e) => last = e }
     }
-    Err(last)
+    // Pemanggilnya memeriksa lagi dan mencoba mesin lain lebih dulu.
+    odd.ok_or(last)
 }
 
 fn session(base: &str, key: &str, model: &str, lines: &[String], voice: &str, style: &str) -> Res<Vec<Vec<f32>>> {

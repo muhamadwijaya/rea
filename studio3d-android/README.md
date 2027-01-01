@@ -266,6 +266,12 @@ sekarang**. Hanya satu jenis cerita yang berjalan; pekerjaan jenis lainnya berhe
 - **Tema** menentukan nada naskah, suara pencerita dan pemerannya, musik, dan bunyinya sekaligus (`core/src/tone.rs`): Edukasi, Sejarah, Petualangan,
   Drama, Komedi, Keluarga, Motivasi, Fantasi, Fiksi ilmiah, Aksi, Romansa, Kriminal, Misteri, dan Horor. Bila tidak dipilih, temanya ditentukan dari
   ceritanya sendiri saat alurnya disusun, tanpa panggilan AI tambahan. Suara yang diatur pemilik tidak pernah diganti tema.
+- **Suara tokoh** (`core/src/voices.rs`): tiap tokoh yang bicara punya jenis kelamin dan satu suara Gemini sendiri yang sejenis, tetap sama di semua bab, dan
+  tidak pernah meminjam suara pencerita. Penulisnya menyebut nama pembicara tiap baris, bukan nomor suara; nama yang belum dikenal menjadi tokoh baru dengan
+  suara baru. Ada 16 suara pria dan 14 wanita; bila tokohnya lebih banyak dari itu, suara yang paling jarang dipakai diulang. Jenis kelamin dan suaranya bisa
+  dipilih di tab Atur, atau diganti di meja editor tanpa menggambar ulang.
+- Nada rekamannya diukur. Yang jelas tertukar jenis kelaminnya dibuang dan mesin Gemini berikutnya dicoba. Nada pria dan wanita bertumpuk di tengah, jadi
+  pemeriksaan ini hanya menangkap yang jauh melenceng. Bila suara ponsel diizinkan, satu bab penuh memakainya dengan nada berbeda untuk tiap tokoh.
 - Dikerjakan per bab sekitar dua menit, dan tiap bagian langsung tersimpan. Aplikasi yang tertutup atau jatah yang habis dilanjutkan dari bab terakhir.
 - Suaranya mendahulukan Gemini Live. Keterangan videonya memuat daftar bab, sumber cerita, dan lisensi film.
 - **Kisah nyata** hanya disebut bila sumbernya benar-benar ditemukan; alamat yang tidak ada di catatan riset dibuang. Tanpa sumber, videonya menyebut diri rekaan.

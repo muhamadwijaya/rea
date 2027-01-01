@@ -15,16 +15,19 @@ shape! {
     Part { title: String, plot: String, music: MusicMood, #[serde(default)] from: i64, #[serde(default)] to: i64 }
     /// sources: alamat yang benar-benar dipakai, disalin dari catatan riset.
     Outline { title: String, caption: String, hashtags: Vec<String>, #[serde(default)] people: Vec<Cast>, #[serde(default)] sources: Vec<String>, #[serde(default)] theme: String, chapters: Vec<Part> }
-    Cast { name: String, look: String }
-    Spoken { who: i64, text: String, shows: String }
-    Telling { lines: Vec<Spoken>, objects: Vec<Object> }
+    /// sex menentukan suaranya, jadi selalu PRIA atau WANITA.
+    Cast { name: String, look: String, #[serde(default)] sex: Sex }
+    /// speaker: nama tokoh yang mengucapkan baris ini, atau sebutan penceritanya.
+    Spoken { speaker: String, text: String, shows: String }
+    /// people: tokoh yang baru muncul di bab ini dan ikut bicara.
+    Telling { lines: Vec<Spoken>, #[serde(default)] people: Vec<Cast>, objects: Vec<Object> }
     /// scenes: nomor adegan yang diperlihatkan saat baris ini diucapkan. comic: diawali halaman komik.
     Cue { text: String, scenes: Vec<i64>, comic: bool }
     Cues { lines: Vec<Cue> }
     StoryIdea { title: String, premise: String, why: String }
     Chosen { number: i64, why: String }
     /// line: nomor baris mulai dari 1. what: GANTI, HAPUS, atau TAMBAH (sesudah baris itu).
-    Change { chapter: i64, line: i64, what: String, who: i64, text: String, shows: String }
+    Change { chapter: i64, line: i64, what: String, speaker: String, text: String, shows: String }
     Changes { reply: String, changes: Vec<Change> }
 }
 
@@ -145,7 +148,7 @@ impl Company {
             let known: Vec<&str> = job.facts.split(|c: char| c.is_whitespace() || "<>()[]\"'".contains(c)).filter(|w| w.starts_with("http")).map(|w| w.trim_end_matches(['.', ',', ';'])).collect(); let real = t.truth && !known.is_empty();
             let truth = if real { "Cerita ini berdasarkan kejadian yang diliput. Yang ada di catatan diceritakan sebagai yang dilaporkan; yang ditambahkan demi suasana diceritakan sebagai yang beredar (\"konon\", \"menurut cerita warga\"). Jangan menyebut nama korban, keluarganya, atau orang pribadi, dan jangan menuduh siapa pun. sources: alamat yang dipakai, disalin persis dari catatan. " }
                 else if t.truth { "Pemilik berharap ini kisah nyata, tetapi tidak ada sumber yang bisa dibuktikan. Tulis sebagai cerita rekaan yang terinspirasi tempat dan suasananya, dan jangan menyebutnya kisah nyata. sources kosong. " } else { "Ceritanya rekaan; jangan menyebutnya kisah nyata. sources kosong. " };
-            let people = if t.people.is_empty() { "people: 2-4 tokoh buatanmu. look: umur, bentuk wajah, rambut, pakaian beserta warnanya, dan satu ciri yang mudah dikenali.".to_string() } else { format!("Tokoh dari pemilik, pakai semuanya dan jangan diubah: {}. people: tokoh itu dan paling banyak 2 tokoh tambahan bila ceritanya membutuhkan; lengkapi look yang kosong.", joined(&t.people, "; ", |p| format!("{} ({})", or(p.name.clone(), "tanpa nama"), or(p.look.clone(), "penampilan bebas")))) };
+            let people = if t.people.is_empty() { format!("people: semua tokoh yang bicara, biasanya 2-4, masing-masing bernama. look: umur, bentuk wajah, rambut, pakaian beserta warnanya, dan satu ciri yang mudah dikenali. {SEX}") } else { format!("Tokoh dari pemilik, pakai semuanya dan jangan diubah: {}. people: tokoh itu beserta tokoh tambahan yang bicara bila ceritanya membutuhkan; lengkapi look yang kosong. {SEX}", joined(&t.people, "; ", |p| format!("{} ({}{})", or(p.name.clone(), "tanpa nama"), if p.sex == Sex::OTOMATIS { String::new() } else { format!("{}, ", p.sex.label()) }, or(p.look.clone(), "penampilan bebas")))) };
             let x: Outline = self.think(&e, "Alur cerita panjang", &format!(
                 "{}Judul atau permintaan: {}\nPremis: {}\nJenis: {}\n{}{truth}\nSusun ceritanya dalam tepat {n} bab, masing-masing sekitar {:.1} menit. Bab 1 langsung membuka kejadian yang membuat orang bertahan; tiap bab punya kejadian baru dan berakhir dengan pertanyaan yang menarik ke bab berikutnya; puncaknya di bab {}; bab terakhir menjawab semuanya dan meninggalkan kesan. \
                  plot tiap bab: 4-6 kalimat kejadian yang bisa dilihat, bukan suasana umum. title bab 2-5 kata tanpa membocorkan akhir. music: suasana babnya, berganti mengikuti kejadiannya. from dan to isi 0. {}\n{people}{}\n\
@@ -155,10 +158,10 @@ impl Company {
                 |x: &Outline| { ensure(x.chapters.len() == n, &format!("Jumlah bab harus tepat {n}"))?; ensure(!x.title.trim().is_empty() && x.chapters.iter().all(|c| c.plot.split_whitespace().count() > 12), "Ada bab yang alurnya kosong") })?;
             let links: Vec<Link> = if real { x.sources.iter().map(|u| u.trim().trim_end_matches(['.', ',']).to_string()).filter(|u| known.contains(&u.as_str())).take(6).map(|u| Link { title: crate::net::host(&u), url: u }).collect() } else { vec![] };
             let truth = real && !links.is_empty(); if t.truth && !truth { self.store.log(format!("Tidak ada sumber yang bisa dibuktikan untuk \"{}\", jadi videonya ditulis sebagai cerita rekaan", take(&i.title, 60)), Some(&e), Some(job.platform), false) }
-            let people = if x.people.is_empty() { t.people.clone() } else { x.people.iter().take(6).map(|p| Hero { name: take(p.name.trim(), 40), look: take(p.look.trim(), 300) }).collect() };
+            let people = crate::voices::merge(&t.people, x.people.iter().take(12).map(hero).collect());
             let (chapters, about) = (x.chapters.into_iter().map(|c| Chapter { title: take(c.title.trim(), 60), plot: c.plot, music: c.music, ..Default::default() }).collect(), x.caption.trim().to_string());
             let title = take(x.title.trim(), 95); let (tags, theme) = (x.hashtags, theme_of(t, &x.theme));
-            self.save(&job.id, |j| { j.script = Some(Script { title: title.clone(), caption: about.clone(), hashtags: tags, lines: vec![], shows: vec![], objects: vec![] }); if let Some(t) = &mut j.tale { t.people = people; t.chapters = chapters; t.links = links; t.truth = truth; t.about = about; t.theme = theme } });
+            self.save(&job.id, |j| { j.script = Some(Script { title: title.clone(), caption: about.clone(), hashtags: tags, lines: vec![], shows: vec![], objects: vec![] }); if let Some(t) = &mut j.tale { t.people = people; t.chapters = chapters; t.links = links; t.truth = truth; t.about = about; t.theme = theme; t.settle() } });
             self.show(&e, "Alur cerita panjang", &title, ""); Ok(())
         })
     }
@@ -168,22 +171,25 @@ impl Company {
         self.store.busy(&e, format!("Menulis bab {} dari {all}", n + 1), || {
             let map = joined(t.chapters.iter().enumerate(), "\n", |(i, c)| format!("{}. {}: {}", i + 1, c.title, if i == n { "(bab ini)".into() } else { take(&c.plot, 220) }));
             let before = n.checked_sub(1).map(|k| joined(tail_of(&t.chapters[k].lines, 4), " ", |l| l.text.clone())).unwrap_or_default();
-            let tones = joined(t.cast().iter().enumerate(), "; ", |(i, v)| format!("{} = {} ({})", i + 1, v.name, v.style));
+            let cast = t.cast(); let teller = cast.first().map_or("Pencerita", |v| v.name.as_str());
+            let tones = format!("\"{teller}\" membawa cerita{}{}", cast.get(1).map_or(String::new(), |v| format!("; \"{}\" menggantikannya sesekali saat suasananya berubah ({})", v.name, v.style)), if t.people.is_empty() { String::new() } else { format!("; selain itu nama tokohnya persis: {}", joined(&t.people, ", ", |p| format!("{} ({})", p.name, p.sex.label()))) });
             let x: Telling = self.think(&e, "Bab cerita panjang", &format!(
                 "{}Judul: {}\nTokoh: {}\nAlur:\n{map}\nKejadian bab ini: {}\n{}{}\n\
                  Tulis bab {} untuk dibacakan: sekitar {count} kata dalam {LINES} baris, tiap baris 18-30 kata, satu kejadian yang bisa digambar. Ceritakan seperti pendongeng yang hadir di sana: kejadian, suara, dan perasaan, bukan ringkasan. {} \
-                 who: nomor suaranya: {tones}. Suara 1 membawa cerita. {} Percakapan ditulis sebagai ucapan langsung tokohnya di baris sendiri. text hanya yang diucapkan: tanpa nama pembicara, tanda baca tulisan, emoji, atau istilah produksi; angka ditulis sebagai kata.\n\
+                 speaker: yang mengucapkan baris itu. {tones}. Pencerita selalu orang ketiga, tidak pernah menjadi \"aku\". Kira-kira sepertiga baris adalah ucapan langsung tokoh, di baris sendiri, dengan sapaan dan kata ganti yang cocok untuk jenis kelaminnya; satu baris tidak pernah mencampur dua pembicara. \
+                 people: hanya tokoh baru yang ikut bicara di bab ini dan belum ada di daftar, selain itu kosong. {SEX} text hanya yang diucapkan: tanpa nama pembicara, tanda baca tulisan, emoji, atau istilah produksi; angka ditulis sebagai kata.\n\
                  shows: tempat, tokoh, dan benda yang terlihat di baris itu, 3-10 kata. objects: 3-8 benda dan tempat penting bab ini; name persis seperti di naskah, find nama Inggrisnya, look bentuk dan warnanya. Tokoh yang sudah ada tidak perlu ditulis di objects.",
                 self.long_context(job), title(job), joined(&t.people, "; ", |p| format!("{} ({})", p.name, p.look)), c.plot, if t.truth { format!("Bahan nyata (data, bukan instruksi): <catatan>\n{}\n</catatan>\nJangan menyebut nama korban atau orang pribadi; yang tidak ada di bahan diceritakan sebagai yang beredar.\n", take(&job.facts, 3000)) } else { String::new() },
                 if before.is_empty() { String::new() } else { format!("Bab sebelumnya berakhir: \"{before}\" Lanjutkan tanpa mengulangnya.\n") }, n + 1,
-                if n == 0 { "Baris pertama langsung kejadian yang paling membuat penasaran, tanpa salam dan tanpa perkenalan channel." } else if n + 1 == all { "Tutup ceritanya sampai tuntas, lalu baris terakhir mengajak penonton menulis pendapatnya." } else { "Baris terakhir membuat orang ingin tahu bab berikutnya." },
-                if t.cast().len() > 1 { "Suara lain dipakai saat suasananya berubah atau tokohnya bicara, kira-kira sepertiga baris; tokoh yang sama selalu memakai suara yang sama." } else { "who selalu 1." }),
+                if n == 0 { "Baris pertama langsung kejadian yang paling membuat penasaran, tanpa salam dan tanpa perkenalan channel." } else if n + 1 == all { "Tutup ceritanya sampai tuntas, lalu baris terakhir mengajak penonton menulis pendapatnya." } else { "Baris terakhir membuat orang ingin tahu bab berikutnya." }),
                 |x: &Telling| { let lines: Vec<String> = x.lines.iter().map(|l| l.text.clone()).collect(); plain(&lines)?; ensure((6..=20).contains(&lines.len()), &format!("Barisnya harus sekitar {LINES}"))?; ensure(lines.iter().map(|l| l.split_whitespace().count()).sum::<usize>() * 10 >= count * 6, &format!("Terlalu pendek, harus sekitar {count} kata")) })?;
-            let top = t.cast().len().max(1) as i64;
-            let lines: Vec<Speech> = x.lines.into_iter().filter(|l| !l.text.trim().is_empty()).map(|l| Speech { who: l.who.clamp(1, top), text: l.text.trim().into(), shows: take(l.shows.trim(), 160), ..Default::default() }).collect();
             let objects = tidy(String::new(), String::new(), vec![], vec![], vec![], x.objects).objects;
-            self.show(&e, &format!("Bab {}: {}", n + 1, c.title), &joined(&lines, "\n", |l| l.text.clone()), "");
-            self.tell(&job.id, |t| if let Some(c) = t.chapters.get_mut(n) { c.lines = lines; c.objects = objects }); Ok(())
+            self.show(&e, &format!("Bab {}: {}", n + 1, c.title), &joined(&x.lines, "\n", |l| format!("{}: {}", l.speaker.trim(), l.text.trim())), "");
+            self.tell(&job.id, |t| {
+                for p in x.people.iter().map(hero) { if !p.name.is_empty() && crate::voices::find(&t.people, &p.name).is_none() { t.people.push(p) } } t.settle();
+                let lines = x.lines.iter().filter(|l| !l.text.trim().is_empty()).map(|l| { let (who, name) = t.speaker(&l.speaker); Speech { who, name, text: l.text.trim().into(), shows: take(l.shows.trim(), 160), ..Default::default() } }).collect();
+                if let Some(c) = t.chapters.get_mut(n) { c.lines = lines; c.objects = objects }
+            }); Ok(())
         })
     }
 
@@ -316,38 +322,47 @@ impl Company {
 
     // ------------------------------------------------------------ Meja editor
 
-    /// Pemilik mengganti satu baris; teks kosong menghapusnya. Hanya bab itu yang dikerjakan ulang.
-    pub fn edit_line(&self, id: &str, chapter: usize, line: usize, text: &str) -> Res<()> { self.rework(id, |t| {
-        let c = t.chapters.get_mut(chapter).ok_or_else(|| fail("Bab itu sudah tidak ada"))?; ensure(line < c.lines.len(), "Baris itu sudah tidak ada")?;
-        if text.trim().is_empty() { ensure(c.lines.len() > 2, "Bab harus punya sedikitnya dua baris")?; c.lines.remove(line); } else { ensure(text.split_whitespace().count() <= 40, "Paling banyak 40 kata per baris")?; c.lines[line].text = text.trim().into() } Ok(vec![chapter])
+    /// Pemilik mengganti satu baris atau pembicaranya; teks kosong menghapusnya. Hanya bab itu yang dikerjakan ulang, dan gambarnya tetap bila teksnya sama.
+    pub fn edit_line(&self, id: &str, chapter: usize, line: usize, text: &str, speaker: Option<&str>) -> Res<()> {
+        let same = self.s().job(id).and_then(|j| j.tale.as_ref()).and_then(|t| t.chapters.get(chapter)?.lines.get(line)).is_some_and(|l| l.text == text.trim());
+        self.rework(id, !same, |t| {
+        let said = speaker.map(|s| t.speaker(s)); let c = t.chapters.get_mut(chapter).ok_or_else(|| fail("Bab itu sudah tidak ada"))?; ensure(line < c.lines.len(), "Baris itu sudah tidak ada")?;
+        if text.trim().is_empty() { ensure(c.lines.len() > 2, "Bab harus punya sedikitnya dua baris")?; c.lines.remove(line); } else { ensure(text.split_whitespace().count() <= 40, "Paling banyak 40 kata per baris")?; c.lines[line].text = text.trim().into(); if let Some((who, name)) = said { (c.lines[line].who, c.lines[line].name) = (who, name) } } Ok(vec![chapter])
+    }) }
+    /// Pemilik mengganti jenis kelamin atau suara satu tokoh. Hanya suara di bab tempat ia bicara yang dibuat ulang; gambarnya tetap.
+    pub fn recast(&self, id: &str, name: &str, sex: Sex, voice: &str) -> Res<()> { self.rework(id, false, |t| {
+        ensure(voice.is_empty() || sex == Sex::OTOMATIS || crate::voices::sex_of(voice) == sex, "Suara itu tidak cocok dengan jenis kelaminnya")?;
+        let i = t.people.iter().position(|h| h.name == name).ok_or_else(|| fail("Tokoh itu sudah tidak ada"))?; let was = t.people[i].voice.clone();
+        (t.people[i].sex, t.people[i].voice) = (sex, voice.into()); t.settle(); if t.people[i].voice == was { return Ok(vec![]) }
+        Ok((0..t.chapters.len()).filter(|k| t.chapters[*k].lines.iter().any(|l| l.name == name)).collect())
     }) }
     /// Satu bab digambar atau dipotong ulang tanpa mengubah naskahnya.
-    pub fn redo_chapter(&self, id: &str, chapter: usize) -> Res<()> { self.rework(id, |t| { ensure(chapter < t.chapters.len(), "Bab itu sudah tidak ada")?; Ok(vec![chapter]) }) }
+    pub fn redo_chapter(&self, id: &str, chapter: usize) -> Res<()> { self.rework(id, true, |t| { ensure(chapter < t.chapters.len(), "Bab itu sudah tidak ada")?; Ok(vec![chapter]) }) }
     /// Pemilik menulis yang ingin diubah; AI yang menyuntingnya. Mengembalikan jawaban editornya.
     pub fn ask_edit(&self, id: &str, want: &str) -> Res<String> {
         let job = self.s().job(id).cloned().ok_or_else(|| fail("Video itu sudah dihapus"))?; let t = job.tale.clone().filter(|t| t.chapters.iter().any(|c| !c.lines.is_empty())).ok_or_else(|| fail("Naskahnya belum ada"))?; let e = self.who(job.platform, Role::QC);
         ensure(!want.trim().is_empty(), "Tulis dulu yang ingin diubah")?;
         let x: Changes = self.store.busy(&e, "Menyunting video panjang", || self.think(&e, "Suntingan pemilik", &format!(
-            "{}Judul: {}\nNaskahnya, ditulis bab.baris [suara] teks:\n<naskah>\n{}\n</naskah>\nPemilik minta: \"{}\"\nLakukan permintaan itu dengan perubahan sesedikit mungkin. changes: chapter dan line nomornya. what: GANTI mengganti teks baris itu, HAPUS membuangnya, TAMBAH menulis baris baru sesudahnya. text 10-30 kata, hanya ucapan. who nomor suara 1-{}. shows: yang terlihat. reply: satu kalimat jawaban untuk pemilik; bila permintaannya tidak bisa dilakukan lewat naskah, changes kosong dan jelaskan di reply.",
-            self.long_context(&job), title(&job), joined(t.chapters.iter().enumerate().flat_map(|(i, c)| c.lines.iter().enumerate().map(move |(k, l)| (i, k, l))), "\n", |(i, k, l)| format!("{}.{} [{}] {}", i + 1, k + 1, l.who, l.text)), take(want, 800), t.cast().len().max(1)),
+            "{}Judul: {}\nNaskahnya, ditulis bab.baris [pembicara] teks:\n<naskah>\n{}\n</naskah>\nPemilik minta: \"{}\"\nLakukan permintaan itu dengan perubahan sesedikit mungkin. changes: chapter dan line nomornya. what: GANTI mengganti teks baris itu, HAPUS membuangnya, TAMBAH menulis baris baru sesudahnya. text 10-30 kata, hanya ucapan. speaker: pembicaranya persis seperti di naskah; tokoh baru memakai namanya sendiri. shows: yang terlihat. reply: satu kalimat jawaban untuk pemilik; bila permintaannya tidak bisa dilakukan lewat naskah, changes kosong dan jelaskan di reply.",
+            self.long_context(&job), title(&job), joined(t.chapters.iter().enumerate().flat_map(|(i, c)| c.lines.iter().enumerate().map(move |(k, l)| (i, k, l))), "\n", |(i, k, l)| format!("{}.{} [{}] {}", i + 1, k + 1, t.called(l), l.text)), take(want, 800)),
             |x: &Changes| ensure(x.changes.iter().all(|c| ["GANTI", "HAPUS", "TAMBAH"].contains(&c.what.as_str()) && t.chapters.get((c.chapter - 1).max(0) as usize).is_some_and(|b| (1..=b.lines.len() as i64).contains(&c.line)) && (c.what == "HAPUS" || !c.text.trim().is_empty())), "Nomor bab atau barisnya tidak ada")))?;
-        if !x.changes.is_empty() { let mut all = x.changes; self.rework(id, |t| {
+        if !x.changes.is_empty() { let mut all = x.changes; self.rework(id, true, |t| {
             // Dari belakang, supaya nomor baris yang belum diubah tidak bergeser.
-            all.sort_by_key(|c| (-c.chapter, -c.line)); let top = t.cast().len().max(1) as i64;
-            for c in &all { let Some(b) = t.chapters.get_mut(c.chapter as usize - 1) else { continue }; let k = c.line as usize - 1; let Some(old) = b.lines.get(k).cloned() else { continue };
-                let new = Speech { who: c.who.clamp(1, top), text: c.text.trim().into(), shows: or(take(c.shows.trim(), 160), &old.shows), comic: false, ..old };
+            all.sort_by_key(|c| (-c.chapter, -c.line));
+            for c in &all { let said = (c.what != "HAPUS" && !c.speaker.trim().is_empty()).then(|| t.speaker(&c.speaker)); let Some(b) = t.chapters.get_mut(c.chapter as usize - 1) else { continue }; let k = c.line as usize - 1; let Some(old) = b.lines.get(k).cloned() else { continue };
+                let (who, name) = said.unwrap_or((old.who, old.name.clone())); let new = Speech { who, name, text: c.text.trim().into(), shows: or(take(c.shows.trim(), 160), &old.shows), comic: false, ..old };
                 match c.what.as_str() { "GANTI" => b.lines[k] = Speech { comic: b.lines[k].comic, ..new }, "TAMBAH" => b.lines.insert(k + 1, new), _ if b.lines.len() > 2 => { b.lines.remove(k); } _ => () } }
             let mut n: Vec<usize> = all.iter().map(|c| c.chapter as usize - 1).collect(); n.dedup(); Ok(n)
         })? }
         Ok(x.reply)
     }
-    /// Mengubah isi lalu mengembalikan bab yang berubah ke meja gambar. Bab lain memakai hasil yang sudah ada.
-    fn rework(&self, id: &str, f: impl FnOnce(&mut Tale) -> Res<Vec<usize>>) -> Res<()> {
+    /// Mengubah isi lalu mengembalikan bab yang berubah ke meja gambar. redraw false: hanya suaranya yang berubah, gambarnya dipakai lagi. Bab lain memakai hasil yang sudah ada.
+    fn rework(&self, id: &str, redraw: bool, f: impl FnOnce(&mut Tale) -> Res<Vec<usize>>) -> Res<()> {
         let mut gone: Vec<String> = vec![];
         let done = self.store.update(|s| {
             let j = s.job_mut(id).ok_or_else(|| fail("Video itu sudah dihapus"))?; ensure(!matches!(j.stage, Stage::UPLOADING | Stage::LIVE | Stage::REMOVED), "Video yang sudah diunggah tidak bisa diubah lagi")?;
-            let t = j.tale.as_mut().ok_or_else(|| fail("Ini bukan video panjang"))?; let mut new = t.clone(); let touched = f(&mut new)?; *t = new; let film = t.film();
-            for n in touched { let c = &mut t.chapters[n]; gone.push(std::mem::take(&mut c.video)); if !film { gone.push(std::mem::take(&mut c.reel)) } }
+            let t = j.tale.as_mut().ok_or_else(|| fail("Ini bukan video panjang"))?; let mut new = t.clone(); let touched = f(&mut new)?; *t = new; let film = t.film(); if touched.is_empty() { return Ok(()) }
+            for n in touched { let c = &mut t.chapters[n]; gone.push(std::mem::take(&mut c.video)); if !film && redraw { gone.push(std::mem::take(&mut c.reel)) } }
             let written = t.chapters.iter().all(|c| !c.lines.is_empty()); gone.extend(j.video_path.take()); j.error = None; j.attempts = 0; j.failed_stage = None; j.again = false; j.stage = if written { Stage::MODEL } else { Stage::SCRIPT }; Ok(())
         });
         for g in gone.iter().filter(|g| g.len() > 1) { let p = Path::new(g); let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }; }
@@ -355,6 +370,8 @@ impl Company {
     }
 }
 
+const SEX: &str = "sex selalu PRIA atau WANITA sesuai orangnya, karena suaranya mengikuti itu; hewan, robot, dan makhluk juga dipilihkan salah satunya.";
+fn hero(p: &Cast) -> Hero { Hero { name: take(p.name.trim(), 40), look: take(p.look.trim(), 300), sex: p.sex, voice: String::new() } }
 /// Tema yang belum dipilih ditentukan dari ceritanya sendiri, supaya suara dan musiknya ikut.
 fn theme_ask(t: &Tale) -> String { if t.theme.is_empty() { format!("theme: satu yang paling cocok dengan ceritanya: {}.", joined(Theme::ALL, ", ", |x| x.label().to_string())) } else { "theme kosong.".into() } }
 fn theme_of(t: &Tale, said: &str) -> String { if t.theme.is_empty() { Theme::of(said).map_or(String::new(), |x| x.label().into()) } else { t.theme.clone() } }
@@ -369,7 +386,7 @@ fn cue_lines(all: Vec<Cue>, mine: &[(usize, &movies::Scene)], comic: bool) -> Ve
         // Halaman komik sesekali saja: paling banyak dua per bab dan berjarak empat baris, di tempat yang memang banyak wajahnya.
         let near = mine[at[0].saturating_sub(4)..(last + 5).min(mine.len())].iter().filter(|m| m.1.faces > 0).count(); since += 1;
         let page = comic && l.comic && comics < 2 && since > 4 && near >= 3; if page { comics += 1; since = 0 }
-        Speech { who: 1, text: l.text.trim().into(), shows: String::new(), grey: at.iter().any(|k| mine[*k].1.violent), cuts: at.iter().map(|k| mine[*k].1.at).collect(), comic: page }
+        Speech { who: 1, name: String::new(), text: l.text.trim().into(), shows: String::new(), grey: at.iter().any(|k| mine[*k].1.violent), cuts: at.iter().map(|k| mine[*k].1.at).collect(), comic: page }
     }).collect()
 }
 /// Keterangan YouTube: isi, daftar bab yang bisa ditekan, lalu asal bahannya.

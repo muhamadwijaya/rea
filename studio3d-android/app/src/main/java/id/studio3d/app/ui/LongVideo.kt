@@ -14,13 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,6 +41,7 @@ import id.studio3d.app.core.Job
 import id.studio3d.app.core.LongPlan
 import id.studio3d.app.core.Looks
 import id.studio3d.app.core.Narrator
+import id.studio3d.app.core.Sex
 import id.studio3d.app.core.Songs
 import id.studio3d.app.core.Stage
 import id.studio3d.app.core.Tale
@@ -88,7 +86,7 @@ fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, songs: Songs? =
                 Note(if (plan.theme.isEmpty()) "Tim menentukan temanya dari cerita atau filmnya sendiri. Nada naskah, suara, musik, dan bunyinya lalu mengikuti tema itu." else "Nada naskah, suara, musik, dan bunyinya dibuat ${plan.theme.lowercase()}.")
                 if (plan.mode == TaleMode.FILM) FilmSource(plan, ::set) else StoryWish(plan, ::set)
             }
-            if (plan.mode == TaleMode.CERITA) Panel { Heroes(plan, ::set) }
+            if (plan.mode == TaleMode.CERITA) Panel { Heroes(app, ch, plan, ::set) }
             Panel { Narrators(app, ch, plan, ::set) }
             Panel {
                 Text("Musik dan bunyi film", style = MaterialTheme.typography.titleMedium)
@@ -157,16 +155,25 @@ private fun FilmSource(plan: LongPlan, set: ((LongPlan) -> LongPlan) -> Unit) {
 }
 
 @Composable
-private fun Heroes(plan: LongPlan, set: ((LongPlan) -> LongPlan) -> Unit) {
+private fun Heroes(app: StudioApp, ch: Channel, plan: LongPlan, set: ((LongPlan) -> LongPlan) -> Unit) {
     Text("Tokoh cerita", style = MaterialTheme.typography.titleMedium)
     if (plan.people.isEmpty()) Body("Kosong: tim membuat tokohnya sendiri.")
+    Note("Tiap tokoh mendapat suara sendiri yang sesuai jenis kelaminnya, dan suaranya tetap sama dari awal sampai akhir.")
+    val (status, hear) = rememberHear(app, ch.platform)
     fun change(i: Int, f: (Hero) -> Hero) = set { it.copy(people = it.people.mapIndexed { k, h -> if (k == i) f(h) else h }) }
     plan.people.forEachIndexed { i, h ->
         Field("Nama tokoh ${i + 1}", h.name) { v -> change(i) { it.copy(name = v) } }
         Field("Ciri tokoh ${i + 1}", h.look, "Umur, rambut, pakaian, sifat", lines = 2) { v -> change(i) { it.copy(look = v) } }
+        // Suara yang tidak cocok dengan jenis kelamin barunya dilepas.
+        Choices(Sex.entries, h.sex, { it.label }) { v -> change(i) { it.copy(sex = v, voice = it.voice.takeIf { x -> v == Sex.OTOMATIS || sexOf(x) == v }.orEmpty()) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            VoicePick(h.voice, h.sex, "Suara otomatis") { v -> change(i) { it.copy(voice = v) } }
+            if (h.voice.isNotEmpty()) TextButton({ hear(h.voice) }) { Text("Dengar ${h.voice}") }
+        }
     }
+    status?.let { Note(it) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (plan.people.size < 6) OutlinedButton({ set { it.copy(people = it.people + Hero()) } }) { Text("Tambah tokoh") }
+        if (plan.people.size < 12) OutlinedButton({ set { it.copy(people = it.people + Hero()) } }) { Text("Tambah tokoh") }
         if (plan.people.isNotEmpty()) TextButton({ set { it.copy(people = it.people.dropLast(1)) } }) { Text("Hapus tokoh terakhir") }
     }
 }
@@ -175,13 +182,8 @@ private fun Heroes(plan: LongPlan, set: ((LongPlan) -> LongPlan) -> Unit) {
 private fun Narrators(app: StudioApp, ch: Channel, plan: LongPlan, set: ((LongPlan) -> LongPlan) -> Unit) {
     val film = plan.mode == TaleMode.FILM
     Text(if (film) "Pencerita" else "Empat suara cerita", style = MaterialTheme.typography.titleMedium)
-    Note(if (film) "Satu suara dari awal sampai akhir, dibacakan Gemini Live." else "Berganti sesuai suasana dan tokoh yang bicara, dibacakan Gemini Live.")
-    val scope = rememberCoroutineScope(); val listener = remember { Listener() }; var status by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) { onDispose { listener.stop() } }
-    fun hear(voice: String) = scope.launch {
-        status = "Menyiapkan contoh $voice"
-        status = try { listener.play(app.core.call("tryVoice", args("platform" to ch.platform, "voice" to voice, "engine" to VoiceEngine.LIVE)).jsonPrimitive.content) { status = null }; "Memutar: $voice" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message }
-    }
+    Note(if (film) "Satu suara dari awal sampai akhir, dibacakan Gemini Live." else "Dua pertama untuk pencerita. Dua terakhir dipakai tokoh perempuan dan laki-laki pertama; tokoh berikutnya otomatis mendapat suara lain yang belum terpakai.")
+    val (status, hear) = rememberHear(app, ch.platform)
     // Suara bawaannya mengikuti tema; begitu satu diubah, keempatnya menjadi pilihan pemilik.
     val preset by produceState(emptyList<Narrator>(), plan.theme) { value = try { AppJson.decodeFromJsonElement(app.core.call("voicesFor", args("theme" to plan.theme))) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() } }
     val shown = plan.narrators.ifEmpty { preset }; var round by remember { mutableIntStateOf(0) }
@@ -189,13 +191,10 @@ private fun Narrators(app: StudioApp, ch: Channel, plan: LongPlan, set: ((LongPl
     if (plan.narrators.isNotEmpty()) TextButton({ round++; set { it.copy(narrators = emptyList()) } }) { Text("Ikuti tema lagi") }
     fun change(i: Int, f: (Narrator) -> Narrator) = set { it.copy(narrators = it.narrators.ifEmpty { preset }.mapIndexed { k, n -> if (k == i) f(n) else n }) }
     shown.take(if (film) 1 else 4).forEachIndexed { i, n -> key(i, round, preset) {
-        var open by remember { mutableStateOf(false) }; var styled by rememberSaveable(i) { mutableStateOf(false) }
+        var styled by rememberSaveable(i) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Body(n.name); Note(n.style) }
-            Column {
-                OutlinedButton({ open = true }) { Text(n.voice) }
-                DropdownMenu(open, { open = false }) { for ((group, all) in VOICES) for ((voice, kind) in all) DropdownMenuItem({ Text("$voice, $kind ($group)") }, { open = false; change(i) { it.copy(voice = voice) } }) }
-            }
+            VoicePick(n.voice) { v -> change(i) { it.copy(voice = v) } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ hear(n.voice) }) { Text("Dengar ${n.voice}") }
@@ -238,20 +237,32 @@ fun TaleEditor(app: StudioApp, job: Job, tale: Tale) {
     said?.let { Body(it) }
     Choices(tale.chapters.indices.toList(), at, { "Bab ${it + 1}" }) { at = it }
     val c = tale.chapters.getOrNull(at) ?: return
+    val story = tale.mode == TaleMode.CERITA; val cast = tale.people.filter { it.voice.isNotEmpty() }
+    if (story && cast.isNotEmpty()) {
+        val (heard, hear) = rememberHear(app, job.platform)
+        Text("Suara tokoh", style = MaterialTheme.typography.titleMedium); Note("Mengganti suara tidak menggambar ulang; hanya bab tempat tokoh itu bicara yang dirender lagi.")
+        Frame(260.dp) { for (h in cast) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) { Body(h.name); Note(h.sex.label); TextButton({ hear(h.voice) }) { Text("Dengar") } }
+            TextButton({ work("recast", "name" to h.name, "sex" to (if (h.sex == Sex.PRIA) Sex.WANITA else Sex.PRIA), "voice" to "") }, enabled = !busy) { Text(if (h.sex == Sex.PRIA) "Jadikan perempuan" else "Jadikan laki-laki") }
+            VoicePick(h.voice, h.sex) { v -> if (!busy && v != h.voice) work("recast", "name" to h.name, "sex" to h.sex, "voice" to v) }
+        } }
+        heard?.let { Note(it) }
+    }
     Text(c.title, style = MaterialTheme.typography.titleMedium)
     Frame(300.dp) {
         c.lines.forEachIndexed { i, l ->
             if (line == i) {
-                var text by remember(job.id, at, i) { mutableStateOf(l.text) }
+                var text by remember(job.id, at, i) { mutableStateOf(l.text) }; var by by remember(job.id, at, i) { mutableStateOf(l.name.ifEmpty { "${l.who}" }) }
                 Field("Bab ${at + 1} baris ${i + 1}", text, lines = 3) { text = it }
+                if (story) { Note("Yang mengucapkan"); Choices((listOf(if (l.name.isEmpty()) "${l.who}" else "1") + tale.people.map { it.name }).distinct(), by, { if (it.toIntOrNull() != null) "Pencerita" else it }) { by = it } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ work("editLine", "chapter" to at, "line" to i, "text" to text) }, enabled = !busy && text.isNotBlank()) { Text("Simpan") }
+                    Button({ work("editLine", "chapter" to at, "line" to i, "text" to text, *(if (by != l.name.ifEmpty { "${l.who}" }) arrayOf<Pair<String, Any?>>("speaker" to by) else emptyArray())) }, enabled = !busy && text.isNotBlank()) { Text("Simpan") }
                     TextButton({ work("editLine", "chapter" to at, "line" to i, "text" to "") }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = Danger)) { Text("Hapus baris") }
                     TextButton({ line = null }) { Text("Batal") }
                 }
             } else Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    if (tale.mode == TaleMode.CERITA) tale.narrators.getOrNull(l.who - 1)?.let { Note(it.name) }
+                    if (story) Note(l.name.ifEmpty { tale.narrators.getOrNull(l.who - 1)?.name ?: "Pencerita" })
                     Body(l.text); if (l.comic) Note("Halaman manga"); if (l.grey) Note("Disensor abu-abu")
                 }
                 TextButton({ line = i }) { Text("Ubah") }

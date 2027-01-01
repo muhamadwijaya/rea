@@ -211,7 +211,8 @@ impl App {
             "order" => c.order_now(get(a, "platform")?)?,
             "importHtml" => c.import_html(get(a, "platform")?, a["html"].as_str().unwrap_or(""), a["title"].as_str().unwrap_or(""), a["seconds"].as_f64().unwrap_or(0.0), a["long"] == true)?,
             "orderLong" => c.order_long(get(a, "platform")?)?,
-            "editLine" => c.edit_line(&id(), get(a, "chapter")?, get(a, "line")?, a["text"].as_str().unwrap_or(""))?,
+            "editLine" => c.edit_line(&id(), get(a, "chapter")?, get(a, "line")?, a["text"].as_str().unwrap_or(""), a["speaker"].as_str())?,
+            "recast" => c.recast(&id(), a["name"].as_str().unwrap_or(""), get(a, "sex")?, a["voice"].as_str().unwrap_or(""))?,
             "redoChapter" => c.redo_chapter(&id(), get(a, "chapter")?)?,
             "askEdit" => return Ok(json!(c.ask_edit(&id(), a["want"].as_str().unwrap_or(""))?)),
             "addRival" => { let r = c.add_rival(get(a, "platform")?, &get::<String>(a, "url")?)?; return Ok(json!(r)) }

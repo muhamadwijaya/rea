@@ -202,6 +202,23 @@ pub fn mix(voice: &[f32], music: &[f32], extra: &[f32]) -> Vec<f32> {
     }).collect()
 }
 
+/// Nada dasar orang yang berbicara, dalam hertz: kira-kira di bawah 165 untuk pria dan di atasnya untuk wanita. None bila terlalu sedikit yang terdengar.
+pub fn pitch(x: &[f32]) -> Option<f32> {
+    const STEP: usize = 6; const HZ: f32 = (RATE / STEP) as f32;
+    // Delapan ribu sampel per detik sudah cukup, dan dua puluh detik pertama sudah mewakili.
+    let y: Vec<f32> = x.chunks_exact(STEP).take(HZ as usize * 20).map(|c| c.iter().sum::<f32>() / STEP as f32).collect();
+    let top = y.chunks(320).map(|c| c.iter().map(|v| v * v).sum::<f32>()).fold(0f32, f32::max); if top < 1e-3 { return None }
+    let mut all: Vec<f32> = vec![];
+    for f in y.windows(480).step_by(160) {
+        let (a, long) = (&f[..320], 160); let e = a.iter().map(|v| v * v).sum::<f32>(); if e < top * 0.05 { continue }
+        let like: Vec<f32> = (20..long).map(|lag| { let b = &f[lag..lag + 320]; a.iter().zip(b).map(|(p, q)| p * q).sum::<f32>() / (e * b.iter().map(|v| v * v).sum::<f32>()).sqrt().max(1e-9) }).collect();
+        let best = like.iter().fold(0f32, |m, v| m.max(*v)); if best < 0.6 { continue }
+        // Puncak pertama yang hampir setinggi puncak tertinggi; kelipatannya selalu sama miripnya.
+        if let Some(k) = (1..like.len() - 1).find(|k| like[*k] > best * 0.88 && like[*k] >= like[k - 1] && like[*k] >= like[k + 1]) { all.push(HZ / (k + 20) as f32) }
+    }
+    if all.len() < 12 { return None } all.sort_by(f32::total_cmp); Some(all[all.len() / 2])
+}
+
 /// Kekerasan suara 0..1 di sekitar sampel [c], untuk menggerakkan wajah maskot.
 pub fn loudness(x: &[f32], c: usize) -> f32 {
     let part = &x[c.saturating_sub(1200).min(x.len())..(c + 1200).min(x.len())];

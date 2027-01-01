@@ -402,7 +402,7 @@ fn gemini_live_membacakan_tiap_baris_persis() {
             }
             let ask = v["clientContent"]["turns"][0]["parts"][0]["text"].as_str().unwrap().to_string();
             let said = if ask == "Kok bisa begitu?" { "Pertanyaan bagus, jadi begini penjelasannya" } else { ask.trim_start_matches("Ucapkan persis kalimat ini saja: ") };
-            let pcm: Vec<u8> = (0..24_000).flat_map(|i| (((i as f32 * 0.1).sin() * 9000.0) as i16).to_le_bytes()).collect();
+            let pcm: Vec<u8> = (0..24_000).flat_map(|i| (((i as f32 * 0.04).sin() * 9000.0) as i16).to_le_bytes()).collect();
             for half in pcm.chunks(24_000) { ws.send(Message::text(json!({"serverContent": {"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": base64::engine::general_purpose::STANDARD.encode(half)}}]}}}).to_string())).unwrap(); }
             ws.send(Message::text(json!({"serverContent": {"outputTranscription": {"text": said}}}).to_string())).unwrap();
             ws.send(Message::text(json!({"serverContent": {"turnComplete": true}}).to_string())).unwrap();
@@ -413,6 +413,32 @@ fn gemini_live_membacakan_tiap_baris_persis() {
     assert_eq!(x.len(), 2); for c in &x { assert!((c.len() as f32 / 48_000.0 - 1.0).abs() < 0.05, "{}", c.len()) }
     let all = log.lock().unwrap(); assert_eq!(all.len(), 5, "dua setup, lalu tiga ucapan dalam satu sesi");
     assert_eq!(all[1]["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Sadaltager"); assert_eq!(all[1]["setup"]["generationConfig"]["responseModalities"][0], "AUDIO");
+}
+
+/// Ponsel yang suaranya selalu 200 hertz, digeser menurut nada yang diminta.
+struct Robot;
+impl studio::film::Host for Robot {
+    fn on(&self, cmd: &str, arg: Value) -> Res<Value> {
+        Ok(match cmd { "secret" if arg == "gemini.key" => json!("g"), "say" => { let dir = std::path::PathBuf::from(arg["dir"].as_str().unwrap()); json!(arg["tones"].as_array().unwrap().iter().enumerate().map(|(i, t)| { let f = dir.join(format!("{i}.wav")); std::fs::write(&f, tone(200.0 * t.as_f64().unwrap() as f32)).unwrap(); f.display().to_string() }).collect::<Vec<_>>()) } _ => Value::Null })
+    }
+}
+fn tone(hz: f32) -> Vec<u8> { studio::audio::write_wav(&(0..96_000).map(|i| (i as f32 / 48_000.0 * hz * std::f32::consts::TAU).sin() * 0.3).collect::<Vec<_>>()) }
+
+/// TTS pertama membacakan tokoh pria dengan suara wanita; rekaman itu dibuang dan mesin berikutnya yang dipakai. Tanpa jatah, suara ponsel tetap membedakan tokohnya.
+#[test]
+fn suara_tokoh_yang_tertukar_tidak_dipakai() {
+    use base64::Engine; use studio::model::*; let wav = |hz: f32| base64::engine::general_purpose::STANDARD.encode(tone(hz)); let (high, low) = (wav(240.0), wav(110.0)); let empty = Arc::new(std::sync::atomic::AtomicBool::new(false)); let out = empty.clone();
+    let s = Server::new(move |_, q| { if out.load(Ordering::SeqCst) { return ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) }
+        let v: Value = serde_json::from_str(&q.body).unwrap_or_default(); let Some(voice) = v["generation_config"]["speech_config"][0]["voice"].as_str() else { return ok("").code(404) }; let man = studio::voices::sex_of(voice) == Sex::PRIA && v["model"].as_str().unwrap().contains("lite");
+        ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": if man { &low } else { &high }}]}]}).to_string()) });
+    let d = Dir::new(); let app = studio::app::App::open(serde_json::from_value(json!({"files": d.0, "links": {"gemini": s.url}})).unwrap(), Arc::new(Robot));
+    let mut t = Tale { people: vec![Hero { name: "Raka".into(), sex: Sex::PRIA, ..Default::default() }, Hero { name: "Dewi".into(), sex: Sex::WANITA, ..Default::default() }], ..Default::default() }; t.settle();
+    let text = ["Malam itu sunyi sekali.", "Siapa di sana?", "Ini aku, Dewi.", "Masuklah cepat."].map(String::from); t.chapters = vec![Chapter { lines: text.iter().zip(["", "Raka", "Dewi", "Raka"]).map(|(x, n)| Speech { who: 1, name: n.into(), text: x.clone(), ..Default::default() }).collect(), ..Default::default() }];
+    let c = ChannelSettings { voice_engine: VoiceEngine::STUDIO, ..Default::default() }; let hz = |x: &[Vec<f32>]| x.iter().map(|c| studio::audio::pitch(c).unwrap_or(0.0)).collect::<Vec<_>>();
+    let x = hz(&app.studio.cast_voices(&text, &c, Some(&t), &d.file("bab.suara")).unwrap().0); assert!(x[0] < 130.0 && x[1] < 130.0 && x[2] > 200.0 && x[3] < 130.0, "{x:?}");
+    let asked = s.all().len(); app.studio.cast_voices(&text, &c, Some(&t), &d.file("bab.suara")).unwrap(); assert_eq!(s.all().len(), asked, "rekaman yang lolos dipakai lagi");
+    empty.store(true, Ordering::SeqCst); assert_eq!(app.studio.cast_voices(&text, &c, Some(&t), &d.file("lain.suara")).unwrap_err().kind, Kind::Later, "menunggu, bukan satu suara untuk semua");
+    let (x, by) = app.studio.cast_voices(&text, &ChannelSettings { voice_spare: VoiceSpare::PONSEL, ..c }, Some(&t), &d.file("lain.suara")).unwrap(); let x = hz(&x); assert_eq!(by, VoiceEngine::PONSEL); assert!(x[1] < 165.0 && x[2] > 200.0 && x[1] == x[3] && (x[0] - x[1]).abs() > 5.0, "{x:?}");
 }
 
 /// Sambungan terenkripsi yang gagal dilaporkan sebagai galat biasa, dan kuncinya tidak ikut tertulis.
@@ -482,7 +508,7 @@ impl studio::film::Host for Phone {
 #[test]
 fn contoh_suara_disimpan_dan_render_ulang_tidak_memakan_jatah() {
     use base64::Engine;
-    let d = Dir::new(); let tone: Vec<f32> = (0..96_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+    let d = Dir::new(); let tone: Vec<f32> = (0..96_000).map(|i| (i as f32 * 0.0157).sin() * 0.3).collect();
     let sound = base64::engine::general_purpose::STANDARD.encode(studio::audio::write_wav(&tone));
     let full = Arc::new(std::sync::atomic::AtomicBool::new(false)); let empty = full.clone();
     let s = Server::new(move |_, q| if empty.load(Ordering::SeqCst) && !q.body.contains("lite") { ok(r#"{"error":{"code":429,"message":"quota"}}"#).code(429) } else { ok(json!({"steps": [{"type": "model_output", "content": [{"type": "audio", "data": sound}]}]}).to_string()) });

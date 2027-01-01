@@ -43,10 +43,10 @@ fn saga(w: &World, schema: &Value, prompt: &str) -> Option<Value> {
     if has("chapters") {
         let n: usize = prompt.split("tepat ").nth(1)?.split(' ').next()?.parse().ok()?; let film = prompt.contains("<film>"); let last = prompt.lines().filter(|l| l.contains("] adegan ")).count();
         let part = |i: usize| json!({"title": format!("Bagian {}", i + 1), "plot": "Penjaga itu berjalan masuk ke rumah lalu mendengar langkah kaki dari lantai atas yang seharusnya kosong.", "music": "TEGANG", "from": if film { i * last / n + 1 } else { 0 }, "to": if film { (i + 1) * last / n } else { 0 }});
-        return Some(json!({"title": "Rahasia Rumah Itu", "caption": "Kisah satu malam.", "theme": "komedi", "hashtags": ["cerita"], "people": if film { json!([]) } else { json!([{"name": "Raka", "look": "jaket biru"}]) }, "sources": ["https://berita.contoh/bsd", "https://karangan.contoh/x"], "chapters": (0..n).map(part).collect::<Vec<_>>()}))
+        return Some(json!({"title": "Rahasia Rumah Itu", "caption": "Kisah satu malam.", "theme": "komedi", "hashtags": ["cerita"], "people": if film { json!([]) } else { json!([{"name": "Raka", "look": "jaket biru", "sex": "PRIA"}]) }, "sources": ["https://berita.contoh/bsd", "https://karangan.contoh/x"], "chapters": (0..n).map(part).collect::<Vec<_>>()}))
     }
     if has("number") && has("why") { return Some(json!({"number": 1, "why": "paling dicari"})) }
-    if !line["who"].is_null() { return Some(json!({"lines": (0..12).map(|i| json!({"who": i % 5 + 1, "text": talk(i), "shows": "Raka di rumah"})).collect::<Vec<_>>(), "objects": [{"name": "rumah", "find": "house", "look": "tua"}]})) }
+    if !line["speaker"].is_null() { return Some(json!({"lines": (0..12).map(|i| json!({"speaker": (["Pencerita", "raka", "Dewi", "Pencerita", "Mbah Karso"][i % 5]), "text": talk(i), "shows": "Raka di rumah"})).collect::<Vec<_>>(), "people": [{"name": "Dewi", "look": "gaun putih", "sex": "WANITA"}], "objects": [{"name": "rumah", "find": "house", "look": "tua"}]})) }
     if !line["scenes"].is_null() {
         let all: Vec<i64> = prompt.lines().filter(|l| l.contains("] adegan ")).filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
         return Some(json!({"lines": (0..12).map(|i| json!({"text": talk(i), "scenes": [all[i * all.len() / 12]], "comic": true})).collect::<Vec<_>>()}))
@@ -1188,9 +1188,10 @@ fn chapters(p: &Play) -> Vec<Chapter> { p.job().tale.unwrap().chapters }
 
 #[test]
 fn cerita_panjang_dikerjakan_per_bab_sampai_tayang() {
-    let p = panjang(|l| { l.looks = vec!["tidak-ada".into()]; l.people = vec![Hero { name: "Raka".into(), look: "jaket biru".into() }] }); p.c.order_long(YT).unwrap(); p.c.tick();
+    let p = panjang(|l| { l.looks = vec!["tidak-ada".into()]; l.people = vec![Hero { name: "Raka".into(), look: "jaket biru".into(), ..Default::default() }] }); p.c.order_long(YT).unwrap(); p.c.tick();
     let j = p.job(); assert_eq!((j.stage, j.kind, j.frame), (Stage::LIVE, JobKind::LONG, Frame::LEBAR), "{:?}", j.error); let t = j.tale.clone().unwrap();
-    assert_eq!(t.chapters.len(), 3, "lima menit menjadi tiga bab"); assert_eq!(p.w.parts.lock().unwrap().len(), 3); assert!(t.chapters.iter().all(|c| c.lines.iter().all(|l| (1..=4).contains(&l.who))), "suara di luar daftar dirapikan");
+    assert_eq!(t.chapters.len(), 3, "lima menit menjadi tiga bab"); assert_eq!(p.w.parts.lock().unwrap().len(), 3); let cast: Vec<(&str, Sex)> = t.people.iter().map(|h| (h.name.as_str(), h.sex)).collect(); assert_eq!(cast, [("Raka", Sex::PRIA), ("Dewi", Sex::WANITA), ("Mbah Karso", Sex::PRIA)], "tokoh yang baru bicara ikut didaftar");
+    let parts = p.w.parts.lock().unwrap().clone(); for who in ["Raka", "Dewi", "Mbah Karso"] { let mut v: Vec<String> = parts.iter().flat_map(|j| { let t = j.tale.clone().unwrap(); t.chapters[0].lines.iter().filter(|l| l.name == who).map(|l| t.voice(l).voice).collect::<Vec<_>>() }).collect(); assert!(v.len() >= 6); v.dedup(); assert_eq!(v.len(), 1, "{who} selalu memakai suara yang sama"); assert_eq!(studio::voices::sex_of(&v[0]), t.people.iter().find(|h| h.name == who).unwrap().sex) }
     let about = j.script.unwrap().caption; for x in ["0:00 Bagian 1", "1:40 Bagian 2", "3:20 Bagian 3", "Cerita ini rekaan"] { assert!(about.contains(x), "{about}") } assert!(!about.contains("karangan.contoh"));
     assert!(p.w.asked(&["Tokoh dari pemilik", "Raka (jaket biru)"])); let looks: Vec<String> = p.w.parts.lock().unwrap().iter().map(|j| j.look.clone()).collect(); assert!(looks.iter().all(|l| *l == looks[0] && !l.is_empty()), "satu gaya untuk semua bab");
     assert!(t.chapters.iter().all(|c| !PathBuf::from(&c.video).exists()), "potongan bab dibuang setelah tayang"); assert!(j.video_path.is_some_and(|f| PathBuf::from(f).exists()));
@@ -1245,19 +1246,23 @@ fn bab_yang_gagal_dilanjutkan_tanpa_mengulang_yang_sudah_jadi() {
 #[test]
 fn suntingan_hanya_mengerjakan_ulang_bab_yang_berubah() {
     let p = panjang(|_| ()); p.c.store.update(|s| s.channel_mut(YT).settings.auto_publish = false); p.c.order_long(YT).unwrap(); p.c.tick(); let id = p.job().id; assert_eq!(p.job().stage, Stage::APPROVAL); p.w.parts.lock().unwrap().clear();
-    p.c.edit_line(&id, 1, 0, "Pintu itu terbuka sendiri").unwrap(); assert_eq!(p.job().stage, Stage::MODEL); p.c.tick(); assert_eq!(p.job().stage, Stage::APPROVAL); assert_eq!(chapters(&p)[1].lines[0].text, "Pintu itu terbuka sendiri");
+    p.c.edit_line(&id, 1, 0, "Pintu itu terbuka sendiri", None).unwrap(); assert_eq!(p.job().stage, Stage::MODEL); p.c.tick(); assert_eq!(p.job().stage, Stage::APPROVAL); assert_eq!(chapters(&p)[1].lines[0].text, "Pintu itu terbuka sendiri");
     let done = || std::mem::take(&mut *p.w.parts.lock().unwrap()).iter().map(|j| j.id.rsplit('-').next().unwrap().to_string()).collect::<Vec<_>>(); assert_eq!(done(), ["b2"]);
-    let c = |ch: i64, l: i64, what: &str| json!({"chapter": ch, "line": l, "what": what, "who": 2, "text": "Tiba-tiba lampunya padam", "shows": "lampu"});
+    let c = |ch: i64, l: i64, what: &str| json!({"chapter": ch, "line": l, "what": what, "speaker": "Dewi", "text": "Tiba-tiba lampunya padam", "shows": "lampu"});
     *p.w.edits.lock().unwrap() = json!({"reply": "Sudah kubuat lebih tegang", "changes": [c(3, 1, "TAMBAH"), c(3, 2, "HAPUS"), c(3, 1, "GANTI")]}); let old = chapters(&p)[2].lines.clone();
-    assert_eq!(p.c.ask_edit(&id, "bab 3 lebih tegang").unwrap(), "Sudah kubuat lebih tegang"); let new = chapters(&p)[2].lines.clone(); assert_eq!(new.len(), old.len()); assert_eq!((new[0].text.as_str(), new[1].text.as_str(), &new[2].text), ("Tiba-tiba lampunya padam", "Tiba-tiba lampunya padam", &old[2].text)); p.c.tick(); assert_eq!(done(), ["b3"]);
-    *p.w.edits.lock().unwrap() = json!({"reply": "Musiknya tidak bisa kuubah", "changes": []}); p.c.ask_edit(&id, "ganti musik").unwrap(); assert_eq!(p.job().stage, Stage::APPROVAL, "tanpa perubahan videonya tetap siap"); assert!(p.c.edit_line(&id, 9, 0, "x").is_err());
+    assert_eq!(p.c.ask_edit(&id, "bab 3 lebih tegang").unwrap(), "Sudah kubuat lebih tegang"); let new = chapters(&p)[2].lines.clone(); assert_eq!(new.len(), old.len()); assert_eq!((new[0].text.as_str(), new[1].text.as_str(), &new[2].text), ("Tiba-tiba lampunya padam", "Tiba-tiba lampunya padam", &old[2].text)); assert_eq!((new[0].name.as_str(), new[1].name.as_str()), ("Dewi", "Dewi")); p.c.tick(); assert_eq!(done(), ["b3"]);
+    // Mengganti pembicara atau suara tokoh tidak menggambar ulang; suara tokoh lain tidak ikut berubah.
+    let reels: Vec<String> = chapters(&p).iter().map(|c| c.reel.clone()).collect(); let text = chapters(&p)[0].lines[0].text.clone(); p.c.edit_line(&id, 0, 0, &text, Some("Raka")).unwrap(); p.c.tick(); assert_eq!((done(), chapters(&p)[0].lines[0].name.as_str()), (vec!["b1".to_string()], "Raka"));
+    let was = p.job().tale.unwrap().people; assert!(p.c.recast(&id, "Dewi", Sex::WANITA, "Puck").is_err(), "suara pria untuk perempuan ditolak"); p.c.recast(&id, "Dewi", Sex::WANITA, "Despina").unwrap(); p.c.tick(); let now = p.job().tale.unwrap().people; assert_eq!(now[1].voice, "Despina"); assert_eq!((&now[0], &now[2]), (&was[0], &was[2])); assert_eq!(done(), ["b1", "b2", "b3"]);
+    p.c.recast(&id, "Raka", Sex::WANITA, "").unwrap(); p.c.tick(); let now = p.job().tale.unwrap().people; assert_eq!(studio::voices::sex_of(&now[0].voice), Sex::WANITA); assert_eq!(done().len(), 3); assert_eq!(chapters(&p).iter().map(|c| c.reel.clone()).collect::<Vec<_>>(), reels);
+    *p.w.edits.lock().unwrap() = json!({"reply": "Musiknya tidak bisa kuubah", "changes": []}); p.c.ask_edit(&id, "ganti musik").unwrap(); assert_eq!(p.job().stage, Stage::APPROVAL, "tanpa perubahan videonya tetap siap"); assert!(p.c.edit_line(&id, 9, 0, "x", None).is_err());
 }
 
 #[test]
 fn tema_bebas_ditentukan_ceritanya_dan_suaranya_ikut() {
     // Tanpa pilihan pemilik, temanya dari ceritanya sendiri, jadi suaranya tidak selalu tegang.
     let p = panjang(|_| ()); p.c.order_long(YT).unwrap(); p.c.tick(); let t = p.job().tale.unwrap(); assert_eq!(t.theme, "Komedi"); assert_eq!(t.cast(), studio::tone::cast("Komedi"));
-    assert!(p.w.asked(&["theme: satu yang paling cocok", "Edukasi"]) && p.w.asked(&["Tulis bab", "jenaka", "Jangan dibuat seram"]));
+    assert!(p.w.asked(&["theme: satu yang paling cocok", "Edukasi"]) && p.w.asked(&["Tulis bab", "jenaka", "Jangan dibuat seram"])); assert!(p.w.asked(&["Tulis bab", "nama tokohnya persis: Raka (laki-laki)", "orang ketiga"]));
     // Pilihan pemilik menang atas jawaban AI, dan suara yang ia atur sendiri dipakai.
     let own = Narrator { name: "Kakek".into(), voice: "Gacrux".into(), style: "bijak".into() };
     let p = panjang(|l| { l.theme = "Sejarah".into(); l.narrators = vec![own.clone()] }); p.c.order_long(YT).unwrap(); p.c.tick(); let t = p.job().tale.unwrap(); assert_eq!((t.theme.as_str(), t.cast()), ("Sejarah", vec![own])); assert!(p.w.asked(&["Tulis bab", "dokumenter"]));

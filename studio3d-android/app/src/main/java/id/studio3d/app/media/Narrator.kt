@@ -11,7 +11,8 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-@Serializable class Speech(val lines: List<String>, val language: String, val dir: String)
+/** tones: nada tiap baris, 1 berarti nada asli suara ponselnya. */
+@Serializable class Speech(val lines: List<String>, val language: String, val dir: String, val tones: List<Float> = emptyList())
 
 /** Suara bawaan ponsel, cadangan ketika suara AI Gemini tidak tersedia. */
 class Narrator(private val context: Context) {
@@ -39,6 +40,7 @@ class Narrator(private val context: Context) {
             s.lines.mapIndexed { i, line ->
                 val file = File(s.dir, "$i.wav")
                 val done = CompletableDeferred<Boolean>().also { waits["$i"] = it }
+                tts.setPitch(s.tones.getOrElse(i) { 1f })
                 val started = tts.synthesizeToFile(line, null, file, "$i") == TextToSpeech.SUCCESS
                 if (started && withTimeoutOrNull(60_000) { done.await() } == true) file.path else null
             }

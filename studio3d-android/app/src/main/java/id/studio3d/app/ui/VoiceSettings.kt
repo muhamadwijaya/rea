@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import id.studio3d.app.StudioApp
 import id.studio3d.app.core.ChannelSettings
 import id.studio3d.app.core.Platform
+import id.studio3d.app.core.Sex
 import id.studio3d.app.core.VoiceEngine
 import id.studio3d.app.core.VoiceSpare
 import id.studio3d.app.core.args
@@ -38,6 +41,29 @@ internal class Listener {
     }
     fun stop() { player?.release(); player = null }
 }
+
+/** Contoh satu suara Gemini Live: keterangannya, dan cara memutarnya. */
+@Composable
+internal fun rememberHear(app: StudioApp, p: Platform): Pair<String?, (String) -> Unit> {
+    val scope = rememberCoroutineScope(); val listener = remember { Listener() }; var status by remember { mutableStateOf<String?>(null) }; var work by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) { onDispose { listener.stop() } }
+    return status to { voice ->
+        listener.stop(); work?.cancel(); status = "Menyiapkan contoh $voice"
+        work = scope.launch { status = try { listener.play(app.core.call("tryVoice", args("platform" to p, "voice" to voice, "engine" to VoiceEngine.LIVE)).jsonPrimitive.content) { status = null }; "Memutar: $voice" } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message } }
+    }
+}
+
+/** Tombol pemilih suara. [sex] selain Otomatis hanya memperlihatkan suara yang cocok; [auto]: sebutan untuk pilihan kosong, null bila suaranya wajib. */
+@Composable
+internal fun VoicePick(now: String, sex: Sex = Sex.OTOMATIS, auto: String? = null, pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }) { Text(now.ifEmpty { auto.orEmpty() }) }
+    DropdownMenu(open, { open = false }) {
+        if (auto != null) DropdownMenuItem({ Text(auto) }, { open = false; pick("") })
+        for ((group, all) in VOICES) if (sex == Sex.OTOMATIS || sexOf(all.keys.first()) == sex) for ((voice, kind) in all) DropdownMenuItem({ Text("$voice, $kind ($group)") }, { open = false; pick(voice) })
+    }
+}
+internal fun sexOf(voice: String) = when { voice in VOICES[0].second -> Sex.PRIA; voice in VOICES[1].second -> Sex.WANITA; else -> Sex.OTOMATIS }
 
 /** Mencoba suara narator dulu, baru memakainya. Menyentuh satu nama hanya memutar contohnya. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -109,7 +135,7 @@ fun VoiceSettings(app: StudioApp, p: Platform, s: ChannelSettings, edit: ((Chann
 
 private const val FEW = 5
 
-/** Suara bawaan Gemini dan sifatnya; lima pertama tiap kelompok paling cocok untuk video pendek. */
+/** Suara bawaan Gemini dan sifatnya, jenis kelaminnya sama dengan core/src/voices.rs; lima pertama tiap kelompok paling cocok untuk video pendek. */
 internal val VOICES = listOf(
     "Pria" to linkedMapOf(
         "Puck" to "ceria", "Sadaltager" to "berwibawa", "Fenrir" to "semangat", "Charon" to "informatif", "Achird" to "ramah", "Sadachbia" to "lincah", "Zubenelgenubi" to "santai", "Umbriel" to "tenang",

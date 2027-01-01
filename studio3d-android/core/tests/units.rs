@@ -421,6 +421,57 @@ fn tiap_tema_punya_suara_sendiri_dan_hanya_horor_yang_berbisik() {
         {"name": "Tokoh pertama", "voice": "Kore", "style": "sebagai tokoh cerita, percakapan alami penuh perasaan"}, {"name": "Tokoh kedua", "voice": "Puck", "style": "sebagai tokoh cerita lain, percakapan alami dan bersemangat"}]})).unwrap().narrators.len(); assert_eq!((old("Suara tegang"), old("Suaraku")), (0, 4));
 }
 
+/// Suara tiruan yang kaya nada seperti suara orang, [hz] nada dasarnya.
+fn hum(hz: f32, seconds: f32) -> Vec<f32> { (0..(seconds * RATE as f32) as usize).map(|i| { let p = i as f32 / RATE as f32 * hz * std::f32::consts::TAU; (1..8).map(|k| (p * k as f32).sin() / k as f32).sum::<f32>() * 0.2 }).collect() }
+
+#[test]
+fn suara_yang_tertukar_ketahuan_dari_nadanya() {
+    use studio::{audio::pitch, voices::{fits, of, shift, ALL}};
+    for hz in [85.0, 110.0, 165.0, 220.0, 300.0] { let p = pitch(&hum(hz, 2.0)).unwrap(); assert!((p / hz - 1.0).abs() < 0.03, "{hz} terbaca {p}") } assert_eq!(pitch(&vec![0.0; RATE]), None);
+    for v in ALL { assert!(fits(v.name, &[hum(v.pitch, 3.0), hum(v.pitch * 1.2, 3.0), hum(v.pitch * 0.85, 3.0)]), "{} ditolak padahal nadanya sendiri", v.name) }
+    assert!(!fits("Puck", &[hum(230.0, 3.0)]), "pria bersuara wanita"); assert!(!fits("Kore", &[hum(105.0, 3.0)]), "wanita bersuara pria"); assert!(!fits("Kore", &[hum(250.0, 9.0), hum(95.0, 3.0)]), "berubah di tengah jalan"); assert!(fits("Tidak ada", &[hum(50.0, 1.0)]));
+    assert!(shift("Puck", Some(210.0)) < 0.6 && shift("Kore", Some(120.0)) > 1.7); assert_eq!(shift("Puck", None), 1.0); assert_eq!(of("x").map(|v| v.pitch), None);
+}
+
+#[test]
+fn berapa_pun_tokohnya_suaranya_sendiri_dan_sesuai_jenis_kelaminnya() {
+    use studio::voices::{assign, find, guess, merge, sex_of}; use Sex::{OTOMATIS as O, PRIA as P, WANITA as W};
+    let h = |name: &str, look: &str, sex: Sex| Hero { name: name.into(), look: look.into(), sex, ..Default::default() };
+    for (n, l, s) in [("Raka", "pemuda berkumis", P), ("Kirana", "jaket biru", W), ("Pak Tono", "topi", P), ("Bu Sari", "", W), ("Alex", "perempuan 20 tahun, mirip ayahnya", W), ("Zed", "robot perak", O)] { assert_eq!(guess(n, l), s, "{n}") }
+    for theme in studio::tone::Theme::ALL.iter().map(|t| t.label()).chain([""]) {
+        let cast = studio::tone::cast(theme); let mut all: Vec<Hero> = (0..22).map(|i| h(&format!("Tokoh {i}"), ["anak 9 tahun", "", "kakek tua"][i % 3], if i % 2 == 0 { P } else { W })).collect(); assign(&mut all, &cast);
+        let mut v: Vec<_> = all.iter().map(|x| x.voice.clone()).collect(); assert!(all.iter().all(|x| sex_of(&x.voice) == x.sex), "{theme}"); assert!(!v.contains(&cast[0].voice) && !v.contains(&cast[1].voice), "{theme}: tokoh meminjam suara pencerita"); v.sort(); v.dedup(); assert_eq!(v.len(), 22, "{theme}: ada suara kembar");
+        assert_eq!(sex_of(&cast[0].voice), sex_of(&cast[1].voice), "{theme}: penceritanya berganti jenis kelamin"); assert_eq!((sex_of(&cast[2].voice), sex_of(&cast[3].voice)), (W, P), "{theme}");
+        // Tokoh yang datang belakangan tidak menggeser suara yang sudah dibagikan.
+        let was = all.clone(); all.push(h("Zed", "robot perak", O)); assign(&mut all, &cast); assert_eq!(all[..22], was[..]); assert!(!all[22].voice.is_empty() && all[22].sex != O);
+    }
+    // Lebih banyak tokoh daripada suara: tetap dibagi dan tidak pernah salah jenis kelamin.
+    let mut many: Vec<Hero> = (0..40).map(|i| h(&format!("T{i}"), "", P)).collect(); assign(&mut many, &[]); assert!(many.iter().all(|x| sex_of(&x.voice) == P));
+    // Pilihan pemilik menang atas jawaban AI; suara yang bertentangan dengan jenis kelaminnya dilepas.
+    let own = [Hero { voice: "Kore".into(), ..h("Raka", "", O) }, Hero { voice: "Puck".into(), ..h("Dewi", "gaun merah", W) }, h("Togar", "", P)];
+    let mut x = merge(&own, vec![h("raka", "jaket", P), h("Dewi", "lain", P), h("Naga", "hijau", W)]); assign(&mut x, &studio::tone::cast("Drama"));
+    assert_eq!(x.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Raka", "Dewi", "Naga", "Togar"]); assert_eq!((x[0].sex, x[0].voice.as_str(), x[0].look.as_str()), (W, "Kore", "jaket")); assert_eq!((x[1].sex, sex_of(&x[1].voice), x[1].look.as_str()), (W, W, "gaun merah"));
+    assert_eq!((find(&x, "naga"), find(&x, "Si Naga"), find(&x, "Nagasari")), (Some(2), Some(2), None)); assert_eq!(find(&[h("Bu Sari", "", W), h("Mbak Sari", "", W)], "Sari"), None, "bisa dua orang");
+}
+
+#[test]
+fn pembicara_selalu_menemukan_suaranya_sendiri() {
+    let mut t = Tale { theme: "Drama".into(), people: vec![Hero { name: "Raka".into(), sex: Sex::PRIA, ..Default::default() }, Hero { name: "Dewi".into(), sex: Sex::WANITA, ..Default::default() }], ..Default::default() }; t.settle();
+    for (said, want) in [("Pencerita", (1, "")), ("narator", (1, "")), ("", (1, "")), ("Suara hati", (2, "")), ("7", (1, "")), ("raka", (1, "Raka")), ("Nenek Ijah", (1, "Nenek Ijah"))] { assert_eq!(t.speaker(said), (want.0, want.1.to_string()), "{said}") }
+    assert_eq!(t.people.len(), 3, "nenek itu menjadi tokoh baru"); assert_eq!(t.people[2].sex, Sex::WANITA); let line = |who: i64, name: &str| Speech { who, name: name.into(), ..Default::default() };
+    let all: Vec<String> = [line(1, ""), line(2, ""), line(1, "Raka"), line(1, "Dewi"), line(1, "Nenek Ijah")].iter().map(|l| t.voice(l).voice).collect(); let mut one = all.clone(); one.sort(); one.dedup(); assert_eq!(one.len(), 5, "{all:?}");
+    // Cerita lama tanpa nama tokoh tetap dibacakan seperti dulu.
+    assert_eq!((t.voice(&line(3, "")).name.as_str(), t.voice(&line(9, "")).name.as_str(), t.voice(&line(1, "Hilang")).name.as_str()), ("Tokoh perempuan", "Pencerita", "Pencerita"));
+    let old: Tale = serde_json::from_value(serde_json::json!({"people": [{"name": "Raka", "look": "jaket"}], "chapters": [{"lines": [{"who": 4, "text": "x"}]}]})).unwrap(); assert_eq!(old.voice(&old.chapters[0].lines[0]).name, "Tokoh laki-laki");
+    t.mode = TaleMode::FILM; assert_eq!(t.speaker("Raka"), (1, String::new()));
+}
+
+#[test]
+fn daftar_suara_di_layar_sama_dengan_di_mesin() {
+    let kt = include_str!("../../app/src/main/java/id/studio3d/app/ui/VoiceSettings.kt"); let list = kt.split("internal val VOICES").nth(1).unwrap(); let (men, women) = list.split_once("\"Wanita\"").unwrap();
+    for v in studio::voices::ALL { let key = format!("\"{}\" to", v.name); assert_eq!((men.contains(&key), women.contains(&key)), (v.sex == Sex::PRIA, v.sex == Sex::WANITA), "{}", v.name) } assert_eq!(list.matches("\" to \"").count(), 30);
+}
+
 #[test]
 fn keterangan_video_menyebut_pembuat_lagunya() {
     let script = Script { title: "A".into(), caption: "Isi.".into(), hashtags: vec![], lines: vec![], shows: vec![], objects: vec![] };

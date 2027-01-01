@@ -24,23 +24,23 @@ impl Theme {
             Theme::KRIMINAL => "teliti seperti penyelidik, petunjuk dibuka satu per satu", Theme::MISTERI => "tenang dan penuh teka-teki, penonton ikut menebak", Theme::HOROR => "mencekam dan perlahan, rasa takut dibangun dari hal kecil",
         }
     }
-    /// Empat suara tema ini: pencerita, suara kedua pencerita, lalu pemerannya.
+    /// Empat suara tema ini: pencerita, suara kedua pencerita yang sejenis supaya tidak terdengar berganti orang, lalu tokoh perempuan dan laki-laki pertama. Tokoh berikutnya mendapat suaranya dari voices::assign.
     fn cast(self) -> [(&'static str, &'static str, &'static str); 4] {
         const ONE: &str = "Tokoh perempuan"; const TWO: &str = "Tokoh laki-laki";
         match self {
-            Theme::EDUKASI => [("Pencerita", "Iapetus", "jelas dan antusias, seperti guru favorit"), ("Suara penasaran", "Leda", "ingin tahu dan ceria, mengajak berpikir"), (ONE, "Autonoe", "ramah dan lugas"), (TWO, "Achird", "ramah dan santai")],
-            Theme::SEJARAH => [("Pencerita", "Charon", "berwibawa dan khidmat, seperti narator dokumenter"), ("Suara saksi", "Gacrux", "matang, mengenang dengan hormat"), (ONE, "Kore", "tegas dan bermartabat"), (TWO, "Orus", "mantap dan bermartabat")],
-            Theme::PETUALANGAN => [("Pencerita", "Sadaltager", "bersemangat dan penuh takjub"), ("Suara bersemangat", "Fenrir", "cepat dan berapi-api"), (ONE, "Zephyr", "cerah, berani, dan penasaran"), (TWO, "Puck", "lincah dan percaya diri")],
-            Theme::DRAMA => [("Pencerita", "Algieba", "halus dan hangat, penuh perasaan"), ("Suara hati", "Vindemiatrix", "lembut, merenung, dan jujur"), (ONE, "Sulafat", "hangat, perasaannya terasa di suaranya"), (TWO, "Umbriel", "tenang, menahan perasaan")],
-            Theme::KOMEDI => [("Pencerita", "Puck", "jenaka dan ceria, seperti teman yang pandai melucu"), ("Suara celetukan", "Sadachbia", "iseng dan spontan, seperti menahan tawa"), (ONE, "Laomedeia", "riang dan heboh"), (TWO, "Zubenelgenubi", "santai dan polos")],
-            Theme::KELUARGA => [("Pencerita", "Sulafat", "hangat dan ramah, seperti membacakan cerita untuk anak"), ("Suara ceria", "Achird", "ceria dan lucu"), (ONE, "Leda", "muda, riang, dan polos"), (TWO, "Puck", "ceria dan bersemangat")],
+            Theme::EDUKASI => [("Pencerita", "Rasalgethi", "jelas dan antusias, seperti guru favorit"), ("Suara penasaran", "Umbriel", "ingin tahu dan ceria, mengajak berpikir"), (ONE, "Autonoe", "ramah dan lugas"), (TWO, "Achird", "ramah dan santai")],
+            Theme::SEJARAH => [("Pencerita", "Charon", "berwibawa dan khidmat, seperti narator dokumenter"), ("Suara saksi", "Alnilam", "mengenang dengan hormat"), (ONE, "Kore", "tegas dan bermartabat"), (TWO, "Orus", "mantap dan bermartabat")],
+            Theme::PETUALANGAN => [("Pencerita", "Alnilam", "bersemangat dan penuh takjub"), ("Suara bersemangat", "Fenrir", "cepat dan berapi-api"), (ONE, "Zephyr", "cerah, berani, dan penasaran"), (TWO, "Puck", "lincah dan percaya diri")],
+            Theme::DRAMA => [("Pencerita", "Algieba", "halus dan hangat, penuh perasaan"), ("Suara hati", "Achird", "lembut, merenung, dan jujur"), (ONE, "Sulafat", "hangat, perasaannya terasa di suaranya"), (TWO, "Umbriel", "tenang, menahan perasaan")],
+            Theme::KOMEDI => [("Pencerita", "Puck", "jenaka dan ceria, seperti teman yang pandai melucu"), ("Suara celetukan", "Sadachbia", "iseng dan spontan, seperti menahan tawa"), (ONE, "Zephyr", "riang dan heboh"), (TWO, "Zubenelgenubi", "santai dan polos")],
+            Theme::KELUARGA => [("Pencerita", "Sulafat", "hangat dan ramah, seperti membacakan cerita untuk anak"), ("Suara ceria", "Autonoe", "ceria dan lucu"), (ONE, "Leda", "riang dan polos"), (TWO, "Puck", "ceria dan bersemangat")],
             Theme::MOTIVASI => [("Pencerita", "Alnilam", "mantap dan meyakinkan, makin lama makin bersemangat"), ("Suara penyemangat", "Fenrir", "berapi-api tetapi tulus"), (ONE, "Kore", "tegar dan percaya diri"), (TWO, "Achird", "rendah hati dan jujur")],
-            Theme::FANTASI => [("Pencerita", "Algieba", "halus dan ajaib, seperti pendongeng kerajaan"), ("Suara ajaib", "Despina", "mulus dan penuh rahasia yang indah"), (ONE, "Aoede", "ringan dan penuh harap"), (TWO, "Rasalgethi", "bijak dan hangat")],
-            Theme::FIKSI_ILMIAH => [("Pencerita", "Charon", "tenang, cerdas, dan takjub"), ("Suara komputer", "Erinome", "jernih, rapi, dan datar"), (ONE, "Kore", "tegas dan cerdas"), (TWO, "Iapetus", "lugas dan waspada")],
+            Theme::FANTASI => [("Pencerita", "Algieba", "halus dan ajaib, seperti pendongeng kerajaan"), ("Suara ajaib", "Umbriel", "mulus dan penuh rahasia yang indah"), (ONE, "Aoede", "ringan dan penuh harap"), (TWO, "Rasalgethi", "bijak dan hangat")],
+            Theme::FIKSI_ILMIAH => [("Pencerita", "Charon", "tenang, cerdas, dan takjub"), ("Suara komputer", "Schedar", "jernih, rapi, dan datar"), (ONE, "Kore", "tegas dan cerdas"), (TWO, "Orus", "lugas dan waspada")],
             Theme::AKSI => [("Pencerita", "Orus", "mantap dan cepat, penuh tenaga"), ("Suara genting", "Fenrir", "mendesak dan cepat"), (ONE, "Kore", "tegas dan berani"), (TWO, "Algenib", "serak dan keras hati")],
-            Theme::ROMANSA => [("Pencerita", "Achernar", "lirih, manis, dan hangat"), ("Suara rindu", "Algieba", "halus dan penuh rindu"), (ONE, "Aoede", "ringan dan malu-malu"), (TWO, "Umbriel", "lembut dan tulus")],
-            Theme::KRIMINAL => [("Pencerita", "Charon", "tenang dan teliti, seperti penyelidik"), ("Suara petunjuk", "Schedar", "datar dan dingin, mengungkap fakta"), (ONE, "Gacrux", "matang dan curiga"), (TWO, "Algenib", "serak dan gugup")],
-            Theme::MISTERI => [("Pencerita", "Charon", "tenang dan penuh teka-teki"), ("Suara rahasia", "Despina", "pelan, seperti membuka rahasia"), (ONE, "Kore", "waspada dan penasaran"), (TWO, "Umbriel", "tenang, menyimpan sesuatu")],
+            Theme::ROMANSA => [("Pencerita", "Achernar", "lirih, manis, dan hangat"), ("Suara rindu", "Sulafat", "halus dan penuh rindu"), (ONE, "Aoede", "ringan dan malu-malu"), (TWO, "Umbriel", "lembut dan tulus")],
+            Theme::KRIMINAL => [("Pencerita", "Charon", "tenang dan teliti, seperti penyelidik"), ("Suara petunjuk", "Schedar", "datar dan dingin, mengungkap fakta"), (ONE, "Gacrux", "tenang dan curiga"), (TWO, "Algenib", "serak dan gugup")],
+            Theme::MISTERI => [("Pencerita", "Charon", "tenang dan penuh teka-teki"), ("Suara rahasia", "Algieba", "pelan, seperti membuka rahasia"), (ONE, "Kore", "waspada dan penasaran"), (TWO, "Umbriel", "tenang, menyimpan sesuatu")],
             Theme::HOROR => [("Pencerita", "Charon", "pelan, rendah, dan mencekam"), ("Suara tegang", "Enceladus", "berbisik dan menegangkan"), (ONE, "Achernar", "lirih dan ketakutan"), (TWO, "Algenib", "serak dan cemas")],
         }
     }
@@ -56,7 +56,7 @@ impl Theme {
 
 /// Suara bawaan menurut tema; yang bebas memakai pencerita netral.
 pub fn cast(theme: &str) -> Vec<Narrator> {
-    Theme::of(theme).map_or([("Pencerita", "Charon", "tenang dan hangat, seperti pendongeng yang dekat dengan pendengarnya"), ("Suara kedua", "Sulafat", "hangat, mengikuti perasaan di kalimatnya"), ("Tokoh perempuan", "Kore", "percakapan alami penuh perasaan"), ("Tokoh laki-laki", "Puck", "percakapan alami dan bersemangat")], Theme::cast)
+    Theme::of(theme).map_or([("Pencerita", "Charon", "tenang dan hangat, seperti pendongeng yang dekat dengan pendengarnya"), ("Suara kedua", "Algieba", "hangat, mengikuti perasaan di kalimatnya"), ("Tokoh perempuan", "Kore", "percakapan alami penuh perasaan"), ("Tokoh laki-laki", "Puck", "percakapan alami dan bersemangat")], Theme::cast)
         .map(|(n, v, s)| Narrator { name: n.into(), voice: v.into(), style: s.into() }).into()
 }
 

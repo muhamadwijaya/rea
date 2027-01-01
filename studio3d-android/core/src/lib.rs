@@ -48,6 +48,7 @@ pub mod transcript;
 pub mod troupe;
 pub mod toon;
 pub mod tone;
+pub mod voices;
 pub mod foley;
 pub mod music;
 pub mod workshop;

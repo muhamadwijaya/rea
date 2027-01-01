@@ -59,7 +59,8 @@ fn hex(c: [u8; 3]) -> i64 { (c[0] as i64) << 16 | (c[1] as i64) << 8 | c[2] as i
 fn or_calm(style: &str) -> &str { if style.trim().is_empty() { "tenang dan hangat" } else { style.trim() } }
 /// Video panjang selalu mendahulukan Gemini Live, yang jatah gratisnya paling longgar.
 fn long_voice(ch: &Channel, job: &Job) -> ChannelSettings { if job.tale.is_some() { ChannelSettings { voice_engine: VoiceEngine::LIVE, ..ch.settings.clone() } } else { ch.settings.clone() } }
-fn cast_names(t: &Tale) -> String { let mut v: Vec<String> = t.cast().iter().map(|n| n.voice.clone()).filter(|v| !v.is_empty()).collect(); v.dedup(); v.join(", ") }
+/// Siapa memakai suara apa, untuk ditunjukkan kepada pemilik.
+fn cast_names(t: &Tale) -> String { let mut v: Vec<String> = t.cast().iter().take(if t.people.iter().any(|h| !h.voice.is_empty()) { 2 } else { 4 }).map(|n| n.voice.clone()).filter(|v| !v.is_empty()).collect(); v.dedup(); v.extend(t.people.iter().filter(|h| !h.voice.is_empty()).map(|h| format!("{} {}", h.name, h.voice))); v.join(", ") }
 /// Rekaman suara satu video, termasuk yang dipisah menurut pencerita.
 fn drop_voices(kept: &Path) {
     let _ = std::fs::remove_file(kept); let (Some(dir), Some(stem)) = (kept.parent(), kept.file_stem().and_then(|s| s.to_str())) else { return };
@@ -178,49 +179,65 @@ impl Studio {
     /// Narator beserta mesin yang terpakai. Suara AI yang sudah jadi disimpan di [kept] supaya render yang diulang tidak memakan jatah lagi.
     fn speak(&self, lines: &[String], c: &ChannelSettings, kept: &Path) -> Res<(Vec<Vec<f32>>, VoiceEngine)> { self.voice(lines, c, &self.style(c), kept) }
     /// Satu bab video panjang: tiap baris dibacakan suaranya sendiri. Baris satu suara dibacakan sekaligus supaya nadanya menyambung.
-    fn cast_voices(&self, lines: &[String], c: &ChannelSettings, tale: Option<&Tale>, kept: &Path) -> Res<(Vec<Vec<f32>>, VoiceEngine)> {
+    pub fn cast_voices(&self, lines: &[String], c: &ChannelSettings, tale: Option<&Tale>, kept: &Path) -> Res<(Vec<Vec<f32>>, VoiceEngine)> {
         let Some((t, part)) = tale.and_then(|t| Some((t, t.chapters.first()?))) else { return self.speak(lines, c, kept) };
-        let mut out: Vec<Vec<f32>> = vec![vec![]; lines.len()]; let mut used = VoiceEngine::LIVE; let mut all: Vec<Narrator> = vec![]; let who: Vec<Narrator> = (0..lines.len()).map(|i| t.voice(part.lines.get(i).map_or(1, |l| l.who))).collect();
-        for v in &who { if !all.contains(v) { all.push(v.clone()) } }
+        let who: Vec<Narrator> = (0..lines.len()).map(|i| part.lines.get(i).map_or_else(|| t.voice(&Speech::default()), |l| t.voice(l))).map(|n| Narrator { voice: if n.voice.is_empty() { c.voice.clone() } else { n.voice }, ..n }).collect();
+        let mut out: Vec<Vec<f32>> = vec![vec![]; lines.len()]; let mut used = VoiceEngine::LIVE; let mut all: Vec<Narrator> = vec![]; for v in &who { if !all.contains(v) { all.push(v.clone()) } }
+        let phone = || Ok((self.phone(lines, &who.iter().map(|n| n.voice.clone()).collect::<Vec<_>>(), "suara")?, VoiceEngine::PONSEL));
+        if !self.gemini.ready() || c.voice_engine == VoiceEngine::PONSEL { return phone() }
         for (k, v) in all.iter().enumerate() {
             let mine: Vec<usize> = (0..lines.len()).filter(|i| who[*i] == *v).collect(); let few: Vec<String> = mine.iter().map(|i| lines[*i].clone()).collect();
-            let style = format!("{}, {}, untuk cerita panjang{}: hidup, jelas, jeda alami, tempo sedang{}", self.store.get().company.language, or_calm(&v.style), if t.theme.is_empty() { String::new() } else { format!(" bertema {}", t.theme.to_lowercase()) }, t.chapters.first().map_or(String::new(), |c| format!("; suasana bab ini {}", mood_of(t, c.music).label())));
-            let own = ChannelSettings { voice: if v.voice.is_empty() { c.voice.clone() } else { v.voice.clone() }, ..c.clone() };
-            let (clips, engine) = self.voice(&few, &own, &style, &kept.with_file_name(format!("{}-s{k}.suara", kept.file_stem().and_then(|n| n.to_str()).unwrap_or("bab"))))?; used = engine;
-            for (i, x) in mine.into_iter().zip(clips) { out[i] = x }
+            // Arahan gaya sengaja pendek dan sama bentuknya: arahan panjang membuat suaranya bergeser dari yang dipilih.
+            let style = format!("{}, {}, jeda alami, suasana {}", self.store.get().company.language, or_calm(&v.style), mood_of(t, part.music).label().to_lowercase());
+            let own = ChannelSettings { voice: v.voice.clone(), ..c.clone() };
+            match self.ai_voice(&few, &own, &style, &kept.with_file_name(format!("{}-s{k}.suara", kept.file_stem().and_then(|n| n.to_str()).unwrap_or("bab")))) {
+                Ok((clips, engine)) => { used = engine; for (i, x) in mine.into_iter().zip(clips) { out[i] = x } }
+                // Satu bab tidak pernah mencampur suara AI dan suara ponsel.
+                Err(e) if c.voice_spare == VoiceSpare::PONSEL => { self.store.log(format!("{e}. Bab ini memakai suara bawaan ponsel dengan nada berbeda untuk tiap tokoh."), None, None, true); return phone() }
+                Err(e) => return Err(e),
+            }
         }
         Ok((out, used))
     }
     fn voice(&self, lines: &[String], c: &ChannelSettings, style: &str, kept: &Path) -> Res<(Vec<Vec<f32>>, VoiceEngine)> {
+        let phone = || Ok((self.phone(lines, &vec![c.voice.clone(); lines.len()], "suara")?, VoiceEngine::PONSEL));
+        if !self.gemini.ready() || c.voice_engine == VoiceEngine::PONSEL { return phone() }
+        match self.ai_voice(lines, c, style, kept) { Err(e) if c.voice_spare == VoiceSpare::PONSEL => { self.store.log(format!("{e}. Video ini memakai suara bawaan ponsel."), None, None, true); phone() } x => x }
+    }
+    /// Satu suara Gemini, dari mesin pilihan atau cadangannya. Rekaman yang nadanya jelas bukan suara itu tidak dipakai selama masih ada mesin lain.
+    fn ai_voice(&self, lines: &[String], c: &ChannelSettings, style: &str, kept: &Path) -> Res<(Vec<Vec<f32>>, VoiceEngine)> {
         use VoiceEngine as E;
-        if !self.gemini.ready() || c.voice_engine == E::PONSEL { return Ok((self.phone(lines, "suara")?, E::PONSEL)) }
         let mark = fingerprint(&[&lines.join("\n"), style, &c.voice]);
         if let Some((engine, clips)) = std::fs::read(kept).ok().and_then(|b| unpack(&b, mark)) {
             if clips.len() == lines.len() && (engine == c.voice_engine || c.voice_spare != VoiceSpare::TUNGGU) { return Ok((clips, engine)) }
         }
-        let mut last = None;
+        let mut last: Option<Fail> = None; let mut odd = None; let keep = |clips: &[Vec<f32>], engine: E| { let _ = std::fs::write(kept, pack(clips, engine, mark)); };
         for engine in std::iter::once(c.voice_engine).chain([E::STUDIO, E::LIVE, E::RINGAN].into_iter().filter(|e| *e != c.voice_engine && c.voice_spare != VoiceSpare::TUNGGU)) {
             match self.gemini.read(lines, &c.voice, style, engine) {
+                Ok(clips) if !crate::voices::fits(&c.voice, &clips) => { self.store.log(format!("Rekaman {} dari {} nadanya tidak seperti {}, dicoba mesin lain", c.voice, engine.label(), if crate::voices::sex_of(&c.voice) == Sex::PRIA { "suara pria" } else { "suara wanita" }), None, None, false); odd.get_or_insert((clips, engine)); }
                 Ok(clips) => {
                     if engine != c.voice_engine { self.store.log(format!("{} tidak bisa dipakai, video ini memakai {}. {}", c.voice_engine.label(), engine.label(), last.as_ref().map_or(String::new(), Fail::to_string)), None, None, false) }
-                    let _ = std::fs::write(kept, pack(&clips, engine, mark));
-                    return Ok((clips, engine));
+                    keep(&clips, engine); return Ok((clips, engine));
                 }
                 // Yang akan pulih sendiri lebih penting diketahui daripada naskah yang ditolak satu mesin.
                 Err(e) => if last.as_ref().is_none_or(|x: &Fail| x.kind != Kind::Later) { last = Some(e) }
             }
         }
-        let e = last.unwrap_or_else(|| fail("Suara AI tidak tersedia"));
-        if c.voice_spare != VoiceSpare::PONSEL { return Err(e) }
-        self.store.log(format!("{e}. Video ini memakai suara bawaan ponsel."), None, None, true);
-        Ok((self.phone(lines, "suara")?, E::PONSEL))
+        // Semua mesin yang menjawab memberi nada serupa, jadi mungkin memang begitu gayanya; videonya tidak ditahan.
+        if let Some((clips, engine)) = odd { self.store.log(format!("Nada suara {} tetap tidak biasa. Dengarkan videonya sebelum tayang", c.voice), None, None, true); keep(&clips, engine); return Ok((clips, engine)) }
+        Err(last.unwrap_or_else(|| fail("Suara AI tidak tersedia")))
     }
 
-    /// Suara bawaan ponsel, satu rekaman per baris.
-    fn phone(&self, lines: &[String], dir: &str) -> Res<Vec<Vec<f32>>> {
+    /// Suara bawaan ponsel, satu rekaman per baris. Ponsel hanya punya satu suara, jadi nadanya digeser mendekati suara Gemini pilihan tiap baris di [voices].
+    fn phone(&self, lines: &[String], voices: &[String], dir: &str) -> Res<Vec<Vec<f32>>> {
+        let plain = self.utter(lines, &vec![1.0; lines.len()], dir)?; let now = audio::pitch(&plain.concat());
+        let tones: Vec<f32> = voices.iter().map(|v| crate::voices::shift(v, now)).collect(); if tones.iter().all(|t| (t - 1.0).abs() < 0.08) { return Ok(plain) }
+        self.utter(lines, &tones, dir)
+    }
+    fn utter(&self, lines: &[String], tones: &[f32], dir: &str) -> Res<Vec<Vec<f32>>> {
         // Dua video bisa dibacakan bersamaan, jadi tiap permintaan punya folder sendiri.
         let language = self.store.get().company.language.clone(); let dir = self.dir(&format!("{dir}-{}", random_hex(4)))?;
-        let said = self.host.on("say", json!({"lines": lines, "language": language, "dir": dir}))?;
+        let said = self.host.on("say", json!({"lines": lines, "tones": tones, "language": language, "dir": dir}))?;
         let clips: Vec<Option<Vec<f32>>> = lines.iter().enumerate().map(|(i, _)| said[i].text().and_then(|f| std::fs::read(f).ok()).and_then(|b| audio::read_wav(&b).ok())).collect();
         let _ = std::fs::remove_dir_all(dir);
         if clips.iter().all(Option::is_none) { self.store.log(format!("Tidak ada suara: isi kunci Google AI Studio di Pengaturan, atau pasang suara {language} lewat Setelan > Text-to-speech."), None, None, true) }
@@ -236,7 +253,7 @@ impl Studio {
             else { "Satu hari di planet Venus lebih lama dari satu tahunnya! Kok bisa? Yuk, kita cari tahu bareng-bareng." };
         let dir = self.dir("contoh-suara")?; let lines = [text.to_string()];
         let (out, x) = if engine == VoiceEngine::PONSEL {
-            let clip = self.phone(&lines, "suara-coba")?.remove(0);
+            let clip = self.phone(&lines, &[voice.to_string()], "suara-coba")?.remove(0);
             if clip.iter().all(|v| *v == 0.0) { return Err(fail("Ponsel ini belum punya suara untuk bahasa itu. Pasang lewat Setelan > Text-to-speech")) }
             (dir.join("ponsel.wav"), clip)
         } else {
