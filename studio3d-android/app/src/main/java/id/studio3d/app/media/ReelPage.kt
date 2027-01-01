@@ -102,7 +102,7 @@ class ReelPage(context: Context, private val dir: File) : HiddenWeb() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                     val name = request.url.takeIf { it.host == HOST }?.path?.removePrefix("/")
                     // Galat di sini mematikan seluruh proses, jadi berkas yang gagal dibuka dijawab seperti yang tidak ada.
-                    val file = name?.takeIf { it in KINDS }?.let { runCatching { File(dir, it).inputStream() }.getOrNull() } ?: return WebResourceResponse("text/plain", "utf-8", 403, "Ditutup", emptyMap(), "".byteInputStream())
+                    val file = name?.takeIf { it in KINDS }?.let { runCatching { if (it == ENGINE) context.assets.open(it) else File(dir, it).inputStream() }.getOrNull() } ?: return WebResourceResponse("text/plain", "utf-8", 403, "Ditutup", emptyMap(), "".byteInputStream())
                     // Juru gambar tidak mewarisi larangan halamannya, jadi larangannya ikut di tiap berkas.
                     return WebResourceResponse(KINDS[name], "utf-8", 200, "OK", mapOf("Content-Security-Policy" to LOCK), file)
                 }
@@ -136,7 +136,9 @@ class ReelPage(context: Context, private val dir: File) : HiddenWeb() {
     companion object {
         private const val HOST = "film.studio3d.invalid"
         private const val LOCK = "default-src 'none'; script-src 'self'; img-src 'self' data:; connect-src 'none'"
-        private val KINDS = mapOf("index.html" to "text/html", "kit.js" to "text/javascript", "regu.js" to "text/javascript", "juru.js" to "text/javascript", "data.js" to "text/javascript", "film.js" to "text/javascript", "foto" to "image/*")
+        /** Three.js, dari aset aplikasi; lihat FetchThree di build.gradle.kts. */
+        private const val ENGINE = "three.js"
+        private val KINDS = mapOf("index.html" to "text/html", "kit.js" to "text/javascript", "regu.js" to "text/javascript", "juru.js" to "text/javascript", "data.js" to "text/javascript", "film.js" to "text/javascript", "ruang.js" to "text/javascript", ENGINE to "text/javascript", "foto" to "image/*")
 
         fun attempt(context: Context, plan: Trial, stopped: () -> Boolean): JsonElement = ReelPage(context, File(plan.dir)).use { page ->
             val stills = plan.times.mapIndexed { i, at ->

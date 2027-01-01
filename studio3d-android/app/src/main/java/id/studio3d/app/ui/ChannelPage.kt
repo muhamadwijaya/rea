@@ -200,7 +200,8 @@ fun JobCard(app: StudioApp, job: Job, secrets: Map<String, String> = app.secrets
         if (job.standsIn.isNotEmpty()) Note("Pengganti \"${job.standsIn}\" yang kamu hapus")
         Note(if (job.stage == Stage.REMOVED) "Sudah dihapus dari ${job.platform.label}, terakhir ${job.metrics.views.compact()} tayangan" else if (job.stage == Stage.LIVE) "Tayang ${job.publishedAt.at("d MMM HH.mm")}, ${job.metrics.views.compact()} tayangan" else (if (job.kind == JobKind.SHORT) "" else "${job.kind.label} ${job.shareTo ?: job.platform.label}. ") + if (job.shareTo != null) job.stage.label else "${job.stage.label}, slot ${job.slotAt.at("EEE d MMM HH.mm")}")
         job.tale?.let { t -> val plan = channels.channel(job.platform).settings.long; TaleProgress(job, t, job.stage in setOf(Stage.IDEA, Stage.SCRIPT, Stage.MODEL, Stage.RENDER) && (!plan.enabled || plan.mode != t.mode)) }
-        if (job.lookName.isNotEmpty()) Note("Gaya gambar: ${job.lookName}")
+        if (job.lookName.isNotEmpty()) Note("Gaya gambar: ${job.lookName}${if (job.solid) ", 3D" else ""}")
+        tokensOf(job)?.let { Note(it) }
         if (job.voice.isNotEmpty()) Note("Suara: ${job.voice}")
         if (job.sources.isNotEmpty()) Note("Sumber benda: " + job.sources.toSortedMap().values.distinct().joinToString("; "))
         job.error?.let { Body(it, color = Danger) }
@@ -428,3 +429,8 @@ fun Toggle(title: String, why: String, on: Boolean, change: (Boolean) -> Unit) =
     Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); Note(why) }
     Switch(on, change)
 }
+
+/** Token yang terpakai untuk satu video; null bila belum ada yang tercatat. */
+internal fun tokensOf(job: Job): String? = listOfNotNull(
+    job.tokens.takeIf { it > 0 }?.let { "${it.compact()} dari langganan" }, job.freeTokens.takeIf { it > 0 }?.let { "${it.compact()} dari AI gratis" },
+).takeIf { it.isNotEmpty() }?.joinToString(prefix = "Token terpakai: ")

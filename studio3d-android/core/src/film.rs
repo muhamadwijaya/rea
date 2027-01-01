@@ -318,7 +318,7 @@ impl Studio {
     }
 
     /// [page]: folder film buatan Claude; bila ada, gambarnya dari sana.
-    pub fn shoot(&self, id: &str, board: &Storyboard, p: Platform, c: &ChannelSettings, tale: Option<&Tale>, models: &BTreeMap<i64, String>, photo: Option<&str>, page: Option<(&Path, Frame)>, out: &Path) -> Res<VoiceEngine> {
+    pub fn shoot(&self, id: &str, board: &Storyboard, p: Platform, c: &ChannelSettings, tale: Option<&Tale>, models: &BTreeMap<i64, String>, photo: Option<&str>, page: Option<(&Path, Frame, bool)>, out: &Path) -> Res<VoiceEngine> {
         let lines: Vec<String> = board.shots.iter().map(|s| s.narration.clone()).collect();
         let kept = out.with_extension("suara");
         let (clips, engine) = self.cast_voices(&lines, c, tale, &kept)?;
@@ -332,9 +332,9 @@ impl Studio {
             shots.push(json!({"shot": shot, "start": start, "seconds": long, "cuts": crate::shots::cuts(shot, i, long, &cues, &ready), "words": words, "model": model, "extras": extras, "cues": cues, "cast": casts[i]}));
         }
         // Film yang sudah digambar tetap memakai bentuk saat ia digambar.
-        let frame = page.map_or_else(|| if p.media == Media::FACEBOOK { Frame::TEGAK } else { c.frame }, |x| x.1); let page = page.map(|x| x.0); let (w, h, bitrate) = self.size(frame, c.pixels); let bitrate = if tale.is_some() { lighter(bitrate) } else { bitrate };
+        let frame = page.map_or_else(|| if p.media == Media::FACEBOOK { Frame::TEGAK } else { c.frame }, |x| x.1); let solid = page.is_some_and(|x| x.2); let page = page.map(|x| x.0); let (w, h, bitrate) = self.size(frame, c.pixels); let bitrate = if tale.is_some() { lighter(bitrate) } else { bitrate };
         // Waktunya ditulis ulang dari rekaman yang dipakai sekarang, jadi mengganti suara tidak perlu menggambar ulang filmnya.
-        let sounds = match page { Some(d) => { reel::write(d, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo.map(Path::new))?; reel::tried(self.host.on("page", reel::trial(d, w, h, &[], tale.is_some()))?)?.sounds } None => vec![] };
+        let sounds = match page { Some(d) => { reel::write(d, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some(), solid }, photo.map(Path::new))?; reel::tried(self.host.on("page", reel::trial(d, w, h, &[], tale.is_some()))?)?.sounds } None => vec![] };
         let seed = fingerprint(&[&lines.concat()]); let (said, sound) = (voice.len() / RATE, out.with_extension("wav")); let kids = self.store.get().channel(p).kids();
         let mut sights: Vec<Sight> = times.iter().skip(1).map(|l| Sight { at: l.start, kind: Some(Noise::SLIDE), gain: 0.55, ..Default::default() }).collect();
         // Film buatan AI sudah menentukan bunyi kejadiannya sendiri; yang lain diturunkan dari arahan adegannya.
@@ -660,13 +660,15 @@ impl Crew for Studio {
         let dir = self.workshop.models_of(&job.id).join("film"); let inside = format!("/kerja/{}/film", job.id);
         // Pemeriksaannya cukup setengah ukuran; perkakasnya menggambar dengan satuan yang sama.
         let frame = if job.tale.is_some() { Frame::LEBAR } else { ch.frame() }; let (w, h) = frame.canvas(); let (w, h) = (w / 2, h / 2); let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref()).map(Path::new).filter(|p| p.exists());
-        reel::write(&dir, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some() }, photo)?;
+        reel::write(&dir, &reel::Data { canvas: frame.canvas(), width: w, height: h, lines: &times, talk: &talk, photo: photo.is_some(), solid: job.solid }, photo)?;
         let guide = crate::looks::useful(&crate::looks::guide(&self.net, &self.library.raw, &self.files, look)?); let style = crate::looks::catalog(&self.files).all.into_iter().find(|l| l.slug == look).map_or_else(|| look.to_string(), |l| if l.name.eq_ignore_ascii_case(look) { l.name } else { format!("{} ({})", l.name, look.replace('-', " ")) });
         // Bab lanjutan memakai kode tokoh bab pertama.
         let saga = job.tale.as_ref().map(|_| { let first = crate::company::saga::part_id(crate::company::saga::whole_id(&job.id), 0); if first == job.id { String::new() } else { std::fs::read_to_string(self.workshop.models_of(&first).join("film/film.js")).ok().and_then(|c| reel::cast_in(&c)).unwrap_or_default() } });
-        let brief = reel::Brief { saga, title: &script.title, about, orders, learned: &take(&s.studied(by, &lines.join(" ")), 1500), script, kids: ch.kids(), photo, look, style: &style, frame };
+        let brief = reel::Brief { saga, title: &script.title, about, orders, learned: &take(&s.studied(by, &lines.join(" ")), 1500), script, kids: ch.kids(), photo, look, style: &style, frame, solid: job.solid };
         let judge = |files: &[PathBuf]| -> Option<Vec<String>> { let all: Vec<_> = files.iter().enumerate().filter_map(|(i, f)| Some((format!("Lembar {}", i + 1), std::fs::read(f).ok()?))).collect(); let (ask, schema) = (reel::question(&brief, &times, &guide), reel::Verdict::schema()); let v = self.look(&ask, &all, &schema).or_else(|| self.eyes.look(&ask, &all, &schema).ok())?; Some(reel::faults(serde_json::from_value(v).ok()?, times.len())) };
-        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at, job.tale.is_some())).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
+        // Ponsel tanpa WebGL ketahuan di sini, sebelum satu token pun terpakai.
+        if job.solid && !std::fs::read_to_string(dir.join("untuk")).is_ok_and(|k| k.starts_with("3D ")) && self.host.on("page", reel::trial(&dir, w, h, &[], job.tale.is_some())).and_then(reel::tried).is_ok_and(|t| t.errors.iter().any(|e| e.contains("WebGL"))) { return Err(fail("WebView ponsel ini tidak menyediakan WebGL untuk animasi 3D. Perbarui Android System WebView di Play Store, atau pilih 2D di menu Atur")) }
+        let made = reel::compose(&|what, system, prompt, see| { let made = self.workshop.create(&who, what, system, prompt, see); if let Some((_, n)) = &made { crate::base::meter::paid(*n); let gpt = self.maker() == "ChatGPT"; self.store.update(|s| if gpt { s.ai.gpt_calls += 1; s.ai.gpt_tokens += n } else { s.ai.claude_calls += 1; s.ai.claude_tokens += n }) } made }, &brief, &times, &guide, &dir, &inside, &|at| self.host.on("page", reel::trial(&dir, w, h, at, job.tale.is_some())).and_then(reel::tried), &judge, &|t| self.store.log(t, Some(by), Some(job.platform), false));
         for f in std::fs::read_dir(&dir)?.flatten().map(|f| f.path()) { if f.extension().is_some_and(|x| x == "jpg") { let _ = std::fs::remove_file(f); } }
         match made {
             Some(_) => Ok(Some(dir)),
@@ -685,7 +687,7 @@ impl Crew for Studio {
         let photo = s.product(&job.product_id).and_then(|p| p.photo_path.as_deref());
         // Film gambar AI langsung dari naskahnya, tanpa storyboard.
         let board = match (&job.storyboard, &job.script) { (Some(b), _) => b.clone(), (None, Some(x)) if job.page().is_some() => narrated(x, if let Some(c) = job.tale.as_ref().and_then(|t| t.chapters.first()) { c.music } else { crate::tone::guess(&format!("{} {}", x.title, x.lines.join(" ")), ch.kids()) }), _ => return Err(fail("Storyboard belum ada")) };
-        let engine = self.shoot(&job.id, &board, job.platform, &long_voice(ch, job), job.tale.as_ref(), &job.models, photo, job.page().map(|d| (d, job.frame)), &out)?;
+        let engine = self.shoot(&job.id, &board, job.platform, &long_voice(ch, job), job.tale.as_ref(), &job.models, photo, job.page().map(|d| (d, job.frame, job.solid)), &out)?;
         Ok((out, if engine == VoiceEngine::PONSEL { engine.label().into() } else { format!("{}, {}", job.tale.as_ref().map_or_else(|| ch.settings.voice.clone(), cast_names), engine.label()) }))
     }
 

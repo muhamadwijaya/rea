@@ -249,11 +249,11 @@ impl App {
             }
             "affiliate" => c.order_affiliate(&id(), a["shareTo"].text().as_deref()),
             "sample" => {
-                let s = self.store.get(); let out = a["out"].text().unwrap_or_default(); let mut models = BTreeMap::new();
+                let s = self.store.get(); let solid = s.channel(Platform::YOUTUBE).settings.solid; let out = a["out"].text().unwrap_or_default(); let mut models = BTreeMap::new();
                 // Film gambar Claude punya contoh bawaan, jadi bisa dilihat sebelum Claude masuk di Bengkel.
-                let page = if s.channel(Platform::YOUTUBE).drawn() && s.channel(Platform::YOUTUBE).frame() == Frame::TEGAK { let d = Path::new(&out).with_file_name("contoh-film"); std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), crate::reel::SAMPLE)?; Some(d) } else { None };
+                let page = if s.channel(Platform::YOUTUBE).drawn() && s.channel(Platform::YOUTUBE).frame() == Frame::TEGAK { let d = Path::new(&out).with_file_name("contoh-film"); std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), if solid { crate::reel::SAMPLE3 } else { crate::reel::SAMPLE })?; Some(d) } else { None };
                 if page.is_none() && s.channel(Platform::YOUTUBE).anime() { for (i, (n, svg)) in [("venus", VENUS), ("venus", VENUS), ("matahari", SUN), ("kado", GIFT)].into_iter().enumerate() { let f = Path::new(&out).with_file_name(format!("contoh-{n}.svg")); std::fs::write(&f, svg)?; models.insert(i as i64, f.display().to_string()); } }
-                self.studio.shoot("contoh", &sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, None, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK)), out.as_ref())?;
+                self.studio.shoot("contoh", &sample(), Platform::YOUTUBE, &s.channel(Platform::YOUTUBE).settings, None, &models, None, page.as_deref().map(|d| (d, Frame::TEGAK, solid)), out.as_ref())?;
             }
             // Hanya dipakai layar uji debug.
             "shoot" => { self.studio.shoot("contoh", &get(a, "board")?, Platform::YOUTUBE, &ChannelSettings::default(), None, &get(a, "models")?, a["photo"].text().as_deref(), None, a["out"].text().unwrap_or_default().as_ref())?; }

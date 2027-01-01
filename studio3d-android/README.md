@@ -307,6 +307,22 @@ Diatur terpisah untuk video pendek (kartu **Musik dan bunyi**) dan film (di kart
   Dicocokkan dari kata di naskah, jadi kata kiasan sesekali ikut berbunyi. Channel anak tidak diberi bunyi yang menakutkan.
 - `cargo run --example dengar -- <folder> HOROR EDUKASI` membuat contohnya sebagai berkas WAV di komputer.
 
+## Animasi 3D dengan Three.js
+
+Pilihan **Animasi: 2D atau 3D** ada di tab Atur, di "Gaya gambar video" untuk video pendek dan di "Gaya Opuscar video panjang" untuk cerita buatan
+sendiri. Bawaannya 2D, yaitu film Canvas seperti sebelumnya. Gaya Opuscar tetap dipilih di tempat yang sama; di 3D panduannya diterjemahkan ke
+bahan, garis tepi, palet, dan cahaya.
+
+- Mesinnya Three.js 0.170.0 dengan WebGL di WebView proses `:render`, di halaman yang sama terkurungnya dengan film 2D. `three.js` dibuat dari paket
+  npm resmi oleh tugas Gradle `fetchThree` (SHA-256 dipatok; salinan di `unduhan/` dipakai lebih dulu).
+- Claude atau ChatGPT hanya menulis adegannya. Tempat, langit, tokoh berpose, hewan, kamera, dan lebih dari 40 efek (hujan, salju, api, asap, ledakan,
+  debu, daun, konfeti, kunang-kunang, petir, dan lain-lain) sudah ada di `core/src/reel/ruang.js`. Geraknya dihitung kartu grafis langsung dari
+  detiknya, jadi beberapa juru gambar boleh membagi pekerjaan. Adegan yang lupa diberi efek mendapat udara yang cocok dengan kalimatnya.
+- WebGL diperiksa sebelum token dipakai. WebView tanpa WebGL menghentikan videonya dengan pesan yang jelas.
+
+Kartu video menampilkan **Token terpakai** di bawah gayanya: token langganan (Claude atau ChatGPT) dan token AI gratis (OpenRouter dan Gemini), termasuk
+percobaan yang gagal. OpenCode dan Antigravity tidak melaporkan pemakaiannya, jadi tidak ikut dihitung; video lama juga tidak punya catatannya.
+
 ## Banyak tokoh, video 2D, dan logo
 
 - Satu adegan bisa berisi sampai 12 tokoh yang mengobrol, memegang dan menggotong benda, menari, atau bertarung. Sutradara 3D yang
@@ -399,7 +415,7 @@ dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yan
 - `node app/src/test/tiktok/uji.cjs` menguji pengisi halaman TikTok terhadap halaman tiruan, dan `node app/src/test/tiktok/meta.cjs` untuk Instagram dan
   Facebook.
 - `cargo run --example reel -- <folder>` menyiapkan halaman film contoh untuk dibuka di peramban.
-- `cargo run --example lembar` dan `--example film` menggambar contoh film 2D di komputer.
+- `cargo run --example lembar` dan `--example film` menggambar contoh film 2D di komputer. `RUANG=1` pada `--example reel` menulis contoh film 3D.
 - `Peraga` (build debug) memotret semua tempat 3D atau kantornya tanpa menunggu Android selesai menyala, cocok untuk emulator lambat.
   Taruh APK di `/data/local/tmp/r.apk` dan isi `lib/<abi>`-nya di `/data/local/tmp/lib`, lalu:
   `cd /data/local/tmp; LD_LIBRARY_PATH=lib CLASSPATH=r.apk app_process -Djava.library.path=/data/local/tmp/lib / id.studio3d.app.Peraga /data/local/tmp/r.apk /data/local/tmp/peraga 0 9 11`
@@ -413,6 +429,7 @@ dan disimpan pemilik sendiri. Tanpa folder itu dipakai kunci debug komputer, yan
 |---|---|---|
 | Maskot RobotExpressive oleh Tomás Laulhé, modifikasi Don McCurdy | github.com/mrdoob/three.js | CC0 1.0 |
 | Filament dan gltfio | github.com/google/filament | Apache 2.0 |
+| Three.js 0.170.0, mesin film 3D | github.com/mrdoob/three.js | MIT; pemberitahuannya ada di dalam `three.js` |
 | The Agency | github.com/msitarzewski/agency-agents | MIT, salinan di `core/data/agency-LICENSE` |
 | Panduan pemodelan 3D, disusun ulang dari lima repositori skill Claude | daftar di `core/data/panduan3d-LICENSE` | MIT |
 | openusd, pembaca USDZ | github.com/mxpv/openusd | MIT; `core_schemas.rs`-nya Tomorrow Open Source Technology License 1.0; salinan di `core/data/openusd-LICENSE` |

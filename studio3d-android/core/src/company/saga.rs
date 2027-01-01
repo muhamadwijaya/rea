@@ -64,7 +64,7 @@ impl Company {
         }
         let narrators = plan.narrators.clone();
         let tale = Tale { mode: plan.mode, minutes: plan.minutes.clamp(5, 20), theme: plan.theme.trim().into(), truth: plan.truth && !film, comic: plan.comic && film, people: if film { vec![] } else { plan.people.iter().filter(|x| !x.name.trim().is_empty() || !x.look.trim().is_empty()).cloned().collect() }, narrators, manner: plan.manner, tempo: plan.tempo, movie, ..Default::default() };
-        let job = Job { kind: JobKind::LONG, brief: wish, tale: Some(tale), frame: crate::model::Frame::LEBAR, ..self.job_at(p, at) };
+        let job = Job { kind: JobKind::LONG, brief: wish, tale: Some(tale), solid: plan.solid && !film, frame: crate::model::Frame::LEBAR, ..self.job_at(p, at) };
         self.store.update(|s| { s.jobs.push(job); let l = &mut s.channel_mut(p).settings.long; if film { l.film_uri.clear(); l.film_title.clear(); l.film_mine = false } else { l.wish.clear() } });
         Ok(())
     }

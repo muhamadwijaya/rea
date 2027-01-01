@@ -547,10 +547,20 @@ fn story() -> (Script, Vec<studio::reel::Line>) {
 fn paint(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) { paint_by(d, answers, tries, None) }
 fn paint_by(d: &Dir, answers: &[&str], tries: Vec<studio::reel::Tried>, judged: Option<Vec<String>>) -> (Option<(studio::reel::Tried, i64)>, Vec<(String, Option<String>)>) {
     let (script, times) = story(); let asked = std::cell::RefCell::new(vec![]); let left = std::cell::RefCell::new(answers.iter().map(|a| a.to_string()).collect::<std::collections::VecDeque<_>>()); let tries = std::cell::RefCell::new(std::collections::VecDeque::from(tries));
-    let b = studio::reel::Brief { saga: None, title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", style: "Cat air", frame: studio::model::Frame::TEGAK };
+    let b = studio::reel::Brief { saga: None, solid: false, title: "Madu", about: "", orders: "", learned: "", script: &script, kids: true, photo: None, look: "watercolor", style: "Cat air", frame: studio::model::Frame::TEGAK };
     let r = studio::reel::compose(&|_, _, p, see| { asked.borrow_mut().push((p.to_string(), see.map(String::from))); left.borrow_mut().pop_front().map(|a| (a, 1000)) }, &b, &times, "# Gaya\nPANDUAN-GAYA\n## 1. Essence\nciri utamanya\n", &d.0, "/kerja/j/film",
         &|at| { assert_eq!(at.len(), 4); Ok(tries.borrow_mut().pop_front().unwrap_or_default()) }, &|_| judged.clone(), &|_| ());
     (r, asked.into_inner())
+}
+#[test]
+fn film_3d_meminta_three_js_dan_menulis_perkakasnya() {
+    let (script, times) = story(); let d = Dir::new(); let mut asked = String::new(); let told = std::cell::RefCell::new(&mut asked);
+    let b = studio::reel::Brief { saga: None, solid: true, title: "Madu", about: "", orders: "", learned: "", script: &script, kids: false, photo: None, look: "claymation", style: "Tanah liat", frame: studio::model::Frame::TEGAK };
+    let _ = studio::reel::compose(&|_, system, p, _| { told.borrow_mut().push_str(&format!("{system}\n{p}")); None }, &b, &times, "PANDUAN", &d.0, "/kerja/x", &|_| Ok(Default::default()), &|_| None, &|_| ());
+    for want in ["Three.js", "S.fx(nama", "S.person(", "ledakan", "PANDUAN", "Terjemahkan gayanya ke 3D"] { assert!(asked.contains(want), "{want}") } for not in ["{tools}", "{cam}", "Canvas 2D. Kamu", "digambar versi 2D-nya", "cache(); jangan"] { assert!(!asked.contains(not), "{not}") }
+    let data = |solid| studio::reel::Data { canvas: (1080, 1920), width: 540, height: 960, lines: &times, talk: &[], photo: false, solid }; let page = || std::fs::read_to_string(d.0.join("index.html")).unwrap();
+    studio::reel::write(&d.0, &data(false), None).unwrap(); assert!(!page().contains("three.js") && !d.0.join("ruang.js").exists());
+    studio::reel::write(&d.0, &data(true), None).unwrap(); let p = page(); let at = |s: &str| p.find(s).unwrap(); assert!(at("kit.js") < at("three.js") && at("three.js") < at("ruang.js") && at("ruang.js") < at("film.js")); assert!(d.0.join("ruang.js").exists());
 }
 fn wrong(e: &str) -> studio::reel::Tried { studio::reel::Tried { errors: vec![e.into()], ..Default::default() } }
 

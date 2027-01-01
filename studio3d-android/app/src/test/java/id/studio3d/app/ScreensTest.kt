@@ -168,9 +168,9 @@ class ScreensTest {
     }
 
     @Test fun `coba lagi tampil sampai unggahannya berhasil`() {
-        val job = androidx.compose.runtime.mutableStateOf(sample().jobs.first { it.stage == Stage.LIVE }.copy(stage = Stage.READY, error = "YouTube menolak: token kedaluwarsa", lookName = "Cetak biru"))
+        val job = androidx.compose.runtime.mutableStateOf(sample().jobs.first { it.stage == Stage.LIVE }.copy(stage = Stage.READY, error = "YouTube menolak: token kedaluwarsa", lookName = "Cetak biru", solid = true, tokens = 48_200, freeTokens = 9_100))
         show { Column { JobCard(app, job.value, emptyMap()) } }
-        rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-gagal")
+        rule.onNodeWithText("Coba lagi").assertIsDisplayed(); rule.onNodeWithText("Gaya gambar: Cetak biru, 3D").assertIsDisplayed(); rule.onNodeWithText("Token terpakai: 48,2 rb dari langganan, 9.100 dari AI gratis").assertIsDisplayed(); shot("upload-gagal")
         job.value = job.value.copy(error = null, again = true); rule.onNodeWithText("Coba lagi").assertIsDisplayed(); shot("upload-diulang")
         job.value = job.value.copy(error = "Unggahan terputus", again = false, stage = Stage.FAILED); rule.onNodeWithText("Coba lagi").assertIsDisplayed()
         job.value = job.value.copy(error = null, stage = Stage.LIVE); rule.onNodeWithText("Coba lagi").assertDoesNotExist()
@@ -506,6 +506,8 @@ class ScreensTest {
         rule.waitUntil(20_000) { rule.onAllNodesWithText("Ketuk beberapa gaya supaya bergantian", substring = true).fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Sketsa dan papan").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Sketsa dan papan").performScrollTo().performClick(); rule.onNodeWithText("Papan tulis putih").performClick(); rule.onNodeWithText("Papan kapur").performClick()
         assertEquals(listOf("whiteboard", "chalkboard"), ch.settings.looks); assertEquals("memilih gaya memindahkan channel ke film Claude", id.studio3d.app.core.Style.CLAUDE, ch.settings.style)
+        rule.onNodeWithText("3D").performScrollTo().performClick(); assertTrue(ch.settings.solid); assertEquals("gaya tetap bisa dipilih di 3D", listOf("whiteboard", "chalkboard"), ch.settings.looks); rule.onNodeWithText("Dibuat dengan Three.js", substring = true).assertExists(); shot("channel-3d")
+        rule.onNodeWithText("2D").performScrollTo().performClick(); assertTrue(!ch.settings.solid)
         shot("channel-gaya")
         rule.onNodeWithText("Semua").performScrollTo().performClick(); rule.onNodeWithText("Dipilih tim").performClick(); assertTrue(ch.settings.looks.isEmpty())
         rule.onNodeWithText("16:9 lebar").performScrollTo().performClick(); rule.onNodeWithText("540p, paling cepat").performScrollTo().performClick(); rule.onNodeWithText("Video berikutnya 960 x 540 piksel.").performScrollTo().assertIsDisplayed(); shot("channel-ukuran")
@@ -551,7 +553,8 @@ class ScreensTest {
         rule.onNodeWithText("Memikat").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().manner == Manner.MEMIKAT }; rule.onNodeWithText("Seperti membocorkan rahasia besar sedikit demi sedikit.").assertExists()
         rule.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(100f, 80f..125f, 8))).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(110f) }; rule.waitUntil(5_000) { plan().tempo == 110 }; rule.onNodeWithText("Tempo bicara 110%").assertExists(); shot("panjang-pencerita")
         rule.onNodeWithText("Manga hitam").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { plan().looks == listOf("manga") }; shot("panjang-gaya")
-        rule.onNodeWithText("Cerita film").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().mode == TaleMode.FILM }; rule.onNodeWithText("Tambah tokoh").assertDoesNotExist(); rule.onNodeWithText("Pilih film dari ponsel").assertExists()
+        rule.onNodeWithText("3D").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().solid }; assertEquals(listOf("manga"), plan().looks); shot("panjang-3d")
+        rule.onNodeWithText("Cerita film").performScrollTo().performClick(); rule.waitUntil(5_000) { plan().mode == TaleMode.FILM }; rule.onNodeWithText("3D").assertDoesNotExist(); rule.onNodeWithText("Tambah tokoh").assertDoesNotExist(); rule.onNodeWithText("Pilih film dari ponsel").assertExists()
         rule.onNodeWithText("Editing cerita film").assertExists(); rule.onNodeWithText("Gaya Opuscar untuk teks dan halaman panel").performScrollTo(); rule.onNodeWithText("Cat air").performScrollTo().performSemanticsAction(SemanticsActions.OnClick); rule.waitUntil(5_000) { "cat-air" in plan().looks }; shot("panjang-film-gaya")
         rule.onNodeWithText("Atau tautan film").performScrollTo().performTextInput("https://contoh.id/filmku.mp4"); rule.waitForIdle(); rule.onNodeWithText("Atau tautan film").assertExists(); shot("panjang-film")
         rule.onNodeWithText("Buat satu sekarang").performScrollTo().performClick(); rule.waitUntil(10_000) { rule.onAllNodesWithText("Centang dulu", substring = true).fetchSemanticsNodes().isNotEmpty() }

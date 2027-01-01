@@ -82,14 +82,22 @@ fun StyleGallery(app: StudioApp, ch: Channel, edit: ((ChannelSettings) -> Channe
             val names = list.all.filter { it.slug in picked }.joinToString { it.name }
             if (picked.isNotEmpty() && drawn) Note("Gaya ini tidak pernah diganti gaya lain. Bila Claude dan ChatGPT belum masuk atau jatahnya habis, videonya menunggu.")
             Body(when { names.isEmpty() -> "Otomatis: tim memilih gaya yang cocok dengan isi tiap video, bergantian."; picked.size == 1 -> "Semua video memakai $names."; else -> "Dipakai bergantian: $names." })
+            Depth(ch.settings.solid) { v -> edit { it.copy(solid = v) } }
             StylePicker(list, picked, { slug -> app.core.call("stylePicture", args("slug" to slug)).let { (it as JsonPrimitive).content } }) { next ->
                 edit { it.copy(looks = next, style = if (next.isNotEmpty() && it.style != Style.OTOMATIS) Style.CLAUDE else it.style) }
             }
             trouble?.let { Note(it) }
             val age = if (list.at == 0L) "Daftar bawaan aplikasi" else "Diperbarui ${DateUtils.getRelativeTimeSpanString(list.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}"
-            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Yang aslinya 3D digambar versi 2D-nya. Memakai jatah langganan Claude atau ChatGPT di Bengkel, paling banyak sekitar 60 ribu token per video. Lebih hemat bila kunci Google AI Studio terisi, karena gambarnya diperiksa Gemini gratis lebih dulu. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
+            Note("${list.all.size} gaya. $age. Ketuk beberapa gaya supaya bergantian. Memakai jatah langganan Claude atau ChatGPT di Bengkel, paling banyak sekitar 60 ribu token per video. Lebih hemat bila kunci Google AI Studio terisi, karena gambarnya diperiksa Gemini gratis lebih dulu. Contoh gambar dan panduan gaya: Lemo-Opuscar oleh Lemomo (CC BY 4.0 dan CC BY-NC 4.0).")
         }
     }
+}
+
+/** Pilihan 2D atau 3D untuk film gambar AI. */
+@Composable
+internal fun Depth(solid: Boolean, change: (Boolean) -> Unit) {
+    Body("Animasi"); Choices(listOf(false, true), solid, { if (it) "3D" else "2D" }, change)
+    Note(if (solid) "Dibuat dengan Three.js dan dirender WebGL di ponsel. Tokoh, tempat, cahaya, dan puluhan efek seperti hujan, api, asap, dan ledakan sudah tersedia. Gaya yang aslinya gambar diterjemahkan ke bahan dan warna 3D." else "Gambar bergerak seperti biasa. Gaya yang aslinya 3D digambar versi 2D-nya.")
 }
 
 /** [picture] mengunduh gambar contohnya dan mengembalikan berkasnya. [change] menerima daftar pilihan yang baru; kosong berarti otomatis. */

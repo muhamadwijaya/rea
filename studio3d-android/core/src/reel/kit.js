@@ -57,7 +57,8 @@ const loud = g => DATA.talk[clamp(Math.round(g * FPS), 0, DATA.talk.length - 1)]
 const sound = (i, t, kind, gain = 1) => { const L = DATA.lines[i]; if (!L) return oops('sound', 'baris ' + i + ' tidak ada'); if (typeof t === 'string') { const k = heard(i, t); if (k < 0) return; t = L.words[k].start; } Film.sounds.push({ at: L.start + t, kind, gain: clamp(gain, 0, 2) }); };
 
 // ---- susunan film
-const scene = (i, draw) => { Film.scenes[i] = draw; };
+// Di film 3D isinya pembangun dunianya; lihat ruang.js.
+const scene = (i, draw) => { Film.scenes[i] = Film.solid ? Film.solid(i, draw) : draw; };
 /** Peralihan menuju baris i: draw(c, before, after, k) dengan k 0..1; before() dan after() menggambar kedua adegannya. */
 const cut = (i, seconds, draw) => { Film.cuts[i] = { seconds, draw }; };
 const over = draw => { Film.over.push(draw); };
@@ -122,7 +123,11 @@ function frame(g) {
   for (const o of Film.over) { c.save(); try { o(c, g, i); } catch (e) { oops('over', e); } c.restore(); }
 }
 /** Satu gambar jadi, sebagai JPEG. */
-function shot(g, quality) { const a = real(); frame(g); Film.cost = Math.max(Film.cost, real() - a); return canvas.toDataURL('image/jpeg', quality); }
+function shot(g, quality) {
+  const a = real(); Film.fresh = false; frame(g); if (Film.dead) return null;
+  // Dunia 3D yang baru dibangun hanya berat sekali, jadi yang diukur gambar berikutnya.
+  const first = Film.fresh, b = first ? real() : a; if (first) frame(g); Film.cost = Math.max(Film.cost, real() - b); return canvas.toDataURL('image/jpeg', quality);
+}
 function report() {
   for (let i = 0; i < DATA.lines.length; i++) if (!Film.scenes[i]) oops('scene ' + i, 'belum dibuat');
   return { errors: Film.errors, sounds: Film.sounds.filter(s => isFinite(s.at)), cost: Film.cost, said: Film.said.map(s => [...s]) };

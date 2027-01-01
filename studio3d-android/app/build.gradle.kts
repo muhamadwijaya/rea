@@ -1,6 +1,7 @@
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.GZIPInputStream
 import javax.inject.Inject
 import org.tukaani.xz.XZInputStream
 
@@ -39,6 +40,37 @@ val fetchRobot by tasks.registering(FetchRobot::class) {
             "/examples/models/gltf/RobotExpressive/RobotExpressive.glb",
     )
     sha256.set("047f5e5fb3bb6d378bd1df16ca6137f2a596c99b3a1b5690b4020c05aaf6f319")
+}
+
+// Three.js (MIT) untuk film 3D, paket resmi npm. Versi ini yang terakhir menyediakan satu berkas CommonJS utuh;
+// dibungkus supaya bisa dimuat sebagai skrip biasa, di halaman maupun di juru gambar. Pemberitahuan lisensinya ikut di dalam berkasnya.
+abstract class FetchThree : DefaultTask() {
+    @get:OutputFile abstract val target: RegularFileProperty
+    @get:Input abstract val version: Property<String>
+    @get:Input abstract val sha256: Property<String>
+    @get:Internal abstract val saved: DirectoryProperty
+
+    @TaskAction fun run() {
+        val name = "three-${version.get()}.tgz"; val copy = saved.get().asFile.resolve(name)
+        val bytes = if (copy.exists()) copy.readBytes() else URI("https://registry.npmjs.org/three/-/$name").toURL().readBytes()
+        check(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == sha256.get()) { "Checksum $name tidak cocok" }
+        val tar = GZIPInputStream(bytes.inputStream()).readBytes(); var at = 0; var code: String? = null
+        while (at + 512 <= tar.size && tar[at] != 0.toByte()) {
+            fun field(from: Int, size: Int) = String(tar, at + from, size, Charsets.US_ASCII).substringBefore('\u0000').trim()
+            val size = field(124, 12).toInt(8)
+            if (field(0, 100) == "package/build/three.cjs") { code = String(tar, at + 512, size, Charsets.UTF_8); break }
+            at += 512 + (size + 511) / 512 * 512
+        }
+        val out = target.get().asFile; out.parentFile.mkdirs()
+        out.writeText("const THREE = (() => { const exports = {};\n" + checkNotNull(code) { "three.cjs tidak ada di $name" } + "\nreturn exports; })();\n")
+    }
+}
+
+val fetchThree by tasks.registering(FetchThree::class) {
+    target.set(layout.projectDirectory.file("src/main/assets/three.js"))
+    saved.set(rootProject.layout.projectDirectory.dir("unduhan"))
+    version.set("0.170.0")
+    sha256.set("4a608a355dcaba72e0e5383cdc814303f5b6060b43c238cdf6932dceb699238d")
 }
 
 // PRoot (GPL-2.0) dan pustakanya, biner resmi Termux. Android hanya mengizinkan eksekusi berkas dari folder
@@ -151,7 +183,7 @@ tasks.withType<Test>().configureEach {
     dependsOn(coreForTests)
     systemProperty("java.library.path", layout.buildDirectory.dir("rust/coreForTests/host").get().asFile.path)
 }
-tasks.named("preBuild") { dependsOn(fetchRobot, fetchProot) }
+tasks.named("preBuild") { dependsOn(fetchRobot, fetchProot, fetchThree) }
 
 android {
     namespace = "id.studio3d.app"
@@ -161,8 +193,8 @@ android {
         applicationId = "id.studio3d.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "5.4.0"
+        versionCode = 35
+        versionName = "5.5.0"
     }
     // Kunci rilis ada di folder kunci/, yang tidak pernah masuk Git. Pembaruan hanya bisa dipasang menimpa bila kuncinya sama.
     val own = rootProject.file("kunci/kunci.properties").takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use(::load) } }

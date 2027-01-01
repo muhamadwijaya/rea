@@ -131,7 +131,7 @@ impl Gemini {
     }
 
     fn interact(&self, body: &Value) -> Res<Value> {
-        Ok(self.net.send(Req::json(format!("{}/v1beta/interactions", self.base), body).header("x-goog-api-key", self.key()?).header("Api-Revision", "2026-05-20"))?.json)
+        let r = self.net.send(Req::json(format!("{}/v1beta/interactions", self.base), body).header("x-goog-api-key", self.key()?).header("Api-Revision", "2026-05-20"))?.json; crate::base::meter::free(r["usage"]["total_tokens"].long()); Ok(r)
     }
 }
 

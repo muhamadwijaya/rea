@@ -109,6 +109,7 @@ fun LongVideo(app: StudioApp, ch: Channel, looks: Looks? = null, songs: Songs? =
                 val names = list.all.filter { it.slug in plan.looks }.joinToString { it.name }
                 Body(if (names.isNotEmpty()) "Dipakai: $names." else if (film) "Bergantian tiap film: kartun, lukisan, dan cetakan." else "Ikut gaya channel.")
                 if (film) Note("Warna gayanya dipakai di kotak teks, dan wajah di halaman panel digambar ulang oleh ponsel dengan sentuhan gaya itu, tanpa token AI. Adegan filmnya tetap asli.")
+                if (!film) Depth(plan.solid) { v -> set { it.copy(solid = v) } }
                 StylePicker(list, plan.looks, { slug -> app.core.call("stylePicture", args("slug" to slug)).jsonPrimitive.content }) { next -> set { it.copy(looks = next) } }
             }
             Panel {

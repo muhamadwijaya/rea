@@ -202,6 +202,7 @@ impl FreeBrain {
         loop {
             let Ok(r) = self.net.raw(Req::json(format!("{}/chat/completions", self.base), &body).header("Authorization", format!("Bearer {key}"))) else { return skip("koneksi gagal", 2) };
             // OpenRouter bisa mengirim galat di dalam jawaban 200.
+            crate::base::meter::free(r.json["usage"]["total_tokens"].long());
             let choice = &r.json["choices"][0];
             let error = if r.json["error"].is_null() { &choice["error"] } else { &r.json["error"] };
             if error.is_null() && (200..300).contains(&r.code) {
@@ -245,7 +246,7 @@ impl FreeBrain {
     fn ask_claude(&self, model: &str, system: &str, prompt: &str, read: &dyn Fn(&str) -> Res<Value>) -> Option<(Value, String)> {
         let mut more = String::new();
         for _ in 0..2 {
-            let (text, tokens) = self.claude.answer(model, system, &format!("{prompt}{more}"))?;
+            let (text, tokens) = self.claude.answer(model, system, &format!("{prompt}{more}"))?; crate::base::meter::paid(tokens);
             let who = if is_gpt(model) { CHATGPT } else { CLAUDE };
             self.note(|a| { if who == CLAUDE { a.claude_calls += 1; a.claude_tokens += tokens } else { a.gpt_calls += 1; a.gpt_tokens += tokens } a.last_model = who.into() }); self.did(who, "langganan pemilik", None);
             match read(&text) { Ok(v) => return Some((v, self.claude_called(model))), Err(e) => more = format!("\n\nJawabanmu sebelumnya ditolak pemeriksa: {}. Perbaiki.", take(&e.text, 200)) }

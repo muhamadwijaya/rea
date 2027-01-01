@@ -337,6 +337,11 @@ data class Job(
     val standsIn: String = "",
     /** Nama gaya gambar film AI-nya; kosong untuk film bawaan. */
     val lookName: String = "",
+    /** Digambar 3D dengan Three.js. */
+    val solid: Boolean = false,
+    /** Token langganan (Claude atau ChatGPT) dan token AI gratis yang terpakai untuk video ini. */
+    val tokens: Long = 0,
+    val freeTokens: Long = 0,
     /** Isi video panjang; kosong untuk video lain. */
     val tale: Tale? = null,
 )
@@ -419,6 +424,8 @@ data class ChannelSettings(
     val genre: Genre = Genre.OTOMATIS,
     val style: Style = Style.OTOMATIS, /** Kode gaya yang boleh dipakai; kosong berarti dipilih tim. */ val looks: List<String> = emptyList(),
     val frame: Frame = Frame.TEGAK, /** Sisi pendek video; 0 mengikuti Pengaturan. */ val pixels: Int = 0,
+    /** Film gambar AI dibuat 3D dengan Three.js, bukan 2D. */
+    val solid: Boolean = false,
     /** Robot bawaan yang boleh meramaikan video. */
     val crowd: Int = 6,
     /** Ikon channel tampil di pojok kanan atas sepanjang video. */
@@ -442,7 +449,7 @@ data class ChannelSettings(
 @Serializable data class Narrator(val name: String = "", val voice: String = "", val style: String = "")
 @Serializable data class LongPlan(
     val enabled: Boolean = false, val minutes: Int = 10, val perWeek: Int = 1, val mode: TaleMode = TaleMode.CERITA, val theme: String = "", val wish: String = "", val truth: Boolean = false,
-    val people: List<Hero> = emptyList(), /** Kosong berarti suaranya mengikuti tema. */ val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(),
+    val people: List<Hero> = emptyList(), /** Kosong berarti suaranya mengikuti tema. */ val narrators: List<Narrator> = emptyList(), val looks: List<String> = emptyList(), /** Cerita buatan sendiri dibuat 3D. */ val solid: Boolean = false,
     val manner: Manner = Manner.OTOMATIS, /** Kecepatan bicara pencerita dalam persen. */ val tempo: Int = 100,
     val filmUri: String = "", val filmTitle: String = "", val filmMine: Boolean = false, val comic: Boolean = true, val tune: Tune = Tune(),
 )

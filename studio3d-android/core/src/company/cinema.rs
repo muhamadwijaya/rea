@@ -112,13 +112,13 @@ impl Company {
 
     /// Gaya satu video: pilihan pemilik bergiliran, atau yang paling cocok menurut AI.
     fn pick_look(&self, job: &Job, e: &Employee, mine: &[String], all: &[crate::looks::Look], x: &Script) -> Res<String> {
-        let s = self.s();
+        let s = self.s(); let solid = if job.tale.is_some() { job.solid } else { s.channel(job.platform).settings.solid };
         // Kapan tiap gaya terakhir dipakai channel ini, supaya videonya tidak seragam.
         let last = |slug: &str| s.jobs.iter().filter(|j| j.platform == job.platform && j.id != job.id && j.look == slug).map(|j| j.created_at).max().unwrap_or(0);
         if !job.look.is_empty() && (mine.is_empty() || mine.contains(&job.look)) { Ok(job.look.clone()) }
             // Pilihan pemilik cukup digilir; tidak perlu bertanya kepada AI.
             else if let Some(l) = mine.iter().min_by_key(|l| last(l)) { Ok(l.clone()) } else {
-                let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| l.auto).collect(); let mut used: Vec<&str> = from.iter().map(|l| l.slug.as_str()).filter(|l| last(l) > 0).collect();
+                let mut from: Vec<&crate::looks::Look> = all.iter().filter(|l| l.auto || solid && l.group == "Miniatur").collect(); let mut used: Vec<&str> = from.iter().map(|l| l.slug.as_str()).filter(|l| last(l) > 0).collect();
                 used.sort_by_key(|l| -last(l)); used.truncate(from.len().saturating_sub(1).min(6)); from.retain(|l| !used.contains(&l.slug.as_str()));
                 let ask = format!("{}\nPilih satu gaya gambar yang paling memperjelas isi video ini dan disukai penontonnya. Cerita dan tokoh cocok dengan kartun, cara kerja dengan gaya penampang atau papan tulis, sejarah dengan gaya cetak atau kertas. Isi look dengan kode di depan namanya.\nJudul: {}\nNaskah: {}\nGaya:\n{}", self.about_channel(job.platform), x.title, x.lines.join(" "), joined(from.iter(), "\n", |l| format!("{}: {}{}", l.slug, l.name, if l.uses.is_empty() { String::new() } else { format!(" ({})", l.uses) })));
                 self.think(e, "Gaya film", &ask, |t: &Taste| ensure(from.iter().any(|l| l.slug == t.look.trim()), "Kode gaya itu tidak ada di daftar")).map(|t| t.look.trim().to_string())
@@ -141,10 +141,10 @@ impl Company {
         let called = |slug: &str| all.iter().find(|l| l.slug == slug).map_or_else(|| slug.to_string(), |l| l.name.clone());
         if !self.crew.paints(e) { return Err(later(format!("Gaya {} hanya bisa digambar Claude atau ChatGPT, dan keduanya belum masuk. Masuk dulu di Bengkel 3D", if mine.is_empty() { "ini".into() } else { joined(&mine, " atau ", |l| called(l)) }))) }
         self.store.busy(e, format!("Menggambar film \"{}\"", title(job)), || {
-            let look = self.pick_look(job, e, &mine, &all, x)?; let label = called(&look); let frame = ch.frame();
-            self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label.clone(); j.frame = frame; j.storyboard = None });
+            let look = self.pick_look(job, e, &mine, &all, x)?; let label = called(&look); let (frame, solid) = (ch.frame(), ch.settings.solid);
+            self.store.update(|s| if let Some(j) = s.job_mut(&job.id) { j.look = look.clone(); j.look_name = label.clone(); j.frame = frame; j.solid = solid; j.storyboard = None });
             // Kalimatnya dari naskah; storyboard dari versi lama tidak ikut menentukan.
-            let plain = Job { storyboard: None, look: look.clone(), frame, ..job.clone() };
+            let plain = Job { storyboard: None, look: look.clone(), frame, solid, ..job.clone() };
             let Some(dir) = self.crew.compose(&plain, e, &self.about_channel(job.platform), orders, &look)? else {
                 if !self.may(Some(job.platform)) { return Err(paused("Kantor sedang dimatikan")) }
                 return Err(fail(format!("Film bergaya {label} belum lolos pemeriksaan, diperbaiki lagi dari gambar terakhirnya")))
@@ -173,7 +173,7 @@ impl Company {
         if self.by_ai(job) {
             if job.stage == Stage::MODEL { return false }
             let mine = self.picked_looks(ch, &self.crew.styles(false).all);
-            if job.page().is_some() && (job.kept || job.frame == ch.frame() && (mine.is_empty() || mine.contains(&job.look))) { return false }
+            if job.page().is_some() && (job.kept || job.frame == ch.frame() && job.solid == ch.settings.solid && (mine.is_empty() || mine.contains(&job.look))) { return false }
             back(Stage::MODEL); self.store.log(format!("{} digambar ulang supaya sesuai gaya dan bentuk yang dipilih", capital(&name(job))), None, Some(job.platform), false); return true
         }
         // Film yang sudah jadi tetap dirender walau Claude kemudian keluar.

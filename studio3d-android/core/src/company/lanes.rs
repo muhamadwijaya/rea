@@ -55,7 +55,9 @@ impl Company {
     }
     /// Satu langkah. Yang tidak maju (gagal, menunggu jatah) baru dicoba lagi pada putaran berikutnya.
     fn step(&self, j: &Job) -> Res<()> {
-        let done = self.advance(&j.id);
+        let (paid, free) = crate::base::meter::read(); let done = self.advance(&j.id);
+        // Yang gagal pun memakai token, jadi selalu dicatat.
+        let (now_paid, now_free) = crate::base::meter::read(); if (now_paid, now_free) != (paid, free) { self.store.update(|s| if let Some(x) = s.job_mut(&j.id) { x.tokens += now_paid - paid; x.free_tokens += now_free - free }) }
         // Video panjang maju sebagian demi sebagian di tahap yang sama.
         let size = |j: &Job| j.tale.as_ref().map_or(0, Tale::progress);
         if self.s().job(&j.id).is_some_and(|x| x.stage == j.stage && size(x) <= size(j)) { self.rested.lock().unwrap_or_else(|e| e.into_inner()).insert(j.id.clone()); }

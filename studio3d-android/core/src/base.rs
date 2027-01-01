@@ -178,3 +178,12 @@ macro_rules! names {
         }
     )* };
 }
+
+/// Meteran token jalur kerja ini: (langganan, AI gratis). Tiap jalur mengerjakan satu video pada satu waktu, jadi selisihnya milik video itu.
+pub mod meter {
+    use std::cell::Cell;
+    thread_local! { static USED: Cell<(i64, i64)> = const { Cell::new((0, 0)) }; }
+    pub fn paid(n: i64) { USED.with(|u| { let (a, b) = u.get(); u.set((a + n.max(0), b)) }) }
+    pub fn free(n: i64) { USED.with(|u| { let (a, b) = u.get(); u.set((a, b + n.max(0))) }) }
+    pub fn read() -> (i64, i64) { USED.with(Cell::get) }
+}

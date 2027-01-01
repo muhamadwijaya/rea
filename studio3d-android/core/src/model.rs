@@ -325,6 +325,8 @@ data! {
         songs: BTreeMap<i64, String> = BTreeMap::new(),
         /// Folder film buatan Claude; "-" bila video ini memakai gambar biasa. look: gaya gambarnya, lihat looks.rs. frame: bentuk yang dipakai saat digambar.
         reel: String = String::new(), look: String = String::new(), #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(),
+        /// Digambar 3D dengan Three.js. tokens: token langganan dan token AI gratis yang terpakai untuk video ini.
+        solid: bool = false, tokens: i64 = 0, free_tokens: i64 = 0,
         /// Nama gaya gambarnya untuk pemilik. kept: hanya suaranya yang diganti, jadi filmnya tidak digambar ulang.
         look_name: String = String::new(), kept: bool = false,
         /// Gambar tiap adegan sudah dicocokkan dengan naskahnya.
@@ -376,6 +378,8 @@ data! {
         #[serde(alias = "viewer", deserialize_with = "several")] viewers: Vec<Viewer> = vec![], #[serde(deserialize_with = "lenient")] genre: Genre = Genre::default(), #[serde(deserialize_with = "lenient")] style: Style = Style::default(),
         /// Gaya gambar yang boleh dipakai film Claude, bergantian; kosong berarti dipilih tim. pixels: sisi pendek video, 0 mengikuti Pengaturan.
         looks: Vec<String> = vec![], #[serde(deserialize_with = "lenient")] frame: Frame = Frame::default(), pixels: i64 = 0,
+        /// Film gambar AI dibuat 3D dengan Three.js, bukan 2D.
+        solid: bool = false,
         /// Karakter bawaan yang boleh meramaikan video selain pemandu dan unggahan pemilik; 0 berarti tidak ada.
         crowd: i64 = 6,
         /// Ikon channel tampil di pojok kanan atas sepanjang video.
@@ -401,7 +405,7 @@ data! {
         /// Musik dan bunyi video panjang.
         tune: Tune = Tune::default(),
         /// Gaya Lemo-Opuscar: gambar cerita buatan sendiri (kosong mengikuti channel), atau teks dan halaman panel cerita film.
-        looks: Vec<String> = vec![],
+        looks: Vec<String> = vec![], /** Cerita buatan sendiri dibuat 3D. */ solid: bool = false,
         /// Film milik pemilik: berkas di ponsel atau tautan langsung. film_mine: ia menyatakan punya haknya.
         film_uri: String = String::new(), film_title: String = String::new(), film_mine: bool = false,
         /// Potongan wajah ditata seperti halaman komik di bagian yang seru.

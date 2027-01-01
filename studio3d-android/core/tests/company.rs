@@ -105,7 +105,7 @@ impl Crew for Hands {
     fn styles(&self, _: bool) -> studio::looks::Catalog { studio::looks::catalog(&self.0.dir) }
     fn paints(&self, _: &Employee) -> bool { self.0.painter.load(Ordering::SeqCst) }
     fn compose(&self, j: &Job, _: &Employee, _: &str, _: &str, look: &str) -> Res<Option<PathBuf>> {
-        assert!(!look.is_empty() && j.storyboard.is_none()); std::thread::sleep(std::time::Duration::from_millis(self.0.slow.load(Ordering::SeqCst) as u64)); let d = self.0.dir.join(format!("{}-film", j.id));
+        assert!(!look.is_empty() && j.storyboard.is_none()); studio::base::meter::paid(if j.solid { 30_000 } else { 20_000 }); studio::base::meter::free(700); std::thread::sleep(std::time::Duration::from_millis(self.0.slow.load(Ordering::SeqCst) as u64)); let d = self.0.dir.join(format!("{}-film", j.id));
         Ok(if self.0.reels.lock().unwrap().pop_front().unwrap_or(Ok(true))? { std::fs::create_dir_all(&d)?; std::fs::write(d.join("film.js"), "scene(0)")?; Some(d) } else { None })
     }
     fn film(&self, j: &Job, c: &Channel) -> Res<(PathBuf, String)> { if self.0.stuck.lock().unwrap().iter().any(|x| j.id.ends_with(x.as_str())) { return Err(fail("layar macet")) } if j.tale.is_some() { self.0.parts.lock().unwrap().push(j.clone()) } if j.page().is_some() && self.0.jammed.load(Ordering::SeqCst) { return Err(fail("WebView macet")) } if self.0.mute.load(Ordering::SeqCst) { return Err(later("jatah suara habis")) } let f = self.0.dir.join(format!("{}.mp4", j.id)); std::fs::write(&f, "v")?; Ok((f, c.settings.voice.clone())) }
@@ -980,6 +980,23 @@ fn gaya_yang_diminta_tidak_pernah_diganti_gaya_lain() {
     // Perekam yang macet tidak mengganti gayanya: berhenti dan menunggu pemilik.
     let p = blueprint(); p.w.painter.store(true, Ordering::SeqCst); p.w.jammed.store(true, Ordering::SeqCst); p.order(); for _ in 0..16 { later_on(&p); } let j = p.job(); assert_eq!((j.stage, j.page().is_some()), (Stage::FAILED, true));
     p.w.jammed.store(false, Ordering::SeqCst); p.c.retry(&j.id); assert_eq!(used(&later_on(&p)), (Stage::LIVE, "blueprint".into(), true));
+}
+
+#[test]
+fn pilihan_3d_dipakai_dan_token_tiap_video_dicatat() {
+    let p = blueprint(); p.w.painter.store(true, Ordering::SeqCst); p.manual(); p.c.store.update(|s| s.channel_mut(YT).settings.auto_publish = false); p.c.order_now(YT).unwrap(); p.c.tick(); let j = p.job();
+    assert_eq!((j.stage, j.solid, j.look.as_str(), j.tokens, j.free_tokens), (Stage::APPROVAL, false, "blueprint", 20_000, 700), "{:?}", j.error);
+    // Gaya yang sama dalam 3D; tokennya ditambahkan ke video yang sama.
+    p.c.store.update(|s| s.channel_mut(YT).settings.solid = true); p.c.redraw(&j.id); p.c.tick(); let j = p.job();
+    assert_eq!((j.stage, j.solid, j.look.as_str(), j.tokens, j.free_tokens), (Stage::APPROVAL, true, "blueprint", 50_000, 1_400));
+    // Percobaan yang gagal tetap memakai token, dan pencatatannya tidak menghapus alasan gagalnya.
+    let p = blueprint(); p.w.painter.store(true, Ordering::SeqCst); p.w.reels.lock().unwrap().push_back(Ok(false)); p.order(); let j = p.job(); assert_eq!((j.stage, j.tokens), (Stage::MODEL, 20_000)); assert!(j.attempts > 0 && j.error.is_some());
+}
+#[test]
+fn cerita_panjang_3d_memakai_pilihannya_sendiri() {
+    let p = panjang(|l| l.solid = true); p.c.order_long(YT).unwrap(); p.c.tick(); let j = p.job(); let chapters = j.tale.as_ref().unwrap().chapters.len() as i64;
+    assert_eq!(j.stage, Stage::LIVE, "{:?}", j.error); assert!(j.solid && !p.c.store.get().channel(YT).settings.solid); assert!(p.w.parts.lock().unwrap().iter().all(|x| x.solid)); assert!(chapters > 1 && j.tokens == chapters * 30_000, "{} bab, {} token", chapters, j.tokens);
+    let p = panjang(|l| { l.solid = true; l.mode = studio::model::TaleMode::FILM }); p.c.order_long(YT).unwrap(); assert!(!p.job().solid, "cerita film tetap memakai adegan aslinya");
 }
 
 #[test]

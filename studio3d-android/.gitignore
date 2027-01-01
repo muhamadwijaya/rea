@@ -4,6 +4,7 @@ local.properties
 *.apk
 *.jks
 app/src/main/assets/robot.glb
+app/src/main/assets/three.js
 .kotlin/
 app/src/main/jniLibs/
 kunci/
